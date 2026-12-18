@@ -1550,6 +1550,7 @@ fn view_renders(ix: &Index<'_>, rva: impl Fn(usize) -> usize) -> Vec<(String, Fo
     let Ok(gpui) = crate::locate::gpui::gpui(ix) else {
         return Vec::new();
     };
+    let pane = crate::locate::views::chat_pane(ix, gpui.div_into_any);
     crate::locate::views::VIEW_TYPES
         .iter()
         .map(|&(name, type_name)| {
@@ -1566,5 +1567,15 @@ fn view_renders(ix: &Index<'_>, rva: impl Fn(usize) -> usize) -> Vec<(String, Fo
             };
             (name.to_owned(), found)
         })
+        .chain([
+            (
+                "chat_pane_render".into(),
+                pane.clone().map(|(inner, _)| rva(inner)),
+            ),
+            (
+                "chat_pane_element_render".into(),
+                pane.map(|(_, outer)| rva(outer)),
+            ),
+        ])
         .collect()
 }

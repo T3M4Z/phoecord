@@ -624,10 +624,14 @@ pub enum View {
     /// `discord_desktop_quests::nav::quest_bar_bounty::QuestBarBountyView`, the other form of
     /// that card (HideNitroClutter). Found structurally only.
     QuestBarBounty,
+    /// ChatPaneView's render, the borrowed pane and context (P.86).
+    ChatPane,
+    /// The matching render closure returning the pane's finished AnyElement.
+    ChatPaneElement,
 }
 
 impl View {
-    pub const ALL: [View; 41] = [
+    pub const ALL: [View; 43] = [
         View::Composer,
         View::AccountPanel,
         View::MediaViewer,
@@ -669,6 +673,8 @@ impl View {
         View::VideoPlayer,
         View::QuestBar,
         View::QuestBarBounty,
+        View::ChatPane,
+        View::ChatPaneElement,
     ];
 
     /// The name of the signature that finds this view's render function.
@@ -715,6 +721,8 @@ impl View {
             View::VideoPlayer => "video_player_render",
             View::QuestBar => "quest_bar_render",
             View::QuestBarBounty => "quest_bar_bounty_render",
+            View::ChatPane => "chat_pane_render",
+            View::ChatPaneElement => "chat_pane_element_render",
         }
     }
 }
@@ -2634,6 +2642,8 @@ mod view_tests {
                     | View::VideoPlayer
                     | View::QuestBar
                     | View::QuestBarBounty
+                    | View::ChatPane
+                    | View::ChatPaneElement
             )
         }) {
             assert!(

@@ -456,6 +456,7 @@ pub fn view_render_candidates(ix: &Index<'_>, type_name: &[u8], into_any: usize)
         let mut found = names
             .iter()
             .flat_map(|name| render_candidates(ix, name, into_any, render_min))
+            .map(|(render, _)| render)
             .collect::<Vec<_>>();
         found.sort_unstable();
         found.dedup();
@@ -510,9 +511,9 @@ fn render_candidates(
     type_name: &[u8],
     into_any: usize,
     render_min: usize,
-) -> Vec<usize> {
+) -> Vec<(usize, usize)> {
     let image = ix.image;
-    let mut found = Vec::<(usize, bool)>::new();
+    let mut found = Vec::new();
     for hit in ix.text(type_name) {
         // Only the name itself, not a longer one it starts (`…::DmRowView` in `…::DmRowViewModel`).
         // 2.0.x pools names without a NUL, so a name followed by another is taken where its
@@ -554,7 +555,7 @@ fn render_candidates(
                     continue;
                 }
                 if let Some(render) = wrapped_render(ix, &wrapper, into_any, render_min) {
-                    found.push((render, plain(ix, &wrapper, render_min)));
+                    found.push(((render, wrapper.start), plain(ix, &wrapper, render_min)));
                 }
             }
         }
@@ -599,6 +600,27 @@ fn plain(ix: &Index<'_>, wrapper: &Func<'_>, render_min: usize) -> bool {
     big.sort_unstable();
     big.dedup();
     big.len() == 1
+}
+
+/// ChannelTabs needs two different contracts. Only the inner call takes a
+/// borrowed ChatPaneView. Only the outer GPUI closure is guaranteed to return
+/// an AnyElement. Keep them paired from the same call site, even when two
+/// closures share an inner render. Never guess the layout of the inner result.
+pub fn chat_pane(ix: &Index<'_>, into_any: usize) -> Found<(usize, usize)> {
+    const PANE: &[u8] = b"discord_desktop_chat::chat::pane::ChatPaneView";
+    let mut pairs = render_candidates(ix, PANE, into_any, RENDER_MIN);
+    if pairs.is_empty() {
+        pairs = render_candidates(ix, PANE, into_any, DISPATCH_MIN);
+    }
+    unique_pane(&pairs)
+}
+
+fn unique_pane(pairs: &[(usize, usize)]) -> Found<(usize, usize)> {
+    let pair = crate::one("chat pane render and element closure", pairs)?;
+    if pair.0 == pair.1 {
+        return Err("chat pane render aliases its wrapper".into());
+    }
+    Ok(pair)
 }
 
 /// The loader's view render names (`signatures/phoenix.toml`) and the type of the view each
@@ -709,6 +731,14 @@ mod tests {
             test_image::{BASE, image},
         },
     };
+
+    #[test]
+    fn chat_pane_requires_a_unique_pair_even_if_the_inner_call_is_shared() {
+        assert!(unique_pane(&[]).is_err());
+        assert!(unique_pane(&[(11, 11)]).is_err());
+        assert!(unique_pane(&[(11, 12), (11, 13)]).is_err());
+        assert_eq!(unique_pane(&[(11, 12)]), Ok((11, 12)));
+    }
 
     #[test]
     fn only_a_function_starting_with_its_jump_is_a_thunk() {
