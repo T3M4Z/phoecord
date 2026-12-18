@@ -194,7 +194,10 @@ impl Tabs {
             return None;
         }
         self.failed = None;
-        if self.shown == Some(route) && self.pending.is_none() {
+        if self.shown == Some(route) {
+            // Clicking the visible chat during the coalescing interval
+            // cancels the queued jump, even for another copy of this tab.
+            self.pending = None;
             self.book.selected = Some(slot);
             return None;
         }
@@ -357,6 +360,15 @@ mod tests {
             C.link(),
             "discord://-/channels/1000000000000000011/1000000000000000003"
         );
+    }
+
+    #[test]
+    fn reselecting_the_visible_channel_cancels_a_queued_jump() {
+        let mut tabs = session();
+        assert_eq!(tabs.apply(Select(0)), Some(A));
+        assert_eq!(tabs.apply(Select(3)), None);
+        assert!(tabs.pending.is_none());
+        assert_eq!(tabs.active(), Some(3));
     }
 
     #[test]

@@ -163,11 +163,13 @@ mod tests {
         let file = path(dir.path(), A);
         for bad in [
             json!({"version":3,"account":A,"tabs":[]}),
-            json!({"version":1,"account":A,"channels":[{"channel":2}]}),
-            json!({"version":1,"account":A,"channels":vec![json!({"channel":A});33]}),
+            json!({"version":2,"account":A,"tabs":[{"slot":1,"route":{"channel":A}}]}),
+            json!({"version":2,"account":A,"tabs":[{"slot":32,"route":{"channel":A,"guild":null}}]}),
+            json!({"version":1,"account":A,"channels":[{"channel":2,"guild":null}]}),
+            json!({"version":1,"account":A,"channels":vec![json!({"channel":A,"guild":null});33]}),
             json!({"version":2,"account":A,"tabs":[],"selected":3}),
-            json!({"version":2,"account":A,"tabs":[{"slot":1,"route":{"channel":A}},{"slot":1,"route":{"channel":B}}]}),
-            json!({"version":2,"account":A,"tabs":[{"slot":1,"route":{"channel":A}},{"slot":2,"route":{"channel":A,"guild":B}}]}),
+            json!({"version":2,"account":A,"tabs":[{"slot":1,"route":{"channel":A,"guild":null}},{"slot":1,"route":{"channel":B,"guild":null}}]}),
+            json!({"version":2,"account":A,"tabs":[{"slot":1,"route":{"channel":A,"guild":null}},{"slot":2,"route":{"channel":A,"guild":B}}]}),
         ] {
             fs::write(&file, bad.to_string()).unwrap();
             assert!(load(dir.path(), A).is_err(), "{bad}");

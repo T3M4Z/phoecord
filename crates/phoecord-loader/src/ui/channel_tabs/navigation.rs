@@ -66,6 +66,16 @@ impl Navigator {
         self.deadline = None;
     }
 
+    /// Sleep until a handoff or timeout is due. Also wake for account
+    /// and settings changes when no UI event arrives.
+    pub fn wait(&self, now: Instant) -> Duration {
+        let poll = Duration::from_secs(1);
+        self.queued
+            .map(|(_, when)| when)
+            .or(self.deadline)
+            .map_or(poll, |when| when.saturating_duration_since(now).min(poll))
+    }
+
     pub fn cancel(&mut self) {
         self.queued = None;
         self.deadline = None;
