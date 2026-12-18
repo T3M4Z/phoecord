@@ -11,6 +11,8 @@
 //! connection; on Windows SQLite's file locks are per handle, so a second reader is safe (Sunbird
 //! does the same in Phoenix's process). Nothing is ever written.
 
+pub mod channels;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -149,7 +151,7 @@ pub fn message(channel: u64, id: u64) -> Option<serde_json::Value> {
 mod tests {
     use super::*;
 
-    fn folder(name: &str) -> PathBuf {
+    pub(super) fn folder(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("phoecord-store-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
