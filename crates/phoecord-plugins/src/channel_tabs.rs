@@ -1,0 +1,69 @@
+//! ChannelTabs (P.86). The loader owns the pane and handles this local menu
+//! action on both transports. No dispatch subscription, REST call or WIT change.
+
+use phoecord_core::{Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, Verdict};
+
+pub const ID: &str = "channel_tabs";
+pub const MENU: &str = "open_in_tab";
+
+pub const OPTIONS: &[(&str, bool, &str)] = &[
+    ("newTabOnNavigate", false, "channel-tabs-auto"),
+    ("restoreSelected", false, "channel-tabs-restore"),
+    ("showUnread", true, "channel-tabs-unread"),
+    ("compact", false, "channel-tabs-compact"),
+];
+
+pub struct ChannelTabs(Manifest);
+
+impl Default for ChannelTabs {
+    fn default() -> Self {
+        let mut m = Manifest::new(
+            ID,
+            "ChannelTabs",
+            env!("CARGO_PKG_VERSION"),
+            "Open channels and direct messages in tabs above the chat",
+        );
+        m.authors = vec!["PhoeCord contributors".into()];
+        m.menu = vec![
+            MenuEntry::new(MENU, "channel-tabs-open")
+                .with_icon("Copy")
+                .in_menu(MenuKind::Channel),
+        ];
+        Self(m)
+    }
+}
+
+impl Plugin for ChannelTabs {
+    fn manifest(&self) -> &Manifest {
+        &self.0
+    }
+
+    fn wants(&self, _: &EventKind) -> bool {
+        false
+    }
+
+    fn on_event(&self, _: &mut dyn Host, _: Event<'_>) -> Verdict {
+        Verdict::Pass
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_only_and_no_unsolicited_navigation_by_default() {
+        let tabs = ChannelTabs::default();
+        assert_eq!(tabs.manifest().id, ID);
+        assert!(!tabs.wants(&EventKind::Dispatch { name: "READY" }));
+        let settings = crate::settings::specs(ID);
+        assert_eq!(settings.len(), OPTIONS.len());
+        assert_eq!(
+            settings
+                .iter()
+                .find(|s| s.key == "restoreSelected")
+                .unwrap()
+                .default,
+            phoecord_core::Val::Bool(false)
+        );
+    }
+}

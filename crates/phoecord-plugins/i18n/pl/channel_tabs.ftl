@@ -1,0 +1,16 @@
+channel-tabs-open = Otwórz kartę w tle
+channel-tabs-auto = Otwieraj nowe kanały w osobnych kartach
+channel-tabs-restore = Po uruchomieniu wróć do wybranej karty, jeśli jest dostępna
+channel-tabs-unread = Pokaż nieprzeczytane wiadomości i wzmianki z pamięci podręcznej
+channel-tabs-compact = Kompaktowe karty
+channel-tabs-pin = Przypnij
+channel-tabs-unpin = Odepnij
+channel-tabs-others = Zamknij inne
+channel-tabs-right = Zamknij po prawej
+channel-tabs-reopen = Przywróć
+channel-tabs-full = Osiągnięto limit kart
+channel-tabs-save-error = Nie zapisano sesji
+channel-tabs-failed = Nie otwarto kanału
+channel-tabs-unknown = Nieznany kanał
+channel-tabs-dm = Wiadomość prywatna
+channel-tabs-unavailable = Kanał niedostępny

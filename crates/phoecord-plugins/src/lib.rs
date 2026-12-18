@@ -25,6 +25,7 @@ pub mod bigger_stream_preview;
 pub mod block_keywords;
 mod bounded;
 pub mod call_timer;
+pub mod channel_tabs;
 pub mod character_counter;
 pub mod clear_urls;
 pub mod client_theme;
@@ -1793,6 +1794,21 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/pl/character_counter.ftl"),
     ),
     (
+        "channel_tabs",
+        "en",
+        include_str!("../i18n/en/channel_tabs.ftl"),
+    ),
+    (
+        "channel_tabs",
+        "ru",
+        include_str!("../i18n/ru/channel_tabs.ftl"),
+    ),
+    (
+        "channel_tabs",
+        "pl",
+        include_str!("../i18n/pl/channel_tabs.ftl"),
+    ),
+    (
         "composer_select",
         "en",
         include_str!("../i18n/en/composer_select.ftl"),
@@ -2030,6 +2046,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(gif_paste::GifPaste::new()),
         Box::new(better_upload_button::BetterUploadButton::new()),
         Box::new(ctrl_enter_send::CtrlEnterSend::new()),
+        Box::new(channel_tabs::ChannelTabs::default()),
         Box::new(composer_select::ComposerSelect::new()),
         Box::new(fake_nitro::FakeNitro::with_view(
             fake_nitro_view::shared_view(),

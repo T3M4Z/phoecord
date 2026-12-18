@@ -114,6 +114,7 @@ plugin-desc-message_logger = Usunięte wiadomości zostają widoczne, a edycje m
 plugin-desc-no_track = Blokuje analitykę i raporty o awariach Discorda
 plugin-desc-relationship_notifier = Powiadamia, gdy ktoś usunie cię ze znajomych albo z serwera lub grupy
 plugin-desc-ctrl_enter_send = Enter zaczyna nową linię w polu wiadomości, a Ctrl+Enter wysyła
+plugin-desc-channel_tabs = Otwieraj kanały i wiadomości prywatne w kartach nad czatem
 plugin-desc-composer_select = Ctrl+Shift+Góra/Dół zaznacza tekst nad lub pod kursorem w polu wiadomości, Ctrl+Góra/Dół przesuwa kursor o akapit
 plugin-desc-gif_paste = GIF wybrany w selektorze trafia do pola wiadomości zamiast być od razu wysłany
 plugin-desc-better_upload_button = Kliknięcie „+” otwiera wybór pliku, Shift+klik otwiera menu

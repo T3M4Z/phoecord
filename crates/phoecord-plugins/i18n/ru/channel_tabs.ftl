@@ -1,0 +1,16 @@
+channel-tabs-open = Открыть в фоновой вкладке
+channel-tabs-auto = Открывать новые каналы в отдельных вкладках
+channel-tabs-restore = При запуске возвращаться к выбранной вкладке, если она доступна
+channel-tabs-unread = Показывать непрочитанные сообщения и упоминания из кэша
+channel-tabs-compact = Компактные вкладки
+channel-tabs-pin = Закрепить
+channel-tabs-unpin = Открепить
+channel-tabs-others = Закрыть другие
+channel-tabs-right = Закрыть справа
+channel-tabs-reopen = Вернуть
+channel-tabs-full = Достигнут лимит вкладок
+channel-tabs-save-error = Сеанс не сохранён
+channel-tabs-failed = Канал не открылся
+channel-tabs-unknown = Неизвестный канал
+channel-tabs-dm = Личная переписка
+channel-tabs-unavailable = Канал недоступен

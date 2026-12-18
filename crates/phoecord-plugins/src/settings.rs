@@ -95,6 +95,7 @@ pub const KNOWN: &[&str] = &[
     "hide_composer_buttons",
     "hide_nitro_clutter",
     "character_counter",
+    "channel_tabs",
     "composer_select",
     "client_theme",
     "no_mosaic",
@@ -1900,6 +1901,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Bool(true),
             "setting-character-counter-color-effects",
         )],
+        crate::channel_tabs::ID => crate::channel_tabs::OPTIONS
+            .iter()
+            .map(|&(key, default, label)| {
+                SettingSpec::new(key, SettingKind::Bool, Val::Bool(default), label)
+            })
+            .collect(),
         "composer_select" => vec![SettingSpec::new(
             "wholeText",
             SettingKind::Bool,

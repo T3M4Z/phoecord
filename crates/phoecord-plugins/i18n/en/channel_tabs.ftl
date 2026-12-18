@@ -1,0 +1,16 @@
+channel-tabs-open = Open in background tab
+channel-tabs-auto = Open new channels in separate tabs
+channel-tabs-restore = Return to the selected tab at startup when available
+channel-tabs-unread = Show cached unread messages and mentions
+channel-tabs-compact = Compact tabs
+channel-tabs-pin = Pin
+channel-tabs-unpin = Unpin
+channel-tabs-others = Close others
+channel-tabs-right = Close to right
+channel-tabs-reopen = Reopen
+channel-tabs-full = Tab limit reached
+channel-tabs-save-error = Session not saved
+channel-tabs-failed = Channel did not open
+channel-tabs-unknown = Unknown channel
+channel-tabs-dm = Direct message
+channel-tabs-unavailable = Channel unavailable

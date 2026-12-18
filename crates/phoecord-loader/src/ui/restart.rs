@@ -63,6 +63,7 @@ pub const AT_START: &[&str] = &[
     "gif_paste",
     "super_reaction_tweaks",
     "ctrl_enter_send",
+    "channel_tabs",
     "composer_select",
     "view_icons",
     "message_click_actions",
