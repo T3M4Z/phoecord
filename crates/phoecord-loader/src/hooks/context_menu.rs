@@ -47,7 +47,7 @@ use crate::hook::{HookError, HookSet};
 use crate::linux::detour::redirect_call;
 use crate::ui::context_menu::{self as layout, ClosureIds, ITEM_MAX};
 use phoecord_core::{MenuKind, MenuWhen};
-use phoecord_plugins::{permissions_viewer, pin_dms};
+use phoecord_plugins::{channel_tabs, permissions_viewer, pin_dms};
 use phoecord_transport::menu::MenuClick;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -2115,6 +2115,9 @@ fn click_of(menu: &Menu, template: &[u8]) -> Option<MenuClick> {
 /// some entries fit only some messages or channels ([`super::menu_gate`]), and a message entry may
 /// declare a condition ([`MenuWhen`]).
 fn offered(slot: &Slot, click: &MenuClick, grouped: bool) -> bool {
+    if slot.plugin == channel_tabs::ID && !super::channel_tabs::menu_ready() {
+        return false;
+    }
     let target = match click {
         MenuClick::Message { message_id, .. } => Some(*message_id),
         MenuClick::Channel { channel_id, .. } => Some(*channel_id),
@@ -2660,6 +2663,18 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, _app: us
                     "context menu: a click without the menu's ids; not sent".into()
                 });
             };
+            // ChannelTabs is local to this window. A menu click creates
+            // a background tab without forwarding any command to the proxy.
+            if slot.plugin == channel_tabs::ID && slot.entry == channel_tabs::MENU {
+                if let MenuClick::Channel {
+                    channel_id,
+                    guild_id,
+                } = click
+                {
+                    super::channel_tabs::background(channel_id, guild_id);
+                }
+                return;
+            }
             // PinDMs: the pin applies to PhoeCord's own pins here, so the client's next draw of
             // the DM list has it; the plugin (in the proxy) writes the store a moment later.
             // Nothing of the client's is touched from this handler (it crashed, 2026-12-10).

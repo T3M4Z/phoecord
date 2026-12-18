@@ -4569,6 +4569,7 @@ fn install_view_wraps(
         crate::worker::media_buttons_surface(&mut hooks, &scan, base, log);
         crate::worker::quest_card_surface(&mut hooks, &scan, base, log);
         crate::worker::title_bar_surface(&mut hooks, &scan, base, log);
+        crate::worker::channel_tabs_surface(&mut hooks, &scan, base, log);
         if settings.is_ok() {
             crate::worker::account_surface(
                 &mut hooks,

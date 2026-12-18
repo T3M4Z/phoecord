@@ -104,6 +104,8 @@ pub mod cdn;
 /// Plugins' scripts in the client's embedded web pages, through Phoenix's CEF on Linux.
 #[cfg(feature = "dll")]
 pub mod cef_scripts;
+#[cfg(all(native_hooks, feature = "dll"))]
+pub mod channel_tabs;
 pub mod character_counter;
 /// Translate's chat bar button over the chat input, drawn with the UI kit (task 2.4.11).
 #[cfg(feature = "dll")]

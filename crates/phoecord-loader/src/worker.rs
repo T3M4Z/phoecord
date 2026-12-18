@@ -447,6 +447,7 @@ pub fn prepare_linux_views(
     typing_row_surface(&mut hooks, scan, base, log);
     streamer_mode_surface(&mut hooks, scan, base, log);
     title_bar_surface(&mut hooks, scan, base, log);
+    channel_tabs_surface(&mut hooks, scan, base, log);
     // The account panel's quick toggles and the toolbox build PhoeCord's switch rows with the
     // settings page's functions.
     #[cfg(target_os = "linux")]
@@ -4421,38 +4422,16 @@ impl<H: crate::hooks::view_wrap::ViewHook> crate::hooks::view_wrap::ViewHook for
     }
 }
 
-/// Plugin buttons in the title bar (#541), on `ChromeView`'s render beside the toolbox:
-/// registered when a plugin of [`TITLE_BAR_PLUGINS`] is on at start and the element, text, style
-/// (with its layout) and click functions are found. Says in the log why it stays off.
-pub fn title_bar_surface(
-    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+/// Native buttons used in both the title bar and the chat pane.
+fn interactive_builders(
     scan: &crate::hooks::found::Scan<'_>,
     base: usize,
-    log: &Logger,
-) {
-    use crate::hooks::title_bar;
-    use phoecord_transport::config::{Config, Paths};
-    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
-    let wanted: Vec<&str> = TITLE_BAR_PLUGINS
-        .iter()
-        .copied()
-        .filter(|id| config.is_enabled(id))
-        .collect();
-    if wanted.is_empty() {
-        return;
-    }
-    let found = scan
-        .element_builders()
-        .and_then(|b| Ok((b, scan.element_text()?)))
-        .and_then(|(b, t)| Ok((b, t, scan.element_styling()?)))
-        .and_then(|(b, t, s)| {
-            scan.element_layout()?;
-            Ok((b, t, s, scan.element_clicks()?))
-        });
-    let (found, text, styling, clicks) = match found {
-        Ok(found) => found,
-        Err(e) => return log.log(&format!("title bar buttons: off ({e})")),
-    };
+) -> Result<crate::hooks::element::Builders, crate::hooks::found::LocatorError> {
+    let found = scan.element_builders()?;
+    let text = scan.element_text()?;
+    let styling = scan.element_styling()?;
+    scan.element_layout()?;
+    let clicks = scan.element_clicks()?;
     let abs = |rva: u32| base + rva as usize;
     // SAFETY: each address is the unique match of that function's locator in this image, and the
     // style's layout was located in it.
@@ -4475,6 +4454,98 @@ pub fn title_bar_surface(
             abs(clicks.target.alloc_rva),
         ))
     };
+    Ok(builders)
+}
+
+/// ChannelTabs (P.86) needs both halves of a single structural match.
+/// Never substitute an old per-build signature for a missing half.
+pub fn channel_tabs_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::{channel_tabs, found::View, frames::Frames, skip};
+    use phoecord_plugins::channel_tabs::ID;
+    use phoecord_transport::config::{Config, Paths};
+    if !Config::load(&Paths::resolve().config).is_ok_and(|c| c.is_enabled(ID)) {
+        return;
+    }
+    let views = [View::ChatPane, View::ChatPaneElement];
+    if skip::skipped(ID) || views.iter().any(|v| skip::skipped(v.signature())) {
+        return log.log("channel tabs: off (PHOECORD_SKIP)");
+    }
+    if !cfg!(all(
+        any(windows, target_os = "linux"),
+        target_arch = "x86_64"
+    )) || !scan.build.starts_with("2.0.")
+    {
+        return log.log("channel tabs: off (requires Phoenix 2.0.x on Windows or Linux x64)");
+    }
+    for view in views {
+        let found = match scan.view_render(view) {
+            Ok(found) => found,
+            Err(e) => return log.log(&format!("channel tabs: off ({e})")),
+        };
+        if !matches!(scan.structural.and_then(|s| s.rva(view.signature())), Some(Ok(rva)) if rva != 0 && rva == found.rva)
+        {
+            return log.log("channel tabs: off (no paired structural locator)");
+        }
+    }
+    let builders = match interactive_builders(scan, base) {
+        Ok(builders) => builders,
+        Err(e) => return log.log(&format!("channel tabs: off ({e})")),
+    };
+    let found = match scan.frame_requests() {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("channel tabs: off ({e})")),
+    };
+    // SAFETY: the schedule and notify functions and callback offset were
+    // resolved together for the current client.
+    let frames = unsafe {
+        Frames::at(
+            base + found.rva as usize,
+            base + found.target.notify_rva as usize,
+            found.target.callbacks,
+        )
+    };
+    let typing = crate::hooks::view_layout::for_build(Some(scan.build)).is_some()
+        && !skip::skipped(View::Typing.signature())
+        && scan.view_render(View::Typing).is_ok();
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    // SAFETY: all builders and both render targets are from this client.
+    match unsafe { channel_tabs::add(hooks, builders, frames, typing, out) } {
+        Ok(()) => log.log("channel tabs: registered paired chat renders"),
+        Err(e) => log.log(&format!("channel tabs: off ({e})")),
+    }
+}
+
+/// Plugin buttons in the title bar (#541), on `ChromeView`'s render beside the toolbox:
+/// registered when a plugin of [`TITLE_BAR_PLUGINS`] is on at start and the element, text, style
+/// (with its layout) and click functions are found. Says in the log why it stays off.
+pub fn title_bar_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::title_bar;
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    let wanted: Vec<&str> = TITLE_BAR_PLUGINS
+        .iter()
+        .copied()
+        .filter(|id| config.is_enabled(id))
+        .collect();
+    if wanted.is_empty() {
+        return;
+    }
+    let builders = match interactive_builders(scan, base) {
+        Ok(builders) => builders,
+        Err(e) => return log.log(&format!("title bar buttons: off ({e})")),
+    };
+    let abs = |rva: u32| base + rva as usize;
     // Without them the title bar shows the buttons only when the client draws it again by itself.
     let frames = match scan.frame_requests() {
         // SAFETY: each address is the unique match of that function's locator in this image.

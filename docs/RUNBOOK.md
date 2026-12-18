@@ -27,6 +27,7 @@ Write down right away: when it started (UTC), Discord client and version, PhoeCo
 | Symptom | What to do |
 |:---|:---|
 | Discord shows "connecting" forever | Is the proxy running (`phoecord run`)? Is the port free (`listen` in `config.toml`)? |
+| ChannelTabs is missing or a tab does not open | Enable `channel_tabs` and restart Phoenix. Check `loader.log` for `channel tabs: off`, `registered paired chat renders`, `mounted on chat pane` and `navigation confirmed`. A handoff alone only started a process. A timeout does not retry. Use `PHOECORD_SKIP=channel_tabs` to isolate the surface for one launch, or `phoecord disable channel_tabs` and restart. Keep account files private. |
 | TLS / certificate errors in the client | CA not trusted: `phoecord trust`. On Linux, NSS `certutil` must be installed; Flatpak and Snap have their own NSS databases |
 | Works in the browser, not in the app | The app was started without the proxy: quit Discord fully and use `phoecord launch` |
 | Breaks after enabling a plugin | Disable it (`phoecord disable <id>`), reproduce, attach the debug log to an issue |

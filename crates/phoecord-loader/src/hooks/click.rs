@@ -437,6 +437,8 @@ mod tests {
             ("server list", crate::hooks::server_list::RAIL_KEYS),
             ("dm headers", crate::hooks::lists::DM_HEADER_KEYS),
             ("title bar", crate::hooks::title_bar::TITLE_BAR_KEYS),
+            #[cfg(native_hooks)]
+            ("channel tabs", crate::hooks::channel_tabs::KEYS),
         ]);
         for (i, (a, base)) in bases.iter().enumerate() {
             assert!(*base >= ROUTED_KEYS, "{a}");

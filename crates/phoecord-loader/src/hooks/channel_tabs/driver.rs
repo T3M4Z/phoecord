@@ -1,0 +1,283 @@
+//! Work off the UI thread, including all filesystem and database access.
+//! A settings/account change invalidates both the rendered controls and the
+//! observed pane. Wait for a new render before accepting any more input.
+
+use super::{
+    Bridge, Input, Message, Observed, Snapshot,
+    session::{Lookup, Session},
+};
+use crate::ui::{
+    channel_tabs::{
+        bar::{Labels, Options},
+        navigation::{Navigator, Step},
+    },
+    context_menu::plausible_snowflake,
+    settings,
+};
+use phoecord_plugins::channel_tabs::ID;
+use phoecord_transport::{
+    config::{Config, Paths},
+    phoenix_store::{self, channels::Channels},
+};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{
+    Arc,
+    atomic::Ordering,
+    mpsc::{Receiver, RecvTimeoutError},
+};
+use std::time::{Duration, Instant};
+
+const REFRESH: Duration = Duration::from_secs(5);
+
+fn account(local: Option<u64>, prefs: Option<u64>) -> Option<u64> {
+    if local.is_some() && prefs.is_some() && local != prefs {
+        return None;
+    }
+    local.or(prefs).filter(|id| plausible_snowflake(*id))
+}
+
+struct Driver {
+    root: PathBuf,
+    session: Option<Session>,
+    resumed: HashSet<u64>,
+    navigator: Navigator,
+    revision: u64,
+    language: String,
+    labels: Labels,
+    refresh: Instant,
+    saving: bool,
+    waiting: bool,
+}
+
+impl Driver {
+    fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            session: None,
+            resumed: HashSet::new(),
+            navigator: Navigator::default(),
+            revision: 0,
+            language: "en".into(),
+            labels: Labels::new("en".into()),
+            refresh: Instant::now(),
+            saving: true,
+            waiting: false,
+        }
+    }
+
+    fn hide(&mut self, bridge: &Bridge) {
+        self.navigator.cancel();
+        if let Some(session) = self.session.as_mut() {
+            session.tabs.pending = None;
+        }
+        bridge.drawn.store(0, Ordering::Release);
+        if bridge
+            .latest
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .is_some()
+        {
+            bridge.dirty.store(true, Ordering::Release);
+        }
+    }
+
+    fn reset(&mut self, bridge: &Bridge) {
+        self.hide(bridge);
+        if self.session.take().is_some() {
+            *bridge.observed.lock().unwrap_or_else(|e| e.into_inner()) = Observed::default();
+            bridge.dirty.store(true, Ordering::Release);
+            (bridge.log)("channel tabs: session cleared");
+        }
+        // Keep reaping any previous forwarding process after logout/disable.
+        self.navigator.tick(Instant::now());
+    }
+
+    fn update(
+        &mut self,
+        bridge: &Bridge,
+        message: Option<Message>,
+        config: &Config,
+        user: u64,
+        lookup: &Lookup<'_>,
+        now: Instant,
+    ) {
+        let observed = *bridge.observed.lock().unwrap_or_else(|e| e.into_inner());
+        if self.session.as_ref().is_some_and(|s| s.account != user)
+            || observed
+                .pane
+                .is_some_and(|pane| pane.user.is_some_and(|u| u != user))
+        {
+            self.reset(bridge);
+            return;
+        }
+        let Some(pane) = observed.pane else {
+            self.hide(bridge);
+            self.navigator.tick(now);
+            return;
+        };
+        let language = settings::language(config);
+        if self.language != language {
+            self.labels = Labels::new(language.clone());
+            self.language = language;
+        }
+        let mut options = Options::from_config(config);
+        options.restore &= !self.resumed.contains(&user);
+        let fresh = self.session.is_none();
+        let session = self
+            .session
+            .get_or_insert_with(|| Session::load(&self.root, user, options));
+        session.set_options(options);
+        let refresh = fresh || now >= self.refresh;
+        if refresh {
+            self.refresh = now + REFRESH;
+            session.refresh(lookup);
+        }
+        let mut request = None;
+        let changed = session.tabs.shown.is_none_or(|r| r.channel != pane.channel);
+        if changed || refresh {
+            let Some(route) = session.resolve(pane.channel, observed.hint, lookup) else {
+                if !self.waiting {
+                    (bridge.log)("channel tabs: waiting for cache or matching channel metadata");
+                    self.waiting = true;
+                }
+                self.hide(bridge);
+                self.navigator.tick(now);
+                return;
+            };
+            self.waiting = false;
+            if session.tabs.shown != Some(route) {
+                let pending = session.tabs.pending;
+                request = session.observe(route, lookup);
+                self.resumed.insert(user);
+                let result = if pending.is_some() && pending == session.tabs.active() {
+                    "navigation confirmed"
+                } else {
+                    "pane observed"
+                };
+                let kind = if route.guild.is_some() { "guild" } else { "dm" };
+                (bridge.log)(&format!("channel tabs: {result} ({kind})"));
+            }
+        }
+
+        // A click belongs to the last rendered account, channel and tab
+        // order. In particular a closed slot may since have been reused.
+        let previous = bridge
+            .latest
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(Message::Action(revision, input)) = message
+            && let Some(view) = previous.as_ref()
+            && view.revision == revision
+            && view.account == user
+            && view.channel == pane.channel
+            && bridge.drawn.load(Ordering::Acquire) == revision
+            && view.book == session.tabs.book
+        {
+            match input {
+                Input::Button(key) => {
+                    if let Some(control) = view.panel.control(key) {
+                        request = session.press(control);
+                    }
+                }
+                Input::Background(channel, guild) => session.background(channel, guild, lookup),
+            }
+        }
+
+        if let Some(route) = request {
+            self.navigator.request(route, now);
+            (bridge.log)("channel tabs: navigation requested");
+        }
+        if session.tabs.pending.is_none() {
+            self.navigator.cancel();
+        }
+        // A newer render may have arrived while reading a busy database.
+        if bridge
+            .observed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pane
+            != Some(pane)
+            || bridge.off.load(Ordering::Acquire)
+        {
+            return;
+        }
+        match self.navigator.tick(now) {
+            Step::Waiting => {}
+            Step::HandedOff => (bridge.log)("channel tabs: navigation handed off"),
+            Step::Failed => {
+                session.tabs.fail();
+                (bridge.log)("channel tabs: navigation failed or timed out");
+            }
+        }
+        let saved = session.persist(&self.root);
+        if !saved && self.saving {
+            (bridge.log)("channel tabs: cannot save session, keeping changes in memory");
+        }
+        self.saving = saved;
+        let panel = session.panel(&self.labels);
+        // Keep rapid selections possible while the pending indicator changes.
+        // Changes to the action targets invalidate older click callbacks.
+        if let Some(view) = previous
+            && view.account == user
+            && view.channel == pane.channel
+            && view.book == session.tabs.book
+        {
+            if view.panel == panel {
+                return;
+            }
+        } else {
+            self.revision += 1;
+        }
+        let snapshot = Snapshot {
+            revision: self.revision,
+            account: user,
+            channel: pane.channel,
+            book: session.tabs.book.clone(),
+            panel,
+        };
+        *bridge.latest.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(snapshot));
+        bridge.dirty.store(true, Ordering::Release);
+    }
+}
+
+pub(super) fn run(bridge: Arc<Bridge>, rx: Receiver<Message>) {
+    // When either locator could not actually be installed, no pane arrives.
+    // Avoid starting any I/O in that case.
+    if rx.recv().is_err() {
+        return;
+    }
+    let paths = Paths::resolve();
+    let files = phoenix_store::data_dir_here();
+    let mut driver = Driver::new(paths.plugin_dir(ID));
+    let mut message = None;
+    while !bridge.off.load(Ordering::Acquire) {
+        let config = Config::load(&paths.config)
+            .ok()
+            .filter(|c| c.is_enabled(ID));
+        let prefs = files
+            .as_deref()
+            .and_then(phoenix_store::main_account)
+            .and_then(|id| id.parse().ok());
+        let client = crate::start::engine().and_then(|e| e.shared.account.lock().ok()?.user_id);
+        if let (Some(config), Some(user)) = (config, account(client, prefs)) {
+            let cache = files.as_deref().and_then(|path| Channels::open(path, user));
+            let lookup = |id, guild| cache.as_ref().and_then(|c| c.get(id, guild));
+            driver.update(&bridge, message, &config, user, &lookup, Instant::now());
+        } else {
+            driver.reset(&bridge);
+        }
+        message = match rx.recv_timeout(driver.navigator.wait(Instant::now())) {
+            Ok(msg) => Some(msg),
+            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Timeout) => None,
+        };
+    }
+    driver.reset(&bridge);
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

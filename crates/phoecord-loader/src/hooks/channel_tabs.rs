@@ -1,0 +1,382 @@
+//! ChannelTabs' native chat pane surface (P.86). The UI thread hands off
+//! copied ids. One worker owns the session, storage, cache and navigation.
+//! Only the matching outer GPUI closure may consume the built element.
+
+mod draw;
+mod driver;
+mod session;
+
+use super::{
+    ProcessMemory,
+    abi::Memory,
+    click,
+    element::Builders,
+    found::View,
+    frames,
+    guard::LogFn,
+    typing, view_layout,
+    view_wrap::{RenderCall, ViewHook, ViewHooks},
+};
+use crate::ui::{
+    channel_tabs::{Book, Route, bar::Panel},
+    context_menu::plausible_snowflake,
+};
+use std::cell::Cell;
+use std::sync::{
+    Arc, Mutex, OnceLock, RwLock,
+    atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+    mpsc::{self, SyncSender},
+};
+use std::time::Duration;
+
+pub const KEYS: usize = click::ROUTED_KEYS + (16 << 20);
+static BRIDGE: OnceLock<Arc<Bridge>> = OnceLock::new();
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Pane {
+    channel: u64,
+    entity: u64,
+    user: Option<u64>,
+}
+
+#[derive(Default, Debug, Clone, Copy)]
+struct Observed {
+    pane: Option<Pane>,
+    hint: Option<Route>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Input {
+    Button(usize),
+    Background(u64, Option<u64>),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Message {
+    Changed,
+    Action(u64, Input),
+}
+
+struct Snapshot {
+    revision: u64,
+    account: u64,
+    channel: u64,
+    book: Book,
+    panel: Panel,
+}
+
+fn client_user() -> Result<Option<u64>, ()> {
+    let Some(engine) = crate::start::engine() else {
+        return Ok(None);
+    };
+    Ok(engine.shared.account.try_lock().map_err(|_| ())?.user_id)
+}
+
+/// All UI accesses are try-locks. Contention can cost a frame, never a
+/// blocking read of settings, a database lookup or a process launch.
+struct Bridge {
+    tx: SyncSender<Message>,
+    observed: Mutex<Observed>,
+    latest: RwLock<Option<Arc<Snapshot>>>,
+    drawn: AtomicU64,
+    entity: AtomicU64,
+    dirty: AtomicBool,
+    off: AtomicBool,
+    log: LogFn,
+}
+
+impl Bridge {
+    fn new(tx: SyncSender<Message>, log: LogFn) -> Self {
+        Self {
+            tx,
+            observed: Mutex::default(),
+            latest: RwLock::default(),
+            drawn: AtomicU64::new(0),
+            entity: AtomicU64::new(0),
+            dirty: AtomicBool::new(false),
+            off: AtomicBool::new(false),
+            log,
+        }
+    }
+
+    fn observe(&self, pane: Option<Pane>) -> Option<Arc<Snapshot>> {
+        let mut current = self.observed.try_lock().ok()?;
+        if current.pane != pane {
+            current.pane = pane;
+            self.drawn.store(0, Ordering::Release);
+            if let Some(p) = pane {
+                self.entity.store(p.entity, Ordering::Release);
+            }
+            let _ = self.tx.try_send(Message::Changed);
+        }
+        drop(current);
+        let pane = pane?;
+        let snapshot = self.latest.try_read().ok()?.clone()?;
+        (pane.channel == snapshot.channel && pane.user.is_none_or(|u| u == snapshot.account))
+            .then_some(snapshot)
+    }
+
+    fn hint(&self, route: Route) {
+        if let Ok(mut current) = self.observed.try_lock()
+            && current.hint != Some(route)
+        {
+            current.hint = Some(route);
+            let _ = self.tx.try_send(Message::Changed);
+        }
+    }
+
+    fn send(&self, input: Input) {
+        let revision = self.drawn.load(Ordering::Acquire);
+        if revision != 0 && !self.off.load(Ordering::Acquire) {
+            let _ = self.tx.try_send(Message::Action(revision, input));
+        }
+    }
+
+    fn stop(&self, reason: &str) {
+        if !self.off.swap(true, Ordering::AcqRel) {
+            self.drawn.store(0, Ordering::Release);
+            self.dirty.store(true, Ordering::Release);
+            let _ = self.tx.try_send(Message::Changed);
+            (self.log)(&format!("channel tabs: off ({reason})"));
+        }
+    }
+}
+
+pub(super) fn menu_ready() -> bool {
+    BRIDGE
+        .get()
+        .is_some_and(|bridge| bridge.drawn.load(Ordering::Acquire) != 0)
+}
+
+pub(super) fn background(channel: u64, guild: Option<u64>) {
+    if plausible_snowflake(channel)
+        && guild.is_none_or(plausible_snowflake)
+        && let Some(bridge) = BRIDGE.get()
+    {
+        bridge.send(Input::Background(channel, guild));
+    }
+}
+
+// ChatPaneView starts with Option<ChannelId>. Only read the discriminant
+// and value. The id must also resolve through this account or a matching
+// local view before the worker can display a tab.
+fn pane_channel(memory: &impl Memory, state: usize) -> Option<u64> {
+    let mut field = [0; 16];
+    if state == 0 || !memory.read(state, &mut field) || field[..4] != 1u32.to_le_bytes() {
+        return None;
+    }
+    let id = u64::from_le_bytes(field[8..].try_into().ok()?);
+    plausible_snowflake(id).then_some(id)
+}
+
+fn typing_route(memory: &impl Memory, state: usize) -> Option<Route> {
+    let channel = typing::channel_of(memory, state)?;
+    let tag = state.checked_add(typing::GUILD + view_layout::current().typing_shift)?;
+    let guild = match memory.word(tag)? {
+        0 => None,
+        1 => Some(memory.word(tag.checked_add(8)?)? as u64),
+        _ => return None,
+    };
+    let route = Route { channel, guild };
+    route.valid().then_some(route)
+}
+
+// A pair is local to one synchronous render. An inner call without its
+// wrapper, a nested wrapper or multiple inner calls cannot mount anything.
+#[derive(Clone, Copy, Default)]
+struct Pair {
+    depth: usize,
+    seen: bool,
+    pane: Option<Pane>,
+}
+
+impl Pair {
+    fn enter(&mut self) {
+        self.depth += 1;
+        self.pane = None;
+        self.seen = self.depth != 1;
+    }
+
+    fn capture(&mut self, pane: Option<Pane>) {
+        if self.depth == 1 {
+            self.pane = if self.seen { None } else { pane };
+            self.seen = true;
+        }
+    }
+
+    fn finish(&mut self) -> Option<Pane> {
+        self.depth = self.depth.saturating_sub(1);
+        (self.depth == 0).then(|| self.pane.take()).flatten()
+    }
+}
+
+thread_local! {
+    static PAIR: Cell<Pair> = Cell::default();
+}
+
+fn pair<T>(apply: impl FnOnce(&mut Pair) -> T) -> T {
+    PAIR.with(|slot| {
+        let mut state = slot.take();
+        let value = apply(&mut state);
+        slot.set(state);
+        value
+    })
+}
+
+struct Surface<M> {
+    memory: M,
+    bridge: Arc<Bridge>,
+    builders: Builders,
+    frames: Option<frames::Frames>,
+    next_poll: AtomicU32,
+    mounted: AtomicBool,
+    missed: AtomicBool,
+}
+
+impl<M: Memory> Surface<M> {
+    fn pane(&self, call: &RenderCall) -> Option<Pane> {
+        Some(Pane {
+            channel: pane_channel(&self.memory, call.state)?,
+            entity: frames::entity_of(&self.memory, call.cx)?,
+            user: client_user().ok()?,
+        })
+    }
+
+    fn fallback_frame(&self, call: &RenderCall) {
+        let Some(frames) = self.frames else { return };
+        let now = frames::now_ms();
+        let due = self.next_poll.load(Ordering::Relaxed);
+        if frames::watching(now) || (due != 0 && !frames::has_come(now, due)) {
+            return;
+        }
+        // No overlay watcher in this launch. Ask GPUI for one delayed
+        // render using only the live inner render's Window and Context.
+        // SAFETY: this is ChatPaneView::render with a checked entity id.
+        let result = unsafe {
+            frames.request_in(
+                &self.memory,
+                call.window,
+                call.cx,
+                Duration::from_millis(250),
+            )
+        };
+        if result.is_ok() {
+            self.next_poll
+                .store(now.wrapping_add(240), Ordering::Relaxed);
+        }
+    }
+
+    fn render(&self, call: &RenderCall) {
+        let pane = pair(Pair::finish);
+        if pane.is_none() && !self.missed.swap(true, Ordering::Relaxed) {
+            (self.bridge.log)(
+                "channel tabs: waiting for a paired chat with a readable channel and entity",
+            );
+        }
+        let Some(snapshot) = self.bridge.observe(pane) else {
+            return;
+        };
+        // SAFETY: called only from the located closure after exactly one
+        // matching inner render, before GPUI receives this AnyElement.
+        match unsafe { draw::mount(&self.builders, &self.memory, call.out, &snapshot.panel) } {
+            Ok(()) => {
+                self.bridge
+                    .drawn
+                    .store(snapshot.revision, Ordering::Release);
+                if !self.mounted.swap(true, Ordering::Relaxed) {
+                    (self.bridge.log)("channel tabs: mounted on chat pane");
+                }
+            }
+            Err(reason) => self.bridge.stop(reason),
+        }
+    }
+}
+
+struct Hook<M>(Arc<Surface<M>>);
+
+impl<M: Memory + Send + Sync + 'static> ViewHook for Hook<M> {
+    fn before(&self, call: &RenderCall) {
+        if self.0.bridge.off.load(Ordering::Acquire) {
+            return;
+        }
+        match call.view {
+            View::ChatPaneElement => pair(Pair::enter),
+            View::Typing => {
+                if let Some(route) = typing_route(&self.0.memory, call.state) {
+                    self.0.bridge.hint(route);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn after(&self, call: &RenderCall) {
+        if self.0.bridge.off.load(Ordering::Acquire) {
+            return;
+        }
+        match call.view {
+            View::ChatPane if pair(|p| p.depth == 1) => {
+                let pane = self.0.pane(call);
+                pair(|p| p.capture(pane));
+                if pane.is_some() {
+                    self.0.fallback_frame(call);
+                }
+            }
+            View::ChatPaneElement => self.0.render(call),
+            _ => {}
+        }
+    }
+}
+
+/// # Safety
+/// Both renders, the builders and frame functions belong to this client.
+/// Register once before installing the view wraps.
+pub(crate) unsafe fn add(
+    hooks: &mut ViewHooks,
+    builders: Builders,
+    frames: frames::Frames,
+    has_typing: bool,
+    log: LogFn,
+) -> Result<(), &'static str> {
+    let (tx, rx) = mpsc::sync_channel(64);
+    let bridge = Arc::new(Bridge::new(tx, log));
+    BRIDGE
+        .set(bridge.clone())
+        .map_err(|_| "already registered")?;
+    let worker = bridge.clone();
+    std::thread::Builder::new()
+        .name("phoecord-channel-tabs".into())
+        .spawn(move || driver::run(worker, rx))
+        .map_err(|_| "worker unavailable")?;
+    let buttons = bridge.clone();
+    if !click::route(KEYS, move |key, _app| buttons.send(Input::Button(key))) {
+        bridge.stop("click keys unavailable");
+        return Err("click keys unavailable");
+    }
+    let redraw = bridge.clone();
+    frames::add_task(move |app, _| {
+        if redraw.dirty.swap(false, Ordering::AcqRel) {
+            let entity = redraw.entity.load(Ordering::Acquire);
+            if entity != 0 {
+                // SAFETY: the watch chain runs outside draw on the UI
+                // thread with the live App. The id includes its generation.
+                unsafe { frames::notify(app, entity) };
+            }
+        }
+    });
+    let shared = Arc::new(Surface {
+        memory: ProcessMemory,
+        bridge,
+        builders,
+        frames: Some(frames),
+        next_poll: AtomicU32::new(0),
+        mounted: AtomicBool::new(false),
+        missed: AtomicBool::new(false),
+    });
+    hooks.add(View::ChatPaneElement, Hook(shared.clone()));
+    hooks.add(View::ChatPane, Hook(shared.clone()));
+    if has_typing {
+        hooks.add(View::Typing, Hook(shared));
+    }
+    Ok(())
+}

@@ -1023,6 +1023,75 @@ impl Builders {
         }
     }
 
+    /// Reserve a strip above a full-size view, keeping its original element
+    /// inside a flexible column. The original is moved exactly once, only
+    /// after every fallible layout check has passed.
+    ///
+    /// # Safety
+    /// As [`Builders::append`]. `strip` is an element built in this render,
+    /// owned by the caller and not used again.
+    pub unsafe fn above_pane(
+        &self,
+        mem: &dyn Memory,
+        out: usize,
+        strip: Child,
+    ) -> Result<bool, ElementError> {
+        let Some(styling) = self.styling.filter(|_| self.layout) else {
+            return Ok(false);
+        };
+        let mut original = AnySlot([0; 4]);
+        for (i, word) in original.0.iter_mut().enumerate() {
+            *word = mem
+                .word(out.checked_add(i * 8).ok_or(ElementError::Unreadable)?)
+                .ok_or(ElementError::Unreadable)?;
+        }
+        let [arena, data, vtable, zero] = original.0;
+        if arena == 0 || data == 0 || vtable == 0 || zero != 0 {
+            return Err(ElementError::NotAnElement);
+        }
+        let mut root = DivSlot([0; 0x90]);
+        let mut pane = DivSlot([0; 0x90]);
+        let location = (&raw const LOCATION) as usize;
+        let column = Style {
+            flex: Some(style::Direction::Column),
+            min_width: Some(style::Length::Px(0.0)),
+            min_height: Some(style::Length::Px(0.0)),
+            width: Some(style::Length::Fraction(1.0)),
+            grow: Some(1.0),
+            shrink: Some(1.0),
+            ..Style::default()
+        };
+        // SAFETY: both Divs were just constructed in this render. The fresh
+        // styles are checked before either Div takes the client's element.
+        unsafe {
+            (self.div)(address(&mut root), location);
+            (self.div)(address(&mut pane), location);
+            for (div, height) in [
+                (&mut root, style::Length::Fraction(1.0)),
+                (&mut pane, style::Length::Px(0.0)),
+            ] {
+                if !style::write(
+                    (styling.style)(address(div)) as *mut u8,
+                    &Style {
+                        height: Some(height),
+                        ..column
+                    },
+                ) {
+                    return Ok(false);
+                }
+            }
+            let mut strip = self.make(strip)?;
+            let mut body = AnySlot([0; 4]);
+            (self.push_child)(address(&mut pane) + CHILDREN, address(&mut original));
+            (self.into_any)(address(&mut body), address(&mut pane));
+            let list = address(&mut root) + CHILDREN;
+            (self.push_child)(list, address(&mut strip));
+            (self.push_child)(list, address(&mut body));
+            (self.into_any)(out, address(&mut root));
+        }
+        Ok(true)
+    }
+
     /// Replaces the element at `out` with an unstyled `div` holding it and then `children`, in
     /// order. With no children nothing happens. On an error no client function has been called.
     ///

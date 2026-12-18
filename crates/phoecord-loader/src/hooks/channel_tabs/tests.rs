@@ -1,0 +1,446 @@
+//! Exercise the real render pair, click queue, worker state, persistence and
+//! panel builder with native functions replaced by the existing GPUI stand-in.
+
+use super::super::{Hook, Pair, Pane, Surface, pair, pane_channel, typing_route};
+use super::*;
+use crate::hooks::{
+    abi::Memory,
+    element::stand_in::{self, Call},
+    found::View,
+    typing, view_layout,
+    view_wrap::{RenderCall, ViewHook},
+};
+use crate::ui::channel_tabs::{Action, Route, bar::Control, store};
+use phoecord_transport::phoenix_store::channels::Channel;
+use std::sync::{
+    atomic::{AtomicBool, AtomicU32},
+    mpsc,
+};
+
+const ME: u64 = 1_000_000_000_000_000_000;
+const A: u64 = ME + 1;
+const B: u64 = ME + 2;
+const C: u64 = ME + 3;
+const DM: u64 = ME + 4;
+const SERVER: u64 = ME + 10;
+const ENTITY: u64 = (2 << 32) + 35;
+
+fn cached(channel: u64, guild: Option<u64>) -> Option<Channel> {
+    let (name, server) = match channel {
+        A => ("general", Some(SERVER)),
+        B => ("music", Some(SERVER)),
+        C => ("other", Some(SERVER + 1)),
+        DM => ("friend", None),
+        _ => return None,
+    };
+    if guild.is_some_and(|g| g != server.unwrap_or(0)) {
+        return None;
+    }
+    Some(Channel {
+        name: Some(name.into()),
+        guild: server,
+        ..Channel::default()
+    })
+}
+
+struct Client {
+    bridge: Arc<Bridge>,
+    rx: Receiver<Message>,
+    driver: Driver,
+    config: Config,
+    now: Instant,
+    _tmp: tempfile::TempDir,
+}
+
+impl Client {
+    fn new() -> Self {
+        let (tx, rx) = mpsc::sync_channel(64);
+        let tmp = tempfile::tempdir().unwrap();
+        let mut config = Config::default();
+        config.set_enabled(ID, true).unwrap();
+        Self {
+            bridge: Arc::new(Bridge::new(tx, Arc::new(|_| {}))),
+            rx,
+            config,
+            driver: Driver::new(tmp.path().to_path_buf()),
+            now: Instant::now(),
+            _tmp: tmp,
+        }
+    }
+
+    fn pump(&mut self, user: u64) {
+        let next = self.rx.try_recv().ok();
+        self.driver
+            .update(&self.bridge, next, &self.config, user, &cached, self.now);
+    }
+
+    fn paint(&mut self, channel: u64) -> Arc<Snapshot> {
+        let pane = Some(Pane {
+            channel,
+            entity: ENTITY,
+            user: Some(ME),
+        });
+        self.bridge.observe(pane);
+        self.pump(ME);
+        let frame = self.bridge.observe(pane).unwrap();
+        self.bridge.drawn.store(frame.revision, Ordering::Release);
+        frame
+    }
+
+    fn click(&mut self, input: Input) {
+        self.bridge.send(input);
+        self.pump(ME);
+    }
+
+    fn session(&self) -> &Session {
+        self.driver.session.as_ref().unwrap()
+    }
+}
+
+fn action(action: Action) -> Input {
+    Input::Button(Control::Edit(action).key())
+}
+
+#[test]
+fn guild_to_guild_to_dm_with_manual_history_and_background_open() {
+    let mut c = Client::new();
+    let a = c.paint(A);
+    assert_eq!(a.book.selected, Some(0));
+    c.click(action(Action::Duplicate));
+    let b = c.paint(B);
+    assert_eq!(b.book.tabs[0].route.channel, A);
+    assert_eq!(b.book.tabs[1].route.channel, B);
+    c.click(Input::Background(C, Some(SERVER + 1)));
+    assert_eq!(c.session().tabs.active(), Some(1));
+    assert_eq!(c.session().tabs.pending, None);
+    c.paint(B);
+    c.click(Input::Background(DM, None));
+    c.paint(B);
+    c.click(action(Action::Select(2)));
+    assert_eq!(c.session().tabs.active(), Some(1));
+    assert_eq!(c.session().tabs.pending, Some(2));
+    // Another click on the same visible frame wins before either launch.
+    c.click(action(Action::Select(3)));
+    assert_eq!(c.session().tabs.pending, Some(3));
+    let other = c.paint(C);
+    assert_eq!(other.book.selected, Some(2));
+    assert_eq!(other.book.tabs[2].route.guild, Some(SERVER + 1));
+    let dm = c.paint(DM);
+    assert_eq!(dm.book.selected, Some(3));
+    assert_eq!(dm.book.tabs[3].route.guild, None);
+    assert!(
+        dm.panel
+            .strip
+            .iter()
+            .any(|b| b.active && b.label == "@friend")
+    );
+    assert!(c.session().tabs.pending.is_none());
+    assert_eq!(c.paint(A).book.selected, Some(0));
+    assert_eq!(c.paint(B).book.selected, Some(1));
+    let saved = store::load(&c.driver.root, ME).unwrap();
+    assert_eq!(saved, c.session().tabs.book);
+    assert_eq!(saved.tabs.len(), 4);
+}
+
+#[test]
+fn stale_clicks_after_close_account_switch_or_disable_are_ignored() {
+    let mut c = Client::new();
+    c.paint(A);
+    c.click(Input::Background(B, None));
+    c.paint(A);
+    c.bridge.send(action(Action::Close(1)));
+    c.bridge.send(action(Action::Select(1)));
+    c.pump(ME);
+    c.pump(ME);
+    assert_eq!(c.session().tabs.book.tabs.len(), 1);
+    assert_eq!(c.session().tabs.pending, None);
+    c.paint(A);
+    c.click(Input::Background(C, None));
+    c.paint(A);
+    c.bridge.send(action(Action::Select(1)));
+    let second = ME + 99;
+    c.pump(second);
+    assert!(c.driver.session.is_none());
+    assert!(c.bridge.latest.read().unwrap().is_none());
+    assert_eq!(c.bridge.drawn.load(Ordering::Acquire), 0);
+    c.pump(second); // Old pane cannot silently enter the new account's book.
+    assert!(c.driver.session.is_none());
+    c.bridge.observe(Some(Pane {
+        channel: DM,
+        entity: ENTITY,
+        user: Some(second),
+    }));
+    c.pump(second);
+    assert_eq!(c.session().tabs.book.tabs.len(), 1);
+    assert_eq!(store::load(&c.driver.root, ME).unwrap().tabs.len(), 2);
+    assert_eq!(
+        store::load(&c.driver.root, second).unwrap().tabs[0]
+            .route
+            .channel,
+        DM
+    );
+    c.driver.reset(&c.bridge);
+    c.bridge.send(action(Action::Duplicate));
+    assert!(c.rx.try_recv().is_err());
+    let a = c.paint(A);
+    assert_eq!(a.book.tabs.len(), 2);
+    assert_eq!(a.book.tabs[1].route.channel, C);
+    assert!(c.session().tabs.pending.is_none());
+    assert_eq!(account(Some(ME), Some(second)), None);
+    assert_eq!(account(None, Some(ME)), Some(ME));
+    assert_eq!(account(Some(ME), None), Some(ME));
+    assert_eq!(account(Some(42), None), None);
+    assert_eq!(account(None, None), None);
+}
+
+#[test]
+fn restore_is_opt_in_once_and_only_to_a_known_cached_route() {
+    for (enabled, available) in [(true, true), (true, false), (false, true)] {
+        let mut c = Client::new();
+        c.paint(A);
+        c.click(Input::Background(B, None));
+        c.paint(B);
+        c.config
+            .plugins
+            .get_mut(ID)
+            .unwrap()
+            .insert("restoreSelected".into(), enabled.into());
+        let mut book = store::load(&c.driver.root, ME).unwrap();
+        if !available {
+            book.tabs[1].route.channel = ME + 888;
+            store::save(&c.driver.root, ME, &book).unwrap();
+        }
+        c.driver = Driver::new(c.driver.root.clone());
+        c.paint(A);
+        assert_eq!(c.session().tabs.active(), Some(0));
+        assert_eq!(
+            c.session().tabs.pending,
+            (enabled && available).then_some(1)
+        );
+        // A delayed worker must not start a stale link or retry automatically.
+        c.now += Duration::from_secs(8);
+        c.paint(A);
+        assert!(c.session().tabs.pending.is_none());
+        assert_eq!(c.session().tabs.failed, (enabled && available).then_some(1));
+        c.driver.reset(&c.bridge);
+        store::save(&c.driver.root, ME, &book).unwrap();
+        c.paint(A);
+        assert!(c.session().tabs.pending.is_none());
+        assert_eq!(c.session().tabs.active(), Some(0));
+    }
+}
+
+#[test]
+fn unreadable_store_wrong_guild_and_unresolved_panes_fail_closed() {
+    let mut c = Client::new();
+    let path = c.driver.root.join(format!("{ME}.json"));
+    std::fs::write(&path, "future format").unwrap();
+    assert_eq!(
+        c.paint(A).panel.notice.as_deref(),
+        Some("Session not saved")
+    );
+    c.click(Input::Background(C, Some(SERVER)));
+    assert_eq!(c.session().tabs.book.tabs.len(), 1);
+    let unknown = ME + 88;
+    let pane = Some(Pane {
+        channel: unknown,
+        entity: ENTITY,
+        user: Some(ME),
+    });
+    assert!(c.bridge.observe(pane).is_none());
+    c.pump(ME);
+    assert!(c.bridge.latest.read().unwrap().is_none());
+    c.bridge.hint(Route {
+        channel: DM,
+        guild: None,
+    });
+    c.pump(ME);
+    assert!(c.bridge.latest.read().unwrap().is_none());
+    c.bridge.hint(Route {
+        channel: unknown,
+        guild: None,
+    });
+    c.pump(ME);
+    let resolved = c.bridge.observe(pane).unwrap();
+    assert_eq!(resolved.book.tabs[0].route.channel, unknown);
+    assert!(resolved.panel.strip[0].label.contains("Direct message"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "future format");
+}
+
+const ORIGINAL: [u64; 4] = [0x1000, 0x3000, 0x7000, 0];
+const STATE: usize = 0x200;
+const CX: usize = 0x300;
+const INDICATOR: usize = 0x500;
+
+struct Words {
+    out: usize,
+    tag: u32,
+    channel: u64,
+    guild_tag: u64,
+    guild: u64,
+}
+
+impl Memory for Words {
+    fn read(&self, addr: usize, buf: &mut [u8]) -> bool {
+        if addr == STATE && buf.len() == 16 {
+            buf[..4].copy_from_slice(&self.tag.to_le_bytes());
+            buf[8..].copy_from_slice(&self.channel.to_le_bytes());
+            return true;
+        }
+        let base = INDICATOR + view_layout::current().typing_shift;
+        let value = match addr {
+            p if p == CX + 8 => ENTITY,
+            p if p == base + typing::CHANNEL => self.channel,
+            p if p == base + typing::GUILD => self.guild_tag,
+            p if p == base + typing::GUILD + 8 => self.guild,
+            p if p >= self.out && p - self.out < 32 => ORIGINAL[(p - self.out) / 8],
+            _ => return false,
+        };
+        buf.copy_from_slice(&value.to_le_bytes());
+        true
+    }
+}
+
+#[test]
+fn rejects_broken_layouts_and_unpaired_or_ambiguous_renders() {
+    let mut memory = Words {
+        out: 0x4000,
+        tag: 1,
+        channel: A,
+        guild_tag: 1,
+        guild: SERVER,
+    };
+    assert_eq!(pane_channel(&memory, STATE), Some(A));
+    assert_eq!(pane_channel(&memory, 0), None);
+    assert_eq!(
+        typing_route(&memory, INDICATOR),
+        Some(Route {
+            channel: A,
+            guild: Some(SERVER)
+        })
+    );
+    memory.guild = 4;
+    assert_eq!(typing_route(&memory, INDICATOR), None);
+    memory.guild_tag = 0;
+    assert_eq!(typing_route(&memory, INDICATOR).unwrap().guild, None);
+    memory.guild_tag = 2;
+    assert_eq!(typing_route(&memory, INDICATOR), None);
+    memory.tag = 0;
+    assert_eq!(pane_channel(&memory, STATE), None);
+    memory.tag = 1;
+    memory.channel = 5;
+    assert_eq!(pane_channel(&memory, STATE), None);
+    let mut pair = Pair::default();
+    let pane = Some(Pane {
+        channel: A,
+        entity: ENTITY,
+        user: None,
+    });
+    pair.capture(pane);
+    assert_eq!(pair.finish(), None);
+    pair.enter();
+    pair.capture(pane);
+    pair.capture(pane);
+    assert_eq!(pair.finish(), None);
+    pair.enter();
+    pair.capture(pane);
+    pair.enter();
+    pair.capture(pane);
+    assert_eq!(pair.finish(), None);
+    assert_eq!(pair.finish(), None);
+    pair.enter();
+    pair.capture(pane);
+    assert_eq!(pair.finish(), pane);
+    assert_eq!(pair.finish(), None);
+}
+
+#[test]
+fn paired_hooks_request_the_first_frame_then_mount_once_per_render_until_disabled() {
+    let mut c = Client::new();
+    let mut result = ORIGINAL;
+    let out = (&raw mut result) as usize;
+    let hook = Hook(Arc::new(Surface {
+        memory: Words {
+            out,
+            tag: 1,
+            channel: A,
+            guild_tag: 1,
+            guild: SERVER,
+        },
+        bridge: c.bridge.clone(),
+        builders: stand_in::BUILDERS,
+        frames: None,
+        next_poll: AtomicU32::new(0),
+        mounted: AtomicBool::new(false),
+        missed: AtomicBool::new(false),
+    }));
+    let outer = RenderCall {
+        view: View::ChatPaneElement,
+        out,
+        state: 0,
+        window: 0,
+        cx: 0,
+    };
+    let inner = RenderCall {
+        view: View::ChatPane,
+        state: STATE,
+        cx: CX,
+        ..outer
+    };
+    let render = || {
+        stand_in::take();
+        hook.before(&outer);
+        hook.before(&inner);
+        hook.after(&inner);
+        hook.after(&outer);
+        stand_in::take()
+    };
+    assert!(render().is_empty());
+    assert_eq!(result, ORIGINAL);
+    c.pump(ME);
+    assert!(c.bridge.dirty.swap(false, Ordering::AcqRel));
+    for _ in 0..3 {
+        result = ORIGINAL;
+        let calls = render();
+        assert_ne!(result, ORIGINAL);
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|c| matches!(c, Call::Push { child, .. } if child == &ORIGINAL))
+                .count(),
+            1
+        );
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|c| matches!(c, Call::Text { text, .. } if text == "#general"))
+                .count(),
+            1
+        );
+        assert_ne!(c.bridge.drawn.load(Ordering::Acquire), 0);
+        assert!(c.rx.try_recv().is_err());
+    }
+    c.bridge.send(action(Action::Duplicate));
+    c.pump(ME);
+    result = ORIGINAL;
+    let calls = render();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| matches!(c, Call::Text { text, .. } if text == "#general"))
+            .count(),
+        2
+    );
+    assert_ne!(result, ORIGINAL);
+    c.driver.reset(&c.bridge);
+    result = ORIGINAL;
+    assert!(render().is_empty());
+    assert_eq!(result, ORIGINAL);
+    assert_eq!(pair(|p| p.depth), 0);
+    c.pump(ME);
+    assert!(!render().is_empty());
+    c.bridge.stop("test shutdown");
+    result = ORIGINAL;
+    assert!(render().is_empty());
+    assert_eq!(result, ORIGINAL);
+}
