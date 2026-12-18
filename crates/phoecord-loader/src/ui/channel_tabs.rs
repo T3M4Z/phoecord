@@ -1,0 +1,472 @@
+//! Browser tabs for a single Phoenix chat pane. Only a render can change
+//! `shown`. User actions may request a route but never predict its success.
+//! Slot numbers survive reordering and keep the number of GPUI click keys bounded.
+
+use super::context_menu::plausible_snowflake;
+use serde::{Deserialize, Serialize};
+
+pub mod store;
+
+pub const LIMIT: u8 = 32;
+
+/// A missing server means a confirmed direct message, never an unknown guild.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Route {
+    pub channel: u64,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub guild: Option<u64>,
+}
+
+impl Route {
+    pub fn valid(self) -> bool {
+        plausible_snowflake(self.channel) && self.guild.is_none_or(plausible_snowflake)
+    }
+
+    pub fn link(self) -> String {
+        let server = self.guild.map_or_else(|| "@me".into(), |g| g.to_string());
+        format!("discord://-/channels/{server}/{}", self.channel)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tab {
+    pub slot: u8,
+    pub route: Route,
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+/// The only persistent UI state. No labels, messages, credentials, timestamps
+/// or unconfirmed destinations are needed to resume a session.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Book {
+    pub tabs: Vec<Tab>,
+    pub selected: Option<u8>,
+}
+
+impl Book {
+    pub fn tab(&self, slot: u8) -> Option<&Tab> {
+        self.tabs.iter().find(|t| t.slot == slot)
+    }
+
+    fn index(&self, slot: u8) -> Option<usize> {
+        self.tabs.iter().position(|t| t.slot == slot)
+    }
+
+    fn insert(&mut self, route: Route, at: usize, pinned: bool) -> Option<u8> {
+        if !route.valid() {
+            return None;
+        }
+        let slot = (0..LIMIT).find(|&slot| self.tab(slot).is_none())?;
+        self.tabs.insert(
+            at.min(self.tabs.len()),
+            Tab {
+                slot,
+                route,
+                pinned,
+            },
+        );
+        Some(slot)
+    }
+
+    pub fn valid(&self) -> bool {
+        self.tabs.len() <= usize::from(LIMIT)
+            && self.tabs.iter().enumerate().all(|(i, tab)| {
+                tab.slot < LIMIT
+                    && tab.route.valid()
+                    && self.index(tab.slot) == Some(i)
+                    && self.tabs[..i].iter().all(|other| {
+                        other.route.channel != tab.route.channel
+                            || other.route.guild == tab.route.guild
+                    })
+            })
+            && self.selected.is_none_or(|s| self.tab(s).is_some())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Select(u8),
+    Close(u8),
+    Duplicate,
+    Pin,
+    Left,
+    Right,
+    CloseOthers,
+    CloseRight,
+    Reopen,
+}
+
+#[derive(Debug, Default)]
+pub struct Tabs {
+    pub book: Book,
+    pub shown: Option<Route>,
+    pub pending: Option<u8>,
+    pub failed: Option<u8>,
+    closed: Option<(usize, Tab)>,
+}
+
+impl Tabs {
+    pub fn start(book: Book) -> Self {
+        Self {
+            book,
+            ..Self::default()
+        }
+    }
+
+    pub fn active(&self) -> Option<u8> {
+        let tab = self.book.tab(self.book.selected?)?;
+        (self.shown == Some(tab.route)).then_some(tab.slot)
+    }
+
+    pub fn can_reopen(&self) -> bool {
+        self.closed.is_some() && self.book.tabs.len() < usize::from(LIMIT)
+    }
+
+    /// The pane, sidebar, history and deep-link paths all converge here.
+    /// Repeated renders are inert, including after closing the last tab.
+    /// Never issues a navigation, even while a request is pending.
+    pub fn observe(&mut self, route: Route, open_new: bool) {
+        if !route.valid() || self.shown == Some(route) {
+            return;
+        }
+        let previous = self.active();
+        self.shown = Some(route);
+        // Repair a stale route from disk with observed, account-scoped data.
+        for tab in &mut self.book.tabs {
+            if tab.route.channel == route.channel {
+                tab.route = route;
+            }
+        }
+        // Prefer the requested copy, then the previously selected copy.
+        let matching = |&slot: &u8| self.book.tab(slot).is_some_and(|t| t.route == route);
+        let existing = self
+            .pending
+            .filter(matching)
+            .or_else(|| self.book.selected.filter(matching))
+            .or_else(|| {
+                self.book
+                    .tabs
+                    .iter()
+                    .find(|t| t.route == route)
+                    .map(|t| t.slot)
+            });
+        if self.pending.is_some() && existing == self.pending {
+            self.pending = None;
+        }
+        if existing == self.failed {
+            self.failed = None;
+        }
+        if let Some(slot) = existing {
+            self.book.selected = Some(slot);
+            return;
+        }
+        // A manual move into another channel wins over an unconfirmed jump.
+        self.pending = None;
+        if !open_new
+            && let Some(i) = previous.and_then(|s| self.book.index(s))
+            && !self.book.tabs[i].pinned
+        {
+            self.book.tabs[i].route = route;
+            return;
+        }
+        self.book.selected = self.book.insert(route, self.book.tabs.len(), false);
+    }
+
+    /// A channel menu command. Never changes the selection or the chat.
+    pub fn background(&mut self, route: Route) -> Option<u8> {
+        if let Some(tab) = self
+            .book
+            .tabs
+            .iter()
+            .find(|t| t.route.channel == route.channel)
+        {
+            return (tab.route == route).then_some(tab.slot);
+        }
+        self.book.insert(route, self.book.tabs.len(), false)
+    }
+
+    fn select(&mut self, slot: u8) -> Option<Route> {
+        let route = self.book.tab(slot)?.route;
+        if self.pending == Some(slot) {
+            return None;
+        }
+        self.failed = None;
+        if self.shown == Some(route) && self.pending.is_none() {
+            self.book.selected = Some(slot);
+            return None;
+        }
+        self.pending = Some(slot);
+        Some(route)
+    }
+
+    /// A failed spawn or a navigation Phoenix never confirmed. No automatic retry.
+    pub fn fail(&mut self) {
+        self.failed = self.pending.take();
+    }
+
+    fn remove(&mut self, at: usize) {
+        let tab = self.book.tabs.remove(at);
+        self.closed = Some((at, tab));
+        for state in [&mut self.pending, &mut self.failed, &mut self.book.selected] {
+            if *state == Some(tab.slot) {
+                *state = None;
+            }
+        }
+    }
+
+    /// Returns at most one navigation request. The caller must wait for
+    /// `observe` to highlight a different channel.
+    pub fn apply(&mut self, action: Action) -> Option<Route> {
+        let active = self.active();
+        let index = active.and_then(|s| self.book.index(s));
+        match action {
+            Action::Select(slot) => return self.select(slot),
+            Action::Duplicate => {
+                let at = index.map_or(self.book.tabs.len(), |i| i + 1);
+                let slot = self.book.insert(self.shown?, at, false)?;
+                self.book.selected = Some(slot);
+            }
+            Action::Close(slot) => {
+                let at = self.book.index(slot)?;
+                if self.book.tabs[at].pinned {
+                    return None;
+                }
+                self.remove(at);
+                if active == Some(slot) && !self.book.tabs.is_empty() {
+                    let neighbor = self.book.tabs[at.min(self.book.tabs.len() - 1)].slot;
+                    return self.select(neighbor);
+                }
+            }
+            Action::Pin => {
+                let tab = &mut self.book.tabs[index?];
+                tab.pinned = !tab.pinned;
+            }
+            Action::Left | Action::Right => {
+                let i = index?;
+                let to = if action == Action::Left {
+                    i.saturating_sub(1)
+                } else {
+                    (i + 1).min(self.book.tabs.len() - 1)
+                };
+                self.book.tabs.swap(i, to);
+            }
+            Action::CloseOthers | Action::CloseRight => {
+                let keep = index?;
+                for i in (0..self.book.tabs.len()).rev() {
+                    if !self.book.tabs[i].pinned
+                        && (i > keep || (action == Action::CloseOthers && i < keep))
+                    {
+                        self.remove(i);
+                    }
+                }
+            }
+            Action::Reopen => {
+                let (at, tab) = self.closed?;
+                let route = self
+                    .book
+                    .tabs
+                    .iter()
+                    .find(|t| t.route.channel == tab.route.channel)
+                    .map_or(tab.route, |t| t.route);
+                let slot = self.book.insert(route, at, tab.pinned)?;
+                self.closed = None;
+                return self.select(slot);
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Action::*;
+    const BASE: u64 = 1_000_000_000_000_000_000;
+    const A: Route = Route {
+        channel: BASE + 1,
+        guild: Some(BASE + 10),
+    };
+    const B: Route = Route {
+        channel: BASE + 2,
+        guild: Some(BASE + 10),
+    };
+    const C: Route = Route {
+        channel: BASE + 3,
+        guild: Some(BASE + 11),
+    };
+    const DM: Route = Route {
+        channel: BASE + 4,
+        guild: None,
+    };
+
+    fn session() -> Tabs {
+        let mut tabs = Tabs::default();
+        for route in [A, B, C, DM] {
+            tabs.observe(route, true);
+        }
+        tabs
+    }
+
+    #[test]
+    fn only_a_render_switches_channels_even_after_a_click_or_restart() {
+        let mut tabs = session();
+        assert_eq!(tabs.active(), Some(3));
+        assert_eq!(tabs.apply(Select(0)), Some(A));
+        assert_eq!(tabs.apply(Select(0)), None);
+        assert_eq!(tabs.active(), Some(3));
+        tabs.observe(DM, false);
+        assert_eq!(tabs.pending, Some(0));
+        tabs.observe(A, false);
+        assert_eq!(tabs.pending, None);
+        assert_eq!(tabs.active(), Some(0));
+        assert_eq!(tabs.apply(Select(1)), Some(B));
+        tabs.fail();
+        assert_eq!(tabs.active(), Some(0));
+        assert_eq!(tabs.failed, Some(1));
+        tabs.observe(C, false);
+        assert_eq!(tabs.active(), Some(2));
+        let mut resumed = Tabs::start(tabs.book);
+        assert_eq!(resumed.active(), None);
+        resumed.observe(DM, false);
+        assert_eq!(resumed.active(), Some(3));
+        assert_eq!(resumed.book.tabs.len(), 4);
+    }
+
+    #[test]
+    fn rapid_switching_tracks_actual_order_and_stops_on_a_miss() {
+        let mut tabs = session();
+        assert_eq!(tabs.apply(Select(2)), Some(C));
+        assert_eq!(tabs.apply(Select(0)), Some(A));
+        tabs.observe(C, false);
+        assert_eq!(tabs.active(), Some(2));
+        assert_eq!(tabs.pending, Some(0));
+        tabs.observe(A, false);
+        assert_eq!(tabs.active(), Some(0));
+        assert_eq!(tabs.pending, None);
+        assert_eq!(tabs.apply(Select(3)), Some(DM));
+        tabs.observe(B, true);
+        assert_eq!(tabs.active(), Some(1));
+        tabs.fail();
+        assert_eq!(tabs.active(), Some(1));
+        assert_eq!(tabs.book.tabs.len(), 4);
+        assert_eq!(DM.link(), "discord://-/channels/@me/1000000000000000004");
+        assert_eq!(
+            C.link(),
+            "discord://-/channels/1000000000000000011/1000000000000000003"
+        );
+    }
+
+    #[test]
+    fn closing_follows_right_then_left_without_closing_the_client_or_reopening() {
+        let mut tabs = session();
+        tabs.observe(B, false);
+        assert_eq!(tabs.apply(Close(1)), Some(C));
+        assert_eq!(tabs.active(), None);
+        tabs.observe(B, false);
+        assert_eq!(tabs.book.tabs.len(), 3);
+        tabs.observe(C, true);
+        assert_eq!(tabs.apply(Close(3)), None);
+        assert_eq!(tabs.active(), Some(2));
+        assert_eq!(tabs.apply(Close(2)), Some(A));
+        tabs.observe(A, false);
+        assert_eq!(tabs.apply(Close(0)), None);
+        tabs.observe(A, true);
+        assert!(tabs.book.tabs.is_empty());
+        assert_eq!(tabs.apply(Reopen), None);
+        assert_eq!(tabs.active(), Some(0));
+        assert!(!tabs.can_reopen());
+    }
+
+    #[test]
+    fn new_copy_background_open_reorder_pins_and_bulk_close() {
+        let mut tabs = Tabs::default();
+        tabs.observe(A, false);
+        tabs.apply(Duplicate);
+        assert_eq!(tabs.active(), Some(1));
+        tabs.observe(B, false);
+        assert_eq!(tabs.book.tab(0).unwrap().route, A);
+        assert_eq!(tabs.book.tab(1).unwrap().route, B);
+        assert_eq!(tabs.background(C), Some(2));
+        assert_eq!(tabs.background(C), Some(2));
+        assert_eq!(tabs.active(), Some(1));
+        tabs.apply(Left);
+        assert_eq!(tabs.book.tabs[0].slot, 1);
+        tabs.apply(Right);
+        tabs.apply(Pin);
+        assert_eq!(tabs.apply(Close(1)), None);
+        tabs.observe(DM, false);
+        assert_eq!(tabs.active(), Some(3));
+        tabs.observe(C, false);
+        tabs.apply(CloseRight);
+        assert_eq!(tabs.book.tabs.len(), 3);
+        tabs.apply(CloseOthers);
+        assert_eq!(tabs.book.tabs.len(), 2);
+        assert!(tabs.book.tab(1).unwrap().pinned);
+        assert_eq!(tabs.active(), Some(2));
+    }
+
+    #[test]
+    fn full_book_has_no_eviction_or_false_selection() {
+        let mut tabs = Tabs::default();
+        for i in 0..LIMIT {
+            tabs.observe(
+                Route {
+                    channel: BASE + 30 + u64::from(i),
+                    guild: None,
+                },
+                true,
+            );
+        }
+        tabs.observe(A, true);
+        assert_eq!(tabs.active(), None);
+        assert_eq!(tabs.apply(Duplicate), None);
+        assert_eq!(tabs.background(B), None);
+        assert_eq!(tabs.book.tabs.len(), usize::from(LIMIT));
+        assert_eq!(tabs.apply(Close(0)), None);
+        tabs.apply(Duplicate);
+        assert_eq!(tabs.active(), Some(0));
+        assert!(tabs.book.valid());
+    }
+
+    #[test]
+    fn invalid_or_mixed_actions_cannot_invalidate_the_book() {
+        let mut tabs = session();
+        let mut seed = 41_u64;
+        for _ in 0..5000 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let slot = (seed >> 32) as u8 % 40;
+            let route = [A, B, C, DM][((seed >> 19) & 3) as usize];
+            match (seed >> 48) % 6 {
+                0 => tabs.observe(route, seed & 1 == 1),
+                1 => {
+                    tabs.background(route);
+                }
+                2 => tabs.fail(),
+                _ => {
+                    let actions = [
+                        Duplicate,
+                        Close(slot),
+                        Select(slot),
+                        Reopen,
+                        Left,
+                        Right,
+                        Pin,
+                        CloseOthers,
+                        CloseRight,
+                    ];
+                    let old = tabs.shown;
+                    tabs.apply(actions[(seed as usize) % actions.len()]);
+                    assert_eq!(tabs.shown, old);
+                }
+            }
+            assert!(tabs.book.valid());
+            if let Some(active) = tabs.active() {
+                assert_eq!(Some(tabs.book.tab(active).unwrap().route), tabs.shown);
+            }
+            for slot in [tabs.pending, tabs.failed].into_iter().flatten() {
+                assert!(tabs.book.tab(slot).is_some());
+            }
+        }
+    }
+}
