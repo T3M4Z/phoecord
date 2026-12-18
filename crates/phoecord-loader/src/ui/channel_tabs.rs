@@ -5,6 +5,7 @@
 use super::context_menu::plausible_snowflake;
 use serde::{Deserialize, Serialize};
 
+pub mod navigation;
 pub mod store;
 
 pub const LIMIT: u8 = 32;
