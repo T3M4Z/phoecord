@@ -5,6 +5,7 @@
 use super::context_menu::plausible_snowflake;
 use serde::{Deserialize, Serialize};
 
+pub mod bar;
 pub mod navigation;
 pub mod store;
 

@@ -1,0 +1,373 @@
+//! A bounded, pageable tab strip. The worker resolves labels and produces this
+//! immutable description. GPUI sees only the visible page and its controls.
+
+use super::{Action, LIMIT, Route, Tab, Tabs};
+use phoecord_i18n::PluginStrings;
+use phoecord_plugins::channel_tabs::{ID, OPTIONS};
+use phoecord_transport::{config::Config, phoenix_store::channels::Channel};
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    pub open_new: bool,
+    pub restore: bool,
+    pub unread: bool,
+    pub compact: bool,
+}
+
+impl Options {
+    pub fn from_config(config: &Config) -> Self {
+        let read = |key| {
+            let &(name, default, _) = &OPTIONS[key];
+            config
+                .plugins
+                .get(ID)
+                .and_then(|t| t.get(name))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(default)
+        };
+        Self {
+            open_new: read(0),
+            restore: read(1),
+            unread: read(2),
+            compact: read(3),
+        }
+    }
+
+    fn width(self) -> usize {
+        if self.compact { 5 } else { 3 }
+    }
+}
+
+pub struct Labels {
+    strings: PluginStrings,
+    language: String,
+}
+
+impl Labels {
+    pub fn new(language: String) -> Self {
+        let strings = PluginStrings::new();
+        for &(plugin, lang, ftl) in phoecord_plugins::I18N {
+            if plugin == ID {
+                strings.set(plugin, lang, ftl);
+            }
+        }
+        Self { strings, language }
+    }
+
+    pub fn get(&self, key: &str) -> String {
+        self.strings.t(ID, &self.language, key, &[])
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Previous,
+    Next,
+    More,
+    Edit(Action),
+}
+
+impl Control {
+    /// GPUI click listener storage is bounded and shared by all plugins.
+    /// Reserve two keys per slot and eleven controls, regardless of tab names.
+    pub fn key(self) -> usize {
+        use Action::*;
+        let base = 2 * usize::from(LIMIT);
+        match self {
+            Self::Previous => base,
+            Self::Next => base + 1,
+            Self::More => base + 2,
+            Self::Edit(action) => match action {
+                Select(s) => usize::from(s) * 2,
+                Close(s) => usize::from(s) * 2 + 1,
+                Duplicate => base + 3,
+                Pin => base + 4,
+                Left => base + 5,
+                Right => base + 6,
+                CloseOthers => base + 7,
+                CloseRight => base + 8,
+                Reopen => base + 9,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Button {
+    pub control: Control,
+    pub label: String,
+    pub active: bool,
+}
+
+impl Button {
+    fn new(control: Control, label: impl Into<String>) -> Self {
+        Self {
+            control,
+            label: label.into(),
+            active: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Panel {
+    pub strip: Vec<Button>,
+    pub tools: Vec<Button>,
+    pub notice: Option<String>,
+}
+
+impl Panel {
+    pub fn control(&self, key: usize) -> Option<Control> {
+        self.strip
+            .iter()
+            .chain(&self.tools)
+            .map(|b| b.control)
+            .find(|c| c.key() == key)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Bar {
+    first: usize,
+    expanded: bool,
+}
+
+impl Bar {
+    pub fn reveal(&mut self, tabs: &Tabs, slot: Option<u8>, options: Options) {
+        let width = options.width();
+        let max = tabs.book.tabs.len().saturating_sub(width);
+        self.first = self.first.min(max);
+        if let Some(i) = slot.and_then(|s| tabs.book.index(s)) {
+            if i < self.first {
+                self.first = i;
+            } else if i >= self.first + width {
+                self.first = i + 1 - width;
+            }
+        }
+    }
+
+    pub fn press(&mut self, control: Control, tabs: &mut Tabs, options: Options) -> Option<Route> {
+        let width = options.width();
+        match control {
+            Control::Previous => self.first = self.first.saturating_sub(width),
+            Control::Next => {
+                self.first = (self.first + width).min(tabs.book.tabs.len().saturating_sub(width))
+            }
+            Control::More => self.expanded = !self.expanded,
+            Control::Edit(action) => {
+                if !matches!(action, Action::Left | Action::Right | Action::Pin) {
+                    self.expanded = false;
+                }
+                let request = tabs.apply(action);
+                self.reveal(tabs, tabs.pending.or(tabs.active()), options);
+                return request;
+            }
+        }
+        None
+    }
+
+    pub fn panel(
+        &self,
+        tabs: &Tabs,
+        options: Options,
+        labels: &Labels,
+        data: &HashMap<Route, Channel>,
+        notice: Option<String>,
+    ) -> Panel {
+        use Action::*;
+        use Control::*;
+        let active = tabs.active();
+        let width = options.width();
+        let mut panel = Panel {
+            notice,
+            ..Panel::default()
+        };
+        if self.first > 0 {
+            panel.strip.push(Button::new(Previous, "‹"));
+        }
+        for tab in tabs.book.tabs.iter().skip(self.first).take(width) {
+            let selected = active == Some(tab.slot);
+            let name = title(tab, data.get(&tab.route), labels, options, selected);
+            let status = if tabs.pending == Some(tab.slot) {
+                "… "
+            } else if tabs.failed == Some(tab.slot) {
+                "! "
+            } else {
+                ""
+            };
+            panel.strip.push(Button {
+                label: format!("{status}{name}"),
+                active: selected,
+                control: Edit(Select(tab.slot)),
+            });
+            if !tab.pinned {
+                panel.strip.push(Button::new(Edit(Close(tab.slot)), "×"));
+            }
+        }
+        if self.first + width < tabs.book.tabs.len() {
+            panel.strip.push(Button::new(Next, "›"));
+        }
+        if tabs.book.tabs.len() < usize::from(LIMIT) && tabs.shown.is_some() {
+            panel.strip.push(Button::new(Edit(Duplicate), "+"));
+        }
+        if tabs.can_reopen() || active.is_some() {
+            panel
+                .strip
+                .push(Button::new(More, if self.expanded { "⌃" } else { "⋯" }));
+        }
+        if self.expanded {
+            if let Some(i) = active.and_then(|s| tabs.book.index(s)) {
+                let key = if tabs.book.tabs[i].pinned {
+                    "channel-tabs-unpin"
+                } else {
+                    "channel-tabs-pin"
+                };
+                panel.tools.push(Button::new(Edit(Pin), labels.get(key)));
+                if i > 0 {
+                    panel.tools.push(Button::new(Edit(Left), "←"));
+                }
+                if i + 1 < tabs.book.tabs.len() {
+                    panel.tools.push(Button::new(Edit(Right), "→"));
+                }
+                if tabs
+                    .book
+                    .tabs
+                    .iter()
+                    .any(|t| Some(t.slot) != active && !t.pinned)
+                {
+                    panel.tools.push(Button::new(
+                        Edit(CloseOthers),
+                        labels.get("channel-tabs-others"),
+                    ));
+                }
+                if tabs.book.tabs[i + 1..].iter().any(|t| !t.pinned) {
+                    panel.tools.push(Button::new(
+                        Edit(CloseRight),
+                        labels.get("channel-tabs-right"),
+                    ));
+                }
+            }
+            if tabs.can_reopen() {
+                panel
+                    .tools
+                    .push(Button::new(Edit(Reopen), labels.get("channel-tabs-reopen")));
+            }
+        }
+        panel
+    }
+}
+
+fn title(
+    tab: &Tab,
+    data: Option<&Channel>,
+    labels: &Labels,
+    options: Options,
+    selected: bool,
+) -> String {
+    let (marker, unknown) = if tab.route.guild.is_some() {
+        ("#", "channel-tabs-unknown")
+    } else {
+        ("@", "channel-tabs-dm")
+    };
+    let name = data.and_then(|d| d.name.as_deref());
+    let limit = if options.compact { 10 } else { 19 };
+    let name = match name {
+        Some(name) if name.chars().count() > limit => {
+            format!("{}…", name.chars().take(limit - 1).collect::<String>())
+        }
+        Some(name) => name.to_owned(),
+        None => format!(
+            "{} · {:04}",
+            labels.get(unknown),
+            tab.route.channel % 10_000
+        ),
+    };
+    let pinned = if tab.pinned { "★ " } else { "" };
+    let badge = match data.filter(|_| options.unread && !selected) {
+        Some(d) if d.mentions > 99 => "99+ ".to_string(),
+        Some(d) if d.mentions > 0 => format!("{} ", d.mentions),
+        Some(d) if d.unread => "• ".to_string(),
+        _ => String::new(),
+    };
+    format!("{pinned}{badge}{marker}{name}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Control::*;
+    use std::collections::HashSet;
+    fn route(n: u64) -> Route {
+        Route {
+            channel: 1_000_000_000_000_000_000 + n,
+            guild: None,
+        }
+    }
+
+    #[test]
+    fn bounded_paging_and_distinct_clicks_keep_selection_visible() {
+        let mut tabs = Tabs::default();
+        for i in 0..10 {
+            tabs.observe(route(i), true);
+        }
+        let mut bar = Bar::default();
+        let options = Options::from_config(&Config::default());
+        let labels = Labels::new("ru".into());
+        let data = HashMap::new();
+        bar.reveal(&tabs, tabs.active(), options);
+        bar.press(More, &mut tabs, options);
+        let panel = bar.panel(&tabs, options, &labels, &data, None);
+        assert!(
+            panel
+                .strip
+                .iter()
+                .any(|b| b.active && b.label.contains("0009"))
+        );
+        assert!(panel.tools.iter().any(|b| b.label == "Закрепить"));
+        let keys: HashSet<_> = panel
+            .strip
+            .iter()
+            .chain(&panel.tools)
+            .map(|b| b.control.key())
+            .collect();
+        assert_eq!(keys.len(), panel.strip.len() + panel.tools.len());
+        assert_eq!(panel.control(Previous.key()), Some(Previous));
+        assert_eq!(panel.control(Next.key()), None);
+        bar.press(Previous, &mut tabs, options);
+        let page = bar.panel(&tabs, options, &labels, &data, None);
+        assert!(page.strip.iter().all(|b| !b.active));
+        assert_eq!(page.control(Next.key()), Some(Next));
+        assert_eq!(
+            bar.press(Edit(Action::Select(5)), &mut tabs, options),
+            Some(route(5))
+        );
+        assert_eq!(tabs.active(), Some(9));
+    }
+
+    #[test]
+    fn readable_unicode_and_optional_badges_never_reveal_raw_ids() {
+        let labels = Labels::new("en".into());
+        let options = Options::from_config(&Config::default());
+        let tab = Tab {
+            slot: 0,
+            route: route(21),
+            pinned: true,
+        };
+        let data = Channel {
+            name: Some("🎵".repeat(32)),
+            unread: true,
+            mentions: 120,
+            ..Channel::default()
+        };
+        assert_eq!(
+            title(&tab, None, &labels, options, false),
+            "★ @Direct message · 0021"
+        );
+        assert_eq!(
+            title(&tab, Some(&data), &labels, options, false),
+            format!("★ 99+ @{}…", "🎵".repeat(18))
+        );
+        assert!(!title(&tab, Some(&data), &labels, options, true).contains("99+"));
+    }
+}
