@@ -4523,7 +4523,11 @@ pub fn channel_tabs_surface(
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
     let image = base..base.saturating_add(scan.image_len as usize);
     // SAFETY: all builders and both render targets are from this client.
-    match unsafe { channel_tabs::add(hooks, builders, frames, image, typing, out) } {
+    let app = !skip::skipped(View::App.signature())
+        && scan.view_render(View::App).is_ok()
+        && std::env::var_os("PHOECORD_TABS_PANE").is_none();
+    // SAFETY: interactive builders and frame functions resolved above.
+    match unsafe { channel_tabs::add(hooks, builders, frames, image, typing, app, out) } {
         Ok(()) => log.log("channel tabs: registered paired chat renders"),
         Err(e) => log.log(&format!("channel tabs: off ({e})")),
     }

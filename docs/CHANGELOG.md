@@ -6,7 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
-- [ChannelTabs](channel-tabs.md) (P.86, `channel_tabs`, off by default). Adds native chat tabs with account-specific sessions and a channel menu action on compatible Windows and Linux x64 Phoenix builds. Restart after enabling. Live client verification pending.
+- [ChannelTabs](channel-tabs.md) (P.86, `channel_tabs`, off by default). Adds a native app strip with chat pane fallback and tabs with account-specific sessions and a channel menu action on compatible Windows and Linux x64 Phoenix builds. Restart after enabling. Live client verification pending.
 
 ### Fixed
 

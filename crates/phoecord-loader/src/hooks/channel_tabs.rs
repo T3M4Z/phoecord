@@ -1,6 +1,6 @@
 //! ChannelTabs' native chat pane surface (P.86). The UI thread hands off
 //! copied ids. One worker owns the session, storage, cache and navigation.
-//! Only the matching outer GPUI closure may consume the built element.
+//! The paired pane identifies the channel. Prefer the app content slot for drawing.
 
 mod draw;
 mod driver;
@@ -81,6 +81,10 @@ struct Bridge {
     observed: Mutex<Observed>,
     latest: RwLock<Option<Arc<Snapshot>>>,
     drawn: AtomicU64,
+    // Claim one rendering surface per launch. A pane already returned to
+    // GPUI can remain cached when the app renders, so never draw both.
+    candidate: AtomicU64,
+    root: OnceLock<Option<u64>>,
     entity: AtomicU64,
     dirty: AtomicBool,
     paused: AtomicBool,
@@ -95,6 +99,8 @@ impl Bridge {
             observed: Mutex::default(),
             latest: RwLock::default(),
             drawn: AtomicU64::new(0),
+            candidate: AtomicU64::new(0),
+            root: OnceLock::new(),
             entity: AtomicU64::new(0),
             dirty: AtomicBool::new(false),
             paused: AtomicBool::new(false),
@@ -119,6 +125,9 @@ impl Bridge {
         };
         if current.pane != pane {
             current.pane = pane;
+            if matches!(self.root.get(), Some(Some(_))) {
+                self.dirty.store(true, Ordering::Release);
+            }
             self.drawn.store(0, Ordering::Release);
             if let Some(p) = pane {
                 self.entity.store(p.entity, Ordering::Release);
@@ -327,16 +336,95 @@ impl<M: Memory> Surface<M> {
         let Some(snapshot) = self.bridge.observe(pane) else {
             return;
         };
-        // SAFETY: called only from the located closure after exactly one
-        // matching inner render, before GPUI receives this AnyElement.
-        match unsafe { draw::mount(&self.builders, &self.memory, call.out, &snapshot.panel) } {
+        if self
+            .bridge
+            .root
+            .get_or_init(|| {
+                let id = self.bridge.candidate.load(Ordering::Acquire);
+                if id != 0 && frames::watching(frames::now_ms()) {
+                    self.bridge.dirty.store(true, Ordering::Release);
+                    Some(id)
+                } else {
+                    None
+                }
+            })
+            .is_none()
+        {
+            self.paint(call.out, &snapshot, "channel tabs: mounted on chat pane");
+        }
+    }
+
+    fn app(&self, call: &RenderCall) {
+        let bridge = &self.bridge;
+        if bridge.paused.load(Ordering::Acquire) || matches!(bridge.root.get(), Some(None)) {
+            return;
+        }
+        let Some(out) = call.out.checked_add(super::overlay::APP_CONTENT) else {
+            return;
+        };
+        let Some(root) = frames::entity_of(&self.memory, call.cx).filter(|id| *id != 0) else {
+            return;
+        };
+        if !super::element::holds_element(&self.memory, out)
+            || !out
+                .checked_add(16)
+                .and_then(|p| self.memory.word(p))
+                .is_some_and(|v| self.image.contains(&v))
+        {
+            if bridge.root.get() == Some(&Some(root)) {
+                bridge.stop("invalid app content");
+            }
+            return;
+        }
+        // Only use the root with an active frame task to refresh it.
+        if bridge.root.get().is_none() {
+            bridge.candidate.store(root, Ordering::Release);
+            if !frames::watching(frames::now_ms()) {
+                return;
+            }
+        }
+        if *bridge.root.get_or_init(|| Some(root)) != Some(root) {
+            return;
+        }
+        let Ok(observed) = bridge.observed.try_lock() else {
+            bridge.dirty.store(true, Ordering::Release);
+            return;
+        };
+        let Some(pane) = observed.pane else { return };
+        drop(observed);
+        let Ok(user) = client_user() else {
+            bridge.dirty.store(true, Ordering::Release);
+            return;
+        };
+        if user.is_some() && pane.user.is_some() && user != pane.user {
+            return;
+        }
+        let Ok(latest) = bridge.latest.try_read() else {
+            bridge.dirty.store(true, Ordering::Release);
+            return;
+        };
+        let Some(snapshot) = latest.clone() else {
+            return;
+        };
+        drop(latest);
+        if snapshot.channel == pane.channel
+            && user.or(pane.user).is_none_or(|id| id == snapshot.account)
+        {
+            self.paint(out, &snapshot, "channel tabs: mounted on app content");
+        }
+    }
+
+    fn paint(&self, out: usize, snapshot: &Snapshot, message: &'static str) {
+        // SAFETY: both callers validate a current GPUI output slot on the
+        // render thread, before its original element is returned.
+        match unsafe { draw::mount(&self.builders, &self.memory, out, &snapshot.panel) } {
             Ok(()) => {
                 let before = self.bridge.drawn.swap(snapshot.revision, Ordering::AcqRel);
                 if snapshot.awaiting_mount && before != snapshot.revision {
                     let _ = self.bridge.tx.try_send(Message::Changed);
                 }
                 if !self.mounted.swap(true, Ordering::Relaxed) {
-                    self.bridge.note("channel tabs: mounted on chat pane");
+                    self.bridge.note(message);
                 }
             }
             Err(reason) => self.bridge.stop(reason),
@@ -377,6 +465,7 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for Hook<M> {
                 }
             }
             View::ChatPaneElement => self.0.render(call),
+            View::App => self.0.app(call),
             _ => {}
         }
     }
@@ -391,6 +480,7 @@ pub(crate) unsafe fn add(
     frames: frames::Frames,
     image: std::ops::Range<usize>,
     has_typing: bool,
+    has_app: bool,
     log: LogFn,
 ) -> Result<(), &'static str> {
     let (tx, rx) = mpsc::sync_channel(64);
@@ -411,7 +501,12 @@ pub(crate) unsafe fn add(
     let redraw = bridge.clone();
     frames::add_task(move |app, _| {
         if redraw.dirty.swap(false, Ordering::AcqRel) {
-            let entity = redraw.entity.load(Ordering::Acquire);
+            let entity = redraw
+                .root
+                .get()
+                .copied()
+                .flatten()
+                .unwrap_or_else(|| redraw.entity.load(Ordering::Acquire));
             if entity != 0 {
                 // SAFETY: the watch chain runs outside draw on the UI
                 // thread with the live App. The id includes its generation.
@@ -429,6 +524,9 @@ pub(crate) unsafe fn add(
         mounted: AtomicBool::new(false),
         missed: AtomicBool::new(false),
     });
+    if has_app {
+        hooks.add(View::App, Hook(shared.clone()));
+    }
     hooks.add(View::ChatPaneElement, Hook(shared.clone()));
     hooks.add(View::ChatPane, Hook(shared.clone()));
     if has_typing {

@@ -684,3 +684,77 @@ fn route_diagnostics_are_opt_in_and_never_treat_an_unsent_request_as_a_handoff()
     assert!(!trace.contains("friend"));
     assert!(!trace.contains("general"));
 }
+
+#[test]
+fn app_content_owns_the_strip_and_the_pane_remains_intact() {
+    let mut c = Client::new();
+    let mut result = ORIGINAL;
+    let out = (&raw mut result) as usize;
+    let hook = Hook(Arc::new(Surface {
+        memory: Words {
+            out,
+            tag: 1,
+            channel: A,
+            guild_tag: 1,
+            guild: SERVER,
+        },
+        bridge: c.bridge.clone(),
+        image: 0x1000..0x9000,
+        builders: stand_in::BUILDERS,
+        frames: None,
+        next_poll: AtomicU32::new(0),
+        mounted: AtomicBool::new(false),
+        missed: AtomicBool::new(false),
+    }));
+    let outer = RenderCall {
+        view: View::ChatPaneElement,
+        out,
+        state: 0,
+        window: 0,
+        cx: 0,
+    };
+    let inner = RenderCall {
+        view: View::ChatPane,
+        state: STATE,
+        cx: CX,
+        ..outer
+    };
+    let render = || {
+        stand_in::take();
+        hook.before(&outer);
+        hook.before(&inner);
+        hook.after(&inner);
+        hook.after(&outer);
+        stand_in::take()
+    };
+    assert!(render().is_empty());
+    assert_eq!(result, ORIGINAL);
+    c.pump(ME);
+    assert!(c.bridge.dirty.swap(false, Ordering::AcqRel));
+
+    c.bridge.root.set(Some(ENTITY)).unwrap();
+    assert!(render().is_empty());
+    assert_eq!(result, ORIGINAL);
+    let app = RenderCall {
+        view: View::App,
+        out: out - crate::hooks::overlay::APP_CONTENT,
+        cx: CX,
+        ..outer
+    };
+    hook.after(&app);
+    assert_ne!(result, ORIGINAL);
+    assert_eq!(
+        stand_in::take()
+            .iter()
+            .filter(|c| matches!(c, Call::Push { child, .. } if child == &ORIGINAL))
+            .count(),
+        1
+    );
+    assert!(render().is_empty());
+    c.bridge.observe(None);
+    result = ORIGINAL;
+    hook.after(&app);
+    assert_eq!(result, ORIGINAL);
+    assert!(stand_in::take().is_empty());
+    assert_eq!(c.bridge.drawn.load(Ordering::Acquire), 0);
+}

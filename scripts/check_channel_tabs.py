@@ -65,7 +65,8 @@ def events(lines):
             continue
         if event == "registered paired chat renders":
             counts, in_flight = Counter(registered=1), False
-        elif event == "mounted on chat pane":
+        elif event in ("mounted on chat pane", "mounted on app content"):
+            counts[event] += 1
             counts["mounted"] += 1
         elif event.startswith("off ("):
             counts["off"] += 1
@@ -95,7 +96,7 @@ def events(lines):
 def report_log(path, require_routes):
     with path.open(encoding="utf-8-sig", errors="replace") as log:
         counts = events(log)
-    for key in ("registered", "mounted", "off", "waiting", "save errors", "handed off",
+    for key in ("registered", "mounted", "mounted on app content", "mounted on chat pane", "off", "waiting", "save errors", "handed off",
                 "unconfirmed", *ROUTES, "other pane changes"):
         print(f"{key:<22} {counts[key]}")
     if not counts["registered"] or not counts["mounted"] or counts["off"] or counts["save errors"]:

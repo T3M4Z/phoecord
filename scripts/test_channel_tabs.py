@@ -19,6 +19,12 @@ class Diagnostics(unittest.TestCase):
         redirect.__enter__()
         self.addCleanup(redirect.__exit__, None, None, None)
 
+    def test_app_mount_is_distinct_from_fallback(self):
+        counts = check.events(["[1.010] [pid 9] channel tabs: mounted on app content"])
+        self.assertEqual(counts["mounted"], 1)
+        self.assertEqual(counts["mounted on app content"], 1)
+        self.assertEqual(counts["mounted on chat pane"], 0)
+
     def test_both_targets_required_in_all_languages(self):
         for status, encoding in [("found", "utf-8"), ("найдена", "utf-16"), ("znaleziono", "utf-8-sig")]:
             lines = [f"  {name}  {status}" for name in check.TARGETS]
