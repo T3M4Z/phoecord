@@ -602,17 +602,37 @@ fn plain(ix: &Index<'_>, wrapper: &Func<'_>, render_min: usize) -> bool {
     big.len() == 1
 }
 
+// The original workspace name and the split desktop chat crate. A suffix
+// alone could match another component or a debug-only helper.
+const PANE_NAMES: &[&[u8]] = &[
+    b"discord_desktop_chat::chat::pane::ChatPaneView",
+    b"discord_desktop::chat::pane::ChatPaneView",
+];
+
 /// ChannelTabs needs two different contracts. Only the inner call takes a
 /// borrowed ChatPaneView. Only the outer GPUI closure is guaranteed to return
 /// an AnyElement. Keep them paired from the same call site, even when two
 /// closures share an inner render. Never guess the layout of the inner result.
 pub fn chat_pane(ix: &Index<'_>, into_any: usize) -> Found<(usize, usize)> {
-    const PANE: &[u8] = b"discord_desktop_chat::chat::pane::ChatPaneView";
-    let mut pairs = render_candidates(ix, PANE, into_any, RENDER_MIN);
-    if pairs.is_empty() {
-        pairs = render_candidates(ix, PANE, into_any, DISPATCH_MIN);
+    if !matches!(ix.isa, crate::index::Isa::X86_64 { .. }) {
+        return Err("chat pane requires desktop x86-64".into());
     }
-    unique_pane(&pairs)
+    let mut pairs = Vec::new();
+    for name in PANE_NAMES {
+        let mut found = render_candidates(ix, name, into_any, RENDER_MIN);
+        if found.is_empty() {
+            found = render_candidates(ix, name, into_any, DISPATCH_MIN);
+        }
+        pairs.extend(found);
+    }
+    pairs.sort_unstable();
+    pairs.dedup();
+    let (render, wrapper) = unique_pane(&pairs)?;
+    // Report the pair as missed if only one of its entry points can be
+    // wrapped. The worker must not register just half of the two contracts.
+    crate::locate::entry_moved(ix.image, render)?;
+    crate::locate::entry_moved(ix.image, wrapper)?;
+    Ok((render, wrapper))
 }
 
 fn unique_pane(pairs: &[(usize, usize)]) -> Found<(usize, usize)> {
@@ -731,6 +751,113 @@ mod tests {
             test_image::{BASE, image},
         },
     };
+
+    /// Synthetic code and data exercise the actual index, including both
+    /// x64 calling conventions. The bytes are decoded only, never executed.
+    fn pane_fixture(
+        name: &[u8],
+        win64: bool,
+        same_slot: bool,
+        two_borrows: bool,
+    ) -> Found<(usize, usize)> {
+        use crate::image::{Pdata, Segment};
+        use std::borrow::Cow;
+
+        const DATA: usize = BASE + 0x1000;
+        const TABLE: usize = DATA + 0x100;
+        const WRAP: usize = BASE + 0x100;
+        const RENDER: usize = BASE + 0x200;
+        const CONVERT: usize = BASE + 0x300;
+        let mut code = vec![0xcc; 0x400];
+        let mut data = vec![0u8; 0x400];
+        data[..name.len()].copy_from_slice(name);
+        let source = b"vendor/gpui/src/app.rs";
+        data[0x80..0x80 + source.len()].copy_from_slice(source);
+        for (i, word) in [0, 8, 8, WRAP, WRAP].into_iter().enumerate() {
+            let at = 0x100 + i * 8;
+            data[at..at + 8].copy_from_slice(&word.to_le_bytes());
+        }
+        for at in [0x180, 0x1a0] {
+            data[at..at + 8].copy_from_slice(&(DATA + 0x80).to_le_bytes());
+            data[at + 8..at + 16].copy_from_slice(&source.len().to_le_bytes());
+            data[at + 16..at + 20].copy_from_slice(&103u32.to_le_bytes());
+            data[at + 20..at + 24].copy_from_slice(&9u32.to_le_bytes());
+        }
+        let rel = |buf: &mut Vec<u8>, at: usize, op: &[u8], target: usize| {
+            buf.extend_from_slice(op);
+            let next = at + buf.len() + 4;
+            buf.extend_from_slice(&((target as isize - next as isize) as i32).to_le_bytes());
+        };
+        let mut make = Vec::new();
+        rel(&mut make, BASE, &[0x48, 0x8d, 0x05], DATA);
+        rel(&mut make, BASE, &[0x48, 0x8d, 0x15], TABLE);
+        make.push(0xc3);
+        let mut wrap = Vec::new();
+        rel(&mut wrap, WRAP, &[0x48, 0x8d, 0x05], DATA + 0x180);
+        if two_borrows {
+            rel(&mut wrap, WRAP, &[0x48, 0x8d, 0x05], DATA + 0x1a0);
+        }
+        // The same frame slot goes to render's first argument and then
+        // into_any_element's second. Win64 uses rcx/rdx, SysV rdi/rsi.
+        wrap.extend([0x48, 0x8d, if win64 { 0x4c } else { 0x7c }, 0x24, 0x20]);
+        rel(&mut wrap, WRAP, &[0xe8], RENDER);
+        wrap.extend([
+            0x48,
+            0x8d,
+            if win64 { 0x54 } else { 0x74 },
+            0x24,
+            if same_slot { 0x20 } else { 0x38 },
+        ]);
+        rel(&mut wrap, WRAP, &[0xe8], CONVERT);
+        wrap.push(0xc3);
+
+        let mut pdata = Vec::new();
+        for (start, bytes) in [
+            (BASE, make),
+            (WRAP, wrap),
+            (RENDER, vec![0x90; 0xc0]),
+            (CONVERT, vec![0xc3]),
+        ] {
+            let offset = start - BASE;
+            code[offset..offset + bytes.len()].copy_from_slice(&bytes);
+            pdata.extend((offset as u32).to_le_bytes());
+            pdata.extend(((offset + bytes.len()) as u32).to_le_bytes());
+            pdata.extend(0u32.to_le_bytes());
+        }
+        let mut img = image(Format::Pe, code);
+        img.pdata = Pdata::new(0x8664, BASE, DATA + 0x300, pdata.len());
+        data[0x300..0x300 + pdata.len()].copy_from_slice(&pdata);
+        img.segments.push(Segment {
+            addr: DATA,
+            bytes: Cow::Owned(data),
+            executable: false,
+            writable: false,
+        });
+        chat_pane(&Index::new(&img, Isa::X86_64 { win64 }), CONVERT)
+    }
+
+    #[test]
+    fn chat_pane_matches_a_named_entity_and_the_same_return_slot_on_both_abis() {
+        for &name in PANE_NAMES {
+            for win64 in [true, false] {
+                assert_eq!(
+                    pane_fixture(name, win64, true, true),
+                    Ok((BASE + 0x200, BASE + 0x100))
+                );
+                assert!(pane_fixture(name, win64, false, true).is_err());
+                assert!(pane_fixture(name, win64, true, false).is_err());
+            }
+        }
+        assert!(
+            pane_fixture(
+                b"discord_desktop_chat::chat::pane::ChatPaneViewModel",
+                true,
+                true,
+                true
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn chat_pane_requires_a_unique_pair_even_if_the_inner_call_is_shared() {

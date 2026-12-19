@@ -14,7 +14,8 @@ use std::path::Path;
 /// The names printed with their RVAs or values: the transport's targets, the table names found
 /// structurally, the layouts and the view renders.
 fn is_target(name: &str) -> bool {
-    phoecord_sigs::targets::NAMES.contains(&name)
+    matches!(name, "chat_pane_render" | "chat_pane_element_render")
+        || phoecord_sigs::targets::NAMES.contains(&name)
         || phoecord_sigs::table::NAMES.contains(&name)
         || phoecord_sigs::table::LAYOUT_NAMES.contains(&name)
         || phoecord_sigs::locate::views::VIEW_TYPES
@@ -191,6 +192,24 @@ mod tests {
             assert!(!text.contains("cli-sigs-views"), "{lang}: {text}");
             let bare = section("cli-sigs-views", &names, false, &l10n).join("\n");
             assert!(!bare.contains("0x"), "{lang}: {bare}");
+        }
+    }
+
+    #[test]
+    fn both_channel_tabs_contracts_are_reported_without_revealing_hidden_addresses() {
+        let names = [
+            ("chat_pane_render".to_owned(), Ok(0x10_0000)),
+            ("chat_pane_element_render".to_owned(), Ok(0x20_0000)),
+        ];
+        for lang in ["en", "ru", "pl"] {
+            let l10n = Localizer::new(lang);
+            let full = section("cli-sigs-views", &names, true, &l10n).join("\n");
+            let bare = section("cli-sigs-views", &names, false, &l10n).join("\n");
+            for (name, value) in &names {
+                assert!(full.contains(&format!("{:#010x}", value.as_ref().unwrap())));
+                assert!(bare.contains(name));
+            }
+            assert!(!bare.contains("0x"));
         }
     }
 

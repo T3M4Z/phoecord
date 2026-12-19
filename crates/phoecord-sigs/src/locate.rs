@@ -1279,20 +1279,9 @@ pub const LOCATORS: &[Locator] = &[
                         .map(|entry| hookable(ix, entry.render).map(|at| format!("{suffix} {at}")))
                 })
                 .collect::<Found<Vec<String>>>()?;
-            // Optional. A miss disables ChannelTabs alone.
-            let tabs = gpui::gpui(ix)
-                .and_then(|gpui| views::chat_pane(ix, gpui.div_into_any))
-                .and_then(|(inner, outer)| {
-                    Ok(format!(
-                        "{} / {}",
-                        hookable(ix, inner)?,
-                        hookable(ix, outer)?
-                    ))
-                })
-                .unwrap_or_else(|e| format!("off ({e})"));
             Ok(format!(
                 "{} named ({} entities, {} checked), {} unnamed of {} calls, cached {:#x}, \
-             placeholder {:#x}, update {:#x}; {}; ChannelTabs {tabs}",
+             placeholder {:#x}, update {:#x}; {}",
                 found.entries.len(),
                 found.entries.iter().filter(|entry| entry.entity).count(),
                 found.checked,
