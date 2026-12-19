@@ -19,7 +19,7 @@ fn row_style() -> Style {
         align: Some(Align::Center),
         width: Some(Length::Fraction(1.0)),
         min_width: Some(Length::Px(0.0)),
-        gap: Some(3.0),
+        gap: Some(2.0),
         shrink: Some(0.0),
         clip: true,
         ..Style::default()
@@ -35,8 +35,9 @@ unsafe fn make(builders: &Builders, block: Block<'_>) -> Option<Child> {
     (built.styled && (block.click.is_none() || built.clickable)).then_some(built.element)
 }
 
-unsafe fn button(builders: &Builders, b: &Button, tool: bool) -> Option<Child> {
+unsafe fn button(builders: &Builders, b: &Button, tool: bool, compact: bool) -> Option<Child> {
     let select = matches!(b.control, Control::Edit(Action::Select(_)));
+    let favorite = matches!(b.control, Control::OpenFavorite(_));
     let close = matches!(
         b.control,
         Control::Edit(Action::Close(_) | Action::Unpin(_))
@@ -44,8 +45,8 @@ unsafe fn button(builders: &Builders, b: &Button, tool: bool) -> Option<Child> {
     let id = intern(&format!("phoecord-tab-{}", b.control.key()))?;
     let text = Child::Text(intern(&b.label)?);
     let background = if b.active {
-        Some(Hsla::rgb(0x5865f2, 0.28))
-    } else if close {
+        Some(Hsla::rgb(0x808080, 0.32))
+    } else if favorite || close || (!select && !tool) {
         None
     } else {
         Some(Hsla::rgb(0x808080, 0.11))
@@ -53,18 +54,28 @@ unsafe fn button(builders: &Builders, b: &Button, tool: bool) -> Option<Child> {
     let style = Style {
         flex: Some(Direction::Row),
         align: Some(Align::Center),
-        justify: Some(Justify::Center),
+        justify: Some(if select || favorite {
+            Justify::Start
+        } else {
+            Justify::Center
+        }),
         width: if select {
-            Some(Length::Px(145.0))
-        } else if tool {
+            Some(Length::Px(if compact { 132.0 } else { 200.0 }))
+        } else if tool || favorite {
             None
         } else {
-            Some(Length::Px(if close { 18.0 } else { 25.0 }))
+            Some(Length::Px(if close { 24.0 } else { 30.0 }))
         },
-        height: Some(Length::Px(26.0)),
+        height: Some(Length::Px(if compact {
+            22.0
+        } else if favorite {
+            28.0
+        } else {
+            32.0
+        })),
         min_width: Some(Length::Px(0.0)),
-        grow: select.then_some(1.0),
-        shrink: Some(if select { 1.0 } else { 0.0 }),
+        grow: None,
+        shrink: Some(if select || favorite { 1.0 } else { 0.0 }),
         clip: true,
         padding: Some(Edges::xy(
             if tool {
@@ -77,8 +88,12 @@ unsafe fn button(builders: &Builders, b: &Button, tool: bool) -> Option<Child> {
             0.0,
         )),
         background,
-        radius: Some(6.0),
-        text_size: Some(if select || tool { 12.0 } else { 16.0 }),
+        radius: Some(4.0),
+        text_size: Some(if select || favorite || tool {
+            if compact { 12.0 } else { 13.0 }
+        } else {
+            16.0
+        }),
         ..Style::default()
     };
     let block = Block {
@@ -117,15 +132,14 @@ pub(super) unsafe fn mount(
         return Err("unrecognized chat element");
     }
     let mut rows = Vec::new();
-    for (buttons, tool) in [(&panel.strip, false), (&panel.tools, true)] {
-        if buttons.is_empty() {
-            continue;
-        }
-        let mut children = Vec::with_capacity(buttons.len());
-        for b in buttons {
+    if !panel.strip.is_empty() {
+        let tool = !panel.tools.is_empty();
+        let mut children = Vec::new();
+        for b in panel.visible() {
             // SAFETY: built on this thread during this render.
             children.push(
-                unsafe { button(builders, b, tool) }.ok_or("button, style or click unavailable")?,
+                unsafe { button(builders, b, tool, panel.compact) }
+                    .ok_or("button, style or click unavailable")?,
             );
         }
         let block = Block {
@@ -138,6 +152,23 @@ pub(super) unsafe fn mount(
         };
         // SAFETY: the row takes each button exactly once.
         rows.push(unsafe { make(builders, block) }.ok_or("row layout unavailable")?);
+    }
+    if !panel.favorites.is_empty() {
+        let mut children = Vec::new();
+        for b in &panel.favorites {
+            // SAFETY: the worker assigns disjoint bounded keys to favorites.
+            children.push(
+                unsafe { button(builders, b, false, panel.compact) }
+                    .ok_or("favorite unavailable")?,
+            );
+        }
+        let row = Block {
+            style: row_style(),
+            children: &children,
+            ..Block::default()
+        };
+        // SAFETY: every child is consumed exactly once by this row.
+        rows.push(unsafe { make(builders, row) }.ok_or("favorites layout unavailable")?);
     }
     if let Some(notice) = &panel.notice {
         let block = Block {
@@ -159,7 +190,7 @@ pub(super) unsafe fn mount(
         style: Style {
             flex: Some(Direction::Column),
             align: None,
-            padding: Some(Edges::xy(6.0, 4.0)),
+            padding: Some(Edges::xy(6.0, 1.0)),
             background: Some(Hsla::rgb(0x808080, 0.06)),
             ..row_style()
         },

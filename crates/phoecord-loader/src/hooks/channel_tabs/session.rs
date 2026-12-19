@@ -159,6 +159,9 @@ impl Session {
     pub fn refresh(&mut self, lookup: &Lookup<'_>) {
         self.data.clear();
         // Duplicates share their label and read state.
+        for i in 0..self.tabs.book.favorites.len() {
+            self.refresh_one(self.tabs.book.favorites[i], lookup);
+        }
         for i in 0..self.tabs.book.tabs.len() {
             let route = self.tabs.book.tabs[i].route;
             if !self.data.contains_key(&route) {

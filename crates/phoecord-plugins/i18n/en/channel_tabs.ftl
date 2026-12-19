@@ -15,3 +15,5 @@ channel-tabs-failed = Channel did not open
 channel-tabs-unknown = Unknown channel
 channel-tabs-dm = Direct message
 channel-tabs-unavailable = Channel unavailable
+channel-tabs-add-fav = Add to favourites
+channel-tabs-remove-fav = Remove from favourites

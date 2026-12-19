@@ -2,7 +2,13 @@
 
 [Static check on Windows Stable 2.0.101989](https://github.com/T3M4Z/phoecord/actions/runs/50518964171), 2026-12-19. RC1 found three short dispatchers beside the view name. RC2 follows their direct calls and requires the native `chat-pane` ID with its length, unchanged view, window and context arguments, and a final conversion into the caller's result slot. One pair passed, including both entry checks. The element, style, text, click and frame targets resolved. This check reads the official image without running the client.
 
-ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. **Live verification is pending.** No specific Phoenix release has been verified with this strip in a signed-in client.
+ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs-rc3). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. The user confirmed RC2 in a signed-in Windows Stable 2.0.101989 client. **RC3 still needs live verification.**
+
+## RC3 handoff
+
+The RC2 pane pair remains the only source of confirmed navigation. The existing DiscordApp hook now offers the content slot used by the overlay. A valid root entity, element, image vtable and active frame watcher select global rendering. A single owner per launch prevents double wrapping cached views. Check for `mounted on app content` versus `mounted on chat pane` in the current launch. Set `PHOECORD_TABS_PANE=1` before launching to force the RC2 placement.
+
+Compare with BetterDiscord 2.8.10 at the source link below. Check the server rail and header move together, title bar controls, input, Translate, narrow windows, account switches and cold restore. The signed-in comparison is outstanding. Navigation cycles tabs instead of native client history. The plus button duplicates the channel instead of opening Friends. Secondary clicks, avatar images, drag reorder, minimized tabs and bookmark groups are still open. The current button API delivers a click key without mouse-button information.
 
 ## Install the fork
 
@@ -61,8 +67,8 @@ These checks cover the matching logic, a simulated GPUI tree, real file and SQLi
 - **Open in background tab** in a channel's context menu adds a tab without navigating. This needs the native channel menu and a readable entry in the current account's cache. Opening the same destination again reveals the existing tab. Use **+** for deliberate copies, including DMs.
 - Click a tab to request its chat. **…** in a title marks a pending request. The active highlight always follows a matching pane. An unconfirmed request gets **!** after five seconds. Click to retry or close it. No automatic retry loop runs.
 - **×** closes a tab. Closing the active tab requests the neighbor on the right, then the left at the end of the list. Closing the last tab leaves Phoenix in its current chat. Use **+** to add it back. Closing an inactive tab leaves the chat alone.
-- **⋯** opens actions for the active tab. Use the arrows to reorder it, pin or unpin it, close other tabs or close tabs to the right. Pinned tabs survive bulk closes and ordinary navigation. Click **★** on any pinned tab to unpin it, then **×** to close it, even if you have lost access to the channel. **Reopen** restores the last removed tab in this session.
-- **‹** and **›** page through the strip. A page holds three tabs or five in compact mode. Full strips do not evict other tabs. If a chat cannot be represented, no unrelated tab is highlighted. Close a tab to make room.
+- **⋯** replaces the tab row with actions for the active tab. Use Add to favourites to keep the channel in a separate row even after closing the tab. Use » there to cycle groups of five. Use the arrows to reorder it, pin or unpin it, close other tabs or close tabs to the right. Pinned tabs survive bulk closes and ordinary navigation. Click **★** on any pinned tab to unpin it, then **×** to close it, even if you have lost access to the channel. **Reopen** restores the last removed tab in this session.
+- **‹** and **›** cycle tabs. **«** and **»** page through the strip. A page holds three tabs or five in compact mode. Full strips do not evict other tabs. If a chat cannot be represented, no unrelated tab is highlighted. Close a tab to make room.
 - **#** marks a server channel and **@** a DM. Equal names can include a server name or a short numeric suffix. An unavailable name falls back to a localized label and four digits. A dot marks cached unread activity and a count marks mentions. Badges can lag behind Phoenix.
 
 | Setting in `[plugins.channel_tabs]` | Default | Effect |
@@ -71,14 +77,14 @@ These checks cover the matching logic, a simulated GPUI tree, real file and SQLi
 | `newTabOnNavigate` | false | Open a new tab for unrepresented chats during ordinary navigation. Otherwise reuse the active unpinned tab |
 | `restoreSelected` | false | Request the saved selection once after the first confirmed chat and a successful mount, if the destination is still cached |
 | `showUnread` | true | Show cached unread and mention indicators on inactive tabs |
-| `compact` | false | Fit five shorter tabs per page |
+| `compact` | false | Fit five 22 px tabs instead of three 32 px tabs |
 | `diagnostics` | false | Log route categories and request outcomes without names or user, server and channel ids |
 
 To edit settings manually, quit Phoenix and run `phoecord paths`. In the reported configuration file find the existing `[plugins.channel_tabs]` section created by `enable`. Add or update the desired keys there. For the route test set `diagnostics = true` and `newTabOnNavigate = true`. Keep `restoreSelected = false` for the first run. Restart through this build.
 
 ## Data and removal
 
-Run `phoecord paths` with this build to find the data directory. Each account has a private `plugins/channel_tabs/<account>.json` file with a format version, account id, ordered slots, channel and optional server ids, pins and the confirmed selection. Treat this file as personal data. Names, messages, credentials, drafts and pending requests are absent. Version 2 reads version 1 flat channel lists. A malformed, oversized, foreign or newer file is left intact and changes stay in memory. Quit Phoenix and move the affected file aside to start fresh.
+Run `phoecord paths` with this build to find the data directory. Each account has a private `plugins/channel_tabs/<account>.json` file with a format version, account id, ordered slots, channel and optional server ids, pins, up to 32 favourite routes and the confirmed selection. Treat this file as personal data. Names, messages, credentials, drafts and pending requests are absent. Version 2 reads version 1 flat channel lists. Older builds ignore the optional favorites field and may drop it on save. Back up the session before downgrading. A malformed, oversized, foreign or newer file is left intact and changes stay in memory. Quit Phoenix and move the affected file aside to start fresh.
 
 The loader reads only the active account's local channel, guild, recipient and read-state data. It never picks the most recently modified database as an account fallback. The account switcher's `desktop.main_account` in `roaming_prefs.json` takes precedence over an old `device_prefs.json` entry. If the desktop preference and running engine disagree, the strip waits for the account change to settle.
 

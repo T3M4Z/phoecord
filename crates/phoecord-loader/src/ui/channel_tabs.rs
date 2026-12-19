@@ -42,6 +42,8 @@ pub struct Tab {
 /// or unconfirmed destinations are needed to resume a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Book {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub favorites: Vec<Route>,
     pub tabs: Vec<Tab>,
     pub selected: Option<u8>,
 }
@@ -72,7 +74,14 @@ impl Book {
     }
 
     pub fn valid(&self) -> bool {
-        self.tabs.len() <= usize::from(LIMIT)
+        self.favorites.len() <= usize::from(LIMIT)
+            && self.favorites.iter().enumerate().all(|(i, route)| {
+                route.valid()
+                    && !self.favorites[..i]
+                        .iter()
+                        .any(|r| r.channel == route.channel)
+            })
+            && self.tabs.len() <= usize::from(LIMIT)
             && self.tabs.iter().enumerate().all(|(i, tab)| {
                 tab.slot < LIMIT
                     && tab.route.valid()
