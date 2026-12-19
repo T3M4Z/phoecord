@@ -480,15 +480,37 @@ fn paired_hooks_request_the_first_frame_then_mount_once_per_render_until_disable
         2
     );
     assert_ne!(result, ORIGINAL);
+    c.bridge.pause(true);
     c.driver.reset(&c.bridge);
     result = ORIGINAL;
-    assert!(render().is_empty());
-    assert_eq!(result, ORIGINAL);
+    for _ in 0..3 {
+        assert!(render().is_empty());
+        assert_eq!(result, ORIGINAL);
+        assert!(c.rx.try_recv().is_err());
+        assert!(c.bridge.observed.lock().unwrap().pane.is_none());
+    }
     assert_eq!(pair(|p| p.depth), 0);
+    c.bridge.pause(false);
+    assert!(render().is_empty());
     c.pump(ME);
     assert!(!render().is_empty());
     c.bridge.stop("test shutdown");
     result = ORIGINAL;
     assert!(render().is_empty());
     assert_eq!(result, ORIGINAL);
+}
+
+#[test]
+fn a_busy_handoff_retries_without_waiting_inside_a_render() {
+    let c = Client::new();
+    let pane = Some(Pane {
+        channel: A,
+        entity: ENTITY,
+        user: Some(ME),
+    });
+    let _locked = c.bridge.observed.lock().unwrap();
+    assert!(c.bridge.observe(pane).is_none());
+    assert_eq!(c.bridge.entity.load(Ordering::Acquire), ENTITY);
+    assert!(c.bridge.dirty.load(Ordering::Acquire));
+    assert_eq!(c.bridge.drawn.load(Ordering::Acquire), 0);
 }

@@ -281,8 +281,19 @@ impl Driver {
 pub(super) fn run(bridge: Arc<Bridge>, rx: Receiver<Message>) {
     // When either locator could not actually be installed, no pane arrives.
     // Avoid starting any I/O in that case.
-    if rx.recv().is_err() {
-        return;
+    loop {
+        if rx.recv().is_err() || bridge.off.load(Ordering::Acquire) {
+            return;
+        }
+        if bridge
+            .observed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pane
+            .is_some()
+        {
+            break;
+        }
     }
     let paths = Paths::resolve();
     let files = phoenix_store::data_dir_here();
@@ -292,12 +303,16 @@ pub(super) fn run(bridge: Arc<Bridge>, rx: Receiver<Message>) {
         let config = Config::load(&paths.config)
             .ok()
             .filter(|c| c.is_enabled(ID));
-        let prefs = files
-            .as_deref()
-            .and_then(phoenix_store::main_account)
-            .and_then(|id| id.parse().ok());
-        let client = crate::start::engine().and_then(|e| e.shared.account.lock().ok()?.user_id);
-        if let (Some(config), Some(user)) = (config, account(client, prefs)) {
+        let enabled = config.and_then(|config| {
+            let prefs = files
+                .as_deref()
+                .and_then(phoenix_store::main_account)
+                .and_then(|id| id.parse().ok());
+            let client = crate::start::engine().and_then(|e| e.shared.account.lock().ok()?.user_id);
+            Some((config, account(client, prefs)?))
+        });
+        bridge.pause(enabled.is_none());
+        if let Some((config, user)) = enabled {
             // The common case is a periodic account/settings check with
             // no need to open a database at all.
             let cache = OnceCell::new();

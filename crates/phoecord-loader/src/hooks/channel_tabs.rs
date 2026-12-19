@@ -82,6 +82,7 @@ struct Bridge {
     drawn: AtomicU64,
     entity: AtomicU64,
     dirty: AtomicBool,
+    paused: AtomicBool,
     off: AtomicBool,
     log: LogFn,
 }
@@ -95,12 +96,16 @@ impl Bridge {
             drawn: AtomicU64::new(0),
             entity: AtomicU64::new(0),
             dirty: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
             off: AtomicBool::new(false),
             log,
         }
     }
 
     fn observe(&self, pane: Option<Pane>) -> Option<Arc<Snapshot>> {
+        if self.paused.load(Ordering::Acquire) {
+            return None;
+        }
         let Ok(mut current) = self.observed.try_lock() else {
             // Retry on a fresh frame, even when this pane was only rendered
             // once during a sidebar or history transition.
@@ -130,6 +135,16 @@ impl Bridge {
             .then_some(snapshot)
     }
 
+    // Only the worker changes this flag. Inactive hooks do not schedule
+    // callbacks or collect channel ids. A new session needs a new frame.
+    fn pause(&self, paused: bool) {
+        if self.paused.swap(paused, Ordering::AcqRel) != paused {
+            self.drawn.store(0, Ordering::Release);
+            *self.observed.lock().unwrap_or_else(|e| e.into_inner()) = Observed::default();
+            self.dirty.store(true, Ordering::Release);
+        }
+    }
+
     fn hint(&self, route: Route) {
         if let Ok(mut current) = self.observed.try_lock()
             && current.hint != Some(route)
@@ -141,7 +156,10 @@ impl Bridge {
 
     fn send(&self, input: Input) {
         let revision = self.drawn.load(Ordering::Acquire);
-        if revision != 0 && !self.off.load(Ordering::Acquire) {
+        if revision != 0
+            && !self.paused.load(Ordering::Acquire)
+            && !self.off.load(Ordering::Acquire)
+        {
             let _ = self.tx.try_send(Message::Action(revision, input));
         }
     }
@@ -285,6 +303,9 @@ impl<M: Memory> Surface<M> {
 
     fn render(&self, call: &RenderCall) {
         let pane = pair(Pair::finish);
+        if self.bridge.paused.load(Ordering::Acquire) {
+            return;
+        }
         if pane.is_none() && !self.missed.swap(true, Ordering::Relaxed) {
             (self.bridge.log)(
                 "channel tabs: waiting for a paired chat with a readable channel and entity",
@@ -319,7 +340,7 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for Hook<M> {
         }
         match call.view {
             View::ChatPaneElement => pair(Pair::enter),
-            View::Typing => {
+            View::Typing if !self.0.bridge.paused.load(Ordering::Acquire) => {
                 if let Some(route) = typing_route(&self.0.memory, call.state) {
                     self.0.bridge.hint(route);
                 }
@@ -333,7 +354,9 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for Hook<M> {
             return;
         }
         match call.view {
-            View::ChatPane if pair(|p| p.depth == 1) => {
+            View::ChatPane
+                if !self.0.bridge.paused.load(Ordering::Acquire) && pair(|p| p.depth == 1) =>
+            {
                 let pane = self.0.pane(call);
                 pair(|p| p.capture(pane));
                 if pane.is_some() {
