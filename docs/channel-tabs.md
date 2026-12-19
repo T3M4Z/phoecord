@@ -10,6 +10,12 @@ The RC2 pane pair remains the only source of confirmed navigation. The existing 
 
 Compare with BetterDiscord 2.8.10 at the source link below. Check the server rail and header move together, title bar controls, input, Translate, narrow windows, account switches and cold restore. The signed-in comparison is outstanding. Navigation cycles tabs instead of native client history. The plus button duplicates the channel instead of opening Friends. Secondary clicks, avatar images, drag reorder, minimized tabs and bookmark groups are still open. The current button API delivers a click key without mouse-button information.
 
+### Published build and checks
+
+[RC3](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.4.0-rc.3) was built from `96ac1d85` in [Windows Actions](https://github.com/T3M4Z/phoecord/actions/runs/50528319002). The [staging job](https://github.com/T3M4Z/phoecord/actions/runs/50531446052) checked the archive digest, AMD64 headers, guide and hashes. The downloaded release ZIP passed CRC and SHA-256 checks. The staging workflow is specific to that artifact and draft.
+
+On Linux, 29 ChannelTabs loader tests, 11 related Rust checks and four Python diagnostics passed. Formatting, workspace Clippy with warnings denied and translation checks passed. With wasm32-wasip2 installed the full workspace run reported 3,556 passed, 50 failed and six ignored. Six proxy failures passed on rerun with a temporary directory outside Git. This machine has a .git directory under /tmp. The other 44 Linux loader failures persisted outside the sandbox. Even a one-byte self-read with process_vm_readv returned ENOSYS here. Repeat on a Linux host supporting that call before claiming a clean workspace run.
+
 ## Install the fork
 
 Use an existing, authorized Discord Phoenix desktop installation and a working PhoeCord setup. The targets are **Windows x64 and Linux x64, Phoenix 2.0.x**. The loader checks the build family and the functions it needs at startup. A version number alone does not establish support. Electron, web, mobile, macOS and ARM are outside this implementation.
