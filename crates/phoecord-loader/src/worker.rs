@@ -4523,6 +4523,9 @@ pub fn channel_tabs_surface(
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
     let image = base..base.saturating_add(scan.image_len as usize);
     // SAFETY: all builders and both render targets are from this client.
+    if let Ok(images) = located_images(scan, base) {
+        let _ = channel_tabs::IMAGES.set(images);
+    }
     let app = !skip::skipped(View::App.signature())
         && scan.view_render(View::App).is_ok()
         && std::env::var_os("PHOECORD_TABS_PANE").is_none();

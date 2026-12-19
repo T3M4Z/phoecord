@@ -4,6 +4,8 @@
 
 mod draw;
 mod driver;
+#[cfg(windows)]
+mod pointer;
 mod session;
 
 use super::{
@@ -30,6 +32,7 @@ use std::sync::{
 use std::time::Duration;
 
 pub const KEYS: usize = click::ROUTED_KEYS + (17 << 20);
+pub(crate) static IMAGES: OnceLock<super::image::Images> = OnceLock::new();
 static BRIDGE: OnceLock<Arc<Bridge>> = OnceLock::new();
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -48,6 +51,10 @@ struct Observed {
 #[derive(Clone, Copy, Debug)]
 enum Input {
     Button(usize),
+    #[cfg(windows)]
+    Gesture(u8, crate::ui::channel_tabs::bar::Gesture),
+    #[cfg(windows)]
+    ReorderFav(u8, u8),
     Background(u64, Option<u64>),
 }
 
@@ -87,6 +94,8 @@ struct Bridge {
     root: OnceLock<Option<u64>>,
     entity: AtomicU64,
     dirty: AtomicBool,
+    viewport: AtomicU32,
+    trace: AtomicBool,
     paused: AtomicBool,
     off: OnceLock<&'static str>,
     log: LogFn,
@@ -103,6 +112,8 @@ impl Bridge {
             root: OnceLock::new(),
             entity: AtomicU64::new(0),
             dirty: AtomicBool::new(false),
+            viewport: AtomicU32::new(0),
+            trace: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             off: OnceLock::new(),
             log,
@@ -164,6 +175,11 @@ impl Bridge {
         }
     }
 
+    fn trace(&self, line: &'static str) {
+        if self.trace.load(Ordering::Acquire) {
+            self.note(line);
+        }
+    }
     fn send(&self, input: Input) {
         let revision = self.drawn.load(Ordering::Acquire);
         if revision != 0 && !self.paused.load(Ordering::Acquire) && self.off.get().is_none() {
@@ -386,6 +402,8 @@ impl<M: Memory> Surface<M> {
         if *bridge.root.get_or_init(|| Some(root)) != Some(root) {
             return;
         }
+        #[cfg(windows)]
+        pointer::prepare(bridge);
         let Ok(observed) = bridge.observed.try_lock() else {
             bridge.dirty.store(true, Ordering::Release);
             return;
@@ -414,11 +432,15 @@ impl<M: Memory> Surface<M> {
         }
     }
 
-    fn paint(&self, out: usize, snapshot: &Snapshot, message: &'static str) {
+    fn paint(&self, out: usize, snapshot: &Arc<Snapshot>, message: &'static str) {
         // SAFETY: both callers validate a current GPUI output slot on the
         // render thread, before its original element is returned.
         match unsafe { draw::mount(&self.builders, &self.memory, out, &snapshot.panel) } {
             Ok(()) => {
+                #[cfg(windows)]
+                if snapshot.panel.viewport != 0 {
+                    pointer::publish(snapshot);
+                }
                 let before = self.bridge.drawn.swap(snapshot.revision, Ordering::AcqRel);
                 if snapshot.awaiting_mount && before != snapshot.revision {
                     let _ = self.bridge.tx.try_send(Message::Changed);
@@ -494,7 +516,10 @@ pub(crate) unsafe fn add(
         .spawn(move || driver::run(worker, rx))
         .map_err(|_| "worker unavailable")?;
     let buttons = bridge.clone();
-    if !click::route(KEYS, move |key, _app| buttons.send(Input::Button(key))) {
+    if !click::route(KEYS, move |key, _app| {
+        buttons.trace("channel tabs: GPUI click callback");
+        buttons.send(Input::Button(key))
+    }) {
         bridge.stop("click keys unavailable");
         return Err("click keys unavailable");
     }

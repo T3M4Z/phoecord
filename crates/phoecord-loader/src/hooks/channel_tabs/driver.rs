@@ -178,6 +178,8 @@ impl Driver {
             self.language = language;
         }
         let mut options = Options::from_config(config);
+        options.viewport = bridge.viewport.load(Ordering::Acquire) as usize;
+        bridge.trace.store(options.diagnostics, Ordering::Release);
         let allow_restore = options.restore;
         options.restore &= !self.resumed.contains(&user);
         let fresh = self.session.is_none();
@@ -236,6 +238,9 @@ impl Driver {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
+        if matches!(message, Some(Message::Action(..))) && options.diagnostics {
+            (bridge.log)("channel tabs: input dequeued");
+        }
         if let Some(Message::Action(revision, input)) = message
             && let Some(view) = previous.as_ref()
             && view.revision == revision
@@ -250,7 +255,21 @@ impl Driver {
             match input {
                 Input::Button(key) => {
                     if let Some(control) = view.panel.control(key) {
+                        bridge.trace("channel tabs: tab handler accepted");
                         request = session.press(control);
+                    }
+                }
+                #[cfg(windows)]
+                Input::Gesture(slot, op) => {
+                    bridge.trace("channel tabs: gesture handler accepted");
+                    request = session.gesture(slot, op);
+                }
+                #[cfg(windows)]
+                Input::ReorderFav(from, to) => {
+                    let fav = &mut session.tabs.book.favorites;
+                    if usize::from(from) < fav.len() && usize::from(to) < fav.len() {
+                        let r = fav.remove(usize::from(from));
+                        fav.insert(usize::from(to), r);
                     }
                 }
                 Input::Background(channel, guild) => session.background(channel, guild, lookup),

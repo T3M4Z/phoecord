@@ -40,7 +40,7 @@ impl Session {
     }
 
     pub fn set_options(&mut self, options: Options) {
-        if self.options.compact != options.compact {
+        if self.options.viewport != options.viewport || self.options.compact != options.compact {
             self.bar.reveal(&self.tabs, self.tabs.active(), options);
         }
         self.options = options;
@@ -113,6 +113,16 @@ impl Session {
             return self.press(Control::Edit(Action::Select(slot)));
         }
         None
+    }
+
+    #[cfg(windows)]
+    pub fn gesture(
+        &mut self,
+        slot: u8,
+        op: crate::ui::channel_tabs::bar::Gesture,
+    ) -> Option<Route> {
+        self.notice = None;
+        self.bar.gesture(slot, op, &mut self.tabs, self.options)
     }
 
     pub fn press(&mut self, control: Control) -> Option<Route> {

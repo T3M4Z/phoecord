@@ -11,6 +11,7 @@ use std::time::Duration;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Channel {
     pub guild: Option<u64>,
+    pub icon: Option<String>,
     pub guild_name: Option<String>,
     pub name: Option<String>,
     pub unread: bool,
@@ -87,6 +88,13 @@ fn label(value: &Value) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
+fn cdn(kind: &str, owner: u64, hash: &Value) -> Option<String> {
+    let hash = hash.as_str()?;
+    let digits = hash.strip_prefix("a_").unwrap_or(hash);
+    (digits.len() == 32 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| format!("https://cdn.discordapp.com/{kind}/{owner}/{hash}.png?size=64"))
+}
+
 impl Channels {
     /// Only the specified account. Do not use the most recently modified
     /// database, even if this one is missing or busy. Call off the UI thread.
@@ -114,15 +122,38 @@ impl Channels {
         serde_json::from_str(&text).ok()
     }
 
-    fn guild_name(&self, guild: u64) -> Option<String> {
+    fn guild(&self, guild: u64) -> Option<Value> {
         let data = self.row(
             "SELECT CAST(v AS TEXT) FROM guilds WHERE k = ?1 AND length(v) <= 262144",
             &format!("{guild:020}"),
         )?;
-        if !data["id"].is_null() && id(&data["id"]) != Some(guild) {
+        (data["id"].is_null() || id(&data["id"]) == Some(guild)).then_some(data)
+    }
+
+    fn dm_icon(&self, channel: u64, data: &Value) -> Option<String> {
+        if data["type"].as_u64() == Some(3) {
+            return cdn("channel-icons", channel, &data["icon"]);
+        }
+        let peers = data["recipient_ids"]
+            .as_array()
+            .or_else(|| data["recipients"].as_array())?;
+        let peer = peers.iter().find_map(|v| {
+            let user = id(v).or_else(|| id(&v["id"]))?;
+            (user != self.account).then_some(user)
+        })?;
+        let row = self.row(
+            "SELECT CAST(v AS TEXT) FROM users WHERE k = ?1 AND length(v) <= 65536",
+            &format!("{peer:020}"),
+        )?;
+        if id(&row["id"]) != Some(peer) {
             return None;
         }
-        label(&data["name"]).or_else(|| label(&data["properties"]["name"]))
+        cdn("avatars", peer, &row["avatar"]).or_else(|| {
+            Some(format!(
+                "https://cdn.discordapp.com/embed/avatars/{}.png",
+                (peer >> 22) % 6
+            ))
+        })
     }
 
     fn recipient(&self, user: u64) -> Option<String> {
@@ -202,9 +233,19 @@ impl Channels {
             .zip(latest)
             .is_some_and(|(ack, last)| last > ack);
         let mentions = read["mention_count"].as_u64().unwrap_or_default().min(100) as u32;
+        let server = guild.and_then(|g| self.guild(g));
+        let icon = match guild {
+            Some(g) => server.as_ref().and_then(|v| {
+                cdn("icons", g, &v["icon"]).or_else(|| cdn("icons", g, &v["properties"]["icon"]))
+            }),
+            None => self.dm_icon(channel, &data),
+        };
         Some(Channel {
+            icon,
             guild,
-            guild_name: guild.and_then(|id| self.guild_name(id)),
+            guild_name: server
+                .as_ref()
+                .and_then(|v| label(&v["name"]).or_else(|| label(&v["properties"]["name"]))),
             name,
             unread,
             mentions,
@@ -304,6 +345,7 @@ mod tests {
         );
         let general = Channel {
             guild: Some(7),
+            icon: None,
             guild_name: Some("PhoeCord".into()),
             name: Some("general".into()),
             unread: true,

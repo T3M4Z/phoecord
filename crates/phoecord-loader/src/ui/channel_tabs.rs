@@ -36,6 +36,8 @@ pub struct Tab {
     pub route: Route,
     #[serde(default)]
     pub pinned: bool,
+    #[serde(default)]
+    pub minimized: bool,
 }
 
 /// The only persistent UI state. No labels, messages, credentials, timestamps
@@ -68,6 +70,7 @@ impl Book {
                 slot,
                 route,
                 pinned,
+                minimized: false,
             },
         );
         Some(slot)

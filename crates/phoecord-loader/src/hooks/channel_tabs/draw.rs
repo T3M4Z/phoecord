@@ -19,7 +19,8 @@ fn row_style() -> Style {
         align: Some(Align::Center),
         width: Some(Length::Fraction(1.0)),
         min_width: Some(Length::Px(0.0)),
-        gap: Some(2.0),
+        gap: Some(0.0),
+        text_color: Some(Hsla::rgb(0xdbdee1, 1.0)),
         shrink: Some(0.0),
         clip: true,
         ..Style::default()
@@ -35,7 +36,68 @@ unsafe fn make(builders: &Builders, block: Block<'_>) -> Option<Child> {
     (built.styled && (block.click.is_none() || built.clickable)).then_some(built.element)
 }
 
-unsafe fn button(builders: &Builders, b: &Button, tool: bool, compact: bool) -> Option<Child> {
+// Each cell uses the same logical width for GPUI and the window event adapter.
+// Reserve room for the caption buttons, and clip the row before their area.
+pub(super) fn cells(panel: &Panel) -> Vec<(&Button, f32)> {
+    let mut n = 0;
+    let mut fixed = 0.;
+    let mut row = vec![];
+    for b in panel.visible() {
+        let size = match b.control {
+            Control::Back | Control::Forward => 35.,
+            Control::Edit(Action::Select(slot)) if panel.minimized.contains(&slot) => 32.,
+            Control::Edit(Action::Select(_)) => {
+                n += 1;
+                0.
+            }
+            Control::Edit(Action::Close(_) | Action::Unpin(_)) if row.len() == 2 => 41.,
+            Control::Edit(Action::Close(_) | Action::Unpin(_)) => 16.,
+            Control::Edit(Action::Duplicate) => {
+                if panel.compact {
+                    18.
+                } else {
+                    24.
+                }
+            }
+            _ => 32.,
+        };
+        fixed += size;
+        row.push((b, size));
+    }
+    let available = if panel.viewport == 0 {
+        680.
+    } else {
+        panel.viewport as f32 - 144.
+    };
+    let width = ((available - fixed) / n.max(1) as f32)
+        .floor()
+        .clamp(100., 220.);
+    for (_, w) in &mut row {
+        if *w == 0. {
+            *w = width;
+        }
+    }
+    row
+}
+
+pub(super) fn fav_width(panel: &Panel) -> f32 {
+    if panel.viewport == 0 {
+        150.
+    } else {
+        ((panel.viewport as f32 - 24.) / panel.favorites.len().max(1) as f32)
+            .floor()
+            .clamp(32., 160.)
+    }
+}
+
+unsafe fn button(
+    builders: &Builders,
+    b: &Button,
+    tool: bool,
+    panel: &Panel,
+    width: f32,
+) -> Option<Child> {
+    let compact = panel.compact;
     let select = matches!(b.control, Control::Edit(Action::Select(_)));
     let favorite = matches!(b.control, Control::OpenFavorite(_));
     let close = matches!(
@@ -43,14 +105,45 @@ unsafe fn button(builders: &Builders, b: &Button, tool: bool, compact: bool) -> 
         Control::Edit(Action::Close(_) | Action::Unpin(_))
     );
     let id = intern(&format!("phoecord-tab-{}", b.control.key()))?;
-    let text = Child::Text(intern(&b.label)?);
-    let background = if b.active {
-        Some(Hsla::rgb(0x808080, 0.32))
-    } else if favorite || close || (!select && !tool) {
-        None
-    } else {
-        Some(Hsla::rgb(0x808080, 0.11))
-    };
+    let mut children = Vec::new();
+    if let Some(url) = panel.icons.get(&b.control.key())
+        && let Some(images) = super::IMAGES.get()
+    {
+        // SAFETY: the optional Phoenix constructor was validated for this image.
+        if let Some(pic) = unsafe {
+            images.image(
+                url,
+                crate::hooks::image::Size::Pixels {
+                    width: 20.,
+                    height: 20.,
+                },
+            )
+        }
+        .filter(|p| p.sized)
+        {
+            let circle = Block {
+                style: Style {
+                    width: Some(Length::Px(20.)),
+                    height: Some(Length::Px(20.)),
+                    shrink: Some(0.),
+                    clip: true,
+                    radius: Some(10.),
+                    ..Style::default()
+                },
+                children: &[pic.element],
+                ..Block::default()
+            };
+            // SAFETY: the picture is consumed once on this render.
+            children.push(unsafe { make(builders, circle) }?);
+        }
+    }
+    if width > 32. || !select {
+        children.push(Child::Text(intern(&b.label)?));
+    } else if children.is_empty() {
+        children.push(Child::Text(intern(
+            &b.label.chars().take(2).collect::<String>(),
+        )?));
+    }
     let style = Style {
         flex: Some(Direction::Row),
         align: Some(Align::Center),
@@ -59,40 +152,34 @@ unsafe fn button(builders: &Builders, b: &Button, tool: bool, compact: bool) -> 
         } else {
             Justify::Center
         }),
-        width: if select {
-            Some(Length::Px(if compact { 132.0 } else { 200.0 }))
-        } else if tool || favorite {
-            None
-        } else {
-            Some(Length::Px(if close { 24.0 } else { 30.0 }))
-        },
+        width: (!tool).then_some(Length::Px(width)),
         height: Some(Length::Px(if compact {
-            22.0
+            22.
         } else if favorite {
-            28.0
+            28.
         } else {
-            32.0
+            32.
         })),
-        min_width: Some(Length::Px(0.0)),
-        grow: None,
-        shrink: Some(if select || favorite { 1.0 } else { 0.0 }),
-        clip: true,
-        padding: Some(Edges::xy(
-            if tool {
-                7.0
-            } else if select {
-                4.0
-            } else {
-                0.0
-            },
-            0.0,
-        )),
-        background,
-        radius: Some(4.0),
-        text_size: Some(if select || favorite || tool {
-            if compact { 12.0 } else { 13.0 }
+        min_width: Some(Length::Px(0.)),
+        shrink: Some(if panel.viewport == 0 && (select || favorite) {
+            1.
         } else {
-            16.0
+            0.
+        }),
+        clip: true,
+        blocks_hits: true,
+        gap: Some(6.),
+        padding: Some(Edges::xy(
+            if select || favorite || tool { 6. } else { 0. },
+            0.,
+        )),
+        background: b.active.then_some(Hsla::rgb(0x393c41, 1.)),
+        text_color: Some(Hsla::rgb(if b.active { 0xffffff } else { 0xdbdee1 }, 1.)),
+        radius: Some(4.),
+        text_size: Some(if select || favorite || tool {
+            if compact { 12. } else { 13. }
+        } else {
+            18.
         }),
         ..Style::default()
     };
@@ -112,7 +199,7 @@ unsafe fn button(builders: &Builders, b: &Button, tool: bool, compact: bool) -> 
                 0.86
             },
         },
-        children: &[text],
+        children: &children,
         ..Block::default()
     };
     // SAFETY: the button is new, its text interned and its click key bounded.
@@ -135,10 +222,10 @@ pub(super) unsafe fn mount(
     if !panel.strip.is_empty() {
         let tool = !panel.tools.is_empty();
         let mut children = Vec::new();
-        for b in panel.visible() {
+        for (b, width) in cells(panel) {
             // SAFETY: built on this thread during this render.
             children.push(
-                unsafe { button(builders, b, tool, panel.compact) }
+                unsafe { button(builders, b, tool, panel, width) }
                     .ok_or("button, style or click unavailable")?,
             );
         }
@@ -158,7 +245,7 @@ pub(super) unsafe fn mount(
         for b in &panel.favorites {
             // SAFETY: the worker assigns disjoint bounded keys to favorites.
             children.push(
-                unsafe { button(builders, b, false, panel.compact) }
+                unsafe { button(builders, b, false, panel, fav_width(panel)) }
                     .ok_or("favorite unavailable")?,
             );
         }
@@ -190,8 +277,9 @@ pub(super) unsafe fn mount(
         style: Style {
             flex: Some(Direction::Column),
             align: None,
-            padding: Some(Edges::xy(6.0, 1.0)),
-            background: Some(Hsla::rgb(0x808080, 0.06)),
+            padding: Some(Edges::xy(3.0, 0.0)),
+            gap: Some(4.),
+            background: Some(Hsla::rgb(0x1e1f22, 1.0)),
             ..row_style()
         },
         children: &rows,

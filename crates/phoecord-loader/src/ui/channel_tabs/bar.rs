@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options {
+    pub viewport: usize,
     pub open_new: bool,
     pub restore: bool,
     pub unread: bool,
@@ -27,6 +28,7 @@ impl Options {
                 .unwrap_or(default)
         };
         Self {
+            viewport: 0,
             open_new: read(plugin::OPEN_NEW),
             restore: read(plugin::RESTORE),
             unread: read(plugin::UNREAD),
@@ -36,7 +38,13 @@ impl Options {
     }
 
     fn width(self) -> usize {
-        if self.compact { 5 } else { 3 }
+        if self.viewport > 0 {
+            (self.viewport.saturating_sub(240) / 100).clamp(1, 32)
+        } else if self.compact {
+            5
+        } else {
+            3
+        }
     }
 }
 
@@ -124,6 +132,10 @@ impl Button {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Panel {
+    pub viewport: usize,
+    pub minimized: Vec<u8>,
+    pub menu: Vec<String>,
+    pub icons: HashMap<usize, String>,
     pub compact: bool,
     pub favorites: Vec<Button>,
     pub nav: Vec<Button>,
@@ -162,6 +174,20 @@ impl Panel {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gesture {
+    Move(u8),
+    Close,
+    Pin,
+    Minimize,
+    Duplicate,
+    Favorite,
+    Reopen,
+    Left,
+    Right,
+    Others,
+}
+
 #[derive(Debug, Default)]
 pub struct Bar {
     first: usize,
@@ -183,6 +209,61 @@ impl Bar {
         }
     }
 
+    pub fn gesture(
+        &mut self,
+        slot: u8,
+        op: Gesture,
+        tabs: &mut Tabs,
+        options: Options,
+    ) -> Option<Route> {
+        let i = tabs.book.index(slot)?;
+        let tab = tabs.book.tabs[i];
+        match op {
+            Gesture::Move(dest) => {
+                let to = tabs.book.index(dest)?;
+                tabs.book.tabs.remove(i);
+                tabs.book.tabs.insert(to, tab);
+            }
+            Gesture::Close => return self.press(Control::Edit(Action::Close(slot)), tabs, options),
+            Gesture::Pin => tabs.book.tabs[i].pinned = !tab.pinned,
+            Gesture::Minimize => tabs.book.tabs[i].minimized = !tab.minimized,
+            Gesture::Duplicate => {
+                let copy = tabs.book.insert(tab.route, i + 1, false)?;
+                return self.press(Control::Edit(Action::Select(copy)), tabs, options);
+            }
+            Gesture::Favorite => {
+                let list = &mut tabs.book.favorites;
+                if let Some(at) = list.iter().position(|r| *r == tab.route) {
+                    list.remove(at);
+                } else if list.len() < usize::from(LIMIT) {
+                    list.push(tab.route);
+                }
+            }
+            Gesture::Reopen => return self.press(Control::Edit(Action::Reopen), tabs, options),
+            Gesture::Left | Gesture::Right | Gesture::Others => {
+                let removed = tabs.active().is_some_and(|a| {
+                    a != slot
+                        && tabs.book.tab(a).is_some_and(|t| !t.pinned)
+                        && tabs.book.index(a).is_some_and(|j| {
+                            op == Gesture::Others || (j < i) == (op == Gesture::Left)
+                        })
+                });
+                for j in (0..tabs.book.tabs.len()).rev() {
+                    if j != i
+                        && !tabs.book.tabs[j].pinned
+                        && (op == Gesture::Others || (j < i) == (op == Gesture::Left))
+                    {
+                        tabs.remove(j);
+                    }
+                }
+                if removed {
+                    return self.press(Control::Edit(Action::Select(slot)), tabs, options);
+                }
+            }
+        }
+        self.reveal(tabs, Some(slot), options);
+        None
+    }
     pub fn press(&mut self, control: Control, tabs: &mut Tabs, options: Options) -> Option<Route> {
         let width = options.width();
         match control {
@@ -258,6 +339,31 @@ impl Bar {
         let active = tabs.active();
         let width = options.width();
         let mut panel = Panel {
+            viewport: options.viewport,
+            minimized: tabs
+                .book
+                .tabs
+                .iter()
+                .filter(|t| t.minimized)
+                .map(|t| t.slot)
+                .collect(),
+            menu: [
+                "duplicate",
+                "add-fav",
+                "remove-fav",
+                "minimize",
+                "expand",
+                "pin",
+                "unpin",
+                "close",
+                "others",
+                "right",
+                "reopen",
+                "left",
+            ]
+            .iter()
+            .map(|k| labels.get(&format!("channel-tabs-{k}")))
+            .collect(),
             compact: options.compact,
             notice,
             ..Panel::default()
@@ -272,6 +378,7 @@ impl Bar {
                 route,
                 slot: 0,
                 pinned: false,
+                minimized: false,
             };
             let name = title(
                 &tab,
@@ -326,7 +433,7 @@ impl Bar {
         if tabs.book.tabs.len() < usize::from(LIMIT) && tabs.shown.is_some() {
             panel.strip.push(Button::new(Edit(Duplicate), "+"));
         }
-        if tabs.can_reopen() || active.is_some() {
+        if options.viewport == 0 && (tabs.can_reopen() || active.is_some()) {
             panel
                 .strip
                 .push(Button::new(More, if self.expanded { "‹" } else { "⋯" }));
@@ -382,6 +489,19 @@ impl Bar {
                 panel
                     .tools
                     .push(Button::new(Edit(Reopen), labels.get("channel-tabs-reopen")));
+            }
+        }
+        for button in panel.strip.iter().chain(&panel.favorites) {
+            let route = match button.control {
+                Edit(Select(slot)) => tabs.book.tab(slot).map(|t| t.route),
+                OpenFavorite(i) => tabs.book.favorites.get(usize::from(i)).copied(),
+                _ => None,
+            };
+            if let Some(icon) = route
+                .and_then(|r| data.get(&r))
+                .and_then(|c| c.icon.as_ref())
+            {
+                panel.icons.insert(button.control.key(), icon.clone());
             }
         }
         panel
@@ -619,6 +739,7 @@ mod tests {
             slot: 0,
             route: route(21),
             pinned: true,
+            minimized: false,
         };
         let data = Channel {
             name: Some("🎵".repeat(32)),
