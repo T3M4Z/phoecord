@@ -777,147 +777,89 @@ mod tests {
         let file = crate::file::BinaryFile::parse(&path, &data).unwrap();
         let ix = Index::new(file.image(), file.desktop_isa().unwrap());
         let into = crate::locate::gpui::gpui(&ix).unwrap().div_into_any;
-        let cat = views(&ix).unwrap();
-        let cached = sites(&ix, cat.cached);
-        let mut found =
-            std::collections::BTreeMap::<usize, std::collections::BTreeSet<&str>>::new();
+        let mut targets = std::collections::BTreeMap::new();
         for name in PANE_NAMES {
-            for hit in ix.text(name) {
-                for (site, _) in ix.loads_of(hit..hit + 1) {
-                    let Some(owner) = ix.function(site) else {
-                        continue;
-                    };
-                    if owner.calls().contains(&cat.update)
-                        && named_calls(&ix, &owner, ix.isa.arg(2), ix.isa.arg(3))
-                            .iter()
-                            .any(|&(call, s)| call == cat.update && s.as_bytes() == *name)
-                    {
-                        found.entry(owner.start).or_default().insert("exact-update");
-                    }
-                    for table in owner.loads() {
-                        let Some(addr) = ix.image.read_usize(table + 32) else {
-                            continue;
-                        };
-                        if !(1..0x1000)
-                            .contains(&ix.image.read_usize(table + 8).unwrap_or_default())
-                            || !ix.image.is_function(addr)
-                        {
-                            continue;
-                        }
-                        let Ok(w) = ix.func(addr) else { continue };
-                        let borrows = w
-                            .loads()
-                            .into_iter()
-                            .filter_map(|at| ix.location_at(at))
-                            .filter(|loc| GPUI_APP.iter().any(|path| loc.ends_with(&ix, path)))
-                            .count();
-                        if borrows >= 2 || w.calls().contains(&cat.update) {
-                            found.entry(addr).or_default().insert("table");
-                        }
-                    }
-                }
-            }
-        }
-        let paths = ix
-            .locations()
-            .map(|loc| ix.str_of(loc.file).replace('\\', "/"))
-            .filter(|p| p.contains("/chat/pane") || p.ends_with("/pane.rs"))
-            .map(|p| p.split("/src/").last().unwrap().to_string())
-            .collect::<std::collections::BTreeSet<_>>();
-        let names = cat
-            .entries
-            .iter()
-            .filter(|e| {
-                e.name.to_lowercase().contains("pane")
-                    || e.name.contains("discord_desktop_chat::chat::")
-            })
-            .map(|e| &e.name)
-            .collect::<Vec<_>>();
-        println!(
-            "pane-check sources={paths:?} views={names:?} count={}",
-            found.len()
-        );
-        for name in PANE_NAMES {
-            for (_, w) in render_candidates(&ix, name, into, DISPATCH_MIN) {
-                found.entry(w).or_default().insert("RC1");
+            for (inner, w) in render_candidates(&ix, name, into, DISPATCH_MIN) {
+                targets.insert(w, "wrapper");
+                targets.insert(inner, "inner");
             }
         }
         for hit in ix.text(b"chat-pane") {
             for f in ix.loaders(hit..hit + 1) {
-                let parents = f.callers().iter().map(|g| g.size()).collect::<Vec<_>>();
-                let locs = f
-                    .loads()
-                    .into_iter()
-                    .filter_map(|a| ix.location_at(a))
-                    .filter(|loc| loc.ends_with(&ix, "chat/pane.rs"))
-                    .map(|l| l.line)
-                    .collect::<Vec<_>>();
-                let direct = f.calls().contains(&into);
-                println!(
-                    "pane-check chat-pane size={} parents={:?} pane={locs:?} converts={direct}",
-                    f.size(),
-                    parents.get(..parents.len().min(12))
-                );
-                for g in f.callers().iter().take(6) {
-                    found.entry(g.start).or_default().insert("parent");
-                    if g.size() < 1200 {
-                        for h in g.callers().iter().take(3) {
-                            found.entry(h.start).or_default().insert("grand");
-                        }
+                targets.insert(f.start, "root");
+                for g in f.callers() {
+                    targets.insert(g.start, "parent");
+                    for h in g.callers().iter().take(6) {
+                        targets.entry(h.start).or_insert("grand");
                     }
                 }
             }
         }
-        let mut lines = Vec::new();
-        for (addr, mut kinds) in found {
+        for (&addr, kind) in &targets {
             let f = ix.func(addr).unwrap();
-            if cached.iter().any(|s| s.call == addr) {
-                kinds.insert("cached");
-            }
-            if f.size() > 1800 {
-                continue;
-            }
             let steps = f.steps();
-            let mut s = String::new();
-            for st in &steps {
-                let Op::Call(to) = st.op else { continue };
-                let mut args = ['-'; 4];
-                for k in 0..4 {
-                    flow::follow(ix.isa, &steps, ix.isa.arg(k).unwrap(), |t, holds| {
-                        if t.at == st.at {
-                            for n in 0..4 {
-                                if holds(ix.isa.arg(n).unwrap()) {
-                                    args[n] = b"OCWA"[k] as char;
-                                }
-                            }
-                        }
-                    });
+            let mut uses = vec![['-'; 4]; steps.len()];
+            let mut fields = std::collections::BTreeSet::new();
+            flow::walk(ix.isa, &steps, |i, _, regs| {
+                for n in 0..4 {
+                    uses[i][n] = match regs[ix.isa.arg(n).unwrap() as usize] {
+                        Val::Stack(_) => 's',
+                        Val::Spilled { .. } => 'l',
+                        Val::Addr(_) => 'p',
+                        _ => '-',
+                    };
                 }
-                let tag = if to == cat.update {
-                    "U".into()
-                } else if to == into {
-                    "D".into()
-                } else {
-                    callee_size(&ix, to).to_string()
-                };
-                s += &format!(
-                    " {tag}{}",
-                    args.iter().collect::<String>().trim_end_matches('-')
-                );
+            });
+            for k in 0..4 {
+                let mut i = 0;
+                flow::follow(ix.isa, &steps, ix.isa.arg(k).unwrap(), |t, holds| {
+                    let a = b"OCWA"[k] as char;
+                    if let Op::Load { base, offset, .. }
+                    | Op::Store { base, offset, .. }
+                    | Op::Offset { base, offset, .. } = t.op
+                    {
+                        if holds(base) {
+                            fields.insert(format!(
+                                "{a}{}{}",
+                                if matches!(t.op, Op::Store { .. }) {
+                                    "w"
+                                } else {
+                                    "r"
+                                },
+                                if offset < 32 {
+                                    offset.to_string()
+                                } else {
+                                    "+".into()
+                                }
+                            ));
+                        }
+                    }
+                    for n in 0..4 {
+                        if holds(ix.isa.arg(n).unwrap()) {
+                            uses[i][n] = a;
+                        }
+                    }
+                    i += 1;
+                });
             }
-            if kinds.contains("RC1")
-                || kinds.contains("cached")
-                || kinds.contains("parent")
-                || kinds.contains("grand")
-                || s.contains("O-W")
-                || s.contains("D")
-                || s.contains("--W") && kinds.contains("table")
-            {
-                lines.push(format!("{kinds:?} size={} calls={s}", f.size()));
+            let mut s = String::new();
+            for (i, st) in steps.iter().enumerate() {
+                if let Op::Call(to) = st.op {
+                    if f.size() > 3000 && to != into && !uses[i].contains(&'O') {
+                        continue;
+                    }
+                    let tag = if to == into {
+                        "D".into()
+                    } else if let Some(t) = targets.get(&to) {
+                        format!("{t}{}", callee_size(&ix, to))
+                    } else {
+                        callee_size(&ix, to).to_string()
+                    };
+                    s += &format!(" {tag}{}", uses[i].iter().collect::<String>());
+                }
             }
-        }
-        for chunk in lines.chunks(10) {
-            println!("pane-check {chunk:?}");
+            let refs = ix.loaders(addr..addr + 1).len();
+            println!("pane-check {kind} {} refs={refs} {fields:?} {s}", f.size());
         }
         let pair = chat_pane(&ix, into);
         println!("pane-check unique={}", pair.is_ok());
