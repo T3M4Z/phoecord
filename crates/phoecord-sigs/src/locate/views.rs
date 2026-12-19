@@ -777,64 +777,85 @@ mod tests {
         let file = crate::file::BinaryFile::parse(&path, &data).unwrap();
         let ix = Index::new(file.image(), file.desktop_isa().unwrap());
         let into = crate::locate::gpui::gpui(&ix).unwrap().div_into_any;
-        let catalog = views(&ix);
-        let entries = catalog
-            .as_ref()
-            .map(|c| c.entries.as_slice())
-            .unwrap_or_default();
-        println!(
-            "pane-check catalog={} pane_entries={}",
-            entries.len(),
-            entries
-                .iter()
-                .filter(|e| e.name.ends_with("::ChatPaneView"))
-                .count()
-        );
+        let cat = views(&ix).unwrap();
+        let cached = sites(&ix, cat.cached);
+        let mut found =
+            std::collections::BTreeMap::<usize, std::collections::BTreeSet<&str>>::new();
         for name in PANE_NAMES {
-            let mut candidates = render_candidates(&ix, name, into, RENDER_MIN);
-            if candidates.is_empty() {
-                candidates = render_candidates(&ix, name, into, DISPATCH_MIN);
-            }
-            for (i, (inner, outer)) in candidates.iter().enumerate() {
-                let func = ix.func(*inner).unwrap();
-                let wrap = ix.func(*outer).unwrap();
-                let named = named_calls(&ix, &wrap, ix.isa.arg(2), ix.isa.arg(3));
-                let mut trace = Vec::new();
-                flow::walk(ix.isa, &wrap.steps(), |_, step, regs| {
-                    if let Op::Call(to) = step.op {
-                        let args = (0..4)
-                            .map(|k| match regs[ix.isa.arg(k).unwrap() as usize] {
-                                Val::Stack(s) => format!("local{s}"),
-                                Val::Spilled { .. } => "spill".into(),
-                                Val::Addr(_) => "static".into(),
-                                Val::Imm(_) => "literal".into(),
-                                _ => "?".into(),
-                            })
-                            .collect::<Vec<String>>();
-                        let tag = if catalog.as_ref().is_ok_and(|c| c.update == to) {
-                            "UPDATE"
-                        } else if to == *inner {
-                            "INNER"
-                        } else if to == into {
-                            "DIV"
-                        } else {
-                            ""
-                        };
-                        trace.push(format!("{tag}{}({})", callee_size(&ix, to), args.join(",")));
+            for hit in ix.text(name) {
+                for (site, _) in ix.loads_of(hit..hit + 1) {
+                    let Some(owner) = ix.function(site) else {
+                        continue;
+                    };
+                    if owner.calls().contains(&cat.update)
+                        && named_calls(&ix, &owner, ix.isa.arg(2), ix.isa.arg(3))
+                            .iter()
+                            .any(|&(call, s)| call == cat.update && s.as_bytes() == *name)
+                    {
+                        found.entry(owner.start).or_default().insert("exact-update");
                     }
-                });
-                let sizes = func
-                    .calls()
-                    .into_iter()
-                    .map(|to| callee_size(&ix, to))
-                    .collect::<Vec<_>>();
-                let names = named
-                    .iter()
-                    .map(|(_, n)| n)
-                    .filter(|n| type_path(n))
-                    .collect::<Vec<_>>();
-                println!("pane-check {i} names={names:?} trace={trace:?} nested={sizes:?}");
+                    for table in owner.loads() {
+                        let Some(addr) = ix.image.read_usize(table + 32) else {
+                            continue;
+                        };
+                        if !(1..0x1000)
+                            .contains(&ix.image.read_usize(table + 8).unwrap_or_default())
+                            || !ix.image.is_function(addr)
+                        {
+                            continue;
+                        }
+                        let Ok(w) = ix.func(addr) else { continue };
+                        let borrows = w
+                            .loads()
+                            .into_iter()
+                            .filter_map(|at| ix.location_at(at))
+                            .filter(|loc| GPUI_APP.iter().any(|path| loc.ends_with(&ix, path)))
+                            .count();
+                        if borrows >= 2 || w.calls().contains(&cat.update) {
+                            found.entry(addr).or_default().insert("table");
+                        }
+                    }
+                }
             }
+        }
+        let mut lines = Vec::new();
+        for (addr, mut kinds) in found {
+            let f = ix.func(addr).unwrap();
+            if cached.iter().any(|s| s.call == addr) {
+                kinds.insert("cached");
+            }
+            let steps = f.steps();
+            let mut s = String::new();
+            for st in &steps {
+                let Op::Call(to) = st.op else { continue };
+                let mut args = ['-'; 4];
+                for k in 0..4 {
+                    flow::follow(ix.isa, &steps, ix.isa.arg(k).unwrap(), |t, holds| {
+                        if t.at == st.at {
+                            for n in 0..4 {
+                                if holds(ix.isa.arg(n).unwrap()) {
+                                    args[n] = b"OCWA"[k] as char;
+                                }
+                            }
+                        }
+                    });
+                }
+                let tag = if to == cat.update {
+                    "U".into()
+                } else if to == into {
+                    "D".into()
+                } else {
+                    callee_size(&ix, to).to_string()
+                };
+                s += &format!(
+                    " {tag}{}",
+                    args.iter().collect::<String>().trim_end_matches('-')
+                );
+            }
+            lines.push(format!("{kinds:?} size={} calls={s}", f.size()));
+        }
+        for chunk in lines.chunks(4) {
+            println!("pane-check {chunk:?}");
         }
         let pair = chat_pane(&ix, into);
         println!("pane-check unique={}", pair.is_ok());
