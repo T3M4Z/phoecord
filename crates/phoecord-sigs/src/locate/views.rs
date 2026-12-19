@@ -842,11 +842,40 @@ mod tests {
                 found.entry(w).or_default().insert("RC1");
             }
         }
+        for hit in ix.text(b"chat-pane") {
+            for f in ix.loaders(hit..hit + 1) {
+                let parents = f.callers().iter().map(|g| g.size()).collect::<Vec<_>>();
+                let locs = f
+                    .loads()
+                    .into_iter()
+                    .filter_map(|a| ix.location_at(a))
+                    .filter(|loc| loc.ends_with(&ix, "chat/pane.rs"))
+                    .map(|l| l.line)
+                    .collect::<Vec<_>>();
+                let direct = f.calls().contains(&into);
+                println!(
+                    "pane-check chat-pane size={} parents={:?} pane={locs:?} converts={direct}",
+                    f.size(),
+                    parents.get(..parents.len().min(12))
+                );
+                for g in f.callers().iter().take(6) {
+                    found.entry(g.start).or_default().insert("parent");
+                    if g.size() < 1200 {
+                        for h in g.callers().iter().take(3) {
+                            found.entry(h.start).or_default().insert("grand");
+                        }
+                    }
+                }
+            }
+        }
         let mut lines = Vec::new();
         for (addr, mut kinds) in found {
             let f = ix.func(addr).unwrap();
             if cached.iter().any(|s| s.call == addr) {
                 kinds.insert("cached");
+            }
+            if f.size() > 1800 {
+                continue;
             }
             let steps = f.steps();
             let mut s = String::new();
@@ -878,15 +907,16 @@ mod tests {
             }
             if kinds.contains("RC1")
                 || kinds.contains("cached")
+                || kinds.contains("parent")
+                || kinds.contains("grand")
+                || s.contains("O-W")
                 || s.contains("D")
-                || s.contains("O")
-                || s.contains("--W")
-                || f.calls().iter().any(|to| callee_size(&ix, *to) > 3000)
+                || s.contains("--W") && kinds.contains("table")
             {
                 lines.push(format!("{kinds:?} size={} calls={s}", f.size()));
             }
         }
-        for chunk in lines.chunks(16) {
+        for chunk in lines.chunks(10) {
             println!("pane-check {chunk:?}");
         }
         let pair = chat_pane(&ix, into);
