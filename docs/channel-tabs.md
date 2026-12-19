@@ -1,0 +1,113 @@
+# ChannelTabs for Discord Phoenix
+
+Checked against code: 4c4a380e, 2026-12-19.
+
+ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. **Live verification is pending.** No specific Phoenix release has been verified with this strip in a signed-in client.
+
+## Install the fork
+
+Use an existing, authorized Discord Phoenix desktop installation and a working PhoeCord setup. The targets are **Windows x64 and Linux x64, Phoenix 2.0.x**. The loader checks the build family and the functions it needs at startup. A version number alone does not establish support. Electron, web, mobile, macOS and ARM are outside this implementation.
+
+Quit Phoenix completely, including its tray process. Extract this branch's build into its own folder. Keep the matching CLI and loader together. A standalone WASM package cannot install this feature. Leave the Discord installation and executable unchanged.
+
+| Platform | Files in the extracted folder | Commands from that folder |
+|---|---|---|
+| Windows, PowerShell | `phoecord.exe` and `loader\version.dll` | `.\phoecord.exe enable channel_tabs` then `.\phoecord.exe launch --channel phoenix --build installed` |
+| Linux | `phoecord` and `libphoecord_loader.so` | `./phoecord enable channel_tabs` then `./phoecord launch --channel phoenix --build installed` |
+
+The commands use your normal PhoeCord configuration and installed client. Run the executable in the extracted folder each time. A shortcut to an older or upstream build may start a different loader. Use the existing [PhoeCord runbook](RUNBOOK.md) for client detection and launch issues. The Windows loader belongs in the **loader subfolder**, away from the CLI and the system DLLs.
+
+Alternatively, enable **ChannelTabs** under PhoeCord's plugin settings and restart Phoenix through this build. Open a chat to see the strip. A full restart after changing the plugin switch ensures that the right view hooks are installed or removed.
+
+## Build from source
+
+Use stable Rust on x86-64, a native C/C++ toolchain and the repository's locked dependencies. Windows builds use the MSVC Rust target and Visual Studio C++ Build Tools. On Debian/Ubuntu the workspace checks also need `pkg-config` and `libasound2-dev`. Start in a fresh checkout.
+
+```sh
+git clone --branch feat/channel-tabs --single-branch https://github.com/T3M4Z/phoecord.git
+cd phoecord
+cargo build --release --locked -p phoecord-cli
+cargo build --release --locked -p phoecord-loader
+```
+
+On Linux run the commands in the table from `target/release`. On Windows stage the loader first in PowerShell.
+
+```powershell
+New-Item -ItemType Directory -Force target\release\loader
+Copy-Item target\release\phoecord_loader.dll target\release\loader\version.dll
+Set-Location target\release
+```
+
+For the workspace suite install `rustup target add wasm32-wasip2` and run `bash scripts/check.sh` or `powershell -File scripts/check.ps1` from the checkout root. The following focused checks need no account or Discord traffic.
+
+```sh
+cargo test --locked -p phoecord-loader --lib channel_tabs
+cargo test --locked -p phoecord-sigs --lib chat_pane
+cargo test --locked -p phoecord-cli --bin phoecord sigs::tests
+cargo test --locked -p phoecord-transport --lib phoenix_store::channels
+cargo test --locked -p phoecord-plugins --lib channel_tabs
+python3 -B -m unittest discover -s scripts -p test_channel_tabs.py
+```
+
+## Verification on this branch
+
+The x64 Linux and Windows release builds compiled. The Linux workspace suite passed with 3,554 tests and five ignored by default. Loader unit tests ran on a stock Debian kernel under QEMU because the cloud host lacks self-process reads. Proxy tests used a temporary directory outside a Git working tree. The separate TypeScript template check and the Rust 1.88 workspace check also passed. Wine ran 26 Windows ChannelTabs tests. The Linux loader rejected a stand-in application without the chat render pair.
+
+These checks cover the matching logic, a simulated GPUI tree, real file and SQLite access, launching a test process with a channel link, and selection from observed pane changes. They cannot establish the layout of a particular Phoenix build or whether the running client accepts server and DM links.
+
+## Use the strip
+
+- **+** duplicates the current channel or DM. Navigate in the sidebar to replace the new copy. The first tab stays where it was. Clicking a channel already in the strip selects its existing tab.
+- **Open in background tab** in a channel's context menu adds a tab without navigating. This needs the native channel menu and a readable entry in the current account's cache. Opening the same destination again reveals the existing tab. Use **+** for deliberate copies, including DMs.
+- Click a tab to request its chat. **…** in a title marks a pending request. The active highlight always follows a matching pane. An unconfirmed request gets **!** after five seconds. Click to retry or close it. No automatic retry loop runs.
+- **×** closes a tab. Closing the active tab requests the neighbor on the right, then the left at the end of the list. Closing the last tab leaves Phoenix in its current chat. Use **+** to add it back. Closing an inactive tab leaves the chat alone.
+- **⋯** opens actions for the active tab. Use the arrows to reorder it, pin or unpin it, close other tabs or close tabs to the right. Pinned tabs survive bulk closes and ordinary navigation. Click **★** on any pinned tab to unpin it, then **×** to close it, even if you have lost access to the channel. **Reopen** restores the last removed tab in this session.
+- **‹** and **›** page through the strip. A page holds three tabs or five in compact mode. Full strips do not evict other tabs. If a chat cannot be represented, no unrelated tab is highlighted. Close a tab to make room.
+- **#** marks a server channel and **@** a DM. Equal names can include a server name or a short numeric suffix. An unavailable name falls back to a localized label and four digits. A dot marks cached unread activity and a count marks mentions. Badges can lag behind Phoenix.
+
+| Setting in `[plugins.channel_tabs]` | Default | Effect |
+|---|---|---|
+| `enabled` | false | Register the native surface at startup |
+| `newTabOnNavigate` | false | Open a new tab for unrepresented chats during ordinary navigation. Otherwise reuse the active unpinned tab |
+| `restoreSelected` | false | Request the saved selection once after the first confirmed chat and a successful mount, if the destination is still cached |
+| `showUnread` | true | Show cached unread and mention indicators on inactive tabs |
+| `compact` | false | Fit five shorter tabs per page |
+| `diagnostics` | false | Log route categories and request outcomes without names or user, server and channel ids |
+
+To edit settings manually, quit Phoenix and run `phoecord paths`. In the reported configuration file find the existing `[plugins.channel_tabs]` section created by `enable`. Add or update the desired keys there. For the route test set `diagnostics = true` and `newTabOnNavigate = true`. Keep `restoreSelected = false` for the first run. Restart through this build.
+
+## Data and removal
+
+Run `phoecord paths` with this build to find the data directory. Each account has a private `plugins/channel_tabs/<account>.json` file with a format version, account id, ordered slots, channel and optional server ids, pins and the confirmed selection. Treat this file as personal data. Names, messages, credentials, drafts and pending requests are absent. Version 2 reads version 1 flat channel lists. A malformed, oversized, foreign or newer file is left intact and changes stay in memory. Quit Phoenix and move the affected file aside to start fresh.
+
+The loader reads only the active account's local channel, guild, recipient and read-state data. It never picks the most recently modified database as an account fallback. The account switcher's `desktop.main_account` in `roaming_prefs.json` takes precedence over an old `device_prefs.json` entry. If the desktop preference and running engine disagree, the strip waits for the account change to settle.
+
+Use `phoecord disable channel_tabs` from this build and restart. For one diagnostic launch set `PHOECORD_SKIP=channel_tabs` in the launching shell. To remove the fork, quit Phoenix, switch back to your usual PhoeCord launcher and remove the extracted build folder. Optionally remove only `plugins/channel_tabs` from PhoeCord's data directory. Leave Phoenix's cache and other plugins' data alone.
+
+## Check a real client
+
+1. **Check the installed executable without running it.** From this build run `phoecord sigs "<path to Phoenix executable>" --no-addresses > tabs-sigs.txt`. On Linux pass the actual `bin/discord-phoenix` ELF, on Windows the Phoenix channel's EXE. Check both `chat_pane_render` and `chat_pane_element_render`. The global command can fail on unrelated locators. A successful pair still needs the element, style, text, click and frame functions at launch.
+2. **Enable diagnostics**, restart, then open a regular text channel A. Inspect the strip above the chat. Open B on the same server and C on another server in background tabs. Verify A stays visible. If the menu is unavailable, switch on `newTabOnNavigate` and visit A, B and C in sequence. Add a DM by visiting it with that option on or using **+** before changing chats.
+3. **Use tab buttons** to go A → B → C → DM → A. Wait for the chat and highlight together at each step. Check that Phoenix keeps one main window. Then use the sidebar and history without tab buttons. Confirm the selected tab follows the displayed chat. Try a group DM and rapid clicks.
+4. **Exercise layout and recovery.** Duplicate, pin, reorder, unpin, close each kind of tab and reopen. Page through at least six tabs, resize the window, change themes and open and close settings. Verify each control fires once and messages, composer and scroll area remain accessible. Check that changing accounts never exposes the previous account's tabs.
+5. **Restart and fail safely.** Compare startup with `restoreSelected` off and on. Try a saved destination that is no longer accessible. Confirm that it never loops, a failed request does not light the wrong tab and the stale tab can be closed. Disable, restart, re-enable and restart. Expect exactly one strip on the next chat.
+6. **Review the evidence locally.** On Windows the default log is `%LOCALAPPDATA%\PhoeCord\loader.log`. Linux uses `$PHOECORD_DATA/loader.log` or the normal XDG data folder, usually `~/.local/share/phoecord/loader.log`. Portable setups may use another directory. Check `channel tabs: registered paired chat renders`, `mounted on chat pane`, then `navigation handed off` and `navigation confirmed`. A timeout may mean the client rejected the link. Registration alone does not establish that both hooks installed. Look for an `off` line for ChannelTabs or either `view wrap: chat_pane` target. Switch diagnostics off after testing.
+
+The optional Python 3 helper prints only fixed labels and counts. Use `py -3` in place of `python3` on Windows. The commands below assume the repository root or the extracted bundle.
+
+```sh
+python3 scripts/check_channel_tabs.py --sigs tabs-sigs.txt
+python3 scripts/check_channel_tabs.py --log "<path to loader.log>" --require-routes
+```
+
+The second check expects one mounted launch, the four confirmed tab transitions and a separate observed pane change. It cannot verify the visual layout, test access permissions or prove that the correct message content is on screen. Report only the platform, Phoenix build, fork commit and redacted counts. Keep raw logs, account files and cache databases private.
+
+## Implementation and limits
+
+The [native integration](ARCHITECTURE.md#channeltabs-in-the-chat-pane-p86-fork) pairs a structurally located view render with its GPUI element closure. The borrowed view provides the channel. The completed element is moved into a flexible column once. The existing click router, frame notifications and per-view guards handle interaction. A worker owns account files, read-only SQLite access and navigation. The plugin contributes its switch, translations, settings and channel-menu action through the existing registry. The frozen plugin ABI, WIT and IPC are unchanged.
+
+Navigation hands `discord://-/channels/<server-or-@me>/<channel>` to the current Phoenix executable as one argument. This depends on the client's single-instance forwarding and support for those links. Clicks within 80 ms coalesce. A child process starting alone cannot change the highlighted channel. No REST request, gateway message or typing event is used to infer which pane is visible. The optional typing view supplies missing route metadata only for the same locally rendered channel.
+
+The implementation targets a single main chat pane. It does not manage separate pop-outs, per-tab scroll positions or drafts. Phoenix retains control of those. Paging and move buttons cover overflow and reordering. There is no global keyboard or wheel capture, drag-and-drop or separate bookmark bar. Stale cache entries can still describe a channel whose permissions changed.
+
+The [BetterDiscord ChannelTabs plugin](https://github.com/samfundev/BetterDiscordStuff/tree/a38bba78ddb961e7f1a8d98a99350dd420175584/src/ChannelTabs) (MIT) and [Equicord's tabs](https://github.com/Equicord/Equicord/tree/5e7e680dd4dbfe865069a322565c50440948539d/src/equicordplugins/channelTabs) (GPL-3.0) informed the interaction design. Public observations of the [pane's channel field](https://github.com/sunbird-tools/sunbird/blob/671c04f22d7e088d0c0765b7223543aa19e35d2d/crates/runtime-desktop/src/sticker.rs#L26-L31) and [client handoff](https://github.com/sunbird-tools/sunbird/blob/671c04f22d7e088d0c0765b7223543aa19e35d2d/crates/plugin-harness/src/live.rs#L585) informed the checks. The implementation uses PhoeCord's own Rust components. No third-party plugin code or assets were copied.

@@ -6,7 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
-- ChannelTabs (P.86, `channel_tabs`, off by default). Adds native chat tabs with account-specific sessions and a channel menu action on compatible Windows and Linux x64 Phoenix builds. Restart after enabling. Live client verification pending.
+- [ChannelTabs](channel-tabs.md) (P.86, `channel_tabs`, off by default). Adds native chat tabs with account-specific sessions and a channel menu action on compatible Windows and Linux x64 Phoenix builds. Restart after enabling. Live client verification pending.
 
 - SuperReactionTweaks (off by default, Windows): the reaction picker opens with Super Reaction on for users with Nitro (P.45). Not checked live.
 
