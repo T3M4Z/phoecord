@@ -502,7 +502,7 @@ gui-settings-motion = Ruch
 gui-settings-motion-hint = Wyłącz animacje w tym oknie.
 gui-settings-motion-switch = Ogranicz ruch
 gui-logs-verbose = Włącz szczegółowe logi
-gui-logs-hint = Włącz i powtórz problem. „Zbierz logi” zapisze plik zip w folderze Pobrane: wyślij go osobie, która naprawia błąd. Tokeny, ciasteczka, adresy e-mail i ID Discorda są ukryte, nic nie wysyła się samo.
+gui-logs-hint = Włącz i powtórz problem. „Zbierz logi” zapisze plik zip w folderze Pobrane: logi PhoeCord, włączone wtyczki i, w Windows, własny log Discorda Phoenix. Wyślij go osobie, która naprawia błąd. Tokeny, ciasteczka, adresy e-mail i ID Discorda są ukryte, nic nie wysyła się samo.
 gui-logs-collect = Zbierz logi
 gui-logs-done = Plik { $name } jest w folderze Pobrane. Wyślij go osobie, która naprawia błąd.
 gui-logs-failed = Nie udało się zebrać logów: { $why }
@@ -563,6 +563,8 @@ gui-credits = Podziękowania
 gui-credits-pdstheme = Motywy: PDSTheme autorstwa PrikolProvider (MIT)
 gui-credits-simple-icons = Ikony kont: Simple Icons (CC0)
 gui-credits-midnight = Motyw Midnight: Midnight autorstwa refact0r (MIT)
+gui-credits-catppuccin = Motywy Catppuccin: Catppuccin dla Discorda (MIT)
+gui-credits-clearvision = Motyw ClearVision: ClearVision v7 autorstwa ClearVision Team (Apache-2.0)
 
 # Loader install and reinstall (1.5.6)
 cli-step-loader-wanted = włączenie loadera dla Discorda { $channel }
@@ -1126,7 +1128,9 @@ phoenix-translate-translating = Tłumaczenie…
 phoenix-translate-from = Przetłumaczono z: { $language }
 phoenix-translate-failed = Nie udało się przetłumaczyć: { $error }
 phoenix-translate-dismiss = Odrzuć
+phoenix-translate-copy = Kopiuj
 phoenix-translate-button = Przetłumacz
+phoenix-remove-deleted-button = Usuń
 phoenix-chatbar-silent-enable = Włącz cichą wiadomość
 phoenix-chatbar-silent-disable = Wyłącz cichą wiadomość
 # Phoenix: MessageLogger on the message row (task 2.4.9)

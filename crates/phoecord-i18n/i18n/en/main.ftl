@@ -498,7 +498,7 @@ gui-settings-motion = Motion
 gui-settings-motion-hint = Turn off animations in this window.
 gui-settings-motion-switch = Reduce motion
 gui-logs-verbose = Enable verbose logs
-gui-logs-hint = Turn on before repeating a problem. “Collect logs” puts a zip in Downloads to send to whoever is fixing it. Tokens, cookies, emails and Discord ids are masked, and nothing is sent by itself.
+gui-logs-hint = Turn on before repeating a problem. “Collect logs” puts a zip in Downloads to send to whoever is fixing it: PhoeCord's logs, the plugins that are on and, on Windows, Discord Phoenix's own log. Tokens, cookies, emails and Discord ids are masked, and nothing is sent by itself.
 gui-logs-collect = Collect logs
 gui-logs-done = { $name } is in Downloads. Send it to whoever is fixing the problem.
 gui-logs-failed = Could not collect the logs: { $why }
@@ -559,6 +559,8 @@ gui-credits = Credits
 gui-credits-pdstheme = Themes: PDSTheme by PrikolProvider (MIT)
 gui-credits-simple-icons = Account icons: Simple Icons (CC0)
 gui-credits-midnight = Midnight theme: Midnight by refact0r (MIT)
+gui-credits-catppuccin = Catppuccin themes: Catppuccin for Discord (MIT)
+gui-credits-clearvision = ClearVision theme: ClearVision v7 by the ClearVision Team (Apache-2.0)
 
 # Loader install and reinstall (1.5.6)
 cli-step-loader-wanted = loader opt-in for Discord { $channel }
@@ -1142,7 +1144,9 @@ phoenix-translate-translating = Translating…
 phoenix-translate-from = Translated from { $language }
 phoenix-translate-failed = Could not translate: { $error }
 phoenix-translate-dismiss = Dismiss
+phoenix-translate-copy = Copy
 phoenix-translate-button = Translate
+phoenix-remove-deleted-button = Remove
 phoenix-chatbar-silent-enable = Enable Silent Message
 phoenix-chatbar-silent-disable = Disable Silent Message
 # Phoenix: MessageLogger on the message row (task 2.4.9)

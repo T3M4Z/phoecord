@@ -144,6 +144,9 @@ pub mod gateway_send;
 pub mod gateway_send_text;
 /// The author's name in a message's header, to draw after it (P.10).
 pub mod header_name;
+/// Translate's button in the client's native message hover bar (P.96).
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+pub mod hover_bar;
 /// A card shown while the pointer is over a view's element (task P.25).
 pub mod hover_card;
 /// A picture from an `https` URL, built by the client's own functions (task 2.4.12).
@@ -157,6 +160,7 @@ pub mod kit_draw;
 pub mod member_header;
 /// MentionAvatars: an avatar beside a user mention in messages (P.36).
 pub mod mention_avatars;
+pub mod mention_colour;
 /// Which plugin entries a context menu draws for its message or channel.
 #[cfg(native_hooks)]
 pub mod menu_gate;
@@ -314,6 +318,9 @@ pub mod theme;
 #[cfg(feature = "dll")]
 pub mod title_bar;
 pub mod toolbox;
+/// Translate's translations and message channels pushed by the proxy for message rows.
+#[cfg(feature = "dll")]
+pub mod translations;
 /// The 2.4.23 plugins' one-instruction client patches, found structurally (SpotifyTweaks, ...).
 pub mod tweaks;
 /// TypingTweaks' typing line, drawn with the UI kit (task 2.3.15).
@@ -322,7 +329,7 @@ pub mod typing;
 pub mod typing_row;
 /// BetterUploadButton: a plain click on "+" opens the file dialog, Shift+click the menu.
 pub mod upload_button;
-/// CallTimer's time inside the user area's panel stack, on the stack's own `Div` (Sunbird's way).
+/// CallTimer's time inside the user area's panel stack, on the stack's own `Div` (the reference mod way).
 pub mod user_stack;
 pub mod view_layout;
 pub mod view_wrap;

@@ -503,7 +503,7 @@ gui-settings-motion = Анимации
 gui-settings-motion-hint = Выключить анимации в этом окне.
 gui-settings-motion-switch = Меньше движения
 gui-logs-verbose = Включить подробные логи
-gui-logs-hint = Включите и повторите проблему. «Собрать логи» положит zip в «Загрузки»: отправьте его тому, кто чинит. Токены, куки, email и ID Discord скрыты, само ничего не отправляется.
+gui-logs-hint = Включите и повторите проблему. «Собрать логи» положит zip в «Загрузки»: логи PhoeCord, включённые плагины и, в Windows, собственный лог Discord Phoenix. Отправьте его тому, кто чинит. Токены, куки, email и ID Discord скрыты, само ничего не отправляется.
 gui-logs-collect = Собрать логи
 gui-logs-done = Файл { $name } лежит в «Загрузках». Отправьте его тому, кто чинит проблему.
 gui-logs-failed = Не получилось собрать логи: { $why }
@@ -564,6 +564,8 @@ gui-credits = Благодарности
 gui-credits-pdstheme = Темы: PDSTheme от PrikolProvider (MIT)
 gui-credits-simple-icons = Значки аккаунтов: Simple Icons (CC0)
 gui-credits-midnight = Тема Midnight: Midnight от refact0r (MIT)
+gui-credits-catppuccin = Темы Catppuccin: Catppuccin для Discord (MIT)
+gui-credits-clearvision = Тема ClearVision: ClearVision v7 от ClearVision Team (Apache-2.0)
 
 # Установка и переустановка загрузчика (1.5.6)
 cli-step-loader-wanted = выбор загрузчика для Discord { $channel }
@@ -1150,7 +1152,9 @@ phoenix-translate-translating = Перевод…
 phoenix-translate-from = Переведено с языка: { $language }
 phoenix-translate-failed = Не удалось перевести: { $error }
 phoenix-translate-dismiss = Скрыть
+phoenix-translate-copy = Копировать
 phoenix-translate-button = Перевести
+phoenix-remove-deleted-button = Убрать
 phoenix-chatbar-silent-enable = Включить тихое сообщение
 phoenix-chatbar-silent-disable = Выключить тихое сообщение
 # Phoenix: MessageLogger on the message row (task 2.4.9)

@@ -29,7 +29,7 @@ use std::sync::{
 };
 use std::time::Duration;
 
-pub const KEYS: usize = click::ROUTED_KEYS + (16 << 20);
+pub const KEYS: usize = click::ROUTED_KEYS + (17 << 20);
 static BRIDGE: OnceLock<Arc<Bridge>> = OnceLock::new();
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

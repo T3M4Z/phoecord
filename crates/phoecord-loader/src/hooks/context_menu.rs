@@ -13,7 +13,7 @@
 //!   anchor entry's own click handler (its closure captures them; [`IdSource::Closure`]). The
 //!   message menu reads them from the build function's context: its `call` in the live caller is
 //!   pointed at a stub next to the client (a `call rel32` reaches ±2 GiB) that jumps to
-//!   [`build_entry`] ([`IdSource::BuildCall`]). No build function is patched: Sunbird already has
+//!   [`build_entry`] ([`IdSource::BuildCall`]). No build function is patched: the reference mod already has
 //!   a jump on the message menu's.
 //!
 //! A record's click handler is an `Rc<dyn Fn>`: PhoeCord's points at an `RcBox` it keeps for the
@@ -2072,7 +2072,7 @@ fn click_of(menu: &Menu, template: &[u8]) -> Option<MenuClick> {
         return (user != 0).then_some(MenuClick::User {
             user_id: user,
             guild_id: (guild != 0).then_some(guild),
-            channel_id: None,
+            channel_id: crate::hooks::row_ui::last_channel(),
         });
     }
     let Some(offsets) = &menu.closure else {
@@ -2095,7 +2095,7 @@ fn click_of(menu: &Menu, template: &[u8]) -> Option<MenuClick> {
         MenuKind::User => Some(MenuClick::User {
             user_id: ids.user?,
             guild_id: ids.guild,
-            channel_id: ids.channel,
+            channel_id: ids.channel.or_else(crate::hooks::row_ui::last_channel),
         }),
         MenuKind::Channel => Some(MenuClick::Channel {
             channel_id: ids.channel?,
@@ -2636,7 +2636,7 @@ extern "C" fn noop_drop(_value: usize) {}
 
 /// The handler's call slots: `Fn(&ClickEvent, &mut Window, &mut App)` with `self` (the value in
 /// PhoeCord's `RcBox`: the slot index) first.
-extern "C" fn on_click(value: *const u64, _event: usize, window: usize, _app: usize) {
+extern "C" fn on_click(value: *const u64, _event: usize, window: usize, app: usize) {
     let Some(state) = STATE.get() else { return };
     state.breaker.guard(
         &state.log,
@@ -2688,6 +2688,15 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, _app: us
                 pin_dms::shared_pins().click_now(&slot.entry, user_id, guild_id, channel_id);
             }
             let sink = state.sink.clone();
+            if slot.plugin == "translate"
+                && slot.entry == "translate"
+                && let MenuClick::Message { message_id, .. } = click
+            {
+                // The translation is drawn under this row: wake it now and while the answer is
+                // on its way (P.96).
+                // SAFETY: a click runs on the UI thread with the client's own app, outside a draw.
+                unsafe { crate::hooks::row_ui::wake_row(app, message_id) };
+            }
             let _ = std::thread::Builder::new()
                 .name("phoecord-menu-click".into())
                 .spawn(move || sink.click(&slot.plugin, &slot.entry, click));
@@ -2723,7 +2732,7 @@ pub(crate) unsafe fn redirect_call(site: usize, to: usize) -> Result<usize, Hook
 
 #[cfg(windows)]
 /// [`redirect_call`] with `island` run in front of `to`: the stub is `island` followed by the
-/// jump, so the island can hand `to` what the caller has at the call (Sunbird's islands: the
+/// jump, so the island can hand `to` what the caller has at the call (the reference mod islands: the
 /// caller's frame register as one more argument). Returns the call's old target.
 ///
 /// # Safety
