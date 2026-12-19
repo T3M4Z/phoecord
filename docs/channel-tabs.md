@@ -1,6 +1,6 @@
 # ChannelTabs for Discord Phoenix
 
-Checked against code: 4c4a380e, 2026-12-19.
+[Static check on Windows Stable 2.0.101989](https://github.com/T3M4Z/phoecord/actions/runs/50518964171), 2026-12-19. RC1 found three short dispatchers beside the view name. RC2 follows their direct calls and requires the native `chat-pane` ID with its length, unchanged view, window and context arguments, and a final conversion into the caller's result slot. One pair passed, including both entry checks. The element, style, text, click and frame targets resolved. This check reads the official image without running the client.
 
 ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. **Live verification is pending.** No specific Phoenix release has been verified with this strip in a signed-in client.
 
@@ -104,7 +104,7 @@ The second check expects one mounted launch, the four confirmed tab transitions 
 
 ## Implementation and limits
 
-The [native integration](ARCHITECTURE.md#channeltabs-in-the-chat-pane-p86-fork) pairs a structurally located view render with its GPUI element closure. The borrowed view provides the channel. The completed element is moved into a flexible column once. The existing click router, frame notifications and per-view guards handle interaction. A worker owns account files, read-only SQLite access and navigation. The plugin contributes its switch, translations, settings and channel-menu action through the existing registry. The frozen plugin ABI, WIT and IPC are unchanged.
+The [native integration](ARCHITECTURE.md#channeltabs-in-the-chat-pane-p86-fork) pairs a structurally located view render with the outer GPUI render. The borrowed view provides the channel. The completed element is moved into a flexible column once. The existing click router, frame notifications and per-view guards handle interaction. A worker owns account files, read-only SQLite access and navigation. The plugin contributes its switch, translations, settings and channel-menu action through the existing registry. The frozen plugin ABI, WIT and IPC are unchanged.
 
 Navigation hands `discord://-/channels/<server-or-@me>/<channel>` to the current Phoenix executable as one argument. This depends on the client's single-instance forwarding and support for those links. Clicks within 80 ms coalesce. A child process starting alone cannot change the highlighted channel. No REST request, gateway message or typing event is used to infer which pane is visible. The optional typing view supplies missing route metadata only for the same locally rendered channel.
 
