@@ -46,8 +46,15 @@ def events(lines):
         if not match:
             continue
         source, message = match.groups()
-        if message.startswith("client build: version "):
+        # A failed startup can end before the build or the hooks are logged.
+        if (message.startswith("client build: version ")
+                or (message.startswith("phoecord-loader ") and " started in " in message)):
             pid, counts, in_flight = source, Counter(), False
+            continue
+        # Registration precedes the individual detour installation results.
+        if source == pid and any(message.startswith(f"view wrap: {name} off (") for name in TARGETS):
+            counts["off"] += 1
+            in_flight = False
             continue
         if not message.startswith("channel tabs: "):
             continue

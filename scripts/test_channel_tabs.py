@@ -27,6 +27,17 @@ class Diagnostics(unittest.TestCase):
             self.path.write_text(lines[0] + "\n  chat_pane_element_render  не найдена", encoding=encoding)
             self.assertFalse(check.report_targets(self.path))
 
+    def test_early_failure_or_an_uninstalled_hook_prevents_a_stale_success(self):
+        lines = [
+            "[1.000] [pid 9] channel tabs: registered paired chat renders",
+            "[1.010] [pid 9] channel tabs: mounted on chat pane",
+        ]
+        for name in check.TARGETS:
+            failed = f"[1.011] [pid 9] view wrap: {name} off (incompatible)"
+            self.assertEqual(check.events(lines + [failed])["off"], 1)
+        lines.append("[2.000] [pid 12] phoecord-loader 1.3.8 started in example")
+        self.assertEqual(check.events(lines)["mounted"], 0)
+
     def test_a_spawn_alone_and_a_confirm_without_a_spawn_do_not_count(self):
         lines = [
             "[1.000] [pid 23] channel tabs: registered paired chat renders",
