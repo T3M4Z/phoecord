@@ -3,7 +3,7 @@
 
 use super::{Action, LIMIT, Route, Tab, Tabs};
 use phoecord_i18n::PluginStrings;
-use phoecord_plugins::channel_tabs::{ID, OPTIONS};
+use phoecord_plugins::channel_tabs::{self as plugin, ID};
 use phoecord_transport::{config::Config, phoenix_store::channels::Channel};
 use std::collections::HashMap;
 
@@ -13,12 +13,12 @@ pub struct Options {
     pub restore: bool,
     pub unread: bool,
     pub compact: bool,
+    pub diagnostics: bool,
 }
 
 impl Options {
     pub fn from_config(config: &Config) -> Self {
-        let read = |key| {
-            let &(name, default, _) = &OPTIONS[key];
+        let read = |(name, default, _): plugin::Toggle| {
             config
                 .plugins
                 .get(ID)
@@ -27,10 +27,11 @@ impl Options {
                 .unwrap_or(default)
         };
         Self {
-            open_new: read(0),
-            restore: read(1),
-            unread: read(2),
-            compact: read(3),
+            open_new: read(plugin::OPEN_NEW),
+            restore: read(plugin::RESTORE),
+            unread: read(plugin::UNREAD),
+            compact: read(plugin::COMPACT),
+            diagnostics: read(plugin::TRACE),
         }
     }
 

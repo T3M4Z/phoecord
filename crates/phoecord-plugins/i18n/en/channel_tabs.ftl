@@ -3,6 +3,7 @@ channel-tabs-auto = Open new channels in separate tabs
 channel-tabs-restore = Return to the selected tab at startup when available
 channel-tabs-unread = Show cached unread messages and mentions
 channel-tabs-compact = Compact tabs
+channel-tabs-diagnostics = Log navigation results without names or IDs
 channel-tabs-pin = Pin
 channel-tabs-unpin = Unpin
 channel-tabs-others = Close others

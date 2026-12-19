@@ -3,6 +3,7 @@ channel-tabs-auto = Открывать новые каналы в отдельн
 channel-tabs-restore = При запуске возвращаться к выбранной вкладке, если она доступна
 channel-tabs-unread = Показывать непрочитанные сообщения и упоминания из кэша
 channel-tabs-compact = Компактные вкладки
+channel-tabs-diagnostics = Записывать результаты переходов без имён и ID
 channel-tabs-pin = Закрепить
 channel-tabs-unpin = Открепить
 channel-tabs-others = Закрыть другие

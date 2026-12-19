@@ -3,6 +3,7 @@ channel-tabs-auto = Otwieraj nowe kanały w osobnych kartach
 channel-tabs-restore = Po uruchomieniu wróć do wybranej karty, jeśli jest dostępna
 channel-tabs-unread = Pokaż nieprzeczytane wiadomości i wzmianki z pamięci podręcznej
 channel-tabs-compact = Kompaktowe karty
+channel-tabs-diagnostics = Zapisuj wyniki nawigacji bez nazw i identyfikatorów
 channel-tabs-pin = Przypnij
 channel-tabs-unpin = Odepnij
 channel-tabs-others = Zamknij inne

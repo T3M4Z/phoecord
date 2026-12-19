@@ -76,6 +76,12 @@ impl Navigator {
             .map_or(poll, |when| when.saturating_duration_since(now).min(poll))
     }
 
+    /// Only a route that was actually handed to the client can be counted
+    /// as a confirmed command in the optional integration diagnostics.
+    pub fn handed_off(&self) -> bool {
+        self.deadline.is_some()
+    }
+
     pub fn cancel(&mut self) {
         self.queued = None;
         self.deadline = None;
@@ -190,10 +196,12 @@ test "$#" = 1 && test -z "$LD_PRELOAD" && printf %s "$1" > "$RECEIPT"
                     .spawn()),
                 Step::HandedOff
             );
+            assert!(nav.handed_off());
             assert!(nav.children[0].wait().unwrap().success());
             assert_eq!(std::fs::read_to_string(&receipt).unwrap(), route.link());
             assert_eq!(nav.step(start + TIMEOUT, |_| panic!()), Step::Failed);
             assert!(nav.children.is_empty());
+            assert!(!nav.handed_off());
             assert_eq!(
                 nav.step(start + TIMEOUT + TIMEOUT, |_| panic!()),
                 Step::Waiting

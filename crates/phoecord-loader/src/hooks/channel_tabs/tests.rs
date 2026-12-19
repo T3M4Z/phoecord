@@ -535,3 +535,41 @@ fn a_busy_handoff_retries_without_waiting_inside_a_render() {
     assert!(c.bridge.dirty.load(Ordering::Acquire));
     assert_eq!(c.bridge.drawn.load(Ordering::Acquire), 0);
 }
+
+#[test]
+fn route_diagnostics_are_opt_in_and_never_treat_an_unsent_request_as_a_handoff() {
+    let mut c = Client::new();
+    let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let output = messages.clone();
+    Arc::get_mut(&mut c.bridge).unwrap().log = Arc::new(move |line| {
+        output.lock().unwrap().push(line.to_owned());
+    });
+    c.paint(A);
+    c.click(Input::Background(B, None));
+    c.paint(A);
+    assert!(messages.lock().unwrap().is_empty());
+    c.config
+        .plugins
+        .get_mut(ID)
+        .unwrap()
+        .insert("diagnostics".into(), true.into());
+    c.click(action(Action::Select(1)));
+    // A native sidebar click reaches B before the coalescing deadline.
+    for channel in [B, C, DM, A] {
+        c.paint(channel);
+    }
+    let trace = messages.lock().unwrap().join("\n");
+    assert!(trace.contains("navigation requested"));
+    assert!(!trace.contains("navigation confirmed"));
+    for label in [
+        "same server",
+        "cross server",
+        "server to dm",
+        "dm to server",
+    ] {
+        assert!(trace.contains(&format!("pane observed ({label})")));
+    }
+    assert!(!trace.chars().any(|c| c.is_ascii_digit()));
+    assert!(!trace.contains("friend"));
+    assert!(!trace.contains("general"));
+}

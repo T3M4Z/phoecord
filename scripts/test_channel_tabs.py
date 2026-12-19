@@ -1,0 +1,58 @@
+"""Offline diagnostic tests. Run with python -m unittest discover -s scripts -p test_channel_tabs.py."""
+
+import contextlib
+import io
+import tempfile
+import unittest
+from pathlib import Path
+
+import check_channel_tabs as check
+
+
+class Diagnostics(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "report"
+        self.output = io.StringIO()
+        redirect = contextlib.redirect_stdout(self.output)
+        redirect.__enter__()
+        self.addCleanup(redirect.__exit__, None, None, None)
+
+    def test_both_targets_required_in_all_languages(self):
+        for status, encoding in [("found", "utf-8"), ("найдена", "utf-16"), ("znaleziono", "utf-8-sig")]:
+            lines = [f"  {name}  {status}" for name in check.TARGETS]
+            self.path.write_text("\n".join(lines), encoding=encoding)
+            self.assertTrue(check.report_targets(self.path))
+            self.path.write_text(lines[0] + "\n  chat_pane_element_render  не найдена", encoding=encoding)
+            self.assertFalse(check.report_targets(self.path))
+
+    def test_a_spawn_alone_and_a_confirm_without_a_spawn_do_not_count(self):
+        lines = [
+            "[1.000] [pid 23] channel tabs: registered paired chat renders",
+            "[1.002] [pid 23] channel tabs: mounted on chat pane",
+            "[1.003] [pid 23] channel tabs: pane observed (initial server)",
+            "[1.004] [pid 23] private sample that must stay local",
+            "[1.005] [pid 23] channel tabs: navigation confirmed (same server)",
+            "[1.006] [pid 23] channel tabs: navigation handed off",
+            "[1.007] [pid 24] channel tabs: navigation confirmed (same server)",
+            "[1.008] [pid 23] channel tabs: navigation failed or timed out",
+        ]
+        counts = check.events(lines)
+        self.assertEqual(counts["same server"], 0)
+        self.assertEqual(counts["other pane changes"], 0)
+        self.assertEqual(counts["unconfirmed"], 1)
+        for route in check.ROUTES:
+            lines += [
+                "[2.001] [pid 23] channel tabs: navigation handed off",
+                f"[2.002] [pid 23] channel tabs: navigation confirmed ({route})",
+            ]
+        self.path.write_text("\n".join(lines), encoding="utf-8")
+        self.assertFalse(check.report_log(self.path, True))
+        lines.append("[3.000] [pid 23] channel tabs: pane observed (same server)")
+        self.path.write_text("\n".join(lines), encoding="utf-8")
+        self.assertTrue(check.report_log(self.path, True))
+        self.assertNotIn("private sample", self.output.getvalue())
+        lines.append("[4.000] [pid 29] client build: version 2.0.1")
+        self.path.write_text("\n".join(lines), encoding="utf-8")
+        self.assertFalse(check.report_log(self.path, False))

@@ -6,12 +6,13 @@ use phoecord_core::{Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugi
 pub const ID: &str = "channel_tabs";
 pub const MENU: &str = "open_in_tab";
 
-pub const OPTIONS: &[(&str, bool, &str)] = &[
-    ("newTabOnNavigate", false, "channel-tabs-auto"),
-    ("restoreSelected", false, "channel-tabs-restore"),
-    ("showUnread", true, "channel-tabs-unread"),
-    ("compact", false, "channel-tabs-compact"),
-];
+pub type Toggle = (&'static str, bool, &'static str);
+pub const OPEN_NEW: Toggle = ("newTabOnNavigate", false, "channel-tabs-auto");
+pub const RESTORE: Toggle = ("restoreSelected", false, "channel-tabs-restore");
+pub const UNREAD: Toggle = ("showUnread", true, "channel-tabs-unread");
+pub const COMPACT: Toggle = ("compact", false, "channel-tabs-compact");
+pub const TRACE: Toggle = ("diagnostics", false, "channel-tabs-diagnostics");
+pub const OPTIONS: &[Toggle] = &[OPEN_NEW, RESTORE, UNREAD, COMPACT, TRACE];
 
 pub struct ChannelTabs(Manifest);
 

@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Read-only ChannelTabs checks. Print fixed labels and counts, never input lines."""
+
+import argparse
+import os
+import re
+from collections import Counter
+from pathlib import Path
+
+TARGETS = ("chat_pane_render", "chat_pane_element_render")
+ROUTES = ("same server", "cross server", "server to dm", "dm to server")
+MARKER = re.compile(r"^\[\d+\.\d+\] \[pid (\d+)\] (.*)$")
+
+
+def default_log():
+    if os.name == "nt":
+        return Path(os.getenv("LOCALAPPDATA", ".")) / "PhoeCord" / "loader.log"
+    home = Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share"))
+    return Path(os.getenv("PHOECORD_DATA", home / "phoecord")) / "loader.log"
+
+
+def report_targets(path):
+    # Windows PowerShell may redirect the CLI's Unicode output to UTF-16.
+    data = path.read_bytes()
+    encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    found = set()
+    for line in data.decode(encoding, errors="replace").splitlines():
+        words = line.split()
+        if len(words) >= 2 and words[0] in TARGETS:
+            if words[1] in ("found", "найдена", "znaleziono"):
+                found.add(words[0])
+            else:
+                found.discard(words[0])
+    for name in TARGETS:
+        print(name, "found" if name in found else "missing or unrecognized")
+    return len(found) == len(TARGETS)
+
+
+def events(lines):
+    # Do not combine a previous launch's mount with this launch's clicks.
+    pid = None
+    counts = Counter()
+    in_flight = False
+    for line in lines:
+        match = MARKER.fullmatch(line.rstrip("\r\n"))
+        if not match:
+            continue
+        source, message = match.groups()
+        if message.startswith("client build: version "):
+            pid, counts, in_flight = source, Counter(), False
+            continue
+        if not message.startswith("channel tabs: "):
+            continue
+        event = message[len("channel tabs: "):]
+        if pid is None:
+            pid = source
+        if pid != source:
+            continue
+        if event == "registered paired chat renders":
+            counts, in_flight = Counter(registered=1), False
+        elif event == "mounted on chat pane":
+            counts["mounted"] += 1
+        elif event.startswith("off ("):
+            counts["off"] += 1
+            in_flight = False
+        elif event in ("session cleared", "navigation requested"):
+            in_flight = False
+        elif event == "navigation handed off":
+            in_flight = True
+            counts["handed off"] += 1
+        elif event == "navigation failed or timed out":
+            in_flight = False
+            counts["unconfirmed"] += 1
+        elif event.startswith("cannot save session"):
+            counts["save errors"] += 1
+        elif event.startswith("waiting for "):
+            counts["waiting"] += 1
+        elif event.startswith("pane observed (") and not event.startswith("pane observed (initial "):
+            counts["other pane changes"] += 1
+        elif event.startswith("navigation confirmed (") and in_flight:
+            for route in ROUTES:
+                if event == f"navigation confirmed ({route})":
+                    counts[route] += 1
+            in_flight = False
+    return counts
+
+
+def report_log(path, require_routes):
+    with path.open(encoding="utf-8-sig", errors="replace") as log:
+        counts = events(log)
+    for key in ("registered", "mounted", "off", "waiting", "save errors", "handed off",
+                "unconfirmed", *ROUTES, "other pane changes"):
+        print(f"{key:<22} {counts[key]}")
+    if not counts["registered"] or not counts["mounted"] or counts["off"] or counts["save errors"]:
+        print("Check the active build, plugin switch, chat pane and session files.")
+        return False
+    if require_routes and not all(counts[k] for k in (*ROUTES, "other pane changes")):
+        print("Enable diagnostics and complete the route checklist in one launch.")
+        return False
+    print("Inspect layout, selection and session recovery in the client separately.")
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sigs", type=Path, help="saved output of phoecord sigs EXE --no-addresses")
+    parser.add_argument("--log", type=Path, help="loader.log from this build")
+    parser.add_argument("--require-routes", action="store_true", help="require the four tab transitions and a separate pane change")
+    args = parser.parse_args()
+    try:
+        ok = not args.sigs or report_targets(args.sigs)
+        if args.log or not args.sigs or args.require_routes:
+            ok = report_log(args.log or default_log(), args.require_routes) and ok
+    except OSError:
+        parser.error("could not read the report or loader log, check the file path")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

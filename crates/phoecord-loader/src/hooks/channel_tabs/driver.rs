@@ -39,6 +39,19 @@ fn account(local: Option<u64>, prefs: Option<u64>) -> Option<u64> {
     local.or(prefs).filter(|id| plausible_snowflake(*id))
 }
 
+/// Deliberately omit user, guild, channel and tab identifiers from logs.
+fn transition(previous: Option<Route>, route: Route) -> &'static str {
+    match (previous.map(|r| r.guild), route.guild) {
+        (None, Some(_)) => "initial server",
+        (None, None) => "initial dm",
+        (Some(Some(a)), Some(b)) if a == b => "same server",
+        (Some(Some(_)), Some(_)) => "cross server",
+        (Some(Some(_)), None) => "server to dm",
+        (Some(None), Some(_)) => "dm to server",
+        (Some(None), None) => "dm to dm",
+    }
+}
+
 struct Driver {
     root: PathBuf,
     session: Option<Session>,
@@ -158,18 +171,24 @@ impl Driver {
                 if self.resume.take().is_some() {
                     session.tabs.pending = None;
                 }
+                let before = session.tabs.shown;
                 let pending = session.tabs.pending;
                 self.resume = session
                     .observe(route, lookup)
                     .map(|target| (target, now + REFRESH));
                 self.resumed.insert(user);
-                let result = if pending.is_some() && pending == session.tabs.active() {
-                    "navigation confirmed"
-                } else {
-                    "pane observed"
-                };
-                let kind = if route.guild.is_some() { "guild" } else { "dm" };
-                (bridge.log)(&format!("channel tabs: {result} ({kind})"));
+                if options.diagnostics {
+                    let result = if self.navigator.handed_off()
+                        && pending.is_some()
+                        && pending == session.tabs.active()
+                    {
+                        "navigation confirmed"
+                    } else {
+                        "pane observed"
+                    };
+                    let kind = transition(before, route);
+                    (bridge.log)(&format!("channel tabs: {result} ({kind})"));
+                }
             }
         }
 
@@ -222,7 +241,9 @@ impl Driver {
         }
         if let Some(route) = request {
             self.navigator.request(route, now);
-            (bridge.log)("channel tabs: navigation requested");
+            if options.diagnostics {
+                (bridge.log)("channel tabs: navigation requested");
+            }
         }
         if session.tabs.pending.is_none() {
             self.navigator.cancel();
@@ -239,8 +260,10 @@ impl Driver {
             return;
         }
         match self.navigator.tick(now) {
-            Step::Waiting => {}
-            Step::HandedOff => (bridge.log)("channel tabs: navigation handed off"),
+            Step::HandedOff if options.diagnostics => {
+                (bridge.log)("channel tabs: navigation handed off")
+            }
+            Step::HandedOff | Step::Waiting => {}
             Step::Failed => {
                 session.tabs.fail();
                 (bridge.log)("channel tabs: navigation failed or timed out");
