@@ -1,7 +1,7 @@
-name: ChannelTabs RC2 for Windows
+name: ChannelTabs RC3 for Windows
 on:
   push:
-    branches: [feat/channel-tabs]
+    branches: [feat/channel-tabs-rc3]
     paths:
       - .github/workflows/channel-tabs-rc.yml
       - scripts/package/channel-tabs.ru.md
@@ -10,28 +10,18 @@ on:
 permissions:
   contents: read
 
-concurrency: channel-tabs-rc2
+concurrency: channel-tabs-rc3
 
 jobs:
-  publish:
-    if: github.repository == 'T3M4Z/phoecord' && github.ref == 'refs/heads/feat/channel-tabs'
+  package:
+    if: github.repository == 'T3M4Z/phoecord' && github.ref == 'refs/heads/feat/channel-tabs-rc3'
     runs-on: windows-latest
-    permissions:
-      contents: write
     env:
-      TAG: channel-tabs-1.4.0-rc.2
-      SOURCE: 09100400e7cc56d0cc673a6a09c5eccf6f7563ab
+      TAG: channel-tabs-1.4.0-rc.3
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
         with:
-          persist-credentials: false
-      - name: Keep the localized release guide
-        shell: bash
-        run: cp scripts/package/channel-tabs.ru.md "$RUNNER_TEMP/INSTALL-RU.md"
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.SOURCE }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - name: Check ChannelTabs and the GPUI click key ranges
@@ -48,7 +38,7 @@ jobs:
           cargo build --release --locked -p phoecord-loader
           cargo build --release --locked -p phoecord-installer-gui
           bash scripts/package/windows-zip.sh "$TAG" out
-          cp "$RUNNER_TEMP/INSTALL-RU.md" out/
+          cp scripts/package/channel-tabs.ru.md out/INSTALL-RU.md
           cd out
           zip="phoecord-$TAG-windows-x86_64.zip"
           python - "$zip" <<'PY'
@@ -62,16 +52,8 @@ jobs:
           PY
           sha256sum "$zip" INSTALL-RU.md > SHA256SUMS
           sha256sum -c SHA256SUMS
-      - name: Publish only the fork's RC2 draft
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          endpoint="repos/$GITHUB_REPOSITORY/releases/489306128"
-          test "$(gh api "$endpoint" --jq .draft)" = true
-          test "$(gh api "$endpoint" --jq .prerelease)" = true
-          test "$(gh api "$endpoint" --jq .tag_name)" = "$TAG"
-          test "$(gh api "$endpoint" --jq .target_commitish)" = "$SOURCE"
-          gh release upload "$TAG" out/* --clobber
-          gh api -X PATCH "$endpoint" -f tag_name="$TAG" -f target_commitish="$SOURCE" -F draft=false -F prerelease=true -f make_latest=false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: channel-tabs-rc3-windows-x86_64
+          path: out/*
+          if-no-files-found: error
