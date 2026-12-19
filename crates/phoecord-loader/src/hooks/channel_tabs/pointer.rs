@@ -20,6 +20,7 @@ thread_local! {
     static WINDOW:Cell<usize>=const {Cell::new(0)};
     static FRAME:RefCell<Option<Arc<Snapshot>>>=const{RefCell::new(None)};
     static DOWN:Cell<Option<(u32,u64,Control,f32,f32)>>=const{Cell::new(None)};
+    static HOVER:Cell<Option<Control>>=const{Cell::new(None)};
     static MENU:Cell<bool>=const{Cell::new(false)};
 }
 
@@ -152,15 +153,19 @@ fn handle(m: &MSG) -> bool {
     let Some(bridge) = BRIDGE.get() else {
         return false;
     };
-    if m.message == WM_NCLBUTTONDOWN && m.wParam == HTCAPTION as usize {
-        bridge.trace("channel tabs: nonclient caption press");
-        return false;
-    }
-    let down = matches!(m.message, WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN);
-    if !down && !matches!(m.message, WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP) {
-        return false;
-    }
-    let start = DOWN.take();
+    let caption = m.wParam == HTCAPTION as usize;
+    let kind = match m.message {
+        WM_NCLBUTTONDOWN if caption => WM_LBUTTONDOWN,
+        WM_NCLBUTTONUP if caption => WM_LBUTTONUP,
+        WM_NCRBUTTONDOWN if caption => WM_RBUTTONDOWN,
+        WM_NCRBUTTONUP if caption => WM_RBUTTONUP,
+        WM_NCMBUTTONDOWN if caption => WM_MBUTTONDOWN,
+        WM_NCMBUTTONUP if caption => WM_MBUTTONUP,
+        WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP
+        | WM_MBUTTONUP | WM_MOUSEMOVE => m.message,
+        _ => return false,
+    };
+    let down = matches!(kind, WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN);
     let Some(frame) = FRAME.with(|v| v.borrow().clone()) else {
         return false;
     };
@@ -174,19 +179,38 @@ fn handle(m: &MSG) -> bool {
     {
         return false;
     }
-    let x = (m.lParam as i16) as f32 / scale;
-    let y = ((m.lParam >> 16) as i16) as f32 / scale;
+    let mut pt = windows_sys::Win32::Foundation::POINT {
+        x: m.lParam as i16 as i32,
+        y: (m.lParam >> 16) as i16 as i32,
+    };
+    if kind != m.message {
+        // SAFETY: non-client mouse messages supply screen coordinates.
+        if unsafe { windows_sys::Win32::Graphics::Gdi::ScreenToClient(m.hwnd, &mut pt) } == 0 {
+            return false;
+        }
+    }
+    let (x, y) = (pt.x as f32 / scale, pt.y as f32 / scale);
     let target = hit(&frame, x, y);
+    if kind == WM_MOUSEMOVE {
+        if HOVER.replace(target) != target {
+            bridge.dirty.store(true, Ordering::Release);
+        }
+        return false;
+    }
+    let start = DOWN.take();
     if down {
         let Some(control) = target else { return false };
-        DOWN.set(Some((m.message, frame.revision, control, x, y)));
+        if kind != m.message {
+            bridge.trace("channel tabs: caption hit on strip");
+        }
+        DOWN.set(Some((kind, frame.revision, control, x, y)));
         bridge.trace("channel tabs: mouse down on strip");
         return true;
     }
     let Some((button, rev, source, sx, sy)) = start else {
         return false;
     };
-    if button + 1 != m.message || rev != frame.revision {
+    if button + 1 != kind || rev != frame.revision {
         return false;
     }
     bridge.trace("channel tabs: mouse up on strip");
@@ -234,4 +258,50 @@ unsafe extern "system" fn message(code: i32, w: usize, l: isize) -> isize {
     }
     // SAFETY: forward the original callback arguments.
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, w, l) }
+}
+
+pub(super) fn hovered(control: Control) -> bool {
+    HOVER.get() == Some(control)
+}
+
+#[test]
+fn logical_hits_exclude_window_controls_and_respect_nav_and_compact_height() {
+    use crate::ui::channel_tabs::{
+        Route, Tabs,
+        bar::{Bar, Labels, Options},
+    };
+    let mut tabs = Tabs::default();
+    tabs.observe(
+        Route {
+            channel: 1000000000000000001,
+            guild: None,
+        },
+        true,
+    );
+    let panel = Bar::default().panel(
+        &tabs,
+        Options {
+            viewport: 1200,
+            compact: true,
+            ..Options::default()
+        },
+        &Labels::new("en".into()),
+        &Default::default(),
+        None,
+    );
+    let frame = Snapshot {
+        panel,
+        book: tabs.book,
+        account: 1,
+        channel: 2,
+        revision: 1,
+        awaiting_mount: false,
+    };
+    assert_eq!(hit(&frame, 14., 8.), Some(Control::Back));
+    assert_eq!(
+        hit(&frame, 140., 8.),
+        Some(Control::Edit(Action::Select(0)))
+    );
+    assert_eq!(hit(&frame, 140., 23.), None);
+    assert_eq!(hit(&frame, 1170., 8.), None);
 }

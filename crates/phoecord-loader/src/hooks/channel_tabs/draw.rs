@@ -144,6 +144,10 @@ unsafe fn button(
             &b.label.chars().take(2).collect::<String>(),
         )?));
     }
+    #[cfg(windows)]
+    let hovered = panel.viewport > 0 && super::pointer::hovered(b.control);
+    #[cfg(not(windows))]
+    let hovered = false;
     let style = Style {
         flex: Some(Direction::Row),
         align: Some(Align::Center),
@@ -173,8 +177,19 @@ unsafe fn button(
             if select || favorite || tool { 6. } else { 0. },
             0.,
         )),
-        background: b.active.then_some(Hsla::rgb(0x393c41, 1.)),
-        text_color: Some(Hsla::rgb(if b.active { 0xffffff } else { 0xdbdee1 }, 1.)),
+        background: if b.active {
+            Some(Hsla::rgb(0x393c41, 1.))
+        } else {
+            hovered.then_some(Hsla::rgb(0x303238, 1.))
+        },
+        text_color: Some(Hsla::rgb(
+            if b.active || hovered {
+                0xffffff
+            } else {
+                0xdbdee1
+            },
+            1.,
+        )),
         radius: Some(4.),
         text_size: Some(if select || favorite || tool {
             if compact { 12. } else { 13. }

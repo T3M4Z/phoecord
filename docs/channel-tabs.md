@@ -2,13 +2,19 @@
 
 [Static check on Windows Stable 2.0.101989](https://github.com/T3M4Z/phoecord/actions/runs/50518964171), 2026-12-19. RC1 found three short dispatchers beside the view name. RC2 follows their direct calls and requires the native `chat-pane` ID with its length, unchanged view, window and context arguments, and a final conversion into the caller's result slot. One pair passed, including both entry checks. The element, style, text, click and frame targets resolved. This check reads the official image without running the client.
 
-ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs-rc3). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. The user confirmed RC2 in a signed-in Windows Stable 2.0.101989 client. **RC3 still needs live verification.**
+ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs-rc4). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. The user confirmed RC2 in a signed-in Windows Stable 2.0.101989 client. RC3 was confirmed on that build with `mounted on app content`, but selection failed. RC4 requires a live retest.
 
-## RC3 handoff
+## RC4 handoff
+
+RC3 had no hit blocking on the controls in the Windows drag region and inherited the root foreground. The title bar and toolbox already use hit blocking. A routed GPUI click only provides a key and App. RC4 adds explicit foreground, hit blocking and a thread-local Windows input adapter for the painted global strip. Match the foreground HWND, owner thread, DPI, viewport and revision. A handled mouse pair is consumed once. The worker still checks account, channel, book and selection. Inspect the input counters in `scripts/check_channel_tabs.py` before investigating navigation. The RC3 report alone cannot establish where the click stopped.
+
+The MIT reference at the end of this file supplies CSS variables for 22/32 px height, 12/13 px text, 100–220 px width, 20 px icons, 6 px image spacing and a 20 px drag threshold. Discord theme tokens use fixed dark palette equivalents here. Pictures come from validated cache hashes via Phoenix's image constructor and Discord CDN. Session data adds a default-false minimized flag. Toggle `showFavBar`, `showNavButtons` or `privacyMode` in settings. Right-click a tab for the Windows menu. Drag onto another tab or favourite and release to reorder within a row. Middle click closes unpinned tabs. Test title controls, restored tabs, cross-server handoff, privacy and display scaling. The native heading remains. Live reorder, bookmark folders, typing indicators and full history parity remain open.
+
+## RC3 history
 
 The RC2 pane pair remains the only source of confirmed navigation. The existing DiscordApp hook now offers the content slot used by the overlay. A valid root entity, element, image vtable and active frame watcher select global rendering. A single owner per launch prevents double wrapping cached views. Check for `mounted on app content` versus `mounted on chat pane` in the current launch. Set `PHOECORD_TABS_PANE=1` before launching to force the RC2 placement.
 
-Compare with BetterDiscord 2.8.10 at the source link below. Check the server rail and header move together, title bar controls, input, Translate, narrow windows, account switches and cold restore. The signed-in comparison is outstanding. Navigation cycles tabs instead of native client history. The plus button duplicates the channel instead of opening Friends. Secondary clicks, avatar images, drag reorder, minimized tabs and bookmark groups are still open. The current button API delivers a click key without mouse-button information.
+Compare with BetterDiscord 2.8.10 at the source link below. Check the server rail and header move together, title bar controls, input, Translate, narrow windows, account switches and cold restore. The signed-in comparison is outstanding. Navigation cycles tabs instead of native client history. The plus button duplicates the channel instead of opening Friends. Secondary clicks, avatar images, drag reorder and minimized tabs were absent in RC3. The current button API delivers a click key without mouse-button information.
 
 ### Published build and checks
 

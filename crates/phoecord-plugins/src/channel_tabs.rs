@@ -12,7 +12,12 @@ pub const RESTORE: Toggle = ("restoreSelected", false, "channel-tabs-restore");
 pub const UNREAD: Toggle = ("showUnread", true, "channel-tabs-unread");
 pub const COMPACT: Toggle = ("compact", false, "channel-tabs-compact");
 pub const TRACE: Toggle = ("diagnostics", false, "channel-tabs-diagnostics");
-pub const OPTIONS: &[Toggle] = &[OPEN_NEW, RESTORE, UNREAD, COMPACT, TRACE];
+pub const NAV: Toggle = ("showNavButtons", true, "channel-tabs-nav");
+pub const FAV_BAR: Toggle = ("showFavBar", true, "channel-tabs-fav-bar");
+pub const PRIVACY: Toggle = ("privacyMode", false, "channel-tabs-privacy");
+pub const OPTIONS: &[Toggle] = &[
+    OPEN_NEW, RESTORE, UNREAD, COMPACT, NAV, FAV_BAR, PRIVACY, TRACE,
+];
 
 pub struct ChannelTabs(Manifest);
 

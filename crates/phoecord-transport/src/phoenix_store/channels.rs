@@ -377,3 +377,24 @@ mod tests {
         std::fs::remove_dir_all(files).unwrap();
     }
 }
+
+#[test]
+fn icon_paths_accept_only_discord_asset_hashes() {
+    assert_eq!(
+        cdn(
+            "icons",
+            17,
+            &Value::from("a_0123456789abcdef0123456789abcdef")
+        )
+        .unwrap(),
+        "https://cdn.discordapp.com/icons/17/a_0123456789abcdef0123456789abcdef.png?size=64"
+    );
+    for invalid in [
+        "",
+        "../bad",
+        "https://example.com/avatar",
+        "0000000000000000000000000000000/",
+    ] {
+        assert_eq!(cdn("avatars", 17, &Value::from(invalid)), None);
+    }
+}

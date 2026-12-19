@@ -22,3 +22,6 @@ channel-tabs-minimize = Minimize tab
 channel-tabs-expand = Expand tab
 channel-tabs-close = Close tab
 channel-tabs-left = Close left
+channel-tabs-nav = Show navigation buttons
+channel-tabs-fav-bar = Show favourites bar
+channel-tabs-privacy = Hide tab names and pictures

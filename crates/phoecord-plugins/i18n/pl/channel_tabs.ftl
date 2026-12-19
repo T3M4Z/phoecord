@@ -22,3 +22,6 @@ channel-tabs-minimize = Zminimalizuj kartę
 channel-tabs-expand = Rozwiń kartę
 channel-tabs-close = Zamknij kartę
 channel-tabs-left = Zamknij po lewej
+channel-tabs-nav = Pokaż przyciski nawigacji
+channel-tabs-fav-bar = Pokaż ulubione
+channel-tabs-privacy = Ukryj nazwy i ikony

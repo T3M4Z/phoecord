@@ -19,6 +19,12 @@ class Diagnostics(unittest.TestCase):
         redirect.__enter__()
         self.addCleanup(redirect.__exit__, None, None, None)
 
+    def test_mouse_stages_do_not_imply_navigation(self):
+        counts = check.events([f"[1.000] [pid 1] channel tabs: {label}" for label in check.INPUT_EVENTS])
+        self.assertEqual(counts["mouse down on strip"], 1)
+        self.assertEqual(counts["tab handler accepted"], 1)
+        self.assertFalse(any(counts[k] for k in check.ROUTES))
+
     def test_app_mount_is_distinct_from_fallback(self):
         counts = check.events(["[1.010] [pid 9] channel tabs: mounted on app content"])
         self.assertEqual(counts["mounted"], 1)

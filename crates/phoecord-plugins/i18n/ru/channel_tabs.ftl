@@ -22,3 +22,6 @@ channel-tabs-minimize = Свернуть вкладку
 channel-tabs-expand = Развернуть вкладку
 channel-tabs-close = Закрыть вкладку
 channel-tabs-left = Закрыть слева
+channel-tabs-nav = Кнопки навигации
+channel-tabs-fav-bar = Панель избранного
+channel-tabs-privacy = Скрывать названия и значки

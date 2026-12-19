@@ -9,6 +9,10 @@ from pathlib import Path
 
 TARGETS = ("chat_pane_render", "chat_pane_element_render")
 ROUTES = ("same server", "cross server", "server to dm", "dm to server")
+INPUT_EVENTS = ("window input ready", "window input unavailable", "caption hit on strip",
+                "mouse down on strip", "mouse up on strip", "GPUI click callback",
+                "input dequeued", "tab handler accepted", "gesture handler accepted",
+                "navigation requested")
 MARKER = re.compile(r"^\[\d+\.\d+\] \[pid (\d+)\] (.*)$")
 
 
@@ -63,6 +67,8 @@ def events(lines):
             pid = source
         if pid != source:
             continue
+        if event in INPUT_EVENTS:
+            counts[event] += 1
         if event == "registered paired chat renders":
             counts, in_flight = Counter(registered=1), False
         elif event in ("mounted on chat pane", "mounted on app content"):
@@ -96,7 +102,7 @@ def events(lines):
 def report_log(path, require_routes):
     with path.open(encoding="utf-8-sig", errors="replace") as log:
         counts = events(log)
-    for key in ("registered", "mounted", "mounted on app content", "mounted on chat pane", "off", "waiting", "save errors", "handed off",
+    for key in ("registered", "mounted", "mounted on app content", "mounted on chat pane", "off", "waiting", "save errors", *INPUT_EVENTS, "handed off",
                 "unconfirmed", *ROUTES, "other pane changes"):
         print(f"{key:<22} {counts[key]}")
     if not counts["registered"] or not counts["mounted"] or counts["off"] or counts["save errors"]:

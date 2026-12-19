@@ -10,6 +10,9 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options {
     pub viewport: usize,
+    pub hide_nav: bool,
+    pub hide_fav: bool,
+    pub privacy: bool,
     pub open_new: bool,
     pub restore: bool,
     pub unread: bool,
@@ -29,6 +32,9 @@ impl Options {
         };
         Self {
             viewport: 0,
+            hide_nav: !read(plugin::NAV),
+            hide_fav: !read(plugin::FAV_BAR),
+            privacy: read(plugin::PRIVACY),
             open_new: read(plugin::OPEN_NEW),
             restore: read(plugin::RESTORE),
             unread: read(plugin::UNREAD),
@@ -39,7 +45,7 @@ impl Options {
 
     fn width(self) -> usize {
         if self.viewport > 0 {
-            (self.viewport.saturating_sub(240) / 100).clamp(1, 32)
+            (self.viewport.saturating_sub(345) / 116).clamp(1, 32)
         } else if self.compact {
             5
         } else {
@@ -392,7 +398,10 @@ impl Bar {
                 .favorites
                 .push(Button::new(OpenFavorite(i as u8), name));
         }
-        if active.is_some() {
+        if options.hide_fav {
+            panel.favorites.clear();
+        }
+        if active.is_some() && !options.hide_nav {
             panel.nav = vec![Button::new(Back, "‹"), Button::new(Forward, "›")];
         }
         if self.first > 0 {
@@ -490,6 +499,14 @@ impl Bar {
                     .tools
                     .push(Button::new(Edit(Reopen), labels.get("channel-tabs-reopen")));
             }
+        }
+        if options.privacy {
+            for b in panel.strip.iter_mut().chain(&mut panel.favorites) {
+                if matches!(b.control, Edit(Select(_)) | OpenFavorite(_)) {
+                    b.label = "••••".into();
+                }
+            }
+            return panel;
         }
         for button in panel.strip.iter().chain(&panel.favorites) {
             let route = match button.control {
@@ -788,4 +805,51 @@ fn favorite_survives_close_and_uses_confirmed_navigation() {
     bar.press(Control::Favorite, &mut tabs, options);
     assert!(tabs.book.favorites.is_empty());
     assert_eq!(bar.press(Control::Back, &mut tabs, options), Some(b));
+}
+
+#[test]
+fn context_commands_keep_background_targets_and_private_labels() {
+    let mut tabs = Tabs::default();
+    let mut bar = Bar::default();
+    let opt = Options {
+        viewport: 1360,
+        ..Options::default()
+    };
+    for i in 0..4 {
+        tabs.observe(
+            Route {
+                channel: 1000000000000000000 + i,
+                guild: None,
+            },
+            true,
+        );
+    }
+    let shown = tabs.shown;
+    for op in [Gesture::Favorite, Gesture::Minimize, Gesture::Move(2)] {
+        assert_eq!(bar.gesture(0, op, &mut tabs, opt), None);
+    }
+    assert_eq!(tabs.book.tabs[2].slot, 0);
+    assert!(tabs.book.tabs[2].minimized);
+    assert_eq!(tabs.book.favorites[0], tabs.book.tabs[2].route);
+    assert_eq!(tabs.shown, shown);
+    let panel = bar.panel(
+        &tabs,
+        Options {
+            privacy: true,
+            ..opt
+        },
+        &Labels::new("ru".into()),
+        &HashMap::new(),
+        None,
+    );
+    assert!(panel.icons.is_empty());
+    assert_eq!(panel.favorites[0].label, "••••");
+    assert_eq!(panel.control(Control::More.key()), None);
+    assert_eq!(
+        bar.gesture(0, Gesture::Others, &mut tabs, opt),
+        Some(tabs.book.favorites[0])
+    );
+    assert_eq!(tabs.shown, shown);
+    assert_eq!(tabs.pending, Some(0));
+    assert!(tabs.book.valid());
 }
