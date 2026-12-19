@@ -636,7 +636,13 @@ fn dispatched_panes(
 ) -> Vec<(usize, usize)> {
     let mut pairs = Vec::new();
     for hit in ix.text(b"chat-pane") {
-        for root in ix.loaders(hit..hit + 1) {
+        for (site, _) in ix.loads_of(hit..hit + 1) {
+            let Some(root) = ix.function(site) else {
+                continue;
+            };
+            if !passes_len(&root, site, b"chat-pane".len()) {
+                continue;
+            }
             if !root.calls().contains(&into) {
                 continue;
             }
@@ -661,6 +667,9 @@ fn dispatched_panes(
 fn pane_arguments(ix: &Index<'_>, steps: &[Step], root: usize, into: usize) -> bool {
     let mut render = None;
     let mut convert = None;
+    let Some(out) = ix.isa.arg(0) else {
+        return false;
+    };
     let mut local = false;
     for step in steps {
         if let Op::Call(to) = step.op {
@@ -680,15 +689,18 @@ fn pane_arguments(ix: &Index<'_>, steps: &[Step], root: usize, into: usize) -> b
     }
     flow::walk(ix.isa, steps, |_, step, regs| {
         if step.at == render {
-            local = matches!(regs[ix.isa.arg(0).unwrap() as usize], Val::Stack(_));
+            local = matches!(regs[usize::from(out)], Val::Stack(_));
         }
     });
     local
         && (0..4).all(|k| {
-            let reg = ix.isa.arg(k).unwrap();
+            let Some(reg) = ix.isa.arg(k) else {
+                return false;
+            };
+            let target = if k == 0 { convert } else { render };
             let mut forwarded = false;
             flow::follow(ix.isa, steps, reg, |step, holds| {
-                if step.at == if k == 0 { convert } else { render } {
+                if step.at == target {
                     forwarded = holds(reg);
                 }
             });
@@ -696,8 +708,8 @@ fn pane_arguments(ix: &Index<'_>, steps: &[Step], root: usize, into: usize) -> b
         })
 }
 
-/// ChannelTabs needs two different contracts. Only the inner call takes a
-/// borrowed ChatPaneView. Only the outer GPUI closure is guaranteed to return
+/// ChannelTabs needs two different contracts. Read the borrowed view at
+/// the inner call. Only the outer render is guaranteed to return
 /// an AnyElement. Keep them paired from the same call site, even when two
 /// closures share an inner render. Never guess the layout of the inner result.
 pub fn chat_pane(ix: &Index<'_>, into_any: usize) -> Found<(usize, usize)> {
@@ -858,24 +870,78 @@ mod tests {
         let resolved = dispatched_panes(&ix, into, &dispatch);
         let pair = chat_pane(&ix, into);
         println!(
-            "pane-check dispatch={} verified={} entries={:?}",
+            "pane-check dispatch={} verified={} entries={}",
             dispatch.len(),
             resolved.len(),
-            pair.as_ref().map(|_| ())
+            pair.is_ok()
         );
-        pair.unwrap();
-        let (_, targets) = crate::check::desktop(file.image(), &ix);
-        let n = targets
-            .view_renders
-            .iter()
-            .filter(|(name, r)| name.starts_with("chat_pane_") && r.is_ok())
-            .count();
+        assert!(pair.is_ok());
+        let targets = crate::targets::Targets::locate(&ix);
+        let lookup = |key: &str| {
+            targets
+                .table
+                .iter()
+                .chain(&targets.view_renders)
+                .find(|(name, _)| name == key)
+                .and_then(|(_, r)| r.as_ref().ok().copied())
+                .filter(|&v| v != 0)
+        };
+        let required = [
+            "chat_pane_render",
+            "chat_pane_element_render",
+            "element_div",
+            "element_into_any",
+            "element_push_child",
+            "element_style",
+            "element_text",
+            "element_style_default",
+            "element_layout",
+            "element_group",
+            "element_click",
+            "element_id",
+        ];
+        let missing = required
+            .into_iter()
+            .filter(|key| lookup(key).is_none())
+            .collect::<Vec<_>>();
         println!(
-            "pane-check registered={n} frames={}",
+            "pane-check missing={missing:?} frames={}",
             targets.frames.is_ok()
         );
-        assert_eq!(n, 2);
+        assert!(missing.is_empty());
+        assert!(lookup("element_style_default") == lookup("element_layout"));
         assert!(targets.frames.is_ok());
+    }
+
+    #[test]
+    fn chat_pane_dispatch_requires_forwarding_and_one_final_conversion() {
+        let isa = Isa::X86_64 { win64: true };
+        let check = |change: &[u8], restore: bool, repeat: bool| {
+            let mut code = vec![0x48, 0x89, 0xcb]; // save the return slot in rbx
+            code.extend(change);
+            code.extend([0x48, 0x8d, 0x4c, 0x24, 0x20]); // local result
+            let root = BASE + code.len() + 5 + 256;
+            code.extend([0xe8, 0, 1, 0, 0]);
+            if restore {
+                code.extend([0x48, 0x89, 0xd9]); // restore rcx
+            }
+            let into = BASE + code.len() + 5 + 512;
+            code.extend([0xe8, 0, 2, 0, 0]);
+            if repeat {
+                code.extend([0xe8, 0xfb, 1, 0, 0]);
+            }
+            let end = BASE + code.len();
+            code.resize(0x400, 0xcc);
+            let img = image(Format::Pe, code);
+            let ix = Index::new(&img, isa);
+            pane_arguments(&ix, &op::decode(&img, isa, BASE, end), root, into)
+        };
+        assert!(check(&[], true, false));
+        assert!(!check(&[0x48, 0x89, 0xca], true, false)); // wrong state
+        assert!(!check(&[0x4d, 0x89, 0xc8], true, false)); // wrong window
+        assert!(!check(&[0x4d, 0x89, 0xc1], true, false)); // wrong context
+        assert!(!check(&[], false, false));
+        assert!(!check(&[], true, true));
     }
 
     /// Synthetic code and data exercise the actual index, including both
