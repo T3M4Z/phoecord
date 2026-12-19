@@ -107,9 +107,12 @@ pub fn database(files: &Path) -> Option<PathBuf> {
 }
 
 /// Desktop's `desktop.main_account`, the account switched to last; an id, never a path.
-pub fn main_account(files: &Path) -> Option<String> {
-    let prefs: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(files.join("device_prefs.json")).ok()?).ok()?;
+fn main_account(files: &Path) -> Option<String> {
+    account_in(&files.join("device_prefs.json"))
+}
+
+fn account_in(path: &Path) -> Option<String> {
+    let prefs: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     let id = prefs.get("desktop.main_account")?.as_str()?;
     (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.to_string())
 }

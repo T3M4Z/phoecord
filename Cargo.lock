@@ -3791,6 +3791,7 @@ dependencies = [
  "phoecord-sigs",
  "phoecord-transport",
  "retour",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

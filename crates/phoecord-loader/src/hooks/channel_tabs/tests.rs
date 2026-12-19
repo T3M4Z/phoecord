@@ -143,6 +143,117 @@ fn guild_to_guild_to_dm_with_manual_history_and_background_open() {
 }
 
 #[test]
+fn worker_rechecks_the_config_and_account_before_reading_real_cache_files_or_clicks() {
+    use rusqlite::{Connection, params};
+    use serde_json::json;
+    use std::fs;
+
+    let temp = tempfile::tempdir().unwrap();
+    let files = temp.path().join("phoenix");
+    let paths = Paths {
+        config: temp.path().join("config.toml"),
+        data: temp.path().join("phoecord"),
+    };
+    let other = ME + 80;
+    for (account, name) in [(ME, "original"), (other, "second")] {
+        let dir = files.join("store").join(account.to_string());
+        fs::create_dir_all(&dir).unwrap();
+        let db = Connection::open(dir.join("cache.sqlite")).unwrap();
+        db.execute(
+            "CREATE TABLE channels (k TEXT PRIMARY KEY, v BLOB NOT NULL) WITHOUT ROWID",
+            [],
+        )
+        .unwrap();
+        for (guild, id, row) in [
+            (
+                SERVER,
+                A,
+                json!({"id":A, "type":0, "name":name, "guild_id":SERVER}),
+            ),
+            (
+                0,
+                DM,
+                json!({"id":DM, "type":1, "recipients":[{"id":B, "global_name":"Eli"}]}),
+            ),
+        ] {
+            db.execute(
+                "INSERT INTO channels VALUES (?1, ?2)",
+                params![format!("{guild:020}:{id:020}"), row.to_string().as_bytes()],
+            )
+            .unwrap();
+        }
+    }
+    fs::write(
+        files.join("device_prefs.json"),
+        format!(r#"{{"desktop.main_account":"{ME}"}}"#),
+    )
+    .unwrap();
+    let prefs = |user: u64| {
+        let value = json!({"desktop.main_account":user.to_string()});
+        fs::write(files.join("roaming_prefs.json"), value.to_string()).unwrap();
+    };
+    prefs(ME);
+    let mut config = Config::default();
+    config.set_enabled(ID, true).unwrap();
+    config.save(&paths.config).unwrap();
+    let (tx, rx) = mpsc::sync_channel(64);
+    let bridge = Bridge::new(tx, Arc::new(|_| {}));
+    let mut driver = Driver::new(paths.plugin_dir(ID));
+    let wake = |d: &mut Driver, client: Option<u64>| {
+        d.process(&bridge, rx.try_recv().ok(), &paths, Some(&files), || client);
+    };
+    let pane = Some(Pane {
+        channel: A,
+        entity: ENTITY,
+        user: None,
+    });
+    assert!(bridge.observe(pane).is_none());
+    wake(&mut driver, None);
+    let first = bridge.observe(pane).unwrap();
+    assert_eq!(first.panel.strip[0].label, "#original");
+    bridge.drawn.store(first.revision, Ordering::Release);
+    bridge.send(Input::Background(DM, None));
+    wake(&mut driver, Some(ME));
+    let frame = bridge.observe(pane).unwrap();
+    assert_eq!(frame.panel.strip[2].label, "@Eli");
+    assert_eq!(frame.book.selected, Some(0));
+    bridge.drawn.store(frame.revision, Ordering::Release);
+
+    // Account switch while a click from the old UI is waiting. The
+    // rendered channel id remains the same across the switch.
+    bridge.send(action(Action::Close(1)));
+    prefs(other);
+    wake(&mut driver, Some(ME));
+    assert!(bridge.paused.load(Ordering::Acquire));
+    assert!(bridge.observe(pane).is_none());
+    assert_eq!(store::load(&driver.root, ME).unwrap(), frame.book);
+    wake(&mut driver, Some(other));
+    assert!(bridge.observe(pane).is_none());
+    wake(&mut driver, Some(other));
+    let second = bridge.observe(pane).unwrap();
+    assert_eq!(second.account, other);
+    assert_eq!(second.panel.strip[0].label, "#second");
+    assert_eq!(second.book.tabs.len(), 1);
+    assert_ne!(second.revision, frame.revision);
+
+    config.set_enabled(ID, false).unwrap();
+    config.save(&paths.config).unwrap();
+    wake(&mut driver, Some(other));
+    assert!(bridge.observe(pane).is_none());
+    assert!(driver.session.is_none());
+    prefs(ME);
+    config.set_enabled(ID, true).unwrap();
+    config.save(&paths.config).unwrap();
+    wake(&mut driver, Some(ME));
+    bridge.observe(pane);
+    wake(&mut driver, Some(ME));
+    let restored = bridge.observe(pane).unwrap();
+    assert_eq!(restored.book, frame.book);
+    assert_eq!(restored.panel, frame.panel);
+    assert_eq!(store::load(&driver.root, other).unwrap(), second.book);
+}
+
+#[test]
 fn stale_clicks_after_close_account_switch_or_disable_are_ignored() {
     let mut c = Client::new();
     c.paint(A);

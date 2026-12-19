@@ -22,7 +22,7 @@ use phoecord_transport::{
 };
 use std::cell::OnceCell;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
     atomic::Ordering,
@@ -110,6 +110,43 @@ impl Driver {
         }
         // Keep reaping any previous forwarding process after logout/disable.
         self.navigator.tick(Instant::now());
+    }
+
+    /// One wake of the worker. Recheck the switch and both account sources
+    /// before opening a cache or accepting a click from the last frame.
+    fn process(
+        &mut self,
+        bridge: &Bridge,
+        message: Option<Message>,
+        paths: &Paths,
+        files: Option<&Path>,
+        client: impl FnOnce() -> Option<u64>,
+    ) {
+        if let Some(Message::Note(line)) = message {
+            (bridge.log)(line);
+        }
+        let config = Config::load(&paths.config)
+            .ok()
+            .filter(|c| c.is_enabled(ID));
+        let enabled = config.and_then(|config| {
+            let prefs = files.and_then(phoenix_store::channels::preferred_account);
+            Some((config, account(client(), prefs)?))
+        });
+        bridge.pause(enabled.is_none());
+        if let Some((config, user)) = enabled {
+            // The common case is a periodic account/settings check with
+            // no need to open a database at all.
+            let cache = OnceCell::new();
+            let lookup = |id, guild| {
+                cache
+                    .get_or_init(|| files.and_then(|path| Channels::open(path, user)))
+                    .as_ref()
+                    .and_then(|c| c.get(id, guild))
+            };
+            self.update(bridge, message, &config, user, &lookup, Instant::now());
+        } else {
+            self.reset(bridge);
+        }
     }
 
     fn update(
@@ -338,35 +375,9 @@ fn drive(bridge: &Bridge, rx: Receiver<Message>) {
     let mut driver = Driver::new(paths.plugin_dir(ID));
     let mut message = None;
     while bridge.off.get().is_none() {
-        if let Some(Message::Note(line)) = message {
-            (bridge.log)(line);
-        }
-        let config = Config::load(&paths.config)
-            .ok()
-            .filter(|c| c.is_enabled(ID));
-        let enabled = config.and_then(|config| {
-            let prefs = files
-                .as_deref()
-                .and_then(phoenix_store::main_account)
-                .and_then(|id| id.parse().ok());
-            let client = crate::start::engine().and_then(|e| e.shared.account.lock().ok()?.user_id);
-            Some((config, account(client, prefs)?))
+        driver.process(bridge, message, &paths, files.as_deref(), || {
+            crate::start::engine().and_then(|e| e.shared.account.lock().ok()?.user_id)
         });
-        bridge.pause(enabled.is_none());
-        if let Some((config, user)) = enabled {
-            // The common case is a periodic account/settings check with
-            // no need to open a database at all.
-            let cache = OnceCell::new();
-            let lookup = |id, guild| {
-                cache
-                    .get_or_init(|| files.as_deref().and_then(|path| Channels::open(path, user)))
-                    .as_ref()
-                    .and_then(|c| c.get(id, guild))
-            };
-            driver.update(bridge, message, &config, user, &lookup, Instant::now());
-        } else {
-            driver.reset(bridge);
-        }
         message = match rx.recv_timeout(driver.navigator.wait(Instant::now())) {
             Ok(msg) => Some(msg),
             Err(RecvTimeoutError::Disconnected) => return,

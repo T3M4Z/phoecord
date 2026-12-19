@@ -4,7 +4,7 @@
 
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// A text destination as last cached by Phoenix. Names stay in memory.
@@ -20,6 +20,49 @@ pub struct Channel {
 pub struct Channels {
     db: Connection,
     account: u64,
+}
+
+/// Phoenix 2.0.x may move the switcher's preference to roaming storage.
+/// Only PhoeCord's own default Windows install uses the shared roaming
+/// folder. Kept builds and portable installs can specify their own pair.
+fn roaming_dir(
+    files: &Path,
+    explicit: Option<PathBuf>,
+    local: Option<PathBuf>,
+    appdata: Option<PathBuf>,
+) -> Option<PathBuf> {
+    explicit.or_else(|| {
+        (files == local?.join("DiscordPhoenix")).then_some(appdata?.join("DiscordPhoenix"))
+    })
+}
+
+fn preference(files: &Path, roaming: Option<&Path>) -> Option<u64> {
+    // Read only preferences, never credentials, sessions or the most
+    // recently used cache. An old device preference can survive migration.
+    ["roaming_prefs.json", "device_prefs.json"]
+        .into_iter()
+        .flat_map(|name| {
+            [Some(files), roaming]
+                .into_iter()
+                .flatten()
+                .map(move |d| d.join(name))
+        })
+        .find_map(|path| super::account_in(&path)?.parse().ok())
+}
+
+pub fn preferred_account(files: &Path) -> Option<u64> {
+    let env = |name| {
+        std::env::var_os(name)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+    };
+    let roaming = roaming_dir(
+        files,
+        env("LIBDISCORD_ROAMING_DIR"),
+        cfg!(windows).then(|| env("LOCALAPPDATA")).flatten(),
+        cfg!(windows).then(|| env("APPDATA")).flatten(),
+    );
+    preference(files, roaming.as_deref())
 }
 
 fn id(value: &Value) -> Option<u64> {
@@ -173,6 +216,35 @@ impl Channels {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn roaming_switcher_wins_over_stale_device_prefs_only_for_its_own_install() {
+        let local = super::super::tests::folder("tabs-prefs");
+        let files = local.join("DiscordPhoenix");
+        let appdata = local.join("AppData");
+        let roaming = appdata.join("DiscordPhoenix");
+        let other = local.join("DiscordCanary/phoenix");
+        let dirs = |files, explicit| {
+            roaming_dir(files, explicit, Some(local.clone()), Some(appdata.clone()))
+        };
+        assert_eq!(dirs(&other, None), None);
+        assert_eq!(dirs(&files, None), Some(roaming.clone()));
+        assert_eq!(dirs(&other, Some(other.clone())), Some(other.clone()));
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::create_dir_all(&roaming).unwrap();
+        std::fs::write(
+            files.join("device_prefs.json"),
+            br#"{"desktop.main_account":"1"}"#,
+        )
+        .unwrap();
+        let prefs = roaming.join("roaming_prefs.json");
+        std::fs::write(&prefs, br#"{"desktop.main_account":"2"}"#).unwrap();
+        assert_eq!(preference(&files, None), Some(1));
+        assert_eq!(preference(&files, Some(&roaming)), Some(2));
+        std::fs::write(&prefs, br#"{"desktop.main_account":"../2"}"#).unwrap();
+        assert_eq!(preference(&files, Some(&roaming)), Some(1));
+        std::fs::remove_dir_all(local).unwrap();
+    }
 
     #[test]
     fn exact_account_and_validated_routes_with_optional_names_and_badges() {
