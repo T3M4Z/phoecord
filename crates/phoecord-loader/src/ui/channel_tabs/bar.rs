@@ -188,7 +188,15 @@ impl Bar {
         }
         for tab in tabs.book.tabs.iter().skip(self.first).take(width) {
             let selected = active == Some(tab.slot);
-            let name = title(tab, data.get(&tab.route), labels, options, selected);
+            let detail = distinguish(tab, tabs, data, options);
+            let name = title(
+                tab,
+                data.get(&tab.route),
+                labels,
+                options,
+                selected,
+                detail.as_deref(),
+            );
             let status = if tabs.pending == Some(tab.slot) {
                 "… "
             } else if tabs.failed == Some(tab.slot) {
@@ -258,12 +266,57 @@ impl Bar {
     }
 }
 
+fn shorten(name: &str, width: usize) -> String {
+    if name.chars().count() > width {
+        format!(
+            "{}…",
+            name.chars()
+                .take(width.saturating_sub(1))
+                .collect::<String>()
+        )
+    } else {
+        name.to_owned()
+    }
+}
+
+/// Distinguish two servers' #general tabs even on different pages.
+/// Intentional copies of the very same channel keep the same title.
+fn distinguish(
+    tab: &Tab,
+    tabs: &Tabs,
+    data: &HashMap<Route, Channel>,
+    options: Options,
+) -> Option<String> {
+    let channel = data.get(&tab.route)?;
+    let name = channel.name.as_deref()?;
+    let width = if options.compact { 4 } else { 8 };
+    let server = channel.guild_name.as_deref().map(|s| shorten(s, width));
+    let mut duplicate = false;
+    for other in &tabs.book.tabs {
+        if other.route == tab.route || other.route.guild.is_some() != tab.route.guild.is_some() {
+            continue;
+        }
+        let Some(info) = data.get(&other.route) else {
+            continue;
+        };
+        if info.name.as_deref() != Some(name) {
+            continue;
+        }
+        duplicate = true;
+        if server.is_none() || server == info.guild_name.as_deref().map(|s| shorten(s, width)) {
+            return Some(format!("{:04}", tab.route.channel % 10_000));
+        }
+    }
+    duplicate.then_some(server).flatten()
+}
+
 fn title(
     tab: &Tab,
     data: Option<&Channel>,
     labels: &Labels,
     options: Options,
     selected: bool,
+    detail: Option<&str>,
 ) -> String {
     let (marker, unknown) = if tab.route.guild.is_some() {
         ("#", "channel-tabs-unknown")
@@ -273,10 +326,13 @@ fn title(
     let name = data.and_then(|d| d.name.as_deref());
     let limit = if options.compact { 10 } else { 19 };
     let name = match name {
-        Some(name) if name.chars().count() > limit => {
-            format!("{}…", name.chars().take(limit - 1).collect::<String>())
-        }
-        Some(name) => name.to_owned(),
+        Some(name) => match detail {
+            Some(extra) => format!(
+                "{}·{extra}",
+                shorten(name, limit - extra.chars().count() - 1)
+            ),
+            None => shorten(name, limit),
+        },
         None => format!(
             "{} · {:04}",
             labels.get(unknown),
@@ -346,6 +402,43 @@ mod tests {
     }
 
     #[test]
+    fn same_named_destinations_show_the_server_or_a_short_discriminator() {
+        let labels = Labels::new("en".into());
+        let bar = Bar::default();
+        let mut tabs = Tabs::default();
+        let mut data = HashMap::new();
+        for (i, server) in [(1, "Games"), (2, "Music")] {
+            let route = Route {
+                channel: route(i).channel,
+                guild: Some(route(i + 10).channel),
+            };
+            tabs.observe(route, true);
+            data.insert(
+                route,
+                Channel {
+                    name: Some("general".into()),
+                    guild_name: Some(server.into()),
+                    ..Channel::default()
+                },
+            );
+        }
+        let panel = bar.panel(&tabs, Options::default(), &labels, &data, None);
+        assert_eq!(panel.strip[0].label, "#general·Games");
+        assert_eq!(panel.strip[2].label, "#general·Music");
+        for entry in data.values_mut() {
+            entry.guild_name = None;
+        }
+        let panel = bar.panel(&tabs, Options::default(), &labels, &data, None);
+        assert_eq!(panel.strip[0].label, "#general·0001");
+        assert_eq!(panel.strip[2].label, "#general·0002");
+        tabs.apply(Action::Close(0));
+        tabs.apply(Action::Duplicate);
+        let panel = bar.panel(&tabs, Options::default(), &labels, &data, None);
+        assert_eq!(panel.strip[0].label, "#general");
+        assert_eq!(panel.strip[2].label, "#general");
+    }
+
+    #[test]
     fn readable_unicode_and_optional_badges_never_reveal_raw_ids() {
         let labels = Labels::new("en".into());
         let options = Options::from_config(&Config::default());
@@ -361,13 +454,13 @@ mod tests {
             ..Channel::default()
         };
         assert_eq!(
-            title(&tab, None, &labels, options, false),
+            title(&tab, None, &labels, options, false, None),
             "★ @Direct message · 0021"
         );
         assert_eq!(
-            title(&tab, Some(&data), &labels, options, false),
+            title(&tab, Some(&data), &labels, options, false, None),
             format!("★ 99+ @{}…", "🎵".repeat(18))
         );
-        assert!(!title(&tab, Some(&data), &labels, options, true).contains("99+"));
+        assert!(!title(&tab, Some(&data), &labels, options, true, None).contains("99+"));
     }
 }

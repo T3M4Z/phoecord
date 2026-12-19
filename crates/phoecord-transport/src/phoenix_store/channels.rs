@@ -11,6 +11,7 @@ use std::time::Duration;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Channel {
     pub guild: Option<u64>,
+    pub guild_name: Option<String>,
     pub name: Option<String>,
     pub unread: bool,
     pub mentions: u32,
@@ -68,6 +69,17 @@ impl Channels {
             .query_row([key], |r| r.get(0))
             .ok()?;
         serde_json::from_str(&text).ok()
+    }
+
+    fn guild_name(&self, guild: u64) -> Option<String> {
+        let data = self.row(
+            "SELECT CAST(v AS TEXT) FROM guilds WHERE k = ?1 AND length(v) <= 262144",
+            &format!("{guild:020}"),
+        )?;
+        if !data["id"].is_null() && id(&data["id"]) != Some(guild) {
+            return None;
+        }
+        label(&data["name"]).or_else(|| label(&data["properties"]["name"]))
     }
 
     fn recipient(&self, user: u64) -> Option<String> {
@@ -149,6 +161,7 @@ impl Channels {
         let mentions = read["mention_count"].as_u64().unwrap_or_default().min(100) as u32;
         Some(Channel {
             guild,
+            guild_name: guild.and_then(|id| self.guild_name(id)),
             name,
             unread,
             mentions,
@@ -174,7 +187,7 @@ mod tests {
             )
             .unwrap();
         };
-        for table in ["channels", "users", "read_states"] {
+        for table in ["channels", "users", "read_states", "guilds"] {
             db.execute(
                 &format!(
                     "CREATE TABLE {table} (k TEXT PRIMARY KEY, v BLOB NOT NULL) WITHOUT ROWID"
@@ -205,8 +218,21 @@ mod tests {
         assert!(Channels::open(&files, 43).is_none());
         assert!(!files.join("store/43").exists());
         let cache = Channels::open(&files, 42).unwrap();
+        assert_eq!(cache.get(9, None).unwrap().guild_name, None);
+        write(
+            "guilds",
+            format!("{:020}", 7),
+            json!({"id":"8","name":"wrong"}),
+        );
+        assert_eq!(cache.get(9, None).unwrap().guild_name, None);
+        write(
+            "guilds",
+            format!("{:020}", 7),
+            json!({"id":"7","properties":{"name":"PhoeCord"}}),
+        );
         let general = Channel {
             guild: Some(7),
+            guild_name: Some("PhoeCord".into()),
             name: Some("general".into()),
             unread: true,
             mentions: 3,
