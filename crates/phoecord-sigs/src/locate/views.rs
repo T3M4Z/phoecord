@@ -797,6 +797,84 @@ mod tests {
             }
             for (i, (inner, outer)) in candidates.iter().enumerate() {
                 let func = ix.func(*inner).unwrap();
+                let wrap = ix.func(*outer).unwrap();
+                for (role, f) in [("outer", &wrap), ("inner", &func)] {
+                    let mut files = std::collections::BTreeSet::new();
+                    let mut types = std::collections::BTreeSet::new();
+                    let mut tags = std::collections::BTreeSet::new();
+                    for g in std::iter::once(f.clone())
+                        .chain(f.calls().into_iter().filter_map(|a| ix.func(a).ok()))
+                    {
+                        for at in g.loads() {
+                            if let Some(loc) = ix.location_at(at) {
+                                let path = ix.str_of(loc.file);
+                                if path.contains("chat") || path.contains("pane") {
+                                    files.insert(
+                                        path.rsplit(['/', '\\']).next().unwrap().to_string(),
+                                    );
+                                }
+                            }
+                            if let Some(bytes) = ix.image.read(at, 96) {
+                                let token: String = bytes
+                                    .iter()
+                                    .copied()
+                                    .take_while(|b| {
+                                        b.is_ascii_alphanumeric() || b"_-:./".contains(b)
+                                    })
+                                    .map(char::from)
+                                    .collect();
+                                if token.starts_with("discord_") && token.contains("::") {
+                                    types.insert(token);
+                                } else if token.len() > 4
+                                    && ["chat", "pane", "message", "channel", "composer", "thread"]
+                                        .iter()
+                                        .any(|key| token.contains(key))
+                                {
+                                    tags.insert(token);
+                                }
+                            }
+                        }
+                    }
+                    let names = named_calls(&ix, f, ix.isa.arg(2), ix.isa.arg(3))
+                        .into_iter()
+                        .filter(|(_, name)| type_path(name))
+                        .map(|(_, n)| n)
+                        .collect::<Vec<_>>();
+                    println!(
+                        "pane-check {i} {role} size={} calls={} names={names:?} files={files:?} types={types:?} tags={tags:?}",
+                        f.size(),
+                        f.calls().len()
+                    );
+                }
+                for hit in ix.text(name) {
+                    for (site, _) in ix.loads_of(hit..hit + 1) {
+                        let Some(f) = ix.function(site) else { continue };
+                        for table in f.loads() {
+                            if ix.image.read_usize(table + 32) != Some(*outer) {
+                                continue;
+                            }
+                            let labels =
+                                named_calls(&ix, &f, ix.isa.slot_arg(0), ix.isa.slot_arg(1))
+                                    .into_iter()
+                                    .filter(|(_, n)| type_path(n))
+                                    .map(|(_, n)| n)
+                                    .collect::<Vec<_>>();
+                            let d = ix
+                                .loads_of(table..table + 1)
+                                .into_iter()
+                                .filter(|(at, _)| {
+                                    ix.function(*at).is_some_and(|t| t.start == f.start)
+                                })
+                                .map(|(at, _)| at as isize - site as isize)
+                                .collect::<Vec<_>>();
+                            println!(
+                                "pane-check owner={i} size={} type={} labels={labels:?} position={d:?}",
+                                f.size(),
+                                String::from_utf8_lossy(name)
+                            );
+                        }
+                    }
+                }
                 let mut modules = std::collections::BTreeSet::new();
                 for at in func.loads() {
                     if let Some(loc) = ix.location_at(at) {
