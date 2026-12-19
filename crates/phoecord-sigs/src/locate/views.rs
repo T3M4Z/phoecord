@@ -768,6 +768,71 @@ mod tests {
         },
     };
 
+    #[cfg(feature = "file")]
+    #[test]
+    #[ignore = "requires PHOENIX_EXE, a local read-only client image"]
+    fn check_chat_pane_image() {
+        let path = std::env::var("PHOENIX_EXE").unwrap();
+        let data = std::fs::read(&path).unwrap();
+        let file = crate::file::BinaryFile::parse(&path, &data).unwrap();
+        let ix = Index::new(file.image(), file.desktop_isa().unwrap());
+        let into = crate::locate::gpui::gpui(&ix).unwrap().div_into_any;
+        let catalog = views(&ix);
+        let entries = catalog
+            .as_ref()
+            .map(|c| c.entries.as_slice())
+            .unwrap_or_default();
+        println!(
+            "pane-check catalog={} pane_entries={}",
+            entries.len(),
+            entries
+                .iter()
+                .filter(|e| e.name.ends_with("::ChatPaneView"))
+                .count()
+        );
+        for name in PANE_NAMES {
+            let mut candidates = render_candidates(&ix, name, into, RENDER_MIN);
+            if candidates.is_empty() {
+                candidates = render_candidates(&ix, name, into, DISPATCH_MIN);
+            }
+            for (i, (inner, outer)) in candidates.iter().enumerate() {
+                let func = ix.func(*inner).unwrap();
+                let mut modules = std::collections::BTreeSet::new();
+                for at in func.loads() {
+                    if let Some(loc) = ix.location_at(at) {
+                        modules.insert(
+                            ix.str_of(loc.file)
+                                .rsplit(['/', '\\'])
+                                .next()
+                                .unwrap()
+                                .to_string(),
+                        );
+                    }
+                }
+                let shared = candidates.iter().filter(|(r, _)| r == inner).count();
+                let known = entries
+                    .iter()
+                    .filter(|e| e.render == *outer)
+                    .map(|e| &e.name)
+                    .collect::<Vec<_>>();
+                let siblings = VIEW_TYPES
+                    .iter()
+                    .filter_map(|(id, n)| {
+                        render_candidates(&ix, n.as_bytes(), into, RENDER_MIN)
+                            .contains(&(*inner, *outer))
+                            .then_some(id)
+                    })
+                    .collect::<Vec<_>>();
+                println!(
+                    "pane-check candidate={i} shared={shared} catalog={known:?} sibling={siblings:?} sources={modules:?}"
+                );
+            }
+        }
+        let pair = chat_pane(&ix, into);
+        println!("pane-check unique={}", pair.is_ok());
+        pair.unwrap();
+    }
+
     /// Synthetic code and data exercise the actual index, including both
     /// x64 calling conventions. The bytes are decoded only, never executed.
     fn pane_fixture(

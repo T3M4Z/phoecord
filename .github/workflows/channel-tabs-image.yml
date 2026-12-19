@@ -1,0 +1,43 @@
+name: ChannelTabs Stable image check
+on:
+  push:
+    branches: [feat/channel-tabs]
+    paths:
+      - .github/workflows/channel-tabs-image.yml
+      - crates/phoecord-sigs/src/locate/views.rs
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'T3M4Z/phoecord'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Read the official Stable package using the project build watch
+        run: |
+          pip install brotli
+          python - <<'PY'
+          from scripts import discord_watch as watch
+          import os, hashlib
+          info = watch.latest("stable")
+          if not info:
+              raise SystemExit("::error::Stable manifest unavailable")
+          version,url,expected = info
+          print(f"::notice::Windows Stable {version}", flush=True)
+          if version != '2.0.101989':
+              raise SystemExit("::error::Stable version changed")
+          package = watch.get(url)
+          if hashlib.sha256(package).hexdigest() != expected:
+              raise SystemExit("::error::Unexpected package digest")
+          path = watch.unpack_client(package, os.environ["RUNNER_TEMP"] + "/image")
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              print(f"PHOENIX_EXE={path}", file=out)
+          PY
+      - name: Check both render contracts without executing the client
+        run: |
+          set -o pipefail
+          cargo test --locked -p phoecord-sigs --features file --lib check_chat_pane_image -- --ignored --nocapture 2>&1 | tee "$RUNNER_TEMP/report" || status=$?
+          grep '^pane-check ' "$RUNNER_TEMP/report" | sed 's/^/::notice::/' || true
+          exit "${status:-0}"
