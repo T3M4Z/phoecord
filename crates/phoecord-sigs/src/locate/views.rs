@@ -625,6 +625,77 @@ const PANE_NAMES: &[&[u8]] = &[
     b"discord_desktop::chat::pane::ChatPaneView",
 ];
 
+/// Stable 2.0.101989 builds several callbacks alongside ChatPaneView. The
+/// short dispatchers adapt argument order, so neither they nor their vtable
+/// entries are render hooks. Follow the direct edge to the implementation
+/// that renders the native chat-pane element and returns it as AnyElement.
+fn dispatched_panes(
+    ix: &Index<'_>,
+    into: usize,
+    dispatch: &[(usize, usize)],
+) -> Vec<(usize, usize)> {
+    let mut pairs = Vec::new();
+    for hit in ix.text(b"chat-pane") {
+        for root in ix.loaders(hit..hit + 1) {
+            if !root.calls().contains(&into) {
+                continue;
+            }
+            for parent in root.callers() {
+                if dispatch.iter().any(|&(child, _)| {
+                    ix.func(child)
+                        .is_ok_and(|f| f.calls().contains(&parent.start))
+                }) && pane_arguments(ix, &parent.steps(), root.start, into)
+                {
+                    pairs.push((root.start, parent.start));
+                }
+            }
+        }
+    }
+    pairs
+}
+
+/// A single concrete render gets a local result slot and the caller's
+/// view, Window and Context unchanged. The later Div conversion writes
+/// directly to the caller's return slot. Intermediate styling calls may
+/// move the Div, so do not assume adjacent calls or identical local slots.
+fn pane_arguments(ix: &Index<'_>, steps: &[Step], root: usize, into: usize) -> bool {
+    let mut render = None;
+    let mut convert = None;
+    let mut local = false;
+    for step in steps {
+        if let Op::Call(to) = step.op {
+            if to == root && render.replace(step.at).is_some() {
+                return false;
+            }
+            if to == into && convert.replace(step.at).is_some() {
+                return false;
+            }
+        }
+    }
+    let (Some(render), Some(convert)) = (render, convert) else {
+        return false;
+    };
+    if render >= convert || root == into {
+        return false;
+    }
+    flow::walk(ix.isa, steps, |_, step, regs| {
+        if step.at == render {
+            local = matches!(regs[ix.isa.arg(0).unwrap() as usize], Val::Stack(_));
+        }
+    });
+    local
+        && (0..4).all(|k| {
+            let reg = ix.isa.arg(k).unwrap();
+            let mut forwarded = false;
+            flow::follow(ix.isa, steps, reg, |step, holds| {
+                if step.at == if k == 0 { convert } else { render } {
+                    forwarded = holds(reg);
+                }
+            });
+            forwarded
+        })
+}
+
 /// ChannelTabs needs two different contracts. Only the inner call takes a
 /// borrowed ChatPaneView. Only the outer GPUI closure is guaranteed to return
 /// an AnyElement. Keep them paired from the same call site, even when two
@@ -637,7 +708,10 @@ pub fn chat_pane(ix: &Index<'_>, into_any: usize) -> Found<(usize, usize)> {
     for name in PANE_NAMES {
         let mut found = render_candidates(ix, name, into_any, RENDER_MIN);
         if found.is_empty() {
-            found = render_candidates(ix, name, into_any, DISPATCH_MIN);
+            let dispatch = render_candidates(ix, name, into_any, DISPATCH_MIN);
+            if !dispatch.is_empty() {
+                found = dispatched_panes(ix, into_any, &dispatch);
+            }
         }
         pairs.extend(found);
     }
@@ -777,93 +851,31 @@ mod tests {
         let file = crate::file::BinaryFile::parse(&path, &data).unwrap();
         let ix = Index::new(file.image(), file.desktop_isa().unwrap());
         let into = crate::locate::gpui::gpui(&ix).unwrap().div_into_any;
-        let mut targets = std::collections::BTreeMap::new();
-        for name in PANE_NAMES {
-            for (inner, w) in render_candidates(&ix, name, into, DISPATCH_MIN) {
-                targets.insert(w, "wrapper");
-                targets.insert(inner, "inner");
-            }
-        }
-        for hit in ix.text(b"chat-pane") {
-            for f in ix.loaders(hit..hit + 1) {
-                targets.insert(f.start, "root");
-                for g in f.callers() {
-                    targets.insert(g.start, "parent");
-                    for h in g.callers().iter().take(6) {
-                        targets.entry(h.start).or_insert("grand");
-                    }
-                }
-            }
-        }
-        for (&addr, kind) in &targets {
-            let f = ix.func(addr).unwrap();
-            let steps = f.steps();
-            let mut uses = vec![['-'; 4]; steps.len()];
-            let mut fields = std::collections::BTreeSet::new();
-            flow::walk(ix.isa, &steps, |i, _, regs| {
-                for n in 0..4 {
-                    uses[i][n] = match regs[ix.isa.arg(n).unwrap() as usize] {
-                        Val::Stack(_) => 's',
-                        Val::Spilled { .. } => 'l',
-                        Val::Addr(_) => 'p',
-                        _ => '-',
-                    };
-                }
-            });
-            for k in 0..4 {
-                let mut i = 0;
-                flow::follow(ix.isa, &steps, ix.isa.arg(k).unwrap(), |t, holds| {
-                    let a = b"OCWA"[k] as char;
-                    if let Op::Load { base, offset, .. }
-                    | Op::Store { base, offset, .. }
-                    | Op::Offset { base, offset, .. } = t.op
-                    {
-                        if holds(base) {
-                            fields.insert(format!(
-                                "{a}{}{}",
-                                if matches!(t.op, Op::Store { .. }) {
-                                    "w"
-                                } else {
-                                    "r"
-                                },
-                                if offset < 32 {
-                                    offset.to_string()
-                                } else {
-                                    "+".into()
-                                }
-                            ));
-                        }
-                    }
-                    for n in 0..4 {
-                        if holds(ix.isa.arg(n).unwrap()) {
-                            uses[i][n] = a;
-                        }
-                    }
-                    i += 1;
-                });
-            }
-            let mut s = String::new();
-            for (i, st) in steps.iter().enumerate() {
-                if let Op::Call(to) = st.op {
-                    if f.size() > 3000 && to != into && !uses[i].contains(&'O') {
-                        continue;
-                    }
-                    let tag = if to == into {
-                        "D".into()
-                    } else if let Some(t) = targets.get(&to) {
-                        format!("{t}{}", callee_size(&ix, to))
-                    } else {
-                        callee_size(&ix, to).to_string()
-                    };
-                    s += &format!(" {tag}{}", uses[i].iter().collect::<String>());
-                }
-            }
-            let refs = ix.loaders(addr..addr + 1).len();
-            println!("pane-check {kind} {} refs={refs} {fields:?} {s}", f.size());
-        }
+        let dispatch = PANE_NAMES
+            .iter()
+            .flat_map(|name| render_candidates(&ix, name, into, DISPATCH_MIN))
+            .collect::<Vec<_>>();
+        let resolved = dispatched_panes(&ix, into, &dispatch);
         let pair = chat_pane(&ix, into);
-        println!("pane-check unique={}", pair.is_ok());
+        println!(
+            "pane-check dispatch={} verified={} entries={:?}",
+            dispatch.len(),
+            resolved.len(),
+            pair.as_ref().map(|_| ())
+        );
         pair.unwrap();
+        let (_, targets) = crate::check::desktop(file.image(), &ix);
+        let n = targets
+            .view_renders
+            .iter()
+            .filter(|(name, r)| name.starts_with("chat_pane_") && r.is_ok())
+            .count();
+        println!(
+            "pane-check registered={n} frames={}",
+            targets.frames.is_ok()
+        );
+        assert_eq!(n, 2);
+        assert!(targets.frames.is_ok());
     }
 
     /// Synthetic code and data exercise the actual index, including both
