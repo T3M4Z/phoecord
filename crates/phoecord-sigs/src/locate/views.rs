@@ -818,6 +818,30 @@ mod tests {
                 }
             }
         }
+        let paths = ix
+            .locations()
+            .map(|loc| ix.str_of(loc.file).replace('\\', "/"))
+            .filter(|p| p.contains("/chat/pane") || p.ends_with("/pane.rs"))
+            .map(|p| p.split("/src/").last().unwrap().to_string())
+            .collect::<std::collections::BTreeSet<_>>();
+        let names = cat
+            .entries
+            .iter()
+            .filter(|e| {
+                e.name.to_lowercase().contains("pane")
+                    || e.name.contains("discord_desktop_chat::chat::")
+            })
+            .map(|e| &e.name)
+            .collect::<Vec<_>>();
+        println!(
+            "pane-check sources={paths:?} views={names:?} count={}",
+            found.len()
+        );
+        for name in PANE_NAMES {
+            for (_, w) in render_candidates(&ix, name, into, DISPATCH_MIN) {
+                found.entry(w).or_default().insert("RC1");
+            }
+        }
         let mut lines = Vec::new();
         for (addr, mut kinds) in found {
             let f = ix.func(addr).unwrap();
@@ -852,9 +876,17 @@ mod tests {
                     args.iter().collect::<String>().trim_end_matches('-')
                 );
             }
-            lines.push(format!("{kinds:?} size={} calls={s}", f.size()));
+            if kinds.contains("RC1")
+                || kinds.contains("cached")
+                || s.contains("D")
+                || s.contains("O")
+                || s.contains("--W")
+                || f.calls().iter().any(|to| callee_size(&ix, *to) > 3000)
+            {
+                lines.push(format!("{kinds:?} size={} calls={s}", f.size()));
+            }
         }
-        for chunk in lines.chunks(4) {
+        for chunk in lines.chunks(16) {
             println!("pane-check {chunk:?}");
         }
         let pair = chat_pane(&ix, into);
