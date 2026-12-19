@@ -71,17 +71,18 @@ pub enum Control {
 
 impl Control {
     /// GPUI click listener storage is bounded and shared by all plugins.
-    /// Reserve two keys per slot and eleven controls, regardless of tab names.
+    /// Reserve three keys per slot and ten controls, regardless of tab names.
     pub fn key(self) -> usize {
         use Action::*;
-        let base = 2 * usize::from(LIMIT);
+        let base = 3 * usize::from(LIMIT);
         match self {
             Self::Previous => base,
             Self::Next => base + 1,
             Self::More => base + 2,
             Self::Edit(action) => match action {
-                Select(s) => usize::from(s) * 2,
-                Close(s) => usize::from(s) * 2 + 1,
+                Select(s) => usize::from(s) * 3,
+                Close(s) => usize::from(s) * 3 + 1,
+                Unpin(s) => usize::from(s) * 3 + 2,
                 Duplicate => base + 3,
                 Pin => base + 4,
                 Left => base + 5,
@@ -157,11 +158,22 @@ impl Bar {
             }
             Control::More => self.expanded = !self.expanded,
             Control::Edit(action) => {
+                let background_edit = matches!(
+                    action,
+                    Action::Unpin(slot) | Action::Close(slot) if tabs.active() != Some(slot)
+                );
                 if !matches!(action, Action::Left | Action::Right | Action::Pin) {
                     self.expanded = false;
                 }
                 let request = tabs.apply(action);
-                self.reveal(tabs, tabs.pending.or(tabs.active()), options);
+                // Keep the current page while removing an old background
+                // tab, including the two separate clicks to unpin and close.
+                let reveal = if background_edit {
+                    None
+                } else {
+                    tabs.pending.or(tabs.active())
+                };
+                self.reveal(tabs, reveal, options);
                 return request;
             }
         }
@@ -210,9 +222,11 @@ impl Bar {
                 active: selected,
                 control: Edit(Select(tab.slot)),
             });
-            if !tab.pinned {
-                panel.strip.push(Button::new(Edit(Close(tab.slot)), "×"));
-            }
+            panel.strip.push(if tab.pinned {
+                Button::new(Edit(Unpin(tab.slot)), "★")
+            } else {
+                Button::new(Edit(Close(tab.slot)), "×")
+            });
         }
         if self.first + width < tabs.book.tabs.len() {
             panel.strip.push(Button::new(Next, "›"));
@@ -340,14 +354,13 @@ fn title(
             tab.route.channel % 10_000
         ),
     };
-    let pinned = if tab.pinned { "★ " } else { "" };
     let badge = match data.filter(|_| options.unread && !selected) {
         Some(d) if d.mentions > 99 => "99+ ".to_string(),
         Some(d) if d.mentions > 0 => format!("{} ", d.mentions),
         Some(d) if d.unread => "• ".to_string(),
         _ => String::new(),
     };
-    format!("{pinned}{badge}{marker}{name}")
+    format!("{badge}{marker}{name}")
 }
 
 #[cfg(test)]
@@ -400,6 +413,49 @@ mod tests {
             Some(route(5))
         );
         assert_eq!(tabs.active(), Some(9));
+    }
+
+    #[test]
+    fn a_full_page_of_stale_pins_can_be_cleared_without_navigating() {
+        let mut tabs = Tabs::default();
+        for i in 0..LIMIT {
+            tabs.observe(route(i.into()), true);
+            tabs.apply(Action::Pin);
+        }
+        tabs.observe(route(100), false);
+        assert_eq!(tabs.active(), None);
+        let mut bar = Bar::default();
+        let options = Options::default();
+        let labels = Labels::new("en".into());
+        let panel =
+            |bar: &Bar, tabs: &Tabs| bar.panel(tabs, options, &labels, &HashMap::new(), None);
+        let star = Edit(Action::Unpin(1));
+        let close = Edit(Action::Close(1));
+        assert_ne!(star.key(), close.key());
+        let page = panel(&bar, &tabs);
+        assert_eq!(page.control(star.key()), Some(star));
+        assert_eq!(page.control(close.key()), None);
+        assert_eq!(bar.press(star, &mut tabs, options), None);
+        let page = panel(&bar, &tabs);
+        assert_eq!(page.control(star.key()), None);
+        assert_eq!(page.control(close.key()), Some(close));
+        assert_eq!(bar.press(close, &mut tabs, options), None);
+        assert_eq!(tabs.pending, None);
+        assert_eq!(tabs.shown, Some(route(100)));
+        assert!(tabs.book.tab(1).is_none());
+        assert_eq!(bar.press(Edit(Action::Duplicate), &mut tabs, options), None);
+        assert_eq!(tabs.active(), Some(1));
+        // The active tab is now at the far end of the strip. Editing
+        // a background pin must leave its close button in reach.
+        bar.press(Previous, &mut tabs, options);
+        let slot = tabs.book.tabs[bar.first].slot;
+        let unpin = Edit(Action::Unpin(slot));
+        let close = Edit(Action::Close(slot));
+        bar.press(unpin, &mut tabs, options);
+        assert_eq!(panel(&bar, &tabs).control(close.key()), Some(close));
+        bar.press(close, &mut tabs, options);
+        assert_eq!(tabs.active(), Some(1));
+        assert_eq!(tabs.pending, None);
     }
 
     #[test]
@@ -456,11 +512,11 @@ mod tests {
         };
         assert_eq!(
             title(&tab, None, &labels, options, false, None),
-            "★ @Direct message · 0021"
+            "@Direct message · 0021"
         );
         assert_eq!(
             title(&tab, Some(&data), &labels, options, false, None),
-            format!("★ 99+ @{}…", "🎵".repeat(18))
+            format!("99+ @{}…", "🎵".repeat(18))
         );
         assert!(!title(&tab, Some(&data), &labels, options, true, None).contains("99+"));
     }

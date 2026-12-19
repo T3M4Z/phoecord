@@ -37,7 +37,10 @@ unsafe fn make(builders: &Builders, block: Block<'_>) -> Option<Child> {
 
 unsafe fn button(builders: &Builders, b: &Button, tool: bool) -> Option<Child> {
     let select = matches!(b.control, Control::Edit(Action::Select(_)));
-    let close = matches!(b.control, Control::Edit(Action::Close(_)));
+    let close = matches!(
+        b.control,
+        Control::Edit(Action::Close(_) | Action::Unpin(_))
+    );
     let id = intern(&format!("phoecord-tab-{}", b.control.key()))?;
     let text = Child::Text(intern(&b.label)?);
     let background = if b.active {

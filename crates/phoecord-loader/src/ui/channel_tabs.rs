@@ -92,6 +92,7 @@ pub enum Action {
     Close(u8),
     Duplicate,
     Pin,
+    Unpin(u8),
     Left,
     Right,
     CloseOthers,
@@ -230,7 +231,7 @@ impl Tabs {
             Action::Duplicate => {
                 let at = index.map_or(self.book.tabs.len(), |i| i + 1);
                 let slot = self.book.insert(self.shown?, at, false)?;
-                self.book.selected = Some(slot);
+                return self.select(slot);
             }
             Action::Close(slot) => {
                 let at = self.book.index(slot)?;
@@ -246,6 +247,12 @@ impl Tabs {
             Action::Pin => {
                 let tab = &mut self.book.tabs[index?];
                 tab.pinned = !tab.pinned;
+            }
+            Action::Unpin(slot) => {
+                // A pinned destination can become inaccessible. Its star
+                // has to work without selecting it or asking Phoenix to open it.
+                let i = self.book.index(slot)?;
+                self.book.tabs[i].pinned = false;
             }
             Action::Left | Action::Right => {
                 let i = index?;
@@ -369,6 +376,10 @@ mod tests {
         assert_eq!(tabs.apply(Select(3)), None);
         assert!(tabs.pending.is_none());
         assert_eq!(tabs.active(), Some(3));
+        assert_eq!(tabs.apply(Select(1)), Some(B));
+        assert_eq!(tabs.apply(Duplicate), None);
+        assert!(tabs.pending.is_none());
+        assert_eq!(tabs.active(), Some(4));
     }
 
     #[test]
@@ -466,6 +477,7 @@ mod tests {
                         Left,
                         Right,
                         Pin,
+                        Unpin(slot),
                         CloseOthers,
                         CloseRight,
                     ];
