@@ -1,7 +1,7 @@
-name: ChannelTabs RC3 for Windows
+name: ChannelTabs RC4 for Windows
 on:
   push:
-    branches: [feat/channel-tabs-rc3]
+    branches: [feat/channel-tabs-rc4]
     paths:
       - .github/workflows/channel-tabs-rc.yml
       - scripts/package/channel-tabs.ru.md
@@ -10,14 +10,14 @@ on:
 permissions:
   contents: read
 
-concurrency: channel-tabs-rc3
+concurrency: channel-tabs-rc4
 
 jobs:
   package:
-    if: github.repository == 'T3M4Z/phoecord' && github.ref == 'refs/heads/feat/channel-tabs-rc3'
+    if: github.repository == 'T3M4Z/phoecord' && github.ref == 'refs/heads/feat/channel-tabs-rc4'
     runs-on: windows-latest
     env:
-      TAG: channel-tabs-1.4.0-rc.3
+      TAG: channel-tabs-1.4.0-rc.4
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
@@ -30,6 +30,8 @@ jobs:
           cargo test --locked -p phoecord-loader --lib channel_tabs
           cargo test --locked -p phoecord-loader --lib the_surfaces_key_bases_differ
           cargo test --locked -p phoecord-sigs --lib chat_pane
+          cargo test --locked -p phoecord-transport --lib phoenix_store::channels
+          cargo test --locked -p phoecord-plugins --lib channel_tabs
           python -B -m unittest discover -s scripts -p test_channel_tabs.py
       - name: Build and verify Windows x64 binaries
         shell: bash
@@ -49,11 +51,35 @@ jobs:
               z.write('../scripts/check_channel_tabs.py', 'scripts/check_channel_tabs.py')
           with ZipFile(sys.argv[1]) as z:
               assert z.testzip() is None
+              import struct
+              for name in ('phoecord.exe','phoecord-installer.exe','loader/version.dll'):
+                  data=z.read(name)
+                  pos=struct.unpack_from('<I',data,60)[0]
+                  assert data[:2]==b'MZ' and data[pos:pos+6]==bytes.fromhex("504500006486")
+              assert z.read('INSTALL-RU.md') == open('INSTALL-RU.md','rb').read()
           PY
           sha256sum "$zip" INSTALL-RU.md > SHA256SUMS
           sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: channel-tabs-rc3-windows-x86_64
+          name: channel-tabs-rc4-windows-x86_64
           path: out/*
           if-no-files-found: error
+
+  stage:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: channel-tabs-rc4-windows-x86_64
+      - name: Stage the checksummed build for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create channel-tabs-1.4.0-rc.4 phoecord-channel-tabs-1.4.0-rc.4-windows-x86_64.zip SHA256SUMS INSTALL-RU.md \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title 'PhoeCord 1.4.0 · ChannelTabs RC4 · Windows x86_64' --notes-file INSTALL-RU.md
