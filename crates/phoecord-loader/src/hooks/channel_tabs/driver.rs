@@ -234,7 +234,7 @@ impl Driver {
             .unwrap_or_else(|e| e.into_inner())
             .pane
             != Some(pane)
-            || bridge.off.load(Ordering::Acquire)
+            || bridge.off.get().is_some()
         {
             return;
         }
@@ -279,11 +279,26 @@ impl Driver {
 }
 
 pub(super) fn run(bridge: Arc<Bridge>, rx: Receiver<Message>) {
+    crate::hooks::guard::Breaker::new("channel tabs worker").guard(
+        &bridge.log,
+        || bridge.stop("worker failed"),
+        || drive(&bridge, rx),
+    );
+    if let Some(reason) = bridge.off.get() {
+        (bridge.log)(&format!("channel tabs: off ({reason})"));
+    }
+}
+
+fn drive(bridge: &Bridge, rx: Receiver<Message>) {
     // When either locator could not actually be installed, no pane arrives.
     // Avoid starting any I/O in that case.
     loop {
-        if rx.recv().is_err() || bridge.off.load(Ordering::Acquire) {
+        let Ok(msg) = rx.recv() else { return };
+        if bridge.off.get().is_some() {
             return;
+        }
+        if let Message::Note(line) = msg {
+            (bridge.log)(line);
         }
         if bridge
             .observed
@@ -299,7 +314,10 @@ pub(super) fn run(bridge: Arc<Bridge>, rx: Receiver<Message>) {
     let files = phoenix_store::data_dir_here();
     let mut driver = Driver::new(paths.plugin_dir(ID));
     let mut message = None;
-    while !bridge.off.load(Ordering::Acquire) {
+    while bridge.off.get().is_none() {
+        if let Some(Message::Note(line)) = message {
+            (bridge.log)(line);
+        }
         let config = Config::load(&paths.config)
             .ok()
             .filter(|c| c.is_enabled(ID));
@@ -322,9 +340,9 @@ pub(super) fn run(bridge: Arc<Bridge>, rx: Receiver<Message>) {
                     .as_ref()
                     .and_then(|c| c.get(id, guild))
             };
-            driver.update(&bridge, message, &config, user, &lookup, Instant::now());
+            driver.update(bridge, message, &config, user, &lookup, Instant::now());
         } else {
-            driver.reset(&bridge);
+            driver.reset(bridge);
         }
         message = match rx.recv_timeout(driver.navigator.wait(Instant::now())) {
             Ok(msg) => Some(msg),
@@ -332,7 +350,7 @@ pub(super) fn run(bridge: Arc<Bridge>, rx: Receiver<Message>) {
             Err(RecvTimeoutError::Timeout) => None,
         };
     }
-    driver.reset(&bridge);
+    driver.reset(bridge);
 }
 
 #[cfg(test)]

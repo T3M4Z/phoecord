@@ -4514,8 +4514,9 @@ pub fn channel_tabs_surface(
         && scan.view_render(View::Typing).is_ok();
     let out: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let image = base..base.saturating_add(scan.image_len as usize);
     // SAFETY: all builders and both render targets are from this client.
-    match unsafe { channel_tabs::add(hooks, builders, frames, typing, out) } {
+    match unsafe { channel_tabs::add(hooks, builders, frames, image, typing, out) } {
         Ok(()) => log.log("channel tabs: registered paired chat renders"),
         Err(e) => log.log(&format!("channel tabs: off ({e})")),
     }

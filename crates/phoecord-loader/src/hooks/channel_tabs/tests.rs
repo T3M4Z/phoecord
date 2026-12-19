@@ -416,6 +416,7 @@ fn paired_hooks_request_the_first_frame_then_mount_once_per_render_until_disable
             guild: SERVER,
         },
         bridge: c.bridge.clone(),
+        image: 0x1000..0x9000,
         builders: stand_in::BUILDERS,
         frames: None,
         next_poll: AtomicU32::new(0),
@@ -447,7 +448,7 @@ fn paired_hooks_request_the_first_frame_then_mount_once_per_render_until_disable
     assert_eq!(result, ORIGINAL);
     c.pump(ME);
     assert!(c.bridge.dirty.swap(false, Ordering::AcqRel));
-    for _ in 0..3 {
+    for iteration in 0..3 {
         result = ORIGINAL;
         let calls = render();
         assert_ne!(result, ORIGINAL);
@@ -466,6 +467,12 @@ fn paired_hooks_request_the_first_frame_then_mount_once_per_render_until_disable
             1
         );
         assert_ne!(c.bridge.drawn.load(Ordering::Acquire), 0);
+        if iteration == 0 {
+            assert!(matches!(
+                c.rx.try_recv(),
+                Ok(Message::Note("channel tabs: mounted on chat pane"))
+            ));
+        }
         assert!(c.rx.try_recv().is_err());
     }
     c.bridge.send(action(Action::Duplicate));
@@ -494,8 +501,22 @@ fn paired_hooks_request_the_first_frame_then_mount_once_per_render_until_disable
     assert!(render().is_empty());
     c.pump(ME);
     assert!(!render().is_empty());
-    c.bridge.stop("test shutdown");
+    // A changed layout never moves an element or leaves stale actions.
+    let bad = RenderCall {
+        out: 0x100,
+        ..outer
+    };
     result = ORIGINAL;
+    stand_in::take();
+    hook.before(&bad);
+    hook.after(&inner);
+    hook.after(&bad);
+    assert!(stand_in::take().is_empty());
+    assert_eq!(
+        c.bridge.off.get(),
+        Some(&"chat element vtable outside client image")
+    );
+    assert_eq!(c.bridge.drawn.load(Ordering::Acquire), 0);
     assert!(render().is_empty());
     assert_eq!(result, ORIGINAL);
 }

@@ -54,6 +54,7 @@ enum Input {
 #[derive(Clone, Copy, Debug)]
 enum Message {
     Changed,
+    Note(&'static str),
     Action(u64, Input),
 }
 
@@ -83,7 +84,7 @@ struct Bridge {
     entity: AtomicU64,
     dirty: AtomicBool,
     paused: AtomicBool,
-    off: AtomicBool,
+    off: OnceLock<&'static str>,
     log: LogFn,
 }
 
@@ -97,7 +98,7 @@ impl Bridge {
             entity: AtomicU64::new(0),
             dirty: AtomicBool::new(false),
             paused: AtomicBool::new(false),
-            off: AtomicBool::new(false),
+            off: OnceLock::new(),
             log,
         }
     }
@@ -156,20 +157,20 @@ impl Bridge {
 
     fn send(&self, input: Input) {
         let revision = self.drawn.load(Ordering::Acquire);
-        if revision != 0
-            && !self.paused.load(Ordering::Acquire)
-            && !self.off.load(Ordering::Acquire)
-        {
+        if revision != 0 && !self.paused.load(Ordering::Acquire) && self.off.get().is_none() {
             let _ = self.tx.try_send(Message::Action(revision, input));
         }
     }
 
-    fn stop(&self, reason: &str) {
-        if !self.off.swap(true, Ordering::AcqRel) {
+    fn note(&self, line: &'static str) {
+        let _ = self.tx.try_send(Message::Note(line));
+    }
+
+    fn stop(&self, reason: &'static str) {
+        if self.off.set(reason).is_ok() {
             self.drawn.store(0, Ordering::Release);
             self.dirty.store(true, Ordering::Release);
             let _ = self.tx.try_send(Message::Changed);
-            (self.log)(&format!("channel tabs: off ({reason})"));
         }
     }
 }
@@ -257,6 +258,7 @@ fn pair<T>(apply: impl FnOnce(&mut Pair) -> T) -> T {
 
 struct Surface<M> {
     memory: M,
+    image: std::ops::Range<usize>,
     bridge: Arc<Bridge>,
     builders: Builders,
     frames: Option<frames::Frames>,
@@ -307,9 +309,20 @@ impl<M: Memory> Surface<M> {
             return;
         }
         if pane.is_none() && !self.missed.swap(true, Ordering::Relaxed) {
-            (self.bridge.log)(
-                "channel tabs: waiting for a paired chat with a readable channel and entity",
-            );
+            self.bridge
+                .note("channel tabs: waiting for a paired chat with a readable channel and entity");
+        }
+        // The third word of the outer AnyElement is a vtable. Refuse an
+        // unrelated return slot before telling the worker about this pane.
+        if pane.is_some()
+            && !call
+                .out
+                .checked_add(16)
+                .and_then(|at| self.memory.word(at))
+                .is_some_and(|vtable| self.image.contains(&vtable))
+        {
+            self.bridge.stop("chat element vtable outside client image");
+            return;
         }
         let Some(snapshot) = self.bridge.observe(pane) else {
             return;
@@ -323,7 +336,7 @@ impl<M: Memory> Surface<M> {
                     let _ = self.bridge.tx.try_send(Message::Changed);
                 }
                 if !self.mounted.swap(true, Ordering::Relaxed) {
-                    (self.bridge.log)("channel tabs: mounted on chat pane");
+                    self.bridge.note("channel tabs: mounted on chat pane");
                 }
             }
             Err(reason) => self.bridge.stop(reason),
@@ -335,7 +348,7 @@ struct Hook<M>(Arc<Surface<M>>);
 
 impl<M: Memory + Send + Sync + 'static> ViewHook for Hook<M> {
     fn before(&self, call: &RenderCall) {
-        if self.0.bridge.off.load(Ordering::Acquire) {
+        if self.0.bridge.off.get().is_some() {
             return;
         }
         match call.view {
@@ -350,7 +363,7 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for Hook<M> {
     }
 
     fn after(&self, call: &RenderCall) {
-        if self.0.bridge.off.load(Ordering::Acquire) {
+        if self.0.bridge.off.get().is_some() {
             return;
         }
         match call.view {
@@ -376,6 +389,7 @@ pub(crate) unsafe fn add(
     hooks: &mut ViewHooks,
     builders: Builders,
     frames: frames::Frames,
+    image: std::ops::Range<usize>,
     has_typing: bool,
     log: LogFn,
 ) -> Result<(), &'static str> {
@@ -407,6 +421,7 @@ pub(crate) unsafe fn add(
     });
     let shared = Arc::new(Surface {
         memory: ProcessMemory,
+        image,
         bridge,
         builders,
         frames: Some(frames),
