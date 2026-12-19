@@ -59,6 +59,7 @@ enum Message {
 
 struct Snapshot {
     revision: u64,
+    awaiting_mount: bool,
     account: u64,
     channel: u64,
     book: Book,
@@ -100,7 +101,16 @@ impl Bridge {
     }
 
     fn observe(&self, pane: Option<Pane>) -> Option<Arc<Snapshot>> {
-        let mut current = self.observed.try_lock().ok()?;
+        let Ok(mut current) = self.observed.try_lock() else {
+            // Retry on a fresh frame, even when this pane was only rendered
+            // once during a sidebar or history transition.
+            self.drawn.store(0, Ordering::Release);
+            if let Some(pane) = pane {
+                self.entity.store(pane.entity, Ordering::Release);
+                self.dirty.store(true, Ordering::Release);
+            }
+            return None;
+        };
         if current.pane != pane {
             current.pane = pane;
             self.drawn.store(0, Ordering::Release);
@@ -111,7 +121,11 @@ impl Bridge {
         }
         drop(current);
         let pane = pane?;
-        let snapshot = self.latest.try_read().ok()?.clone()?;
+        let Ok(latest) = self.latest.try_read() else {
+            self.dirty.store(true, Ordering::Release);
+            return None;
+        };
+        let snapshot = latest.clone()?;
         (pane.channel == snapshot.channel && pane.user.is_none_or(|u| u == snapshot.account))
             .then_some(snapshot)
     }
@@ -244,6 +258,9 @@ impl<M: Memory> Surface<M> {
 
     fn fallback_frame(&self, call: &RenderCall) {
         let Some(frames) = self.frames else { return };
+        if call.window == 0 || self.memory.word(call.cx).is_none_or(|app| app == 0) {
+            return;
+        }
         let now = frames::now_ms();
         let due = self.next_poll.load(Ordering::Relaxed);
         if frames::watching(now) || (due != 0 && !frames::has_come(now, due)) {
@@ -280,9 +297,10 @@ impl<M: Memory> Surface<M> {
         // matching inner render, before GPUI receives this AnyElement.
         match unsafe { draw::mount(&self.builders, &self.memory, call.out, &snapshot.panel) } {
             Ok(()) => {
-                self.bridge
-                    .drawn
-                    .store(snapshot.revision, Ordering::Release);
+                let before = self.bridge.drawn.swap(snapshot.revision, Ordering::AcqRel);
+                if snapshot.awaiting_mount && before != snapshot.revision {
+                    let _ = self.bridge.tx.try_send(Message::Changed);
+                }
                 if !self.mounted.swap(true, Ordering::Relaxed) {
                     (self.bridge.log)("channel tabs: mounted on chat pane");
                 }

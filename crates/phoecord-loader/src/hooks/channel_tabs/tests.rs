@@ -217,6 +217,13 @@ fn restore_is_opt_in_once_and_only_to_a_known_cached_route() {
             c.session().tabs.pending,
             (enabled && available).then_some(1)
         );
+        // The worker has to see that the first panel really mounted.
+        assert_eq!(c.driver.navigator.wait(c.now), Duration::from_secs(1));
+        c.pump(ME);
+        assert_eq!(
+            c.driver.navigator.wait(c.now) < Duration::from_secs(1),
+            enabled && available
+        );
         // A delayed worker must not start a stale link or retry automatically.
         c.now += Duration::from_secs(8);
         c.paint(A);
@@ -227,6 +234,47 @@ fn restore_is_opt_in_once_and_only_to_a_known_cached_route() {
         c.paint(A);
         assert!(c.session().tabs.pending.is_none());
         assert_eq!(c.session().tabs.active(), Some(0));
+    }
+}
+
+#[test]
+fn no_startup_handoff_before_mount_or_after_a_manual_navigation() {
+    for manual in [false, true] {
+        let mut c = Client::new();
+        c.paint(A);
+        c.click(Input::Background(B, None));
+        c.paint(B);
+        c.driver.reset(&c.bridge);
+        c.driver = Driver::new(c.driver.root.clone());
+        c.config
+            .plugins
+            .get_mut(ID)
+            .unwrap()
+            .insert("restoreSelected".into(), true.into());
+        let pane = Some(Pane {
+            channel: A,
+            entity: ENTITY,
+            user: Some(ME),
+        });
+        assert!(c.bridge.observe(pane).is_none());
+        c.pump(ME);
+        assert!(c.driver.resume.is_some());
+        assert_eq!(c.bridge.drawn.load(Ordering::Acquire), 0);
+        c.pump(ME);
+        assert_eq!(c.driver.navigator.wait(c.now), Duration::from_secs(1));
+        if manual {
+            c.paint(C);
+        } else {
+            c.now += Duration::from_secs(8);
+            c.pump(ME);
+        }
+        assert!(c.driver.resume.is_none());
+        assert!(c.session().tabs.pending.is_none());
+        assert_eq!(c.driver.navigator.wait(c.now), Duration::from_secs(1));
+        assert_eq!(
+            c.session().tabs.shown.unwrap().channel,
+            if manual { C } else { A }
+        );
     }
 }
 

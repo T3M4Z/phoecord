@@ -8,6 +8,7 @@ use super::{
 };
 use crate::ui::{
     channel_tabs::{
+        Route,
         bar::{Labels, Options},
         navigation::{Navigator, Step},
     },
@@ -19,6 +20,7 @@ use phoecord_transport::{
     config::{Config, Paths},
     phoenix_store::{self, channels::Channels},
 };
+use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{
@@ -41,6 +43,7 @@ struct Driver {
     root: PathBuf,
     session: Option<Session>,
     resumed: HashSet<u64>,
+    resume: Option<(Route, Instant)>,
     navigator: Navigator,
     revision: u64,
     language: String,
@@ -56,6 +59,7 @@ impl Driver {
             root,
             session: None,
             resumed: HashSet::new(),
+            resume: None,
             navigator: Navigator::default(),
             revision: 0,
             language: "en".into(),
@@ -67,6 +71,7 @@ impl Driver {
     }
 
     fn hide(&mut self, bridge: &Bridge) {
+        self.resume = None;
         self.navigator.cancel();
         if let Some(session) = self.session.as_mut() {
             session.tabs.pending = None;
@@ -123,6 +128,7 @@ impl Driver {
             self.language = language;
         }
         let mut options = Options::from_config(config);
+        let allow_restore = options.restore;
         options.restore &= !self.resumed.contains(&user);
         let fresh = self.session.is_none();
         let session = self
@@ -148,8 +154,14 @@ impl Driver {
             };
             self.waiting = false;
             if session.tabs.shown != Some(route) {
+                // Ordinary navigation while a restore is waiting wins.
+                if self.resume.take().is_some() {
+                    session.tabs.pending = None;
+                }
                 let pending = session.tabs.pending;
-                request = session.observe(route, lookup);
+                self.resume = session
+                    .observe(route, lookup)
+                    .map(|target| (target, now + REFRESH));
                 self.resumed.insert(user);
                 let result = if pending.is_some() && pending == session.tabs.active() {
                     "navigation confirmed"
@@ -176,6 +188,9 @@ impl Driver {
             && bridge.drawn.load(Ordering::Acquire) == revision
             && view.book == session.tabs.book
         {
+            if self.resume.take().is_some() {
+                session.tabs.pending = None;
+            }
             match input {
                 Input::Button(key) => {
                     if let Some(control) = view.panel.control(key) {
@@ -186,6 +201,25 @@ impl Driver {
             }
         }
 
+        // The first observation can precede the first successful mount.
+        // Never navigate at startup if the UI is absent or incompatible.
+        if let Some((target, expires)) = self.resume {
+            if !allow_restore || now >= expires {
+                self.resume = None;
+                session.tabs.pending = None;
+            } else if previous.as_ref().is_some_and(|view| {
+                view.account == user
+                    && view.channel == pane.channel
+                    && view.revision == bridge.drawn.load(Ordering::Acquire)
+            }) {
+                self.resume = None;
+                if session.refresh_one(target, lookup) {
+                    request = Some(target);
+                } else {
+                    session.tabs.pending = None;
+                }
+            }
+        }
         if let Some(route) = request {
             self.navigator.request(route, now);
             (bridge.log)("channel tabs: navigation requested");
@@ -233,6 +267,7 @@ impl Driver {
         }
         let snapshot = Snapshot {
             revision: self.revision,
+            awaiting_mount: self.resume.is_some(),
             account: user,
             channel: pane.channel,
             book: session.tabs.book.clone(),
@@ -263,8 +298,15 @@ pub(super) fn run(bridge: Arc<Bridge>, rx: Receiver<Message>) {
             .and_then(|id| id.parse().ok());
         let client = crate::start::engine().and_then(|e| e.shared.account.lock().ok()?.user_id);
         if let (Some(config), Some(user)) = (config, account(client, prefs)) {
-            let cache = files.as_deref().and_then(|path| Channels::open(path, user));
-            let lookup = |id, guild| cache.as_ref().and_then(|c| c.get(id, guild));
+            // The common case is a periodic account/settings check with
+            // no need to open a database at all.
+            let cache = OnceCell::new();
+            let lookup = |id, guild| {
+                cache
+                    .get_or_init(|| files.as_deref().and_then(|path| Channels::open(path, user)))
+                    .as_ref()
+                    .and_then(|c| c.get(id, guild))
+            };
             driver.update(&bridge, message, &config, user, &lookup, Instant::now());
         } else {
             driver.reset(&bridge);

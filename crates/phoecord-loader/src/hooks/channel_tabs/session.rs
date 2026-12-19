@@ -145,7 +145,7 @@ impl Session {
         self.bar.reveal(&self.tabs, Some(slot), self.options);
     }
 
-    fn refresh_one(&mut self, route: Route, lookup: &Lookup<'_>) -> bool {
+    pub fn refresh_one(&mut self, route: Route, lookup: &Lookup<'_>) -> bool {
         let Some(data) = lookup(route.channel, Some(route.guild.unwrap_or(0)))
             .filter(|data| data.guild == route.guild)
         else {
