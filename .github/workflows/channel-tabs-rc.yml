@@ -1,4 +1,4 @@
-name: ChannelTabs RC1 for Windows
+name: ChannelTabs RC2 for Windows
 on:
   push:
     branches: [feat/channel-tabs]
@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 
-concurrency: channel-tabs-rc1
+concurrency: channel-tabs-rc2
 
 jobs:
   publish:
@@ -19,8 +19,8 @@ jobs:
     permissions:
       contents: write
     env:
-      TAG: channel-tabs-1.4.0-rc.1
-      SOURCE: e534b65ae150abe91d3c84211a8661cf78ff9f00
+      TAG: channel-tabs-1.4.0-rc.2
+      SOURCE: 09100400e7cc56d0cc673a6a09c5eccf6f7563ab
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
@@ -62,16 +62,16 @@ jobs:
           PY
           sha256sum "$zip" INSTALL-RU.md > SHA256SUMS
           sha256sum -c SHA256SUMS
-      - name: Publish only the fork's RC1 draft
+      - name: Publish only the fork's RC2 draft
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          endpoint="repos/$GITHUB_REPOSITORY/releases/489208469"
+          endpoint="repos/$GITHUB_REPOSITORY/releases/489306128"
           test "$(gh api "$endpoint" --jq .draft)" = true
           test "$(gh api "$endpoint" --jq .prerelease)" = true
           test "$(gh api "$endpoint" --jq .tag_name)" = "$TAG"
           test "$(gh api "$endpoint" --jq .target_commitish)" = "$SOURCE"
           gh release upload "$TAG" out/* --clobber
-          gh api -X PATCH "$endpoint" -F draft=false -F prerelease=true -f make_latest=false
+          gh api -X PATCH "$endpoint" -f tag_name="$TAG" -f target_commitish="$SOURCE" -F draft=false -F prerelease=true -f make_latest=false

@@ -1,17 +1,19 @@
-# PhoeCord 1.4.0 + ChannelTabs RC1 для Windows x86_64
+# PhoeCord 1.4.0 + ChannelTabs RC2 для Windows x86_64
 
-Тестовая сборка [T3M4Z/phoecord](https://github.com/T3M4Z/phoecord/tree/e534b65ae150abe91d3c84211a8661cf78ff9f00) с upstream/main cfb28bc8. Включено обновление PhoeCord из [PR #1142](https://github.com/Nanda070/phoecord/pull/1142). Целевой клиент — уже установленный и авторизованный Phoenix Stable 2.0.101989. Панель и переходы по вкладкам на этой версии ещё требуют живой проверки. Архив собран с Rust для Windows x86_64, без цифровой подписи. Discord в него не входит.
+Тестовая сборка [T3M4Z/phoecord](https://github.com/T3M4Z/phoecord/tree/09100400e7cc56d0cc673a6a09c5eccf6f7563ab) с upstream/main cfb28bc8. Включено обновление PhoeCord из [PR #1142](https://github.com/Nanda070/phoecord/pull/1142). Целевой клиент — уже установленный и авторизованный Phoenix Stable 2.0.101989. Панель и переходы по вкладкам на этой версии ещё требуют живой проверки. Архив собран с Rust для Windows x86_64, без цифровой подписи. Discord в него не входит.
+
+В RC1 поиск дал три совпадения. RC2 проверяет связь с элементом `chat-pane`, порядок аргументов и возврат `AnyElement`. При неоднозначности панель останется выключенной. Для повторного теста используйте новую папку. Номер PhoeCord остался 1.4.0, поэтому проверяйте также путь загруженной DLL.
 
 ## Установка и запуск
 
 1. Скачайте ZIP и SHA256SUMS в одну папку. В PowerShell из этой папки выполните команды ниже. При несовпадении суммы не используйте файл.
 
 ```powershell
-$zip = 'phoecord-channel-tabs-1.4.0-rc.1-windows-x86_64.zip'
+$zip = 'phoecord-channel-tabs-1.4.0-rc.2-windows-x86_64.zip'
 $expected = ((Get-Content .\SHA256SUMS | Where-Object { $_.EndsWith($zip) }) -split '\s+')[0]
 if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
-Expand-Archive -LiteralPath $zip -DestinationPath .\ChannelTabs-RC1
-Set-Location .\ChannelTabs-RC1
+Expand-Archive -LiteralPath $zip -DestinationPath .\ChannelTabs-RC2
+Set-Location .\ChannelTabs-RC2
 ```
 
 2. Полностью закройте Phoenix, в том числе через значок в трее. Завершите предыдущий запуск PhoeCord. Сохраните обычную установку для отката. Оставьте `phoecord.exe`, `phoecord-installer.exe` и подпапку `loader` вместе. Не переносите `loader\version.dll` в папку Discord, рядом с CLI или в системные каталоги. Для действующей установки PhoeCord отдельный установщик и WASM не нужны.
@@ -38,6 +40,17 @@ diagnostics = true
 ```powershell
 .\phoecord.exe launch --channel phoenix --build installed
 ```
+
+## Первая проверка после RC1
+
+Откройте текстовый канал и посмотрите последние строки текущего запуска. Если папка данных была изменена, уточните её командой `.\phoecord.exe paths`.
+
+```powershell
+$log = Join-Path $env:LOCALAPPDATA 'PhoeCord\loader.log'
+Get-Content $log -Tail 400 | Select-String 'channel tabs:|view wrap: chat_pane'
+```
+
+Сначала ожидается `channel tabs: registered paired chat renders`, затем `channel tabs: mounted on chat pane`. Первая строка сама по себе не подтверждает появление панели. Если второй нет, перейдите к диагностике. Для отчёта достаточно версии клиента, результатов поиска двух функций и строк ChannelTabs текущего запуска без имён, адресов и идентификаторов. Не публикуйте полный журнал.
 
 ## Ручная проверка
 
@@ -67,8 +80,8 @@ py -3 .\scripts\check_channel_tabs.py --log $log --require-routes
 
 При нестандартном расположении замените путь. Ожидается `registered` и `mounted` по 1, `off` и `save errors` по 0, ненулевые счётчики всех четырёх переходов и `other pane changes`. Регистрация без монтирования не подтверждает работу панели. Запуск дочернего процесса без наблюдения нужного чата не подтверждает переход. Если Python отсутствует, локально найдите в журнале `channel tabs: mounted on chat pane`, `navigation confirmed`, `channel tabs: off` и `view wrap: chat_pane`.
 
-Для разбора достаточно версии клиента, ОС, коммита e534b65a, вывода счётчиков и описания шага. Не публикуйте полный журнал, имена каналов, конфигурацию, базы данных или файлы аккаунта. После теста отключите diagnostics. Для замены текущей вкладки при обычной навигации верните newTabOnNavigate в false.
+Для разбора достаточно версии клиента, ОС, коммита 09100400, вывода счётчиков и описания шага. Не публикуйте полный журнал, имена каналов, конфигурацию, базы данных или файлы аккаунта. После теста отключите diagnostics. Для замены текущей вкладки при обычной навигации верните newTabOnNavigate в false.
 
 ## Откат
 
-Закройте Phoenix, выполните `.\phoecord.exe disable channel_tabs` и вернитесь к предыдущему запуску PhoeCord. Удалите только распакованную папку RC1. При необходимости восстановите свою копию config.toml. Вкладки хранятся отдельно в plugins/channel_tabs каталога данных PhoeCord. Не удаляйте кэш Discord.
+Закройте Phoenix, выполните `.\phoecord.exe disable channel_tabs` и вернитесь к предыдущему запуску PhoeCord. Удалите только распакованную папку RC2. При необходимости восстановите свою копию config.toml. Вкладки хранятся отдельно в plugins/channel_tabs каталога данных PhoeCord. Не удаляйте кэш Discord.
