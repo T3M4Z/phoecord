@@ -1,0 +1,47 @@
+name: Verify and stage ChannelTabs RC3
+on:
+  push:
+    branches: [feat/channel-tabs-rc3]
+    paths: [.github/workflows/channel-tabs-stage.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  stage:
+    if: github.repository == 'T3M4Z/phoecord'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE: 96ac1d852775388b50508d9844e8b5276ff07bef
+      TAG: channel-tabs-1.4.0-rc.3
+    steps:
+      - name: Verify the exact Actions archive and Windows payload
+        run: |
+          set -eu
+          api="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$api/actions/runs/50528319002" --jq '.head_sha + ":" + .conclusion')" = "$SOURCE:success"
+          gh api "$api/actions/artifacts/17327286627/zip" > build.zip
+          echo "21556e58de850f016620d844dae57e02aa2fc39fced90fc360e5d927617aa367  build.zip" | sha256sum -c -
+          unzip build.zip
+          sha256sum -c SHA256SUMS
+          sha256sum "phoecord-$TAG-windows-x86_64.zip" INSTALL-RU.md SHA256SUMS
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import struct, os
+          with ZipFile(f"phoecord-{os.environ['TAG']}-windows-x86_64.zip") as z:
+              assert z.testzip() is None
+              assert z.read('INSTALL-RU.md') == Path('INSTALL-RU.md').read_bytes()
+              assert 'version.dll' not in z.namelist()
+              for name in ('phoecord.exe', 'phoecord-installer.exe', 'loader/version.dll'):
+                  data = z.read(name)
+                  offset = struct.unpack_from('<I', data, 60)[0]
+                  assert data[:2] == b'MZ' and data[offset:offset+6] == b'PE\x00\x00\x64\x86', name
+                  print(name, "AMD64")
+          PY
+      - name: Upload verified files to the existing draft only
+        run: |
+          set -eu
+          gh api "repos/$GITHUB_REPOSITORY/releases/489377716" |
+            jq -e --arg src "$SOURCE" --arg tag "$TAG" '.draft and .prerelease and .target_commitish == $src and .tag_name == $tag'
+          gh release upload "$TAG" "phoecord-$TAG-windows-x86_64.zip" INSTALL-RU.md SHA256SUMS --repo "$GITHUB_REPOSITORY"
