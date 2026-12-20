@@ -1,0 +1,636 @@
+//! Window-local group draft. The worker accepts only one validated edit at Save.
+//! Hit testing and GPUI consume the same rectangles. No pointer or file path is persisted.
+use super::{Bridge, Input, Message, Snapshot, draw, popup::Mouse};
+use crate::hooks::{
+    abi::Memory,
+    element::{Block, Builders, Child, Placement, intern},
+    style::{Align, Direction, Hsla, Justify, Length, Style},
+};
+use crate::ui::channel_tabs::{COLORS, Group, SYMBOLS, valid_name};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicU64, Ordering},
+};
+
+const W: f32 = 398.;
+const H: f32 = 394.;
+const TILE: u32 = 0x303237;
+const ACCENT: u32 = 0x4752c4;
+static DRAFT: Mutex<Option<Draft>> = Mutex::new(None);
+static NEXT: AtomicU64 = AtomicU64::new(1);
+#[derive(Clone)]
+struct Draft {
+    search: String,
+    token: u64,
+    rev: u64,
+    index: u8,
+    group: Group,
+    erase: bool,
+    error: bool,
+    busy: bool,
+    hits: Vec<([f32; 4], Op)>,
+    pressed: Option<Op>,
+    hover: Option<Op>,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Op {
+    Field(u8),
+    Color(Option<u32>),
+    Icon(u8),
+    Pixel(usize),
+    Erase,
+    Import,
+    Save,
+    Cancel,
+}
+fn state() -> std::sync::MutexGuard<'static, Option<Draft>> {
+    DRAFT.lock().unwrap_or_else(|e| e.into_inner())
+}
+pub(super) fn active() -> bool {
+    state().is_some()
+}
+pub(super) fn cancel(bridge: &Bridge) {
+    state().take();
+    bridge.dirty.store(true, Ordering::Release);
+}
+pub(super) fn open(bridge: &Bridge, f: &Snapshot, index: u8) {
+    if !f.panel.private
+        && let Some(g) = f.book.groups.get(index as usize)
+    {
+        let mut draft = Draft {
+            search: String::new(),
+            token: NEXT.fetch_add(1, Ordering::Relaxed),
+            rev: f.revision,
+            index,
+            group: g.clone(),
+            erase: false,
+            error: false,
+            busy: false,
+            hits: vec![],
+            pressed: None,
+            hover: None,
+        };
+        draft.layout();
+        *state() = Some(draft);
+        bridge.trace("channel tabs: group editor opened");
+        bridge.dirty.store(true, Ordering::Release);
+    }
+}
+
+fn rgb(s: &str) -> Option<u32> {
+    let s = s.trim();
+    let hex = s.strip_prefix('#').unwrap_or(s);
+    if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return u32::from_str_radix(hex, 16).ok();
+    }
+    let mut parts = s.split(',').map(|v| v.trim().parse::<u8>().ok());
+    let result = u32::from_be_bytes([0, parts.next()??, parts.next()??, parts.next()??]);
+    parts.next().is_none().then_some(result)
+}
+
+pub(super) fn field(bridge: &Bridge, rev: u64, key: u8, value: &str) {
+    if let Some(d) = state().as_mut()
+        && d.rev == rev
+    {
+        d.error = match key {
+            0 if valid_name(value.trim()) => {
+                d.group.name = value.trim().to_owned();
+                false
+            }
+            1 if let Some(c) = rgb(value) => {
+                d.color(Some(c));
+                false
+            }
+            2 if value.len() <= 32 => {
+                d.search = value.trim().to_ascii_lowercase();
+                d.layout();
+                false
+            }
+            _ => true,
+        };
+        bridge.dirty.store(true, Ordering::Release);
+    }
+}
+
+fn form(bridge: &Bridge, f: &Snapshot, key: u8) {
+    use phoecord_core::{Modal, ModalButton};
+    use phoecord_transport::modal::ModalSink;
+    let t = &f.panel.menu;
+    let label = match key {
+        0 => &t[20],
+        1 => "#RRGGBB / R, G, B",
+        _ => "Star, User, Link, Image…",
+    };
+    let m = Modal::new(format!("style_{}_{key}", f.revision), t[47].clone())
+        .field("name", label.to_owned())
+        .button(ModalButton::new("save", t[21].clone()))
+        .button(ModalButton::new("cancel", t[22].clone()));
+    if crate::ui::modal::SharedSink.open("channel_tabs", m).is_ok() {
+        bridge.form_pending.store(true, Ordering::Release);
+    }
+}
+
+const MAX: usize = 2 * 1024 * 1024;
+fn thumbnail(bytes: &[u8]) -> Option<Vec<u32>> {
+    use image::{ImageFormat, ImageReader, Limits, RgbaImage};
+    if bytes.len() > MAX {
+        return None;
+    }
+    let mut reader = ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    if !matches!(reader.format()?, ImageFormat::Png | ImageFormat::Jpeg) {
+        return None;
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    reader.limits(limits);
+    let pic = reader
+        .decode()
+        .ok()?
+        .resize(10, 10, image::imageops::FilterType::Triangle)
+        .into_rgba8();
+    let mut out = RgbaImage::new(10, 10);
+    image::imageops::overlay(
+        &mut out,
+        &pic,
+        ((10 - pic.width()) / 2).into(),
+        ((10 - pic.height()) / 2).into(),
+    );
+    Some(out.pixels().map(|p| u32::from_be_bytes(p.0)).collect())
+}
+
+#[cfg(windows)]
+fn read_icon(path: &std::path::Path) -> Option<Vec<u32>> {
+    use std::{
+        io::Read,
+        path::{Component, Prefix},
+    };
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return None;
+    };
+    let Prefix::Disk(letter) = prefix.kind() else {
+        return None;
+    };
+    let root = [letter as u16, 58, 92, 0];
+    // SAFETY: terminated drive root. Reject network drives and device/UNC paths.
+    if !path.is_absolute()
+        || !matches!(
+            unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(root.as_ptr()) },
+            2 | 3
+        )
+    {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let info = file.metadata().ok()?;
+    if !info.is_file() || info.len() > MAX as u64 {
+        return None;
+    }
+    let mut buf = Vec::new();
+    file.take(MAX as u64 + 1).read_to_end(&mut buf).ok()?;
+    thumbnail(&buf)
+}
+
+fn import(token: u64) {
+    #[cfg(windows)]
+    if std::thread::Builder::new()
+        .name("channel-tabs-icon".into())
+        .spawn(move || {
+            let result =
+                crate::ui::file_dialog::open("ChannelTabs", ("PNG / JPEG", "*.png;*.jpg;*.jpeg"))
+                    .map(|p| read_icon(&p));
+            finish(token, result);
+        })
+        .is_ok()
+    {
+        return;
+    }
+    finish(token, Some(None));
+}
+fn finish(token: u64, result: Option<Option<Vec<u32>>>) {
+    if let Some(d) = state().as_mut()
+        && d.token == token
+    {
+        d.busy = false;
+        if let Some(pic) = result {
+            if let Some(pixels) = pic {
+                d.group.pixels = pixels;
+                d.group.icon = 0;
+            } else {
+                d.error = true;
+            }
+        }
+        if let Some(b) = super::BRIDGE.get() {
+            b.dirty.store(true, Ordering::Release);
+        }
+    }
+}
+
+struct Tile {
+    rect: [f32; 4],
+    op: Op,
+    text: String,
+    bg: u32,
+}
+pub(super) fn origin(f: &Snapshot) -> (f32, f32) {
+    #[cfg(windows)]
+    let height = super::pointer::height();
+    #[cfg(not(windows))]
+    let height = 540.;
+    (
+        ((f.panel.viewport as f32 - W) * 0.5).max(0.).floor(),
+        ((height - H) * 0.5).max(0.).floor(),
+    )
+}
+
+impl Draft {
+    fn layout(&mut self) {
+        // Text does not affect geometry. Cache hit rectangles for mouse moves.
+        let empty = vec![String::new(); 53];
+        self.hits = self
+            .tiles(&empty)
+            .into_iter()
+            .map(|v| (v.rect, v.op))
+            .collect();
+    }
+    fn color(&mut self, c: Option<u32>) {
+        self.group.rgb = c;
+        self.group.color = 0;
+        self.erase = false;
+    }
+    fn tiles(&self, t: &[String]) -> Vec<Tile> {
+        use Op::*;
+        let mut out = Vec::new();
+        let mut push = |rect, op, text: &str, bg| {
+            out.push(Tile {
+                rect,
+                op,
+                text: text.into(),
+                bg,
+            })
+        };
+        let color = self.group.tint().unwrap_or(0xdbdee1);
+        push(
+            [14., 12., 278., 32.],
+            Field(0),
+            &draw::clipped(&self.group.name, 225., 14.),
+            TILE,
+        );
+        push([298., 12., 86., 32.], Cancel, "×", TILE);
+        for (i, c) in COLORS.iter().copied().enumerate() {
+            push([14. + i as f32 * 28., 54., 24., 24.], Color(Some(c)), "", c);
+        }
+        push(
+            [186., 54., 120., 24.],
+            Field(1),
+            &format!("#{color:06X}"),
+            TILE,
+        );
+        push([312., 54., 72., 24.], Color(None), "↺", TILE);
+        // Hue columns, lightness rows and a neutral column.
+        for row in 0..5 {
+            for col in 0..19 {
+                let k = (col % 3) * 85;
+                let base = match col / 3 {
+                    0 => [255, k, 0],
+                    1 => [255 - k, 255, 0],
+                    2 => [0, 255, k],
+                    3 => [0, 255 - k, 255],
+                    4 => [k, 0, 255],
+                    5 => [255, 0, 255 - k],
+                    _ => [255; 3],
+                };
+                let c = base.into_iter().fold(0u32, |c, n: u32| {
+                    (c << 8)
+                        | if col == 18 {
+                            255 - row * 255 / 4
+                        } else if row < 2 {
+                            n + (255 - n) * (2 - row) / 3
+                        } else {
+                            n * (5 - row) / 3
+                        }
+                });
+                push(
+                    [14. + col as f32 * 19.5, 86. + row as f32 * 13., 19.5, 13.],
+                    Color(Some(c)),
+                    "",
+                    c,
+                );
+            }
+        }
+        push(
+            [14., 162., 158., 24.],
+            Field(2),
+            if self.search.is_empty() {
+                "⌕  SVG"
+            } else {
+                &self.search
+            },
+            TILE,
+        );
+        push([176., 162., 54., 24.], Icon(0), "↺", TILE);
+        push(
+            [238., 162., 146., 24.],
+            Import,
+            if self.busy { "…" } else { &t[49] },
+            TILE,
+        );
+        for (pos, (i, _)) in SYMBOLS
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| {
+                v.0[6..v.0.len() - 4]
+                    .to_ascii_lowercase()
+                    .contains(&self.search)
+            })
+            .enumerate()
+        {
+            let icon = i as u8 + 1;
+            push(
+                [
+                    14. + (pos % 6) as f32 * 36.,
+                    192. + (pos / 6) as f32 * 36.,
+                    33.,
+                    33.,
+                ],
+                Icon(icon),
+                "",
+                if self.group.icon == icon {
+                    ACCENT
+                } else {
+                    TILE
+                },
+            );
+        }
+        for i in 0..100 {
+            let p = self.group.pixels.get(i).copied().unwrap_or(0);
+            let c = if p & 255 == 0 {
+                if (i + i / 10) % 2 == 0 {
+                    0x34363c
+                } else {
+                    0x44464b
+                }
+            } else {
+                p >> 8
+            };
+            push(
+                [
+                    240. + (i % 10) as f32 * 14.4,
+                    192. + (i / 10) as f32 * 14.4,
+                    13.6,
+                    13.6,
+                ],
+                Pixel(i),
+                "",
+                c,
+            );
+        }
+        push([14., 348., 132., 32.], Save, &t[21], ACCENT);
+        push([152., 348., 78., 32.], Cancel, &t[22], TILE);
+        push(
+            [238., 348., 146., 32.],
+            Erase,
+            if self.erase { &t[52] } else { &t[50] },
+            if self.erase { ACCENT } else { TILE },
+        );
+        out
+    }
+}
+
+pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse) -> bool {
+    use Op::*;
+    let mut guard = state();
+    let Some(d) = guard.as_mut() else {
+        return false;
+    };
+    if d.rev != f.revision || f.panel.private {
+        *guard = None;
+        return false;
+    }
+    let (left, top) = origin(f);
+    let (x, y) = (x - left, y - top);
+    let hit = d
+        .hits
+        .iter()
+        .find_map(|&([a, b, w, h], op)| (x >= a && x < a + w && y >= b && y < b + h).then_some(op));
+    if mouse == Mouse::Move {
+        if d.hover != hit {
+            d.hover = hit;
+            bridge.dirty.store(true, Ordering::Release);
+        }
+        return true;
+    }
+    if mouse == Mouse::Down {
+        d.pressed = hit;
+        return true;
+    }
+    if mouse != Mouse::Up || d.pressed.take() != hit {
+        return true;
+    }
+    let Some(op) = hit else { return true };
+    if d.busy && op != Cancel {
+        return true;
+    }
+    d.error = false;
+    bridge.dirty.store(true, Ordering::Release);
+    match op {
+        Cancel => *guard = None,
+        Save if !d.busy => {
+            if bridge
+                .tx
+                .try_send(Message::Action(
+                    f.revision,
+                    Input::Style(d.index, d.group.clone()),
+                ))
+                .is_ok()
+            {
+                *guard = None;
+            } else {
+                d.error = true;
+            }
+        }
+        Color(c) => d.color(c),
+        Icon(i) => {
+            d.group.icon = i;
+            d.group.pixels.clear();
+            d.search.clear();
+            d.layout();
+        }
+        Pixel(i) => {
+            d.group.icon = 0;
+            let c = if d.erase {
+                0
+            } else {
+                (d.group.tint().unwrap_or(0xdbdee1) << 8) | 255
+            };
+            d.group.pixels.resize(100, 0);
+            d.group.pixels[i] = c;
+        }
+        Erase => d.erase = !d.erase,
+        Import if !d.busy => {
+            d.busy = true;
+            let token = d.token;
+            drop(guard);
+            import(token);
+        }
+        Field(key) => {
+            drop(guard);
+            form(bridge, f, key);
+        }
+        _ => {}
+    }
+    true
+}
+
+// SAFETY: same render and checked builders as the strip. No element survives the frame.
+unsafe fn layer(builders: &Builders, d: &Draft, t: &[String]) -> Option<Child> {
+    let mut children = vec![];
+    for tile in d.tiles(t) {
+        let [x, y, w, h] = tile.rect;
+        let mut content = vec![];
+        let preview = tile.op == Op::Field(0);
+        let fg = if preview {
+            d.group.tint().unwrap_or(0xdbdee1)
+        } else {
+            0xf2f3f5
+        };
+        let icon = match tile.op {
+            Op::Icon(i) => i,
+            Op::Field(0) => d.group.icon,
+            _ => 0,
+        };
+        if preview && !d.group.pixels.is_empty() {
+            // SAFETY: only the draft's bounded RGBA grid.
+            content.push(unsafe { draw::artwork(builders, &d.group.pixels) }?);
+        } else if let Some((path, fallback)) =
+            icon.checked_sub(1).and_then(|i| SYMBOLS.get(i as usize))
+        {
+            // SAFETY: only bundled icon paths.
+            content.push(unsafe { builders.icon(path, 16., fg) }.unwrap_or(Child::Text(fallback)));
+        }
+        if preview && d.error {
+            content.push(Child::Text(intern(&t[51])?));
+        } else if !tile.text.is_empty() {
+            content.push(Child::Text(intern(&tile.text)?));
+        }
+        let swatch = matches!(tile.op, Op::Pixel(_) | Op::Color(Some(_)));
+        let hover = d.hover == Some(tile.op);
+        let style = Style {
+            inset: Some([Some(y), None, None, Some(x)]),
+            width: Some(Length::Px(w)),
+            height: Some(Length::Px(h)),
+            align: Some(Align::Center),
+            justify: Some(Justify::Center),
+            flex: Some(Direction::Row),
+            gap: Some(6.),
+            text_size: Some(if preview { 14. } else { 12. }),
+            text_color: Some(Hsla::rgb(
+                if preview && d.error { 0xff8888 } else { fg },
+                1.,
+            )),
+            radius: Some(if swatch { 1. } else { 5. }),
+            clip: true,
+            pointer: true,
+            background: Some(Hsla::rgb(
+                if hover && !swatch { 0x515566 } else { tile.bg },
+                if hover && swatch { 0.58 } else { 1. },
+            )),
+            ..Style::default()
+        };
+        // SAFETY: consume only fresh children.
+        children.push(unsafe {
+            draw::make(
+                builders,
+                Block {
+                    style,
+                    children: &content,
+                    ..Block::default()
+                },
+            )
+        }?);
+    }
+    let style = Style {
+        width: Some(Length::Px(W)),
+        height: Some(Length::Px(H)),
+        background: Some(Hsla::rgb(0x1e1f22, 1.)),
+        clip: true,
+        radius: Some(10.),
+        blocks_hits: true,
+        ..Style::default()
+    };
+    // SAFETY: all tiles belong to this frame.
+    unsafe {
+        draw::make(
+            builders,
+            Block {
+                style,
+                children: &children,
+                ..Block::default()
+            },
+        )
+    }
+}
+
+pub(super) unsafe fn paint(
+    bridge: &Bridge,
+    builders: &Builders,
+    memory: &dyn Memory,
+    out: usize,
+    f: &Snapshot,
+) {
+    let Some(d) = state().clone() else { return };
+    if d.rev != f.revision || f.panel.private {
+        cancel(bridge);
+        return;
+    }
+    if crate::ui::modal::shared()
+        .try_lock()
+        .map_or(true, |m| m.is_open())
+    {
+        return;
+    }
+    let (right, top) = origin(f);
+    let at = Placement {
+        top,
+        right,
+        from_bottom: false,
+        from_left: true,
+    };
+    // SAFETY: the just-built layer is attached once to this frame's validated root.
+    if !unsafe {
+        layer(builders, &d, &f.panel.menu)
+            .is_some_and(|child| matches!(builders.overlay(memory, out, &[child], at), Ok(true)))
+    } {
+        cancel(bridge);
+        bridge.trace("channel tabs: editor paint refused");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn custom_rgb_and_bounded_local_thumbnail() {
+        assert_eq!(rgb(" #ff0022 "), Some(0xff0022));
+        assert_eq!(rgb("255, 0, 34"), Some(0xff0022));
+        for bad in ["#abc", "-1,0,0", "256,0,0", "1,2,3,4", "http://x"] {
+            assert_eq!(rgb(bad), None)
+        }
+        assert!(thumbnail(&vec![0; MAX + 1]).is_none());
+        assert!(thumbnail(b"GIF89a").is_none());
+        let png = |w| {
+            let img = image::RgbaImage::from_pixel(w, 1, image::Rgba([1, 2, 3, 255]));
+            let mut buf = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
+            buf.into_inner()
+        };
+        assert!(thumbnail(&png(2049)).is_none());
+        let v = thumbnail(&png(2)).unwrap();
+        assert_eq!(v.len(), 100);
+        assert_eq!(v[0], 0);
+        assert_eq!(v[55], 0x010203ff);
+    }
+}

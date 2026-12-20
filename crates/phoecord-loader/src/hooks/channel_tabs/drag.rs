@@ -196,6 +196,7 @@ pub(super) unsafe fn ghost(
         (text
             + if panel.icons.contains_key(&b.control.key())
                 || panel.decoration(b.control).1.is_some()
+                || panel.artwork(b.control).is_some()
             {
                 44.
             } else {

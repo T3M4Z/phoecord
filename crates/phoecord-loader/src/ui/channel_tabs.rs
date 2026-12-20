@@ -45,6 +45,11 @@ pub struct Tab {
 /// Positions are addressed only within a checked book revision.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Group {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rgb: Option<u32>,
+    /// 10 by 10, packed RGBA. Never store an imported filename or URL.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pixels: Vec<u32>,
     #[serde(default)]
     pub color: u8,
     #[serde(default)]
@@ -70,7 +75,7 @@ pub enum Library {
     OpenBackground(u8),
 }
 
-fn valid_name(s: &str) -> bool {
+pub(crate) fn valid_name(s: &str) -> bool {
     !s.is_empty()
         && s.trim() == s
         && s.len() <= 96
@@ -102,13 +107,31 @@ pub struct Book {
 
 pub const DIVIDERS: usize = 16;
 pub const COLORS: [u32; 6] = [0x9fa8ff, 0x65c9ff, 0x66dfae, 0xffcd70, 0xff939d, 0xdba2ff];
-pub const SYMBOLS: [(&str, &str); 6] = [
+pub const SYMBOLS: [(&str, &str); 24] = [
     ("icons/Folder.svg", "▸"),
     ("icons/Star.svg", "★"),
     ("icons/GameController.svg", "✦"),
     ("icons/Pin.svg", "◆"),
     ("icons/Clock.svg", "◷"),
     ("icons/Tag.svg", "◇"),
+    ("icons/Image.svg", "▧"),
+    ("icons/Reaction.svg", "☺"),
+    ("icons/Link.svg", "∞"),
+    ("icons/Shield.svg", "⬟"),
+    ("icons/ShieldLock.svg", "▣"),
+    ("icons/UserCircle.svg", "◎"),
+    ("icons/UserSquare.svg", "▤"),
+    ("icons/Wrench.svg", "⚙"),
+    ("icons/MagnifyingGlass.svg", "⌕"),
+    ("icons/Download.svg", "↓"),
+    ("icons/Copy.svg", "⧉"),
+    ("icons/Language.svg", "文"),
+    ("icons/ScreenStream.svg", "▰"),
+    ("icons/Eye.svg", "◉"),
+    ("icons/Embed.svg", "◆"),
+    ("icons/WindowLaunch.svg", "↗"),
+    ("icons/ImageSparkle.svg", "✧"),
+    ("icons/AngleBrackets.svg", "〈"),
 ];
 
 impl Book {
@@ -175,6 +198,8 @@ impl Book {
                 members: vec![],
                 color: 0,
                 icon: 0,
+                rgb: None,
+                pixels: vec![],
             }),
             _ => {}
         }
@@ -239,6 +264,8 @@ impl Book {
             && self.groups.iter().all(|g| {
                 g.color as usize <= COLORS.len()
                     && g.icon as usize <= SYMBOLS.len()
+                    && g.rgb.is_none_or(|v| v <= 0xffffff)
+                    && (g.pixels.is_empty() || (g.pixels.len() == 100 && g.icon == 0))
                     && valid_name(&g.name)
                     && g.members
                         .iter()
@@ -342,11 +369,13 @@ impl Tabs {
             Color(g, c) if (c as usize) <= COLORS.len() => {
                 if let Some(group) = book.groups.get_mut(g as usize) {
                     group.color = c;
+                    group.rgb = None;
                 }
             }
             Icon(g, i) if (i as usize) <= SYMBOLS.len() => {
                 if let Some(group) = book.groups.get_mut(g as usize) {
                     group.icon = i;
+                    group.pixels.clear();
                 }
             }
             Divider(pos) => {
@@ -594,6 +623,16 @@ impl Tabs {
             }
         }
         None
+    }
+}
+
+impl Group {
+    pub fn tint(&self) -> Option<u32> {
+        self.rgb.or_else(|| {
+            self.color
+                .checked_sub(1)
+                .and_then(|i| COLORS.get(i as usize).copied())
+        })
     }
 }
 

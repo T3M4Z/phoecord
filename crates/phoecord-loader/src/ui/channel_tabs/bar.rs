@@ -148,7 +148,8 @@ impl Button {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Panel {
-    pub styles: Vec<(u8, u8)>,
+    pub styles: Vec<(Option<u32>, u8)>,
+    pub pixels: Vec<Vec<u32>>,
     pub bindings: super::keys::Bindings,
     pub viewport: usize,
     pub minimized: Vec<u8>,
@@ -178,6 +179,13 @@ pub fn advance(c: char, font: f32) -> f32 {
 }
 
 impl Panel {
+    pub fn artwork(&self, c: Control) -> Option<&[u32]> {
+        let Control::Folder(i) = c else { return None };
+        self.pixels
+            .get(i as usize)
+            .filter(|v| v.len() == 100)
+            .map(Vec::as_slice)
+    }
     pub fn decoration(
         &self,
         control: Control,
@@ -189,10 +197,7 @@ impl Panel {
             return (None, None);
         };
         (
-            color
-                .checked_sub(1)
-                .and_then(|i| super::COLORS.get(i as usize))
-                .copied(),
+            color,
             icon.checked_sub(1)
                 .and_then(|i| super::SYMBOLS.get(i as usize))
                 .copied(),
@@ -224,7 +229,9 @@ impl Panel {
                 let text: f32 = b.label.chars().map(|c| advance(c, self.fav_font(b))).sum();
                 let image = if self.icons.contains_key(&b.control.key()) {
                     26
-                } else if self.decoration(b.control).1.is_some() {
+                } else if self.decoration(b.control).1.is_some()
+                    || self.artwork(b.control).is_some()
+                {
                     20
                 } else {
                     0
@@ -535,6 +542,10 @@ impl Bar {
                 "pin-help",
                 "edit",
                 "foreground",
+                "import",
+                "erase",
+                "error",
+                "brush",
             ]
             .iter()
             .map(|k| labels.get(&format!("channel-tabs-{k}")))
@@ -546,10 +557,15 @@ impl Bar {
         let mut entries = Vec::new();
         if options.viewport > 0 {
             for (i, g) in tabs.book.groups.iter().enumerate() {
-                panel.styles.push(if options.privacy {
-                    (0, 0)
+                panel.pixels.push(if options.privacy {
+                    vec![]
                 } else {
-                    (g.color, g.icon)
+                    g.pixels.clone()
+                });
+                panel.styles.push(if options.privacy {
+                    (None, 0)
+                } else {
+                    (g.tint(), g.icon)
                 });
                 let name = if options.privacy {
                     "••••".into()

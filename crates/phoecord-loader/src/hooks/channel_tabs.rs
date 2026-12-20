@@ -6,6 +6,8 @@
 mod drag;
 mod draw;
 mod driver;
+#[cfg(any(windows, test))]
+mod editor;
 #[cfg(windows)]
 mod pointer;
 #[cfg(any(windows, test))]
@@ -87,6 +89,8 @@ enum Input {
     Background(u64, Option<u64>),
     #[cfg(any(windows, test))]
     Native(Target, Native),
+    #[cfg(any(windows, test))]
+    Style(u8, crate::ui::channel_tabs::Group),
 }
 
 #[derive(Clone, Debug)]
@@ -489,6 +493,7 @@ impl<M: Memory> Surface<M> {
                     // SAFETY: compose on the same validated render result as the strip.
                     unsafe {
                         popup::paint(&self.bridge, &self.builders, &self.memory, out, snapshot);
+                        editor::paint(&self.bridge, &self.builders, &self.memory, out, snapshot);
                         let _ = drag::ghost(&self.builders, &self.memory, out, snapshot);
                     }
                     pointer::publish(snapshot);
@@ -638,12 +643,17 @@ pub(crate) fn local_form(events: &mut Vec<crate::ui::modal::Outgoing>) {
                 if let Some((id, value)) = field.take()
                     && id == *modal
                     && let Some((kind, rest)) = id.split_once('_')
-                    && matches!(kind, "folder" | "savegroup" | "native")
+                    && matches!(kind, "folder" | "savegroup" | "native" | "style")
                     && let Some((r, g)) = rest.split_once('_')
                     && let (Ok(rev), Ok(index)) = (r.parse::<u64>(), g.parse::<u8>())
                     && let Some(bridge) = BRIDGE.get()
                     && bridge.drawn.load(Ordering::Acquire) == rev
                 {
+                    if kind == "style" {
+                        #[cfg(any(windows, test))]
+                        editor::field(bridge, rev, index, &value);
+                        return false;
+                    }
                     if kind == "native" {
                         #[cfg(any(windows, test))]
                         if let Some((r, target)) =

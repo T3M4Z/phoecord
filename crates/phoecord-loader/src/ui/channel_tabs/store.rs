@@ -7,10 +7,10 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-const MAX_BYTES: u64 = 32 * 1024;
+const MAX_BYTES: u64 = 96 * 1024;
 
 #[derive(Deserialize, Serialize)]
-struct FileV2 {
+struct SessionFile {
     version: u8,
     account: u64,
     #[serde(flatten)]
@@ -52,15 +52,16 @@ fn decode(bytes: &[u8], account: u64) -> io::Result<Book> {
             }
             book
         }
-        Some(2) => {
-            let saved: FileV2 = serde_json::from_value(value.clone())?;
+        Some(2 | 3) => {
+            let saved: SessionFile = serde_json::from_value(value.clone())?;
             if saved.account != account {
                 return Err(invalid());
             }
             let mut book = saved.book;
             if let Some(dividers) = value.get("dividers") {
                 let legacy: Vec<u8> = serde_json::from_value(dividers.clone())?;
-                if !book.order.is_empty()
+                if saved.version != 2
+                    || !book.order.is_empty()
                     || legacy.len() > super::DIVIDERS
                     || legacy.iter().any(|i| *i > 2 * LIMIT)
                 {
@@ -96,11 +97,14 @@ pub fn save(root: &Path, account: u64, book: &Book) -> io::Result<()> {
     if !book.valid() {
         return Err(invalid());
     }
-    let bytes = serde_json::to_vec(&FileV2 {
-        version: 2,
+    let bytes = serde_json::to_vec(&SessionFile {
+        version: 3,
         account,
         book: book.clone(),
     })?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(invalid());
+    }
     fs::create_dir_all(root)?;
     let tmp = root.join(format!(".{account}.{}.tmp", std::process::id()));
     let mut options = OpenOptions::new();
@@ -148,7 +152,7 @@ mod tests {
         let bytes = fs::read(path(root, A)).unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["version"],
-            2
+            3
         );
         #[cfg(unix)]
         {
@@ -178,7 +182,7 @@ mod tests {
         assert!(book.order.is_empty());
         for bad in ["icon", "color"] {
             let mut invalid = old.clone();
-            invalid["groups"][0][bad] = json!(7);
+            invalid["groups"][0][bad] = json!(255);
             assert!(decode(&serde_json::to_vec(&invalid).unwrap(), A).is_err());
         }
     }
@@ -188,7 +192,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = path(dir.path(), A);
         for bad in [
-            json!({"version":3,"account":A,"tabs":[]}),
+            json!({"version":4,"account":A,"tabs":[]}),
             json!({"version":2,"account":A,"tabs":[{"slot":1,"route":{"channel":A}}]}),
             json!({"version":2,"account":A,"tabs":[{"slot":32,"route":{"channel":A,"guild":null}}]}),
             json!({"version":1,"account":A,"channels":[{"channel":2,"guild":null}]}),
@@ -294,4 +298,24 @@ fn legacy_order_migrates_and_mixed_neighbours_roundtrip() {
     assert_eq!(t.book.groups[0].color, 3);
     save(tmp.path(), 42, &t.book).unwrap();
     assert_eq!(load(tmp.path(), 42).unwrap(), t.book);
+}
+
+#[test]
+fn custom_art_round_trip_and_invalid_payloads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut b = Book::default();
+    for _ in 0..LIMIT {
+        b.name_group(None, &"g".repeat(96));
+        let g = b.groups.last_mut().unwrap();
+        g.rgb = Some(0xffffff);
+        g.pixels = vec![u32::MAX; 100];
+    }
+    save(tmp.path(), 42, &b).unwrap();
+    assert_eq!(load(tmp.path(), 42).unwrap(), b);
+    b.groups[0].rgb = Some(0x1000000);
+    assert!(save(tmp.path(), 42, &b).is_err());
+    b.groups[0].rgb = None;
+    b.groups[0].pixels.push(0);
+    assert!(!b.valid());
+    assert_eq!(load(tmp.path(), 42).unwrap().groups[0].pixels.len(), 100);
 }

@@ -68,3 +68,7 @@ channel-tabs-edit = Edytuj grupę
 channel-tabs-foreground = Otwórz w nowej karcie
 channel-tabs-native = ChannelTabs…
 channel-tabs-dm-native = ChannelTabs · Wiadomość prywatna…
+channel-tabs-import = Importuj
+channel-tabs-erase = Gumka
+channel-tabs-error = Sprawdź wartość lub plik
+channel-tabs-brush = Pędzel

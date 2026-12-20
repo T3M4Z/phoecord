@@ -319,6 +319,22 @@ impl Driver {
                     .save_tab(slot, crate::ui::channel_tabs::Destination::New(&name)),
                 Input::Name(index, name) => session.tabs.book.name_group(index, &name),
                 #[cfg(any(windows, test))]
+                Input::Style(index, draft) => {
+                    let mut book = view.book.clone();
+                    if !options.privacy
+                        && let Some(group) = book.groups.get_mut(index as usize)
+                        && group.members == draft.members
+                    {
+                        *group = draft;
+                        if book.valid() {
+                            session.tabs.book = book;
+                            if options.diagnostics {
+                                (bridge.log)("channel tabs: group style applied");
+                            }
+                        }
+                    }
+                }
+                #[cfg(any(windows, test))]
                 Input::Native(target, action) => {
                     if options.diagnostics {
                         (bridge.log)("channel tabs: native action accepted");

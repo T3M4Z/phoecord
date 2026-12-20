@@ -124,7 +124,11 @@ pub(super) unsafe fn content(
         return Some(vec![unsafe { make(builders, line) }?]);
     }
     let (color, icon) = panel.decoration(b.control);
-    if let Some((path, symbol)) = icon {
+    let art = panel.artwork(b.control);
+    if let Some(pixels) = art {
+        // SAFETY: fixed dimensions, validated pixels, current builders.
+        children.push(unsafe { artwork(builders, pixels) }?);
+    } else if let Some((path, symbol)) = icon {
         // SAFETY: fixed bundled asset names, no user-supplied paths.
         children.push(
             unsafe { builders.icon(path, 14., color.unwrap_or(0xdbdee1)) }
@@ -168,7 +172,7 @@ pub(super) unsafe fn content(
                 - 12.
                 - if children.is_empty() {
                     0.
-                } else if icon.is_some() {
+                } else if icon.is_some() || art.is_some() {
                     20.
                 } else {
                     26.
@@ -485,6 +489,59 @@ pub(super) unsafe fn mount(
     match unsafe { builders.above_pane(memory, out, built) } {
         Ok(true) => Ok(()),
         _ => Err("incompatible pane layout"),
+    }
+}
+
+// Coalesce adjacent equal pixels. No arbitrary image URI enters Phoenix.
+pub(super) unsafe fn artwork(builders: &Builders, pixels: &[u32]) -> Option<Child> {
+    let mut children = vec![];
+    for (y, row) in pixels.as_chunks::<10>().0.iter().take(10).enumerate() {
+        let mut x = 0;
+        while x < 10 {
+            let px = row[x];
+            let start = x;
+            x += 1;
+            while x < 10 && row[x] == px {
+                x += 1
+            }
+            if px & 255 == 0 {
+                continue;
+            }
+            let style = Style {
+                inset: Some([Some(y as f32 * 1.5), None, None, Some(start as f32 * 1.5)]),
+                width: Some(Length::Px((x - start) as f32 * 1.5)),
+                height: Some(Length::Px(1.5)),
+                background: Some(Hsla::rgb(px >> 8, (px & 255) as f32 / 255.)),
+                ..Style::default()
+            };
+            // SAFETY: each run is new and attached only once.
+            children.push(unsafe {
+                make(
+                    builders,
+                    Block {
+                        style,
+                        ..Block::default()
+                    },
+                )
+            }?);
+        }
+    }
+    let style = Style {
+        width: Some(Length::Px(15.)),
+        height: Some(Length::Px(15.)),
+        shrink: Some(0.),
+        ..Style::default()
+    };
+    // SAFETY: runs belong to this build.
+    unsafe {
+        make(
+            builders,
+            Block {
+                style,
+                children: &children,
+                ..Block::default()
+            },
+        )
     }
 }
 

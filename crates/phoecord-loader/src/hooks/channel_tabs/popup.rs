@@ -23,6 +23,7 @@ enum Command {
     Name(Option<u8>),
     SaveNew(u8),
     Create(super::Target),
+    Editor(u8),
     Choices(Vec<Item>),
     Disabled,
 }
@@ -145,6 +146,7 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
         Folder(g) => {
             rows.push(lib(17, "↗", Library::OpenAll(g)));
             if !p.private {
+                rows.push(Item::new(&t[47], "✎", Editor(g)).split());
                 let group = &book.groups[g as usize];
                 for (title, first, selected, style) in [
                     (29, 34, group.color, Library::Color as fn(u8, u8) -> Library),
@@ -569,7 +571,11 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             }
             if matches!(
                 action,
-                Command::Name(_) | Command::Create(_) | Command::SaveNew(_) | Command::Send(_)
+                Command::Editor(_)
+                    | Command::Name(_)
+                    | Command::Create(_)
+                    | Command::SaveNew(_)
+                    | Command::Send(_)
             ) {
                 command = Some(action.clone());
                 *state = None;
@@ -581,6 +587,7 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
         bridge.dirty.store(true, Ordering::Release);
         bridge.trace("channel tabs: menu action");
         match action {
+            Command::Editor(i) => super::editor::open(bridge, frame, i),
             Command::Send(input) => {
                 let _ = bridge.tx.try_send(Message::Action(frame.revision, input));
             }
@@ -1058,6 +1065,28 @@ mod tests {
                 Input::Library(Library::OpenBackground(0))
             ))
         ));
+        open(&bridge, &frame, Control::Folder(0), true, (10., 10.), 620.);
+        dismiss(&bridge);
+        use super::super::editor;
+        editor::open(&bridge, &frame, 0);
+        assert!(editor::active());
+        editor::field(&bridge, frame.revision, 1, "#123456");
+        // SAFETY: stand-in GPUI root with the same local memory as the menu.
+        unsafe { editor::paint(&bridge, &stand_in::BUILDERS, &Words(at), at, &frame) };
+        assert!(editor::active());
+        let x = ((frame.panel.viewport as f32 - 398.) / 2.).max(0.).floor();
+        let y = (super::super::editor::origin(&frame)).1;
+        for (dx, dy) in [(243., 195.), (30., 358.)] {
+            for mouse in [Mouse::Down, Mouse::Up] {
+                assert!(editor::event(&bridge, &frame, x + dx, y + dy, mouse));
+            }
+        }
+        assert!(
+            matches!(rx.try_recv(),Ok(Message::Action(2,Input::Style(0,g))) if g.rgb==Some(0x123456) && g.pixels[0]==0x123456ff)
+        );
+        editor::open(&bridge, &frame, 0);
+        editor::cancel(&bridge);
+        assert!(!editor::active());
         open(&bridge, &frame, Control::Folder(0), true, (10., 10.), 620.);
         frame.revision += 1;
         assert!(!event(&bridge, &frame, 22., 24., Mouse::Down));

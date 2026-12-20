@@ -68,3 +68,7 @@ channel-tabs-edit = Настроить группу
 channel-tabs-foreground = Открыть в новой вкладке
 channel-tabs-native = ChannelTabs…
 channel-tabs-dm-native = ChannelTabs · Личная переписка…
+channel-tabs-import = Импорт
+channel-tabs-erase = Ластик
+channel-tabs-error = Проверьте значение или файл
+channel-tabs-brush = Кисть

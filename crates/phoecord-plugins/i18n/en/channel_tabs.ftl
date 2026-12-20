@@ -68,3 +68,7 @@ channel-tabs-edit = Edit group
 channel-tabs-foreground = Open in new tab
 channel-tabs-native = ChannelTabs…
 channel-tabs-dm-native = ChannelTabs · Direct message…
+channel-tabs-import = Import
+channel-tabs-erase = Eraser
+channel-tabs-error = Invalid value or image
+channel-tabs-brush = Brush

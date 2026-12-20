@@ -189,6 +189,26 @@ fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
         }
         return false;
     }
+    if super::editor::active() {
+        if bridge.paused.load(Ordering::Acquire)
+            || bridge.off.get().is_some()
+            || bridge.drawn.load(Ordering::Acquire) == 0
+            || FRAME.with(|v| v.borrow().is_none())
+        {
+            super::editor::cancel(bridge);
+            return false;
+        }
+        if crate::ui::modal::shared()
+            .try_lock()
+            .map_or(true, |m| m.is_open())
+        {
+            return false;
+        }
+        if key == 27 && !repeated {
+            super::editor::cancel(bridge);
+        }
+        return true;
+    }
     if key == 27 {
         if repeated {
             return popup::is_open() || drag::active();
@@ -347,6 +367,9 @@ fn handle(m: &MSG) -> bool {
         WM_MBUTTONDOWN => popup::Mouse::Middle,
         _ => popup::Mouse::Up,
     };
+    if super::editor::event(bridge, &frame, x, y, mouse) {
+        return true;
+    }
     if popup::event(bridge, &frame, x, y, mouse) {
         if HOVER.take().is_some() {
             bridge.dirty.store(true, Ordering::Release);
@@ -371,7 +394,7 @@ fn handle(m: &MSG) -> bool {
         if kind == WM_RBUTTONDOWN
             && target.is_none()
             && x >= 3.
-            && x < width as f32 - 144.
+            && (x < width as f32 - 144. || y >= if frame.panel.compact { 22. } else { 32. })
             && y >= 0.
             && y < (if frame.panel.compact { 22. } else { 32. })
                 + frame.panel.favorite_rows().count() as f32
@@ -525,4 +548,8 @@ pub(super) fn native(bridge: &Bridge, target: super::Target) {
         }
     };
     popup::native(bridge, &frame, target, pos, HEIGHT.get());
+}
+
+pub(super) fn height() -> f32 {
+    HEIGHT.get()
 }
