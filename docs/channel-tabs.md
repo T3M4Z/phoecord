@@ -6,6 +6,8 @@ ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.co
 
 ## RC5 handoff
 
+[RC5 Windows x86_64 pre-release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.4.0-rc.5) at `73fec032` passed [Windows tests and packaging](https://github.com/T3M4Z/phoecord/actions/runs/50591431600). The downloaded ZIP passed CRC and SHA-256 verification (`7720524516a98c4351fb69afe436117873c967675563542425c5b12caabe13ed`). The guide matched the repository. Local checks passed for 40 focused Rust tests, six Python tests, formatting and workspace Clippy.
+
 The Phoenix menu extension point appends entries to an existing menu. For arbitrary strip targets we use the GPUI overlay builder with the RC4 Windows pointer adapter. Check dismissal, submenu placement, modal text entry, foreground changes and scaling at 100% and 150%. The tab now owns both the label and the trailing 16 px close or unpin target. Check the active tab independently of the navigation close button. Colours use dark equivalents and icons use font glyphs. Text clipping still depends on font metrics.
 
 Use right click to create or rename groups, drag favourites onto a group or use the move submenu. Left click lists members, middle click opens all. Removing a group returns its members to the bar. Account files store group names and membership by channel ID. Older sessions default to no groups. Back up the session before downgrading.
