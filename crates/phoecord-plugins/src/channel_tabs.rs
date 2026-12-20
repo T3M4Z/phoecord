@@ -19,6 +19,13 @@ pub const OPTIONS: &[Toggle] = &[
     OPEN_NEW, RESTORE, UNREAD, COMPACT, NAV, FAV_BAR, PRIVACY, TRACE,
 ];
 
+pub const SHORTCUTS: [(&str, &str, &str); 4] = [
+    ("closeShortcut", "Ctrl+W", "channel-tabs-key-close"),
+    ("nextShortcut", "Ctrl+PageDown", "channel-tabs-key-next"),
+    ("previousShortcut", "Ctrl+PageUp", "channel-tabs-key-prev"),
+    ("newShortcut", "Ctrl+T", "channel-tabs-key-new"),
+];
+
 pub struct ChannelTabs(Manifest);
 
 impl Default for ChannelTabs {
@@ -62,7 +69,7 @@ mod tests {
         assert_eq!(tabs.manifest().id, ID);
         assert!(!tabs.wants(&EventKind::Dispatch { name: "READY" }));
         let settings = crate::settings::specs(ID);
-        assert_eq!(settings.len(), OPTIONS.len());
+        assert_eq!(settings.len(), OPTIONS.len() + SHORTCUTS.len());
         assert_eq!(
             settings
                 .iter()

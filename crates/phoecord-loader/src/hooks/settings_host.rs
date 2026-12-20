@@ -27,6 +27,7 @@ use crate::hooks::guard::LogFn;
 use crate::hooks::section_draw::{Presses, SWITCH_KEYS};
 use crate::hooks::settings_sidebar::Labels;
 use crate::ipc::{Msg, PluginInfo};
+use crate::ui::channel_tabs::keys::{self, Bindings, Change, RECORDER};
 use crate::ui::chat_buttons;
 use crate::ui::plugin_marks::{self, Marks};
 use crate::ui::plugin_pages;
@@ -232,6 +233,7 @@ impl Host {
     pub fn stale(&self) -> bool {
         // In this order: a thread drops the page before it counts itself out.
         self.working.load(Ordering::Acquire) != 0
+            || keys::recording()
             || plugin_pages::loading()
             || lock(&self.cache).section.is_none()
     }
@@ -252,6 +254,20 @@ impl Host {
 
     /// The page `which` of PhoeCord's section as it is now.
     pub fn section(self: &Arc<Host>, which: SectionPage) -> Arc<Vec<Node>> {
+        if which != SectionPage::Plugins || !self.modal_open() {
+            keys::cancel();
+        }
+        match keys::poll() {
+            keys::State::Captured(i, chord) => {
+                self.tab_key(i, Change::Record, chord);
+                self.forget();
+            }
+            keys::State::Cancelled => {
+                RECORDER.set(keys::State::Idle);
+                self.forget();
+            }
+            _ => {}
+        }
         self.ask_the_proxy();
         // A plugin's window arrives from its own thread: its page is never taken from the cache.
         let window = matches!(
@@ -374,12 +390,58 @@ impl Host {
         let Some(press) = self.presses().clicked(key) else {
             return;
         };
+        RECORDER.set(keys::State::Idle);
+        if let section::Press::TabKey(i, change) = press {
+            if change == Change::Record {
+                if super::channel_tabs::can_record() {
+                    RECORDER.set(keys::State::Listening(i, std::time::Instant::now()));
+                } else {
+                    RECORDER.set(keys::State::Error(i, "phoenix-tabs-unavailable"));
+                }
+            } else {
+                self.tab_key(i, change, Bindings::default_for(i));
+            }
+            self.forget();
+            return;
+        }
         let effect = lock(&self.state).press(&press, on);
         if let Some(effect) = effect {
             self.run(effect);
         }
         lock(&self.cache).section = None;
         lock(&self.cache).items = None;
+    }
+
+    fn tab_key(&self, i: usize, change: Change, chord: Option<keys::Chord>) {
+        use phoecord_plugins::channel_tabs::{ID, SHORTCUTS};
+        RECORDER.set(keys::State::Idle);
+        let Some(&(key, _, _)) = SHORTCUTS.get(i) else {
+            return;
+        };
+        let plugin = ID.to_owned();
+        let key = key.to_owned();
+        let value = if change == Change::Disable {
+            "Off".to_owned()
+        } else {
+            let Some(c) = chord else {
+                RECORDER.set(keys::State::Error(i, "phoenix-tabs-invalid"));
+                return;
+            };
+            if Bindings::load(&self.config()).conflict(i, c) {
+                RECORDER.set(keys::State::Error(i, "phoenix-tabs-conflict"));
+                return;
+            }
+            c.text()
+        };
+        self.save(Ok(Some(if change == Change::Reset {
+            settings::Edit::Reset { plugin, key }
+        } else {
+            settings::Edit::Set {
+                plugin,
+                key,
+                value: phoecord_core::Val::Str(value),
+            }
+        })));
     }
 
     /// Whether a modal is open on the page: a plugin's or a confirm step.
@@ -390,6 +452,7 @@ impl Host {
     /// Closes the page's modal (Escape, or the page gone from the screen while one was open);
     /// whether one was.
     pub fn close_modal(&self) -> bool {
+        RECORDER.set(keys::State::Idle);
         let closed = lock(&self.state).escape();
         if closed {
             lock(&self.cache).section = None;

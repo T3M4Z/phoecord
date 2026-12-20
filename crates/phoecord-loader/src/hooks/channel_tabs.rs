@@ -53,6 +53,8 @@ struct Observed {
 #[derive(Clone, Debug)]
 enum Input {
     Button(usize),
+    #[cfg(windows)]
+    Shortcut(crate::ui::channel_tabs::keys::Chord),
     #[cfg(any(windows, test))]
     Gesture(u8, crate::ui::channel_tabs::bar::Gesture),
     #[cfg(any(windows, test))]
@@ -618,4 +620,15 @@ pub(crate) fn local_form(events: &mut Vec<crate::ui::modal::Outgoing>) {
         }
         false
     });
+}
+
+pub(super) fn can_record() -> bool {
+    #[cfg(windows)]
+    {
+        pointer::can_record()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }

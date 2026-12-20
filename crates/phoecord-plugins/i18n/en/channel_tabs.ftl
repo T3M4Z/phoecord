@@ -42,3 +42,7 @@ channel-tabs-empty = Empty group
 channel-tabs-new-fav-group = New favourite group
 channel-tabs-more-items = More
 channel-tabs-add-group = Add to group
+channel-tabs-key-close = Close active tab
+channel-tabs-key-next = Next tab
+channel-tabs-key-prev = Previous tab
+channel-tabs-key-new = New tab

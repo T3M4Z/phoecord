@@ -42,3 +42,7 @@ channel-tabs-empty = Группа пуста
 channel-tabs-new-fav-group = Новая группа избранного
 channel-tabs-more-items = Ещё
 channel-tabs-add-group = Добавить в группу
+channel-tabs-key-close = Закрыть активную вкладку
+channel-tabs-key-next = Следующая вкладка
+channel-tabs-key-prev = Предыдущая вкладка
+channel-tabs-key-new = Новая вкладка

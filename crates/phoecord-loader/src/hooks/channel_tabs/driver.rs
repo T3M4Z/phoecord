@@ -260,6 +260,25 @@ impl Driver {
                 session.tabs.pending = None;
             }
             match input {
+                #[cfg(windows)]
+                Input::Shortcut(chord) => {
+                    use crate::ui::channel_tabs::{Action, bar::Control};
+                    if let Some(control) = options.bindings.action(chord).and_then(|i| {
+                        [
+                            Control::CloseCurrent,
+                            Control::Forward,
+                            Control::Back,
+                            Control::Edit(Action::Duplicate),
+                        ]
+                        .get(i)
+                        .copied()
+                    }) {
+                        request = session.press(control);
+                        if options.diagnostics {
+                            (bridge.log)("channel tabs: shortcut accepted");
+                        }
+                    }
+                }
                 Input::Button(key) => {
                     if let Some(control) = view.panel.control(key) {
                         if options.diagnostics {

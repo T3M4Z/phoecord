@@ -282,6 +282,11 @@ struct Menu {
 }
 thread_local! {static MENU:RefCell<Option<Menu>>=const{RefCell::new(None)};}
 
+#[cfg(windows)]
+pub(super) fn is_open() -> bool {
+    MENU.with(|m| m.borrow().is_some())
+}
+
 pub(super) fn expanded(control: Control) -> bool {
     MENU.with(|cell| cell.borrow().as_ref().and_then(|m| m.folder) == Some(control))
 }

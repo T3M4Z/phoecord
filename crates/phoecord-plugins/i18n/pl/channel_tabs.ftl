@@ -42,3 +42,7 @@ channel-tabs-empty = Pusta grupa
 channel-tabs-new-fav-group = Nowa grupa ulubionych
 channel-tabs-more-items = Więcej
 channel-tabs-add-group = Dodaj do grupy
+channel-tabs-key-close = Zamknij aktywną kartę
+channel-tabs-key-next = Następna karta
+channel-tabs-key-prev = Poprzednia karta
+channel-tabs-key-new = Nowa karta

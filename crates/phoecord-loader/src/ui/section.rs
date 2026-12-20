@@ -283,6 +283,7 @@ pub enum Node {
 /// What the user clicked. A switch also says the state it now shows.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Press {
+    TabKey(usize, super::channel_tabs::keys::Change),
     Quick(QuickAction),
     AskRestart,
     /// The restart card's button: restarts at once, as Vencord's does.
@@ -495,6 +496,7 @@ impl State {
             self.tags_open = false;
         }
         Some(match press {
+            Press::TabKey(..) => return None, // handled by the settings host
             Press::FilterMenu => {
                 self.filter_open = !self.filter_open;
                 return None;
@@ -1250,6 +1252,53 @@ fn settings_modal(dialog: Dialog, remove_label: &str, ui: Ui<'_>) -> Node {
         let control = field.control;
         let plugin = dialog.id.clone();
         let key = control.key.clone();
+        if plugin == phoecord_plugins::channel_tabs::ID
+            && let Some(i) = phoecord_plugins::channel_tabs::SHORTCUTS
+                .iter()
+                .position(|v| v.0 == key)
+        {
+            use super::channel_tabs::keys::{Change, State, poll};
+            let state = poll();
+            let listening = matches!(state,State::Listening(j,_) if i==j);
+            let shown = if listening {
+                plain("phoenix-tabs-listen")
+            } else if control.text == "Off" {
+                plain("phoenix-tabs-off")
+            } else {
+                control.text
+            };
+            children.push(Node::Label {
+                text: control.label,
+                reset: None,
+            });
+            children.push(Node::Buttons(vec![
+                button(
+                    shown,
+                    if listening {
+                        ButtonTone::Selected
+                    } else {
+                        ButtonTone::Primary
+                    },
+                    Press::TabKey(i, Change::Record),
+                ),
+                button(
+                    plain("phoenix-tabs-reset"),
+                    ButtonTone::Plain,
+                    Press::TabKey(i, Change::Reset),
+                ),
+                button(
+                    plain("phoenix-tabs-disable"),
+                    ButtonTone::Plain,
+                    Press::TabKey(i, Change::Disable),
+                ),
+            ]));
+            if let State::Error(j, message) = state
+                && i == j
+            {
+                children.push(Node::Alert(plain(message)));
+            }
+            continue;
+        }
         // The compact reset: only where the value is not the default (or the file holds a bad one).
         let reset = (control.stored == Stored::Invalid
             || (control.stored != Stored::Default && control.value != control.default))

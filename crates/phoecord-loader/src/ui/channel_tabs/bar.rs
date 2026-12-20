@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options {
+    pub bindings: super::keys::Bindings,
     pub viewport: usize,
     pub hide_nav: bool,
     pub hide_fav: bool,
@@ -32,6 +33,7 @@ impl Options {
         };
         Self {
             viewport: 0,
+            bindings: super::keys::Bindings::load(config),
             hide_nav: !read(plugin::NAV),
             hide_fav: !read(plugin::FAV_BAR),
             privacy: read(plugin::PRIVACY),
@@ -142,6 +144,7 @@ impl Button {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Panel {
+    pub bindings: super::keys::Bindings,
     pub viewport: usize,
     pub minimized: Vec<u8>,
     pub menu: Vec<String>,
@@ -441,6 +444,7 @@ impl Bar {
         let active = tabs.active();
         let width = options.width();
         let mut panel = Panel {
+            bindings: options.bindings,
             viewport: options.viewport,
             private: options.privacy,
             minimized: tabs

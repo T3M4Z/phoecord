@@ -834,3 +834,48 @@ fn a_windows_list_lines_and_side_pane_are_on_its_page() {
     );
     assert_eq!(nodes.len(), 6);
 }
+
+#[test]
+fn channel_tabs_offers_record_reset_and_disable_for_every_chord() {
+    use crate::ui::channel_tabs::keys::{Bindings, Change};
+    use phoecord_plugins::channel_tabs::{ID, SHORTCUTS};
+    let mut m = Manifest::new(ID, "ChannelTabs", "1", "Tabs");
+    m.settings = phoecord_plugins::settings::specs(ID);
+    let manifests = [m];
+    let mut c = Config::default();
+    let mut state = State::default();
+    state.press(&Press::Cog(ID.to_owned()), true);
+    with_source(&c, 0, |src| {
+        let source = Source {
+            manifests: &manifests,
+            ..*src
+        };
+        let nodes = plugins(&state, &source, true, &ui);
+        let modal = modal_of(&nodes).unwrap();
+        assert_unique(&modal.children);
+        for i in 0..4 {
+            for op in [Change::Record, Change::Reset, Change::Disable] {
+                assert!(has(&modal.children, &Press::TabKey(i, op)));
+            }
+        }
+    });
+    let edit = |value: &str| settings::Edit::Set {
+        plugin: ID.into(),
+        key: SHORTCUTS[0].0.into(),
+        value: text(value),
+    };
+    settings::apply(&mut c, &manifests, &edit("Ctrl+Shift+G")).unwrap();
+    assert_eq!(Bindings::load(&c).0[0].unwrap().text(), "Ctrl+Shift+G");
+    settings::apply(&mut c, &manifests, &edit("Off")).unwrap();
+    assert_eq!(Bindings::load(&c).0[0], None);
+    settings::apply(
+        &mut c,
+        &manifests,
+        &settings::Edit::Reset {
+            plugin: ID.into(),
+            key: SHORTCUTS[0].0.into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(Bindings::load(&c).0[0], Bindings::default_for(0));
+}

@@ -1912,6 +1912,13 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             .map(|&(key, default, label)| {
                 SettingSpec::new(key, SettingKind::Bool, Val::Bool(default), label)
             })
+            .chain(
+                crate::channel_tabs::SHORTCUTS
+                    .into_iter()
+                    .map(|(key, default, label)| {
+                        SettingSpec::new(key, SettingKind::Text, Val::Str(default.into()), label)
+                    }),
+            )
             .collect(),
         "composer_select" => vec![SettingSpec::new(
             "wholeText",

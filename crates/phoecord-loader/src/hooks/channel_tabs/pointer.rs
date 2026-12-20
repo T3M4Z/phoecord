@@ -5,6 +5,7 @@ use super::{BRIDGE, Bridge, Input, Message, Snapshot, draw, popup};
 use crate::ui::channel_tabs::{
     Action, Library,
     bar::{Control, Gesture},
+    keys,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -121,6 +122,70 @@ fn hit(frame: &Snapshot, x: f32, y: f32) -> Option<Control> {
     None
 }
 
+pub(super) fn can_record() -> bool {
+    WINDOW.get() != 0 && size(WINDOW.get() as HWND).is_some()
+}
+
+fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+    let Some((width, _)) = size(m.hwnd) else {
+        keys::cancel();
+        return false;
+    };
+    // SAFETY: query only modifier bits in the foreground window's own queue.
+    let held = |vk| unsafe { GetKeyState(vk) < 0 };
+    if held(0x5b) || held(0x5c) {
+        return false;
+    }
+    let mods = u8::from(held(17)) | u8::from(held(16)) << 1 | u8::from(held(18)) << 2;
+    let Ok(key) = u8::try_from(m.wParam) else {
+        return false;
+    };
+    let repeated = m.lParam & (1 << 30) != 0;
+    if keys::recording() {
+        if !repeated && keys::capture(key, mods) {
+            return true;
+        }
+        return false;
+    }
+    if key == 27 {
+        if DOWN.take().is_some() {
+            bridge.dirty.store(true, Ordering::Release);
+            return true;
+        }
+        return popup::escape(bridge);
+    }
+    let Some(chord) = keys::Chord::new(key, mods) else {
+        return false;
+    };
+    if bridge.paused.load(Ordering::Acquire)
+        || bridge.off.get().is_some()
+        || popup::is_open()
+        || crate::ui::modal::shared()
+            .try_lock()
+            .map_or(true, |m| m.is_open())
+    {
+        return false;
+    }
+    FRAME.with(|v| {
+        let frame = v.borrow();
+        let Some(f) = frame.as_ref() else {
+            return false;
+        };
+        if f.panel.viewport != width
+            || f.revision != bridge.drawn.load(Ordering::Acquire)
+            || f.panel.bindings.action(chord).is_none()
+        {
+            return false;
+        }
+        repeated
+            || bridge
+                .tx
+                .try_send(Message::Action(f.revision, Input::Shortcut(chord)))
+                .is_ok()
+    })
+}
+
 fn handle(m: &MSG) -> bool {
     if WINDOW.get() == 0 || WINDOW.get() != m.hwnd as usize {
         return false;
@@ -129,12 +194,16 @@ fn handle(m: &MSG) -> bool {
         return false;
     };
     if matches!(m.message, WM_KILLFOCUS | WM_CANCELMODE | WM_SIZE) {
+        keys::cancel();
         DOWN.take();
         popup::dismiss(bridge);
         return false;
     }
-    if m.message == WM_KEYDOWN && m.wParam == 27 {
-        return popup::escape(bridge);
+    if matches!(m.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
+        return keyboard(m, bridge);
+    }
+    if matches!(m.message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+        keys::cancel();
     }
     if crate::ui::modal::shared()
         .try_lock()
