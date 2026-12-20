@@ -50,6 +50,7 @@ pub struct Group {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Library {
+    SaveTab(u8, u8),
     Assign(u8, Option<u8>),
     MoveGroup(u8, u8),
     RemoveGroup(u8),
@@ -193,11 +194,51 @@ pub struct Tabs {
     closed: Option<(usize, Tab)>,
 }
 
+pub enum Destination<'a> {
+    Existing(u8),
+    New(&'a str),
+}
 impl Tabs {
+    /// A saved channel is independent of its open copies and pending navigation.
+    /// Validate both capacities before creating a group or modifying membership.
+    pub fn save_tab(&mut self, slot: u8, destination: Destination<'_>) {
+        let Some(route) = self.book.tab(slot).map(|t| t.route) else {
+            return;
+        };
+        let book = &mut self.book;
+        let index = book
+            .favorites
+            .iter()
+            .position(|r| r.channel == route.channel)
+            .unwrap_or(book.favorites.len());
+        if index >= LIMIT as usize || book.favorites.get(index).is_some_and(|r| *r != route) {
+            return;
+        }
+        let group = match destination {
+            Destination::Existing(g) if (g as usize) < book.groups.len() => g,
+            Destination::New(name) => {
+                let at = book.groups.len();
+                book.name_group(None, name);
+                if at == book.groups.len() {
+                    return;
+                }
+                at as u8
+            }
+            _ => return,
+        };
+        if index == book.favorites.len() {
+            book.favorites.push(route);
+        }
+        if book.group_of(route.channel) != Some(group) {
+            self.library(Library::Assign(index as u8, Some(group)));
+        }
+    }
+
     pub fn library(&mut self, op: Library) {
         use Library::*;
         let book = &mut self.book;
         match op {
+            SaveTab(slot, g) => self.save_tab(slot, Destination::Existing(g)),
             Assign(i, to) => {
                 let Some(route) = book.favorites.get(i as usize) else {
                     return;
@@ -477,6 +518,36 @@ mod tests {
         resumed.observe(DM, false);
         assert_eq!(resumed.active(), Some(3));
         assert_eq!(resumed.book.tabs.len(), 4);
+    }
+
+    #[test]
+    fn save_background_tab_is_atomic_and_does_not_navigate() {
+        let mut tabs = session();
+        tabs.apply(Select(2));
+        let before = tabs.book.clone();
+        tabs.save_tab(0, Destination::New(" "));
+        tabs.library(Library::SaveTab(0, 1));
+        tabs.save_tab(31, Destination::New("invalid"));
+        assert_eq!(tabs.book, before);
+        tabs.save_tab(0, Destination::New("First"));
+        assert_eq!(tabs.book.group_of(A.channel), Some(0));
+        tabs.book.name_group(None, "Second");
+        for _ in 0..2 {
+            tabs.library(Library::SaveTab(0, 1));
+        }
+        assert_eq!(tabs.book.favorites, [A]);
+        assert_eq!(tabs.book.groups[1].members, [A.channel]);
+        assert!(tabs.book.groups[0].members.is_empty());
+        assert_eq!(tabs.book.tabs, before.tabs);
+        assert_eq!(tabs.book.selected, before.selected);
+        assert_eq!(tabs.pending, Some(2));
+        assert!(tabs.book.valid());
+        while tabs.book.groups.len() < LIMIT as usize {
+            tabs.book.name_group(None, "Full");
+        }
+        let full = tabs.book.clone();
+        tabs.save_tab(1, Destination::New("Extra"));
+        assert_eq!(tabs.book, full);
     }
 
     #[test]

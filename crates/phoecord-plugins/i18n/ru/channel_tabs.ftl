@@ -41,3 +41,4 @@ channel-tabs-close-menu = Закрыть
 channel-tabs-empty = Группа пуста
 channel-tabs-new-fav-group = Новая группа избранного
 channel-tabs-more-items = Ещё
+channel-tabs-add-group = Добавить в группу

@@ -21,6 +21,7 @@ const SEP: f32 = 9.;
 enum Command {
     Send(Input),
     Name(Option<u8>),
+    SaveNew(u8),
     Choices(Vec<Item>),
     Disabled,
 }
@@ -70,7 +71,31 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
             let saved = book.favorites.contains(&tab.route);
             let act = |i: usize, icon, op| Item::new(&t[i], icon, Send(Input::Gesture(slot, op)));
             rows.push(act(0, "⧉", Gesture::Duplicate));
-            rows.push(act(if saved { 2 } else { 1 }, "★", Gesture::Favorite));
+            let limit = crate::ui::channel_tabs::LIMIT as usize;
+            if saved || book.favorites.len() < limit {
+                rows.push(act(if saved { 2 } else { 1 }, "★", Gesture::Favorite));
+                let mut groups = Vec::new();
+                for (j, g) in book.groups.iter().enumerate() {
+                    let title = if p.private { "••••" } else { &g.name };
+                    let current = book.group_of(tab.route.channel) == Some(j as u8);
+                    groups.push(Item::new(
+                        title,
+                        if current { "✓" } else { "▸" },
+                        if current {
+                            Disabled
+                        } else {
+                            Send(Input::Library(Library::SaveTab(slot, j as u8)))
+                        },
+                    ));
+                }
+                if !p.private && book.groups.len() < limit {
+                    let new = Item::new(&t[12], "＋", SaveNew(slot));
+                    groups.push(if groups.is_empty() { new } else { new.split() });
+                }
+                if !groups.is_empty() {
+                    rows.push(Item::new(&t[28], "▸", Choices(groups)));
+                }
+            }
             rows.push(
                 act(
                     if tab.minimized { 4 } else { 3 },
@@ -90,9 +115,6 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
                 close.insert(0, act(7, "×", Gesture::Close).danger());
             }
             rows.push(Item::new(&t[24], "×", Choices(close)).danger().split());
-            if !p.private {
-                rows.push(create().split());
-            }
         }
         Folder(g) if !context => {
             for (i, r) in book.favorites.iter().enumerate() {
@@ -303,7 +325,10 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
         }
         if mouse == Mouse::Up && menu.pressed.take() == Some((level, index)) {
             let action = &menu.lists[level].rows[index].command;
-            if matches!(action, Command::Name(_) | Command::Send(_)) {
+            if matches!(
+                action,
+                Command::Name(_) | Command::SaveNew(_) | Command::Send(_)
+            ) {
                 command = Some(action.clone());
                 *state = None;
             }
@@ -317,13 +342,18 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             Command::Send(input) => {
                 let _ = bridge.tx.try_send(Message::Action(frame.revision, input));
             }
-            Command::Name(i) => {
+            Command::Name(_) | Command::SaveNew(_) => {
+                let (kind, index, rename) = match action {
+                    Command::SaveNew(slot) => ("savegroup", slot, false),
+                    Command::Name(i) => ("folder", i.unwrap_or(u8::MAX), i.is_some()),
+                    _ => unreachable!(),
+                };
                 use phoecord_core::{Modal, ModalButton};
                 use phoecord_transport::modal::ModalSink;
                 let t = &frame.panel.menu;
                 let modal = Modal::new(
-                    format!("folder_{}_{}", frame.revision, i.unwrap_or(u8::MAX)),
-                    t[if i.is_some() { 13 } else { 26 }].clone(),
+                    format!("{kind}_{}_{index}", frame.revision),
+                    t[if rename { 13 } else { 26 }].clone(),
                 )
                 .field("name", t[20].clone())
                 .button(ModalButton::new("save", t[21].clone()))

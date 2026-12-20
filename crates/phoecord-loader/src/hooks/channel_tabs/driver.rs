@@ -281,6 +281,9 @@ impl Driver {
                 Input::OpenMember(i) => {
                     request = session.press(crate::ui::channel_tabs::bar::Control::OpenFavorite(i));
                 }
+                Input::SaveNew(slot, name) => session
+                    .tabs
+                    .save_tab(slot, crate::ui::channel_tabs::Destination::New(&name)),
                 Input::Name(index, name) => session.tabs.book.name_group(index, &name),
                 Input::Background(channel, guild) => session.background(channel, guild, lookup),
             }

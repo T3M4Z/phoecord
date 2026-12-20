@@ -383,6 +383,7 @@ impl Bar {
                 "empty",
                 "new-fav-group",
                 "more-items",
+                "add-group",
             ]
             .iter()
             .map(|k| labels.get(&format!("channel-tabs-{k}")))

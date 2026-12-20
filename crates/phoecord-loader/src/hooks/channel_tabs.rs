@@ -60,6 +60,7 @@ enum Input {
     #[cfg(any(windows, test))]
     OpenMember(u8),
     Name(Option<u8>, String),
+    SaveNew(u8, String),
     Background(u64, Option<u64>),
 }
 
@@ -596,14 +597,20 @@ pub(crate) fn local_form(events: &mut Vec<crate::ui::modal::Outgoing>) {
             Outgoing::Action { modal, action, .. } if action == "save" => {
                 if let Some((id, value)) = field.take()
                     && id == *modal
-                    && let Some((r, g)) = id.strip_prefix("folder_").and_then(|v| v.split_once('_'))
+                    && let Some((kind, rest)) = id.split_once('_')
+                    && matches!(kind, "folder" | "savegroup")
+                    && let Some((r, g)) = rest.split_once('_')
                     && let (Ok(rev), Ok(index)) = (r.parse::<u64>(), g.parse::<u8>())
                     && let Some(bridge) = BRIDGE.get()
                     && bridge.drawn.load(Ordering::Acquire) == rev
                 {
                     let _ = bridge.tx.try_send(Message::Action(
                         rev,
-                        Input::Name((index != u8::MAX).then_some(index), value),
+                        if kind == "savegroup" {
+                            Input::SaveNew(index, value)
+                        } else {
+                            Input::Name((index != u8::MAX).then_some(index), value)
+                        },
                     ));
                 }
             }
