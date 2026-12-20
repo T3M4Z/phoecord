@@ -27,9 +27,11 @@ Write down right away: when it started (UTC), Discord client and version, PhoeCo
 | Symptom | What to do |
 |:---|:---|
 | Discord shows "connecting" forever | Is the proxy running (`phoecord run`)? Is the port free (`listen` in `config.toml`)? |
-| ChannelTabs selection or drop seems inactive | Select siblings with Ctrl or Shift in the same list, then drag over 20 logical pixels. Check `selection changed`, `drop submitted` and `transfer applied`. A move into a descendant is refused. Centre on the group to file inside, use an edge to position beside it. |
+| ChannelTabs version differs from the download | Compare BUILD.txt with `phoecord --version`, settings and the loader build marker. Fully quit the previous client and check the DLL path. |
+| ChannelTabs command hidden | Open the menu editor via plugin settings, close settings and right-click a tab within two minutes. Restore defaults for the relevant context. Check privacy mode and selection. |
+| ChannelTabs selection or drop seems inactive | Ctrl selects across folders. Use Shift for siblings, then drag over 20 logical pixels. Check `selection changed`, `drop submitted` and `transfer applied`. A move into a descendant is refused. Centre on the group to file inside, use an edge to position beside it. |
 | Missing ChannelTabs menu action | Use a Windows global strip and try a sidebar row. Check `native menu opened` and `native action accepted`. A user target needs one cached DM. A group conversation needs a channel menu. |
-| ChannelTabs group edit does not persist | Check privacy mode, `editor paint refused`, `group style applied` and save errors. Back up the account session before upgrading. RC9 cannot write v5 sessions. Add a thumbnail to the collection and save before closing. |
+| ChannelTabs group edit does not persist | Check privacy mode, `editor paint refused`, `group style applied` and save errors. Back up the account session before upgrading. RC10 cannot write v6 sessions. Add a thumbnail to the collection and save before closing. |
 | ChannelTabs folder closes after an edit | Check `folders restored` with diagnostics enabled. Verify that the parent is on the visible shelf page and that the account, active chat and privacy mode stayed unchanged. |
 | A ChannelTabs shortcut does not fire | Open a chat first and check the plugin settings. Resolve duplicates, close menus and focus Phoenix. A pinned tab cannot be closed by shortcut. |
 | A ChannelTabs group or image is missing | Check `showFavBar`, `privacyMode`, the overflow page and the current account. Compare the same channel on the tab and inside a group. Images require Phoenix image support and cache metadata. Back up the account session before rollback. |

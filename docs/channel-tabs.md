@@ -2,9 +2,34 @@
 
 [Static check on Windows Stable 2.0.101989](https://github.com/T3M4Z/phoecord/actions/runs/50518964171), 2026-12-19. RC1 found three short dispatchers beside the view name. RC2 follows their direct calls and requires the native `chat-pane` ID with its length, unchanged view, window and context arguments, and a final conversion into the caller's result slot. One pair passed, including both entry checks. The element, style, text, click and frame targets resolved. This check reads the official image without running the client.
 
-ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs-rc10). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. The user confirmed RC2 in a signed-in Windows Stable 2.0.101989 client. RC3 was confirmed on that build with `mounted on app content`, but selection failed. The user confirmed the global strip, icons and Windows popup in RC4. The user confirmed global placement, the GPUI menu, integrated close targets and group creation in RC5. The user confirmed RC6 in Phoenix. The user confirmed dragging, insertion cues, group styling and configurable shortcuts in RC7. The user confirmed RC8 on Phoenix, especially the drag preview. The user confirmed RC9 in Phoenix, including multi-selection and continuous strokes. RC10 still needs a signed-in Windows check.
+ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs-rc11). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. The user confirmed RC2 in a signed-in Windows Stable 2.0.101989 client. RC3 was confirmed on that build with `mounted on app content`, but selection failed. The user confirmed the global strip, icons and Windows popup in RC4. The user confirmed global placement, the GPUI menu, integrated close targets and group creation in RC5. The user confirmed RC6 in Phoenix. The user confirmed dragging, insertion cues, group styling and configurable shortcuts in RC7. The user confirmed RC8 on Phoenix, especially the drag preview. The user confirmed RC9 in Phoenix, including multi-selection and continuous strokes. The user confirmed nested folders, independent bookmarks, selection, drag and the art editor in RC10. RC11 needs a signed-in Windows test.
 
-## RC10 audit and handoff
+## RC11 audit and handoff
+
+Development branch `feat/channel-tabs-rc11` starts at `d772db7b`. Test against the [packaged Russian guide](https://github.com/T3M4Z/phoecord/releases/download/channel-tabs-1.0.0-rc.11/INSTALL-RU.md). Back up the account directory and config before starting. No changes to the confirmed mount, pane locator or navigation protocol.
+
+### Release identity
+
+`crates/phoecord-plugins/channel-tabs.version` is the single source of the plugin SemVer. The first independent release is `1.0.0-rc.11`. Prior tag prefixes reflected the upstream workspace. A build script adds `+g` and 12 commit digits from the checkout or CI override, or `+local` without Git metadata. A dirty checkout still reports the base commit. Check the CLI with `phoecord --version`, the settings dialog, loader registration and the diagnostic report. The short `-V` and upstream version remain unchanged.
+
+To publish another candidate use the matching `feat/channel-tabs-rcN` branch, bump only the version file and update the guide. The packaging workflow checks the branch suffix, derives the tag, verifies the Windows CLI identity, renders guide placeholders and stages a draft. Use the full commit in BUILD.txt to identify the source. Verify the draft downloads against SHA256SUMS before publishing.
+
+### Selection and transfers
+
+- Ctrl selection follows the tree across menus and levels within one account revision. The flat shelf walk provides deterministic order. Shift spans siblings. Pages, open folders and hover are presentation state. A structural revision invalidates old indices to prevent dispatch against a recycled bookmark. Esc cancels a drag or clears selection.
+- Commands and drops normalize selected subtrees. A selected folder subsumes its selected descendants. Moving keeps structure. Copying bookmarks and opening tabs flatten to distinct routes. Removal includes contained items, shows a confirmation count and removes indices in descending order. Dissolving a single folder still keeps its children.
+- Menu opens reuse existing tabs without moving them. A positional drop moves the first matching tab with its slot and pin and inserts missing routes in tree order. Existing deliberate duplicates remain. Both paths preflight capacity. Multi-close skips pins and removes the active slot last to avoid redundant navigation requests.
+- The shelf and strip share 64 divider IDs. Up to 12 live above the shelf at a time. Their ordered boundaries count real tabs to the left. Ordinary close and insertion adjust boundaries. Reordering tabs preserves the dividers as independent positions. Dividers never participate in route selection or become active. Drag individual lines to move them between bars.
+
+### Menus and editing
+
+- The [Firefox Places controller](https://github.com/mozilla-firefox/firefox/blob/main/browser/components/places/content/controller.js) computes applicability from selected nodes. [Chromium bookmarks](https://github.com/chromium/chromium/blob/main/chrome/browser/resources/bookmarks/dnd_manager.ts) distinguish insertion from filing inside. [VS Code tabs](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts) include other selected editors when targeting a selected tab. The Phoenix native hook still supplies clicked chat targets. Popup composition stays local to the GPUI overlay.
+- A move within a folder used to inherit the destination folder image through the generic Put command. Only actual destination rows now use folder decoration. Arrangement is under More. The bars submenu remains reachable on a full strip. Quick save inside a folder is opt-in.
+- Right-click **+** or open **Manage bars** to edit menus. The plugin settings button arms the next strip context click for two minutes. Close settings first. This keeps the designer on the window with the active snapshot. Privacy mode suppresses custom labels and prevents editing.
+- Use the arrows for seven contexts. Drag a row, select visibility, icon, divider above or placement under More, then preview and save. The preview is a catalogue of possible actions. Real menus first compute availability and then apply layout. Stateful verbs retain their native names. Default restores one context. Even a fully hidden menu keeps a recovery path. The menu editor has no arbitrary command execution. Layout IDs refer to append-only translation slots, independent of localized text. New commands absent in saved layouts inherit defaults.
+- The personal library's separate save action commits only the icon collection. It keeps the applied folder artwork intact. Stroke history, import and ordinary save are unchanged.
+
+## RC10 history
 
 [RC10 Windows x86_64 pre-release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.4.0-rc.10) is tagged at `5052bc31`. [Windows tests and packaging](https://github.com/T3M4Z/phoecord/actions/runs/50656205869) and [menu and settings tests](https://github.com/T3M4Z/phoecord/actions/runs/50656205818) passed. Downloaded ZIP SHA-256 `3dff50e2b2882cf8ecf42c7f139bfcf64736693a8e63ced3b52ca5e77addd9a0`. Verified both checksums, archive integrity, three AMD64 headers and exact guide and diagnostic script contents before publication. Local checks included 54 loader tests filtered by channel_tabs, related settings, menu, transport and render tests, seven diagnostics tests, formatting and workspace Clippy with warnings denied.
 
@@ -141,7 +166,7 @@ Alternatively, enable **ChannelTabs** under PhoeCord's plugin settings and resta
 Use stable Rust on x86-64, a native C/C++ toolchain and the repository's locked dependencies. Windows builds use the MSVC Rust target and Visual Studio C++ Build Tools. On Debian/Ubuntu the workspace checks also need `pkg-config` and `libasound2-dev`. Start in a fresh checkout.
 
 ```sh
-git clone --branch feat/channel-tabs --single-branch https://github.com/T3M4Z/phoecord.git
+git clone --branch feat/channel-tabs-rc11 --single-branch https://github.com/T3M4Z/phoecord.git
 cd phoecord
 cargo build --release --locked -p phoecord-cli
 cargo build --release --locked -p phoecord-loader
@@ -166,7 +191,7 @@ cargo test --locked -p phoecord-plugins --lib channel_tabs
 python3 -B -m unittest discover -s scripts -p test_channel_tabs.py
 ```
 
-## Verification on this branch
+## Historical baseline checks
 
 The x64 Linux and Windows release builds compiled. The Linux workspace suite passed with 3,554 tests and five ignored by default. Loader unit tests ran on a stock Debian kernel under QEMU because the cloud host lacks self-process reads. Proxy tests used a temporary directory outside a Git working tree. The separate TypeScript template check and the Rust 1.88 workspace check also passed. Wine ran 26 Windows ChannelTabs tests. The Linux loader rejected a stand-in application without the chat render pair.
 
@@ -175,7 +200,7 @@ These checks cover the matching logic, a simulated GPUI tree, real file and SQLi
 ## Use the strip
 
 - **+** duplicates the current channel or DM. Navigate in the sidebar to replace the new copy. The first tab stays where it was. Clicking a channel already in the strip selects its existing tab.
-- **ChannelTabs → Open in background tab** on Windows adds a tab without navigating. This needs the native channel menu and a readable entry in the current account's cache. Opening the same destination again reveals the existing tab. Use **+** for deliberate copies, including DMs.
+- **ChannelTabs → Open in new tab** on Windows adds a tab without navigating. This needs the native channel menu and a readable entry in the current account's cache. Opening the same destination again reveals the existing tab. Use **+** for deliberate copies, including DMs.
 - Click a tab to request its chat. Pending navigation keeps the title stable. The active highlight always follows a matching pane. An unconfirmed request gets **!** after five seconds. Click to retry or close it. No automatic retry loop runs.
 - **×** closes a tab. Closing the active tab requests the neighbor on the right, then the left at the end of the list. Closing the last tab leaves Phoenix in its current chat. Use **+** to add it back. Closing an inactive tab leaves the chat alone.
 - Right-click the target tab in Windows global mode. In fallback mode **⋯** replaces the tab row with actions for the active tab. Use Add to favourites to keep the channel in a separate row even after closing the tab. Use » to page through overflow. Drag to reorder tabs in Windows global mode or use the fallback move arrows. Pinned tabs survive bulk closes and ordinary navigation. Click **★** on any pinned tab to unpin it, then **×** to close it, even if you have lost access to the channel. **Reopen** restores the last removed tab in this session.
@@ -195,7 +220,8 @@ These checks cover the matching logic, a simulated GPUI tree, real file and SQLi
 | `compactPinned` | false | Minimize pinned tabs without changing the individual minimize flag |
 | `compact` | false | Use 22 px tabs (32 px by default) |
 | `privacyMode` | false | Hide names and images |
-| `dragList` | false | Show a vertical multi-selection preview during drag |
+| `dragList` | true | Show a vertical multi-selection preview during drag. Explicit false remains compact |
+| `showSaveCurrent` | false | Offer a shortcut for saving the current chat inside a folder |
 | `showFavBar` | true | Show saved favourites |
 | `showNavButtons` | true | Show previous and next tab controls |
 | `diagnostics` | false | Log route categories and request outcomes without names or user, server and channel ids |
@@ -204,7 +230,7 @@ Use the plugin settings to record shortcuts. Disabled bindings use `Off`. To edi
 
 ## Data and removal
 
-Run `phoecord paths` with this build to find the data directory. Each account has a private `plugins/channel_tabs/<account>.json` file with a format version, account id, ordered slots, channel and optional server ids, pins, up to 96 independent bookmarks and 16 personal icons, up to 32 named groups with membership and styling, divider positions and the confirmed selection. Treat this file as personal data. Channel and recipient names, messages, credentials, drafts and pending requests are absent. Version 5 reads v1 through v4 sessions. Save a copy before the upgrade. Restore the old copy when reverting to RC9. Custom group names and pixel art are persistent. A malformed, oversized, foreign or newer file is left intact and changes stay in memory. Quit Phoenix and move the affected file aside to start fresh.
+Run `phoecord paths` with this build to find the data directory. Each account has a private `plugins/channel_tabs/<account>.json` file with a format version, account id, ordered slots, channel and optional server ids, pins, up to 96 independent bookmarks and 16 personal icons, up to 32 named groups with membership and styling, divider positions and the confirmed selection. Treat this file as personal data. Channel and recipient names, messages, credentials, drafts and pending requests are absent. Version 6 reads v1 through v5 sessions and adds strip divider positions and per-account menu rules. The 160 KiB cap allows room for custom labels. Back up v5 before upgrade and restore that copy to return to RC10. Custom group names and pixel art are persistent. A malformed, oversized, foreign or newer file is left intact and changes stay in memory. Quit Phoenix and move the affected file aside to start fresh.
 
 The loader reads only the active account's local channel, guild, recipient and read-state data. It never picks the most recently modified database as an account fallback. The account switcher's `desktop.main_account` in `roaming_prefs.json` takes precedence over an old `device_prefs.json` entry. If the desktop preference and running engine disagree, the strip waits for the account change to settle.
 

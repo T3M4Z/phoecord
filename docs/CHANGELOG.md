@@ -6,6 +6,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- ChannelTabs RC11 adds cross-folder selection, batch menus, bookmark drops onto tabs, draggable strip dividers and a visual menu editor. Its independent build version includes the commit. Back up v5 sessions before upgrading.
+
 - ChannelTabs RC10 keeps folders open across edits, saves independent bookmarks on the shelf and in groups, previews multi-drag lists and adds stroke history and a personal icon library. Back up RC9 sessions before upgrading to v5.
 
 - ChannelTabs RC9 brings nested favourites, movable separators within folders, Ctrl/Shift selection, batch drag and continuous drawing and erasing. Back up sessions before upgrading to v4.
