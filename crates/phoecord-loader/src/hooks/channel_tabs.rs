@@ -82,6 +82,8 @@ enum Input {
     #[cfg(any(windows, test))]
     Library(crate::ui::channel_tabs::Library),
     #[cfg(any(windows, test))]
+    Batch(drag::Batch),
+    #[cfg(any(windows, test))]
     OpenMember(u8),
     Name(Option<u8>, String),
     Subgroup(u8, String),

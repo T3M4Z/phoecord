@@ -108,14 +108,19 @@ impl Chord {
 pub struct Bindings(pub [Option<Chord>; 4]);
 impl Bindings {
     pub fn load(c: &Config) -> Self {
-        Self(SHORTCUTS.map(|(key, default, _)| {
-            Chord::parse(
-                c.plugins
-                    .get(ID)
-                    .and_then(|t| t.get(key))
-                    .map_or(default, |v| v.as_str().unwrap_or("")),
-            )
-        }))
+        let explicit = SHORTCUTS.map(|(key, _, _)| c.plugins.get(ID).and_then(|t| t.get(key)));
+        let mut keys = std::array::from_fn(|i| {
+            Chord::parse(explicit[i].map_or(SHORTCUTS[i].1, |v| v.as_str().unwrap_or("")))
+        });
+        // A newly introduced default must never shadow an explicit binding.
+        for i in 0..keys.len() {
+            if explicit[i].is_none()
+                && (0..keys.len()).any(|j| explicit[j].is_some() && keys[j] == keys[i])
+            {
+                keys[i] = None;
+            }
+        }
+        Self(keys)
     }
     pub fn conflict(&self, index: usize, chord: Chord) -> bool {
         self.0
@@ -198,6 +203,17 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn saved_binding_wins_over_new_default() {
+        let mut c = Config::default();
+        c.plugins
+            .entry(ID.into())
+            .or_default()
+            .insert("closeShortcut".into(), "Ctrl+Q".into());
+        let b = Bindings::load(&c);
+        assert_eq!(b.0[2], None);
+        assert_eq!(b.action(Chord::parse("Ctrl+Q").unwrap()), Some(0));
     }
     #[test]
     fn recorder_never_binds_plain_text_or_editor_commands() {

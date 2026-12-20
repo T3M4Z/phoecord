@@ -203,6 +203,9 @@ pub(super) unsafe fn feedback(
     #[cfg(any(windows, test))]
     {
         use super::drag::{Cue, cue};
+        if super::drag::selected(c) {
+            style.background = Some(Hsla::rgb(0x5865f2, 0.58));
+        }
         match cue(c) {
             Some(Cue::Source) => style.background = Some(Hsla::rgb(0x4752c4, 0.72)),
             Some(Cue::Inside) => style.background = Some(Hsla::rgb(0x237f63, 0.93)),

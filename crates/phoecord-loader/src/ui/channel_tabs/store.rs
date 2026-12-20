@@ -52,7 +52,7 @@ fn decode(bytes: &[u8], account: u64) -> io::Result<Book> {
             }
             book
         }
-        Some(2 | 3 | 4) => {
+        Some(2..=4) => {
             // RC8 displayed members by favourite order, independently of assignment order.
             if value["version"] != 4 {
                 let ids: Vec<_> = value["favorites"]

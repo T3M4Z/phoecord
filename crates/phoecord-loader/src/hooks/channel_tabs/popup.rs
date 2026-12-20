@@ -361,14 +361,23 @@ pub(super) fn is_open() -> bool {
     MENU.with(|m| m.borrow().is_some())
 }
 
+#[cfg(test)]
 pub(super) fn member_at(x: f32, y: f32) -> Option<(Control, bool)> {
+    drop_at(x, y).map(|(c, a, _)| (c, a))
+}
+pub(super) fn drop_at(x: f32, y: f32) -> Option<(Control, bool, bool)> {
     MENU.with(|cell| {
         let state = cell.borrow();
         let menu = state.as_ref()?;
         let list = menu.lists.iter().rev().find(|l| l.contains(x, y))?;
         let (index, top) = list.hit(x, y)?;
         let row = &list.rows[index];
-        Some((row.control()?, y >= top + row.height / 2.))
+        let ratio = (y - top) / row.height;
+        Some((
+            row.control()?,
+            ratio >= 0.5,
+            matches!(row.command, Command::Empty(_)) || (0.25..0.75).contains(&ratio),
+        ))
     })
 }
 
@@ -979,6 +988,58 @@ mod tests {
         assert!(child.y + child.height() <= 250.);
     }
 
+    #[test]
+    fn separator_context_stays_in_the_actual_subfolder() {
+        let mut tabs = Tabs::default();
+        tabs.book.name_group(None, "A");
+        tabs.book.subgroup(0, "B");
+        tabs.book.favorites.push(Route {
+            channel: 1000000000000000001,
+            guild: None,
+        });
+        tabs.library(Library::Assign(0, Some(1)));
+        let panel = Bar::default().panel(
+            &tabs,
+            Options {
+                viewport: 900,
+                ..Default::default()
+            },
+            &Labels::new("en".into()),
+            &Default::default(),
+            None,
+        );
+        let frame = Snapshot {
+            revision: 4,
+            account: 1,
+            channel: 2,
+            book: tabs.book.clone(),
+            panel,
+            awaiting_mount: false,
+        };
+        assert_eq!(frame.panel.favorites.len(), 1);
+        assert!(matches!(
+            items(&frame, Control::Folder(0), false)[0].command,
+            Command::Branch(1)
+        ));
+        let rows = items(&frame, Control::OpenFavorite(0), true);
+        let op = rows
+            .iter()
+            .find_map(|r| match r.command {
+                Command::Send(Input::Library(op @ Library::Insert(..))) => Some(op),
+                _ => None,
+            })
+            .unwrap();
+        tabs.library(op);
+        assert_eq!(
+            tabs.book.sequence(),
+            [crate::ui::channel_tabs::Entry::Group(0)]
+        );
+        assert_eq!(tabs.book.boundary(Control::Divider(0)), Some(1));
+        assert_eq!(
+            tabs.book.parent(crate::ui::channel_tabs::Entry::Divider(0)),
+            Some(1)
+        );
+    }
     #[test]
     fn menu_owns_only_the_opening_revision_and_uses_gpui() {
         let (tx, rx) = mpsc::sync_channel(10);

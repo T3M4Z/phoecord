@@ -309,6 +309,13 @@ impl Driver {
                     request = session.gesture(slot, op);
                 }
                 #[cfg(any(windows, test))]
+                Input::Batch(batch) => {
+                    batch.apply(&mut session.tabs.book);
+                    if options.diagnostics {
+                        (bridge.log)("channel tabs: transfer applied");
+                    }
+                }
+                #[cfg(any(windows, test))]
                 Input::Library(op) => session.tabs.library(op),
                 #[cfg(any(windows, test))]
                 Input::OpenMember(i) => {

@@ -73,6 +73,7 @@ pub(super) fn prepare(bridge: &Bridge) {
     }
 }
 pub(super) fn publish(snapshot: &Arc<Snapshot>) {
+    drag::sync(snapshot.revision);
     if DOWN
         .get()
         .is_some_and(|(_, rev, ..)| rev != snapshot.revision)
@@ -231,6 +232,10 @@ fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
             bridge.dirty.store(true, Ordering::Release);
             return true;
         }
+        if drag::reset() {
+            bridge.dirty.store(true, Ordering::Release);
+            return true;
+        }
         return popup::escape(bridge);
     }
     let Some(chord) = keys::Chord::new(key, mods) else {
@@ -335,7 +340,26 @@ fn handle(m: &MSG) -> bool {
     }
     let (x, y) = (pt.x as f32 / scale, pt.y as f32 / scale);
     let target = hit(&frame, x, y);
-    let member = popup::member_at(x, y);
+    let member = popup::drop_at(x, y);
+    if kind == WM_LBUTTONDOWN && !super::editor::active() {
+        let source = member
+            .map(|v| v.0)
+            .or_else(|| (!popup::is_open()).then_some(target).flatten())
+            .filter(|v| drag::movable(*v));
+        if let Some(c) = source
+            && m.wParam & 12 != 0
+        {
+            drag::choose(&frame, c, m.wParam & 4 != 0, m.wParam & 8 != 0);
+            DOWN.take();
+            popup::cancel_press();
+            bridge.trace("channel tabs: selection changed");
+            bridge.dirty.store(true, Ordering::Release);
+            return true;
+        }
+        if source.is_none_or(|c| !drag::selected(c)) && drag::reset() {
+            bridge.dirty.store(true, Ordering::Release);
+        }
+    }
     if let Some((WM_LBUTTONDOWN, rev, source, sx, sy)) = DOWN.get() {
         if rev != frame.revision || down || (kind == WM_MOUSEMOVE && m.wParam & 1 == 0) {
             cancel_drag(bridge);
@@ -346,9 +370,10 @@ fn handle(m: &MSG) -> bool {
             if kind == WM_MOUSEMOVE && !drag::active() {
                 take_mouse(m.hwnd);
             }
-            let dest = member
-                .map(|(c, a)| (c, a, false))
-                .or_else(|| target.and_then(|c| drag::side(&frame, c, x)));
+            if member.is_some() && kind == WM_MOUSEMOVE {
+                popup::event(bridge, &frame, x, y, popup::Mouse::Move);
+            }
+            let dest = member.or_else(|| target.and_then(|c| drag::side(&frame, c, x)));
             let (changed, input) = drag::preview(&frame, source, dest, (x, y, HEIGHT.get()));
             if changed {
                 bridge.dirty.store(true, Ordering::Release);
@@ -356,6 +381,7 @@ fn handle(m: &MSG) -> bool {
             if kind == WM_LBUTTONUP {
                 cancel_drag(bridge);
                 if let Some(input) = input {
+                    drag::reset();
                     popup::dismiss(bridge);
                     let _ = bridge.tx.try_send(Message::Action(rev, input));
                     bridge.trace("channel tabs: drop submitted");
@@ -383,12 +409,15 @@ fn handle(m: &MSG) -> bool {
         }
         return true;
     }
+    if kind == WM_LBUTTONUP && DOWN.get().is_some() && drag::reset() {
+        bridge.dirty.store(true, Ordering::Release);
+    }
     if popup::event(bridge, &frame, x, y, mouse) {
         if HOVER.take().is_some() {
             bridge.dirty.store(true, Ordering::Release);
         }
         if kind == WM_LBUTTONDOWN
-            && let Some((source, _)) = member
+            && let Some((source, _, _)) = member
         {
             DOWN.set(Some((kind, frame.revision, source, x, y)));
         } else if kind != WM_MOUSEMOVE {
