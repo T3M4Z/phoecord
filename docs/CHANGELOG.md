@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- ChannelTabs RC6 saves tabs directly to groups, sizes favourite rows to content and shares channel images with dropdowns.
 - ChannelTabs RC5 adds grouped favourites, a GPUI popup, integrated close targets and diagnostic mode reporting on Windows.
 - [ChannelTabs](channel-tabs.md) (P.86, `channel_tabs`, off by default). Adds a native app strip with Windows mouse gestures, privacy mode and icons with chat pane fallback and favourite channels with account-specific sessions and a channel menu action on compatible Windows and Linux x64 Phoenix builds. Restart after enabling. Live client verification pending.
 

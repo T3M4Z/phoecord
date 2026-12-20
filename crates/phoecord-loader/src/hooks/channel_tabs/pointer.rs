@@ -184,10 +184,14 @@ fn handle(m: &MSG) -> bool {
     let mouse = match kind {
         WM_MOUSEMOVE => popup::Mouse::Move,
         WM_RBUTTONDOWN => popup::Mouse::Right,
-        WM_LBUTTONDOWN | WM_MBUTTONDOWN => popup::Mouse::Down,
+        WM_LBUTTONDOWN => popup::Mouse::Down,
+        WM_MBUTTONDOWN => popup::Mouse::Middle,
         _ => popup::Mouse::Up,
     };
     if popup::event(bridge, &frame, x, y, mouse) {
+        if HOVER.take().is_some() {
+            bridge.dirty.store(true, Ordering::Release);
+        }
         DOWN.take();
         return kind != WM_MOUSEMOVE;
     }
@@ -237,14 +241,21 @@ fn handle(m: &MSG) -> bool {
         {
             Input::Gesture(a, Gesture::Move(b))
         }
-        (WM_LBUTTONDOWN, OpenFavorite(a), OpenFavorite(b)) if a != b && (sx - x).abs() > 20. => {
+        (WM_LBUTTONDOWN, Edit(Select(slot)), Control::Folder(g))
+            if (sx - x).abs() > 20. || (sy - y).abs() > 20. =>
+        {
+            Input::Library(Library::SaveTab(slot, g))
+        }
+        (WM_LBUTTONDOWN, OpenFavorite(a), OpenFavorite(b))
+            if a != b && ((sx - x).abs() > 20. || (sy - y).abs() > 20.) =>
+        {
             Input::Library(Library::MoveFavorite(a, b))
         }
         (WM_LBUTTONDOWN, OpenFavorite(i), Control::Folder(g)) => {
             Input::Library(Library::Assign(i, Some(g)))
         }
         (WM_LBUTTONDOWN, Control::Folder(a), Control::Folder(b))
-            if a != b && (sx - x).abs() > 20. =>
+            if a != b && ((sx - x).abs() > 20. || (sy - y).abs() > 20.) =>
         {
             Input::Library(Library::MoveGroup(a, b))
         }
@@ -307,6 +318,8 @@ fn logical_hits_exclude_window_controls_and_respect_nav_and_compact_height() {
         },
         true,
     );
+    tabs.book.name_group(None, "A");
+    tabs.book.name_group(None, "Longer name");
     let panel = Bar::default().panel(
         &tabs,
         Options {
@@ -347,4 +360,8 @@ fn logical_hits_exclude_window_controls_and_respect_nav_and_compact_height() {
     );
     assert_eq!(hit(&frame, 140., 23.), None);
     assert_eq!(hit(&frame, 1170., 8.), None);
+    let boundary = 3. + frame.panel.favorite_widths[0] as f32;
+    assert_eq!(hit(&frame, boundary - 1., 30.), Some(Control::Folder(0)));
+    assert_eq!(hit(&frame, boundary, 30.), Some(Control::Folder(1)));
+    assert_eq!(hit(&frame, boundary, 48.), None);
 }

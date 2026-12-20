@@ -30,6 +30,7 @@ struct Item {
     label: String,
     icon: &'static str,
     command: Command,
+    height: f32,
     danger: bool,
     line: bool,
 }
@@ -40,9 +41,14 @@ impl Item {
             label: label.to_owned(),
             icon,
             command,
+            height: ROW,
             danger: false,
             line: false,
         }
+    }
+    fn member(mut self, compact: bool) -> Self {
+        self.height = if compact { 22. } else { 28. };
+        self
     }
     fn split(mut self) -> Self {
         self.line = true;
@@ -75,9 +81,10 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
             if saved || book.favorites.len() < limit {
                 rows.push(act(if saved { 2 } else { 1 }, "★", Gesture::Favorite));
                 let mut groups = Vec::new();
+                let current_group = book.group_of(tab.route.channel);
                 for (j, g) in book.groups.iter().enumerate() {
                     let title = if p.private { "••••" } else { &g.name };
-                    let current = book.group_of(tab.route.channel) == Some(j as u8);
+                    let current = current_group == Some(j as u8);
                     groups.push(Item::new(
                         title,
                         if current { "✓" } else { "▸" },
@@ -104,7 +111,11 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
                 )
                 .split(),
             );
-            rows.push(act(if tab.pinned { 6 } else { 5 }, "◆", Gesture::Pin));
+            rows.push(act(
+                if tab.pinned { 6 } else { 5 },
+                if tab.pinned { "◇" } else { "◆" },
+                Gesture::Pin,
+            ));
             rows.push(act(10, "↶", Gesture::Reopen).split());
             let mut close = vec![
                 act(8, "↔", Gesture::Others),
@@ -119,11 +130,10 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
         Folder(g) if !context => {
             for (i, r) in book.favorites.iter().enumerate() {
                 if book.group_of(r.channel) == Some(g) {
-                    rows.push(Item::new(
-                        &p.all_favs[i].label,
-                        "★",
-                        Send(Input::OpenMember(i as u8)),
-                    ));
+                    rows.push(
+                        Item::new(&p.all_favs[i].label, "★", Send(Input::OpenMember(i as u8)))
+                            .member(p.compact),
+                    );
                 }
             }
             if rows.is_empty() {
@@ -165,10 +175,17 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
         }
         _ => rows.push(create()),
     }
+    rows.retain(|r| match r.command {
+        Name(None) => !p.private && book.groups.len() < crate::ui::channel_tabs::LIMIT as usize,
+        Name(Some(_)) => !p.private,
+        _ => true,
+    });
     rows
 }
 
 struct List {
+    pad: f32,
+    gap: f32,
     width: f32,
     x: f32,
     y: f32,
@@ -196,6 +213,8 @@ impl List {
             .min(if members { 232. } else { 288. })
             .min(w);
         let mut list = Self {
+            pad: if members { 4. } else { PAD },
+            gap: if members { 3. } else { 0. },
             width,
             x: x.clamp(0., (w - width).max(0.)),
             y,
@@ -206,7 +225,8 @@ impl List {
         list
     }
     fn child(&self, rows: Vec<Item>, top: f32, w: f32, h: f32) -> Self {
-        let mut child = Self::new(0., top - PAD, rows, w, h);
+        let mut child = Self::new(0., top, rows, w, h);
+        child.y = (top - child.pad).clamp(0., (h - child.height()).max(0.));
         let right = self.x + self.width - 2.;
         let left = self.x - child.width + 2.;
         child.x = if right + child.width <= w || w - right >= self.x {
@@ -218,11 +238,12 @@ impl List {
         child
     }
     fn height(&self) -> f32 {
-        2. * PAD
+        2. * self.pad
+            + self.gap * self.rows.len().saturating_sub(1) as f32
             + self
                 .rows
                 .iter()
-                .map(|r| ROW + if r.line { SEP } else { 0. })
+                .map(|r| r.height + if r.line { SEP } else { 0. })
                 .sum::<f32>()
     }
     fn contains(&self, x: f32, y: f32) -> bool {
@@ -232,15 +253,18 @@ impl List {
         if !self.contains(x, y) {
             return None;
         }
-        let mut top = self.y + PAD;
+        if x < self.x + self.pad || x >= self.x + self.width - self.pad {
+            return None;
+        }
+        let mut top = self.y + self.pad;
         for (i, r) in self.rows.iter().enumerate() {
             if r.line {
                 top += SEP;
             }
-            if y >= top && y < top + ROW {
+            if y >= top && y < top + r.height {
                 return Some((i, top));
             }
-            top += ROW;
+            top += r.height + self.gap;
         }
         None
     }
@@ -254,7 +278,7 @@ struct Menu {
     width: f32,
     height: f32,
     lists: Vec<List>,
-    pressed: Option<(usize, usize)>,
+    pressed: Option<(usize, usize, bool)>,
 }
 thread_local! {static MENU:RefCell<Option<Menu>>=const{RefCell::new(None)};}
 
@@ -318,6 +342,7 @@ pub(super) fn open(
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Mouse {
     Move,
+    Middle,
     Down,
     Up,
     Right,
@@ -329,19 +354,37 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
         let Some(menu) = state.as_mut() else {
             return false;
         };
-        if menu.rev != frame.revision {
+        if menu.rev != frame.revision
+            || menu.private != frame.panel.private
+            || menu.width != frame.panel.viewport as f32
+        {
             *state = None;
             return false;
         }
-        let Some(level) = menu.lists.iter().rposition(|l| l.contains(x, y)) else {
-            if matches!(mouse, Mouse::Down | Mouse::Right) {
+        let level = menu.lists.iter().rposition(|l| l.contains(x, y));
+        let hit = level.and_then(|i| menu.lists[i].hit(x, y));
+        if hit.is_none() {
+            if mouse == Mouse::Up {
+                menu.pressed = None;
+            }
+            // Keep the parent highlighted across the small padding between
+            // panels. Clear the leaf when crossing a divider or leaving.
+            if mouse == Mouse::Move
+                && let Some(leaf) = menu.lists.last_mut()
+                && leaf.hover.take().is_some()
+            {
+                bridge.dirty.store(true, Ordering::Release);
+            }
+        }
+        let Some(level) = level else {
+            if matches!(mouse, Mouse::Down | Mouse::Right | Mouse::Middle) {
                 *state = None;
                 bridge.dirty.store(true, Ordering::Release);
-                return mouse == Mouse::Down;
+                return mouse != Mouse::Right;
             }
             return true;
         };
-        let Some((index, top)) = menu.lists[level].hit(x, y) else {
+        let Some((index, top)) = hit else {
             return true;
         };
         if mouse == Mouse::Right {
@@ -354,6 +397,7 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             return true;
         }
         if menu.lists[level].hover != Some(index) {
+            menu.pressed = None;
             menu.lists.truncate(level + 1);
             let list = &mut menu.lists[level];
             list.hover = Some(index);
@@ -363,11 +407,21 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             }
             bridge.dirty.store(true, Ordering::Release);
         }
-        if mouse == Mouse::Down {
-            menu.pressed = Some((level, index));
+        if matches!(mouse, Mouse::Down | Mouse::Middle) {
+            menu.pressed = Some((level, index, mouse == Mouse::Middle));
         }
-        if mouse == Mouse::Up && menu.pressed.take() == Some((level, index)) {
+        if mouse == Mouse::Up
+            && let Some((l, i, middle)) = menu.pressed.take()
+            && (l, i) == (level, index)
+        {
             let action = &menu.lists[level].rows[index].command;
+            if middle {
+                if let Command::Send(Input::OpenMember(i)) = action {
+                    command = Some(Command::Send(Input::Library(Library::OpenBackground(*i))));
+                    *state = None;
+                }
+                return true;
+            }
             if matches!(
                 action,
                 Command::Name(_) | Command::SaveNew(_) | Command::Send(_)
@@ -423,7 +477,7 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
 unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child> {
     let mut children = Vec::new();
     for (i, item) in list.rows.iter().enumerate() {
-        let selected = list.hover == Some(i);
+        let selected = list.hover == Some(i) && !matches!(item.command, Command::Disabled);
         if item.line {
             let line = Block {
                 style: Style {
@@ -460,14 +514,22 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
             let font = panel.fav_font(b);
             // SAFETY: create distinct children from the same validated snapshot as the strip.
             let content = unsafe {
-                draw::content(builders, panel, b, list.width - 2. * PAD, font, true, false)
+                draw::content(
+                    builders,
+                    panel,
+                    b,
+                    list.width - 2. * list.pad,
+                    font,
+                    true,
+                    false,
+                )
             }?;
             let row = Block {
                 style: Style {
                     flex: Some(Direction::Row),
                     align: Some(Align::Center),
                     width: Some(Length::Fraction(1.)),
-                    height: Some(Length::Px(ROW)),
+                    height: Some(Length::Px(item.height)),
                     padding: Some(Edges::xy(6., 0.)),
                     gap: Some(6.),
                     clip: true,
@@ -496,12 +558,20 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
         let path = match icon {
             "★" => Some("icons/Star.svg"),
             "⧉" => Some("icons/Copy.svg"),
-            "◆" if item.label == panel.menu[6] => Some("icons/PinUprightSlash.svg"),
+            "◇" => Some("icons/PinUprightSlash.svg"),
             "◆" => Some("icons/Pin.svg"),
             "↗" => Some("icons/WindowLaunch.svg"),
             "↔" => Some("icons/ArrowsLeftRight.svg"),
             "▸" => Some("icons/Folder.svg"),
-            "×" if item.label == panel.menu[14] => Some("icons/Trash.svg"),
+            "×" if matches!(
+                item.command,
+                Command::Send(Input::Library(
+                    Library::RemoveGroup(_) | Library::RemoveFavorite(_)
+                ))
+            ) =>
+            {
+                Some("icons/Trash.svg")
+            }
             _ => None,
         };
         // SAFETY: located builders from this client and constant bundled paths only.
@@ -561,9 +631,10 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
             flex: Some(Direction::Column),
             width: Some(Length::Px(list.width)),
             height: Some(Length::Px(list.height())),
-            padding: Some(Edges::xy(PAD, PAD)),
+            padding: Some(Edges::xy(list.pad, list.pad)),
+            gap: Some(list.gap),
             background: Some(Hsla::rgb(0x18191c, 1.)),
-            radius: Some(8.),
+            radius: Some(if list.gap > 0. { 4. } else { 8. }),
             clip: true,
             blocks_hits: true,
             ..Style::default()
@@ -646,6 +717,21 @@ mod tests {
     }
 
     #[test]
+    fn submenu_aligns_to_parent_and_flips_at_right_edge() {
+        let rows = vec![Item::new("Test", "", Command::Disabled); 3];
+        let parent = List::new(790., 540., rows.clone(), 800., 600.);
+        let child = parent.child(rows.clone(), parent.y + PAD, 800., 600.);
+        assert!(child.x < parent.x && child.x >= 0.);
+        assert_eq!(child.y, parent.y);
+        assert!(child.y + child.height() <= 600.);
+        assert!(child.hit(child.x + 1., child.y + PAD + 1.).is_none());
+        let parent = List::new(0., 30., rows.clone(), 360., 250.);
+        let child = parent.child(rows, 200., 360., 250.);
+        assert!(child.x > parent.x && child.x + child.width <= 360.);
+        assert!(child.y + child.height() <= 250.);
+    }
+
+    #[test]
     fn menu_owns_only_the_opening_revision_and_uses_gpui() {
         let (tx, rx) = mpsc::sync_channel(10);
         let bridge = Bridge::new(tx, Arc::new(|_| {}));
@@ -712,6 +798,38 @@ mod tests {
                 Input::Library(Library::Assign(0, Some(0)))
             ))
         ));
+        open(&bridge, &frame, target, true, (10., 10.), 620.);
+        assert!(event(&bridge, &frame, 22., 83., Mouse::Move));
+        for mouse in [Mouse::Down, Mouse::Up] {
+            assert!(event(&bridge, &frame, 238., 84., mouse));
+        }
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Message::Action(2, Input::Library(Library::SaveTab(0, 0))))
+        ));
+        frame.book.groups[0]
+            .members
+            .push(frame.book.favorites[0].channel);
+        open(
+            &bridge,
+            &frame,
+            Control::Folder(0),
+            false,
+            (400., 50.),
+            620.,
+        );
+        assert!(expanded(Control::Folder(0)));
+        for mouse in [Mouse::Middle, Mouse::Up] {
+            assert!(event(&bridge, &frame, 14., 80., mouse));
+        }
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Message::Action(
+                2,
+                Input::Library(Library::OpenBackground(0))
+            ))
+        ));
+        assert!(!expanded(Control::Folder(0)));
         open(&bridge, &frame, Control::Folder(0), true, (10., 10.), 620.);
         frame.revision += 1;
         assert!(!event(&bridge, &frame, 22., 24., Mouse::Down));

@@ -1,7 +1,7 @@
-name: ChannelTabs RC5 for Windows
+name: ChannelTabs RC6 for Windows
 on:
   push:
-    branches: [feat/channel-tabs-rc5]
+    branches: [feat/channel-tabs-rc6]
     paths:
       - .github/workflows/channel-tabs-rc.yml
       - scripts/package/channel-tabs.ru.md
@@ -10,14 +10,14 @@ on:
 permissions:
   contents: read
 
-concurrency: channel-tabs-rc5
+concurrency: channel-tabs-rc6
 
 jobs:
   package:
-    if: github.repository == 'T3M4Z/phoecord' && github.ref == 'refs/heads/feat/channel-tabs-rc5'
+    if: github.repository == 'T3M4Z/phoecord' && github.ref == 'refs/heads/feat/channel-tabs-rc6'
     runs-on: windows-latest
     env:
-      TAG: channel-tabs-1.4.0-rc.5
+      TAG: channel-tabs-1.4.0-rc.6
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
@@ -62,7 +62,7 @@ jobs:
           sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: channel-tabs-rc5-windows-x86_64
+          name: channel-tabs-rc6-windows-x86_64
           path: out/*
           if-no-files-found: error
 
@@ -75,11 +75,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v5
         with:
-          name: channel-tabs-rc5-windows-x86_64
+          name: channel-tabs-rc6-windows-x86_64
       - name: Stage the checksummed build for review
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c SHA256SUMS
-          gh release create channel-tabs-1.4.0-rc.5 phoecord-channel-tabs-1.4.0-rc.5-windows-x86_64.zip SHA256SUMS INSTALL-RU.md \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title 'PhoeCord 1.4.0 · ChannelTabs RC5 · Windows x86_64' --notes-file INSTALL-RU.md
+          gh release create channel-tabs-1.4.0-rc.6 phoecord-channel-tabs-1.4.0-rc.6-windows-x86_64.zip SHA256SUMS INSTALL-RU.md \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title 'PhoeCord 1.4.0 · ChannelTabs RC6 · Windows x86_64' --notes-file INSTALL-RU.md

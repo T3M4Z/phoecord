@@ -213,7 +213,7 @@ impl Panel {
                         split = None;
                         used = 26;
                     }
-                    if split.is_some() || used + w > space {
+                    if used + w > space {
                         split = Some(i);
                         used = 0;
                     }
@@ -533,7 +533,7 @@ impl Bar {
                 labels,
                 options,
                 tabs.shown == Some(route),
-                None,
+                distinguish(&tab, tabs, data, options).as_deref(),
             );
             let button = Button::new(
                 OpenFavorite(i as u8),
@@ -1014,4 +1014,77 @@ fn context_commands_keep_background_targets_and_private_labels() {
     assert_eq!(tabs.shown, shown);
     assert_eq!(tabs.pending, Some(0));
     assert!(tabs.book.valid());
+}
+
+#[test]
+fn grouped_and_visible_routes_share_identity_and_private_mode() {
+    let mut tabs = Tabs::default();
+    let route = Route {
+        channel: 1000000000000000001,
+        guild: None,
+    };
+    tabs.observe(route, true);
+    tabs.save_tab(0, super::Destination::New("A"));
+    let data = HashMap::from([(
+        route,
+        Channel {
+            name: Some("Наташа".into()),
+            icon: Some("pic".into()),
+            ..Channel::default()
+        },
+    )]);
+    let build = |privacy| {
+        Bar::default().panel(
+            &tabs,
+            Options {
+                viewport: 1024,
+                privacy,
+                ..Options::default()
+            },
+            &Labels::new("ru".into()),
+            &data,
+            None,
+        )
+    };
+    let p = build(false);
+    assert_eq!(p.favorites.len(), 1);
+    assert_eq!(p.favorites[0].label, "A");
+    assert!(p.favorite_widths[0] < 36);
+    assert_eq!(p.all_favs[0].label, p.strip[0].label);
+    assert_eq!(p.icons[&Control::OpenFavorite(0).key()], "pic");
+    assert_eq!(p.icons[&p.strip[0].control.key()], "pic");
+    let masked = build(true);
+    assert!(masked.icons.is_empty());
+    assert_eq!(masked.all_favs[0].label, "••••");
+    assert_eq!(masked.favorites[0].label, "••••");
+}
+
+#[test]
+fn variable_width_rows_fit_and_every_group_is_reachable() {
+    let entries: Vec<_> = (0..LIMIT)
+        .map(|i| Button::new(Control::Folder(i), "W".repeat(1 + i as usize)))
+        .collect();
+    for viewport in [180, 320, 760, 1240, 2600] {
+        let mut seen = std::collections::HashSet::new();
+        for page in 0..LIMIT {
+            let mut p = Panel {
+                viewport,
+                ..Panel::default()
+            };
+            p.layout(&entries, page as usize);
+            assert!(p.favorite_rows().count() <= 2);
+            for start in p.favorite_rows() {
+                let mut total = 0.;
+                for (b, w) in p.cells(start) {
+                    total += w;
+                    assert!(w <= 220.);
+                    if let Control::Folder(i) = b.control {
+                        seen.insert(i);
+                    }
+                }
+                assert!(total <= viewport as f32 - 6.);
+            }
+        }
+        assert_eq!(seen.len(), LIMIT as usize);
+    }
 }
