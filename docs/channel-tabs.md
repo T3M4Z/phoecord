@@ -6,6 +6,8 @@ ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.co
 
 ## RC11 audit and handoff
 
+[Published Windows pre-release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.0.0-rc.11) at `bf002d25008e`. [Windows package](https://github.com/T3M4Z/phoecord/actions/runs/50665995445) and [native menu and settings checks](https://github.com/T3M4Z/phoecord/actions/runs/50665995460) passed. Downloaded ZIP SHA-256 `ebfbc85ac901f117b77d746d2fef6cbdd560bcbdb972ff9a2ed8c90a8e7c9eb6`. Verified all three checksums, ZIP integrity, three AMD64 PE headers and the exact plugin build string inside both executables and version.dll. The embedded guide, checker and build report match the release. Local checks included 59 ChannelTabs loader tests, eight diagnostic tests, related suites, formatting, localization and workspace Clippy. The next step is the signed-in Windows checklist.
+
 Development branch `feat/channel-tabs-rc11` starts at `d772db7b`. Test against the [packaged Russian guide](https://github.com/T3M4Z/phoecord/releases/download/channel-tabs-1.0.0-rc.11/INSTALL-RU.md). Back up the account directory and config before starting. No changes to the confirmed mount, pane locator or navigation protocol.
 
 ### Release identity
