@@ -1151,13 +1151,24 @@ mod tests {
         assert!(editor::active());
         let x = ((frame.panel.viewport as f32 - 398.) / 2.).max(0.).floor();
         let y = (super::super::editor::origin(&frame)).1;
-        for (dx, dy) in [(243., 195.), (30., 358.)] {
+        for (dx, dy, mouse) in [
+            (243., 195., Mouse::Down),
+            (379., 195., Mouse::Move),
+            (410., 400., Mouse::Up),
+            (379., 195., Mouse::Right),
+            (275., 195., Mouse::Move),
+            (100., 100., Mouse::Up),
+            (320., 200., Mouse::Move),
+        ] {
+            assert!(editor::event(&bridge, &frame, x + dx, y + dy, mouse));
+        }
+        for (dx, dy) in [(30., 358.)] {
             for mouse in [Mouse::Down, Mouse::Up] {
                 assert!(editor::event(&bridge, &frame, x + dx, y + dy, mouse));
             }
         }
         assert!(
-            matches!(rx.try_recv(),Ok(Message::Action(2,Input::Style(0,g))) if g.rgb==Some(0x123456) && g.pixels[0]==0x123456ff)
+            matches!(rx.try_recv(),Ok(Message::Action(2,Input::Style(0,g))) if g.rgb==Some(0x123456) && g.pixels[..2]==[0x123456ff;2] && g.pixels[2..].iter().all(|p|*p==0))
         );
         editor::open(&bridge, &frame, 0);
         editor::cancel(&bridge);

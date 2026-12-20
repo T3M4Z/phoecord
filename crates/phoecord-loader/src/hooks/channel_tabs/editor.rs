@@ -29,6 +29,7 @@ struct Draft {
     error: bool,
     busy: bool,
     hits: Vec<([f32; 4], Op)>,
+    stroke: Option<(usize, bool)>,
     pressed: Option<Op>,
     hover: Option<Op>,
 }
@@ -67,6 +68,7 @@ pub(super) fn open(bridge: &Bridge, f: &Snapshot, index: u8) {
             error: false,
             busy: false,
             hits: vec![],
+            stroke: None,
             pressed: None,
             hover: None,
         };
@@ -246,6 +248,28 @@ pub(super) fn origin(f: &Snapshot) -> (f32, f32) {
     )
 }
 
+// Interpolate along the longer axis. At most ten samples per mouse message.
+fn line(pixels: &mut [u32], a: usize, b: usize, color: u32) {
+    let n = (a % 10)
+        .abs_diff(b % 10)
+        .max((a / 10).abs_diff(b / 10))
+        .max(1);
+    for k in 0..=n {
+        let mix = |x, y| (x * (n - k) + y * k + n / 2) / n;
+        pixels[mix(a / 10, b / 10) * 10 + mix(a % 10, b % 10)] = color;
+    }
+}
+#[cfg(windows)]
+pub(super) fn stop() {
+    if let Some(d) = state().as_mut() {
+        d.stroke = None;
+        d.pressed = None;
+    }
+}
+#[cfg(windows)]
+pub(super) fn drawing() -> bool {
+    state().as_ref().is_some_and(|d| d.stroke.is_some())
+}
 impl Draft {
     fn layout(&mut self) {
         // Text does not affect geometry. Cache hit rectangles for mouse moves.
@@ -416,6 +440,43 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
         .hits
         .iter()
         .find_map(|&([a, b, w, h], op)| (x >= a && x < a + w && y >= b && y < b + h).then_some(op));
+    // Include the visual gutters in the grid hit test.
+    let cell = if (240.0..384.0).contains(&x) && (192.0..336.0).contains(&y) {
+        Some((((y - 192.) / 14.4) as usize).min(9) * 10 + (((x - 240.) / 14.4) as usize).min(9))
+    } else {
+        None
+    };
+    if !d.busy
+        && let Some(i) = cell
+        && matches!(mouse, Mouse::Down | Mouse::Right)
+    {
+        d.pressed = None;
+        d.stroke = Some((i, mouse == Mouse::Right));
+        bridge.trace("channel tabs: brush started");
+    }
+    if let Some((from, right)) = d.stroke {
+        if let Some(i) = cell {
+            let color = if right || d.erase {
+                0
+            } else {
+                (d.group.tint().unwrap_or(0xdbdee1) << 8) | 255
+            };
+            if color != 0 || !d.group.pixels.is_empty() {
+                d.group.icon = 0;
+                d.group.pixels.resize(100, 0);
+                line(&mut d.group.pixels, from, i, color);
+                if d.group.pixels.iter().all(|p| *p == 0) {
+                    d.group.pixels.clear();
+                }
+                bridge.dirty.store(true, Ordering::Release);
+            }
+            d.stroke = Some((i, right));
+        }
+        if mouse == Mouse::Up {
+            d.stroke = None;
+        }
+        return true;
+    }
     if mouse == Mouse::Move {
         if d.hover != hit {
             d.hover = hit;
@@ -459,16 +520,7 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
             d.search.clear();
             d.layout();
         }
-        Pixel(i) => {
-            d.group.icon = 0;
-            let c = if d.erase {
-                0
-            } else {
-                (d.group.tint().unwrap_or(0xdbdee1) << 8) | 255
-            };
-            d.group.pixels.resize(100, 0);
-            d.group.pixels[i] = c;
-        }
+        Pixel(_) => {}
         Erase => d.erase = !d.erase,
         Import if !d.busy => {
             d.busy = true;
@@ -612,6 +664,21 @@ pub(super) unsafe fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fast_lines_are_contiguous_and_reversible() {
+        for a in 0usize..100 {
+            for b in 0usize..100 {
+                let mut pixels = [0; 100];
+                line(&mut pixels, a, b, 1);
+                assert_eq!(
+                    pixels.iter().sum::<u32>() as usize,
+                    1 + (a % 10).abs_diff(b % 10).max((a / 10).abs_diff(b / 10))
+                );
+                line(&mut pixels, b, a, 0);
+                assert_eq!(pixels, [0; 100]);
+            }
+        }
+    }
     #[test]
     fn custom_rgb_and_bounded_local_thumbnail() {
         assert_eq!(rgb(" #ff0022 "), Some(0xff0022));

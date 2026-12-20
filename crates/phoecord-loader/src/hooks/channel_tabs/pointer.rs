@@ -135,6 +135,17 @@ pub(super) fn can_record() -> bool {
     WINDOW.get() != 0 && size(WINDOW.get() as HWND).is_some()
 }
 
+fn take_mouse(hwnd: HWND) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, SetCapture};
+    // SAFETY: caller verified this foreground window and thread. Never steal capture.
+    unsafe {
+        if GetCapture().is_null() {
+            SetCapture(hwnd);
+            CAPTURED.set(GetCapture() == hwnd);
+        }
+    }
+}
+
 fn release_mouse() {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture};
     // SAFETY: only release capture that this gesture acquired and still owns.
@@ -160,6 +171,7 @@ pub(super) fn check_focus(bridge: &Bridge) {
 fn cancel_drag(bridge: &Bridge) {
     release_mouse();
     DOWN.take();
+    super::editor::stop();
     popup::cancel_press();
     if drag::clear() {
         bridge.dirty.store(true, Ordering::Release);
@@ -205,6 +217,7 @@ fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
             return false;
         }
         if key == 27 && !repeated {
+            release_mouse();
             super::editor::cancel(bridge);
         }
         return true;
@@ -331,16 +344,7 @@ fn handle(m: &MSG) -> bool {
             && (drag::active() || (sx - x).abs() > 20. || (sy - y).abs() > 20.)
         {
             if kind == WM_MOUSEMOVE && !drag::active() {
-                use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, SetCapture};
-                // SAFETY: the focused window belongs to this UI thread. Never
-                // take capture away from a native control. Capture only after
-                // crossing the drag threshold to observe releases outside.
-                unsafe {
-                    if GetCapture().is_null() {
-                        SetCapture(m.hwnd);
-                        CAPTURED.set(GetCapture() == m.hwnd);
-                    }
-                }
+                take_mouse(m.hwnd);
             }
             let dest = member
                 .map(|(c, a)| (c, a, false))
@@ -367,7 +371,16 @@ fn handle(m: &MSG) -> bool {
         WM_MBUTTONDOWN => popup::Mouse::Middle,
         _ => popup::Mouse::Up,
     };
+    if mouse == popup::Mouse::Move && m.wParam & 3 == 0 && super::editor::drawing() {
+        super::editor::stop();
+        release_mouse();
+    }
     if super::editor::event(bridge, &frame, x, y, mouse) {
+        if super::editor::drawing() {
+            take_mouse(m.hwnd);
+        } else {
+            release_mouse();
+        }
         return true;
     }
     if popup::event(bridge, &frame, x, y, mouse) {
