@@ -200,6 +200,8 @@ impl List {
 }
 
 struct Menu {
+    painted: bool,
+    private: bool,
     rev: u64,
     width: f32,
     height: f32,
@@ -231,6 +233,8 @@ pub(super) fn open(
     }
     MENU.with(|cell| {
         cell.replace(Some(Menu {
+            painted: false,
+            private: frame.panel.private,
             rev: frame.revision,
             width,
             height,
@@ -261,12 +265,12 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             return false;
         }
         let Some(level) = menu.lists.iter().rposition(|l| l.contains(x, y)) else {
-            if mouse == Mouse::Down {
+            if matches!(mouse, Mouse::Down | Mouse::Right) {
                 *state = None;
                 bridge.dirty.store(true, Ordering::Release);
-                return true;
+                return mouse == Mouse::Down;
             }
-            return mouse != Mouse::Right;
+            return true;
         };
         let Some((index, top)) = menu.lists[level].hit(x, y) else {
             return true;
@@ -329,6 +333,10 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
                     .is_err()
                 {
                     bridge.trace("channel tabs: name form unavailable");
+                } else {
+                    // The window adapter consumes clicks before GPUI's normal
+                    // modal poller. Request a layer redraw on the next frame.
+                    bridge.form_pending.store(true, Ordering::Release);
                 }
             }
             _ => {}
@@ -433,6 +441,7 @@ unsafe fn layer(builders: &Builders, list: &List) -> Option<Child> {
 }
 
 pub(super) unsafe fn paint(
+    bridge: &Bridge,
     builders: &Builders,
     memory: &dyn Memory,
     out: usize,
@@ -440,10 +449,13 @@ pub(super) unsafe fn paint(
 ) -> bool {
     MENU.with(|cell| {
         let mut state = cell.borrow_mut();
-        let Some(menu) = state.as_ref() else {
+        let Some(menu) = state.as_mut() else {
             return false;
         };
-        if menu.rev != frame.revision || menu.width != frame.panel.viewport as f32 {
+        if menu.rev != frame.revision
+            || menu.width != frame.panel.viewport as f32
+            || menu.private != frame.panel.private
+        {
             *state = None;
             return false;
         }
@@ -462,9 +474,14 @@ pub(super) unsafe fn paint(
                 })
             };
             if !ok {
+                bridge.trace("channel tabs: menu paint refused");
                 *state = None;
                 return false;
             }
+        }
+        if !menu.painted {
+            bridge.trace("channel tabs: menu painted");
+            menu.painted = true;
         }
         true
     })
@@ -531,7 +548,7 @@ mod tests {
         let at = (&raw mut out) as usize;
         stand_in::take();
         // SAFETY: the stand-in writes a four-word element into local storage.
-        assert!(unsafe { paint(&stand_in::BUILDERS, &Words(at), at, &frame) });
+        assert!(unsafe { paint(&bridge, &stand_in::BUILDERS, &Words(at), at, &frame) });
         assert_ne!(out, [1, 2, 3, 0]);
         assert!(!stand_in::take().is_empty());
         for mouse in [Mouse::Move, Mouse::Down, Mouse::Up] {

@@ -9,7 +9,7 @@ from pathlib import Path
 
 TARGETS = ("chat_pane_render", "chat_pane_element_render")
 ROUTES = ("same server", "cross server", "server to dm", "dm to server")
-INPUT_EVENTS = ("menu opened", "menu action", "window input ready", "window input unavailable", "caption hit on strip",
+INPUT_EVENTS = ("menu opened", "menu painted", "menu paint refused", "name form unavailable", "menu action", "window input ready", "window input unavailable", "caption hit on strip",
                 "mouse down on strip", "mouse up on strip", "GPUI click callback",
                 "input dequeued", "tab handler accepted", "gesture handler accepted",
                 "navigation requested")

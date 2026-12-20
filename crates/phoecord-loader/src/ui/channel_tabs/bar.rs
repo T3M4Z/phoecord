@@ -399,7 +399,28 @@ impl Bar {
                 } else {
                     shorten(&g.name, 15)
                 };
-                entries.push(Button::new(Folder(i as u8), format!("▸ {name}")));
+                let mut mentions = 0u32;
+                let mut unread = false;
+                if options.unread && !options.privacy {
+                    for route in &tabs.book.favorites {
+                        if g.members.contains(&route.channel)
+                            && let Some(c) = data.get(route)
+                        {
+                            mentions = mentions.saturating_add(c.mentions);
+                            unread |= c.unread;
+                        }
+                    }
+                }
+                let badge = if mentions > 99 {
+                    "99+ ".to_owned()
+                } else if mentions > 0 {
+                    format!("{mentions} ")
+                } else if unread {
+                    "• ".to_owned()
+                } else {
+                    String::new()
+                };
+                entries.push(Button::new(Folder(i as u8), format!("▸ {badge}{name}")));
             }
         }
         for (i, &route) in tabs.book.favorites.iter().enumerate() {

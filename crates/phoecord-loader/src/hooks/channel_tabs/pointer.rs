@@ -126,6 +126,14 @@ fn handle(m: &MSG) -> bool {
     if m.message == WM_KEYDOWN && m.wParam == 27 {
         return popup::dismiss(bridge);
     }
+    if crate::ui::modal::shared()
+        .try_lock()
+        .map_or(true, |m| m.is_open())
+    {
+        DOWN.take();
+        popup::dismiss(bridge);
+        return false;
+    }
     let caption = m.wParam == HTCAPTION as usize;
     let kind = match m.message {
         WM_NCLBUTTONDOWN if caption => WM_LBUTTONDOWN,
@@ -187,7 +195,14 @@ fn handle(m: &MSG) -> bool {
             && x >= 3.
             && x < width as f32 - 144.
             && y >= 0.
-            && y < if frame.panel.compact { 22. } else { 32. }
+            && y < (if frame.panel.compact { 22. } else { 32. })
+                + if frame.panel.favorites.is_empty() {
+                    0.
+                } else if frame.panel.compact {
+                    26.
+                } else {
+                    32.
+                }
         {
             popup::open(bridge, &frame, Control::More, true, (x, y), HEIGHT.get());
             bridge.trace("channel tabs: mouse down on strip");

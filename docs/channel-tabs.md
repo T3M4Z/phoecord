@@ -2,15 +2,23 @@
 
 [Static check on Windows Stable 2.0.101989](https://github.com/T3M4Z/phoecord/actions/runs/50518964171), 2026-12-19. RC1 found three short dispatchers beside the view name. RC2 follows their direct calls and requires the native `chat-pane` ID with its length, unchanged view, window and context arguments, and a final conversion into the caller's result slot. One pair passed, including both entry checks. The element, style, text, click and frame targets resolved. This check reads the official image without running the client.
 
-ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs-rc4). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. The user confirmed RC2 in a signed-in Windows Stable 2.0.101989 client. RC3 was confirmed on that build with `mounted on app content`, but selection failed. RC4 requires a live retest.
+ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs-rc5). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. The user confirmed RC2 in a signed-in Windows Stable 2.0.101989 client. RC3 was confirmed on that build with `mounted on app content`, but selection failed. The user confirmed the global strip, icons and Windows popup in RC4. No signed-in RC5 result yet.
 
-## RC4 handoff
+## RC5 handoff
+
+The Phoenix menu extension point appends entries to an existing menu. For arbitrary strip targets we use the GPUI overlay builder with the RC4 Windows pointer adapter. Check dismissal, submenu placement, modal text entry, foreground changes and scaling at 100% and 150%. The tab now owns both the label and the trailing 16 px close or unpin target. Check the active tab independently of the navigation close button. Colours use dark equivalents and icons use font glyphs. Text clipping still depends on font metrics.
+
+Use right click to create or rename groups, drag favourites onto a group or use the move submenu. Left click lists members, middle click opens all. Removing a group returns its members to the bar. Account files store group names and membership by channel ID. Older sessions default to no groups. Back up the session before downgrading.
+
+RC4 interaction traces were opt-in and lacked a mode marker. Zero counters alone cannot establish whether input failed. RC5 reports the mode separately. With diagnostics enabled, compare `menu opened`, `menu painted` or `menu paint refused`, then `menu action`. Building a GPUI tree does not prove visibility. Only a matching pane render confirms navigation.
+
+## RC4 history
 
 RC3 had no hit blocking on the controls in the Windows drag region and inherited the root foreground. The title bar and toolbox already use hit blocking. A routed GPUI click only provides a key and App. RC4 adds explicit foreground, hit blocking and a thread-local Windows input adapter for the painted global strip. Match the foreground HWND, owner thread, DPI, viewport and revision. A handled mouse pair is consumed once. The worker still checks account, channel, book and selection. Inspect the input counters in `scripts/check_channel_tabs.py` before investigating navigation. The RC3 report alone cannot establish where the click stopped.
 
 The MIT reference at the end of this file supplies CSS variables for 22/32 px height, 12/13 px text, 100–220 px width, 20 px icons, 6 px image spacing and a 20 px drag threshold. Discord theme tokens use fixed dark palette equivalents here. Pictures come from validated cache hashes via Phoenix's image constructor and Discord CDN. Session data adds a default-false minimized flag. Toggle `showFavBar`, `showNavButtons` or `privacyMode` in settings. Right-click a tab for the Windows menu. Drag onto another tab or favourite and release to reorder within a row. Middle click closes unpinned tabs. Test title controls, restored tabs, cross-server handoff, privacy and display scaling. The native heading remains. Live reorder, bookmark folders, typing indicators and full history parity remain open.
 
-[RC4 release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.4.0-rc.4) from `1d729327` passed [Windows packaging](https://github.com/T3M4Z/phoecord/actions/runs/50534271066), including AMD64 headers and logical hit tests. The downloaded draft ZIP and guide matched SHA256SUMS. Local checks passed for 38 focused Rust tests, five diagnostic tests, formatting and workspace Clippy. No signed-in RC4 test has been reported.
+[RC4 release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.4.0-rc.4) from `1d729327` passed [Windows packaging](https://github.com/T3M4Z/phoecord/actions/runs/50534271066), including AMD64 headers and logical hit tests. The downloaded draft ZIP and guide matched SHA256SUMS. Local checks passed for 38 focused Rust tests, five diagnostic tests, formatting and workspace Clippy.
 
 ## RC3 history
 

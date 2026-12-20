@@ -100,6 +100,8 @@ struct Bridge {
     entity: AtomicU64,
     dirty: AtomicBool,
     viewport: AtomicU32,
+    #[cfg(any(windows, test))]
+    form_pending: AtomicBool,
     trace: AtomicBool,
     paused: AtomicBool,
     off: OnceLock<&'static str>,
@@ -118,6 +120,8 @@ impl Bridge {
             entity: AtomicU64::new(0),
             dirty: AtomicBool::new(false),
             viewport: AtomicU32::new(0),
+            #[cfg(any(windows, test))]
+            form_pending: AtomicBool::new(false),
             trace: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             off: OnceLock::new(),
@@ -446,7 +450,7 @@ impl<M: Memory> Surface<M> {
                 if snapshot.panel.viewport != 0 {
                     // SAFETY: compose on the same validated render result as the strip.
                     unsafe {
-                        popup::paint(&self.builders, &self.memory, out, snapshot);
+                        popup::paint(&self.bridge, &self.builders, &self.memory, out, snapshot);
                     }
                     pointer::publish(snapshot);
                 }
@@ -534,6 +538,10 @@ pub(crate) unsafe fn add(
     }
     let redraw = bridge.clone();
     frames::add_task(move |app, _| {
+        #[cfg(any(windows, test))]
+        if redraw.form_pending.swap(false, Ordering::AcqRel) {
+            super::modal::redraw_if_wanted(app);
+        }
         if redraw.dirty.swap(false, Ordering::AcqRel) {
             let entity = redraw
                 .root
