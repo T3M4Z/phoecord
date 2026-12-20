@@ -24,6 +24,10 @@ enum Command {
     SaveNew(u8),
     Create(super::Target),
     Editor(u8),
+    Branch(u8),
+    Rule(u8),
+    Empty(u8),
+    Sub(u8),
     Choices(Vec<Item>),
     Disabled,
 }
@@ -38,6 +42,14 @@ struct Item {
 }
 
 impl Item {
+    fn control(&self) -> Option<Control> {
+        match self.command {
+            Command::Branch(i) | Command::Empty(i) => Some(Control::Folder(i)),
+            Command::Rule(i) => Some(Control::Divider(i)),
+            Command::Send(Input::OpenMember(i)) => Some(Control::OpenFavorite(i)),
+            _ => None,
+        }
+    }
     fn new(label: &str, icon: &'static str, command: Command) -> Self {
         Self {
             label: label.to_owned(),
@@ -131,90 +143,113 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
             rows.push(Item::new(&t[24], "×", Choices(close)).danger().split());
         }
         Folder(g) if !context => {
-            for (i, r) in book.favorites.iter().enumerate() {
-                if book.group_of(r.channel) == Some(g) {
-                    rows.push(
-                        Item::new(&p.all_favs[i].label, "★", Send(Input::OpenMember(i as u8)))
-                            .member(p.compact),
-                    );
-                }
+            for e in book.list(Some(g)) {
+                let item = match book.control(e) {
+                    Some(OpenFavorite(i)) => Item::new(
+                        &p.all_favs[i as usize].label,
+                        "★",
+                        Send(Input::OpenMember(i)),
+                    ),
+                    Some(Folder(j)) => Item::new(&p.folders[j as usize].label, "›", Branch(j)),
+                    Some(Divider(i)) => {
+                        let mut item = Item::new("", "", Rule(i));
+                        item.height = 14.;
+                        rows.push(item);
+                        continue;
+                    }
+                    _ => continue,
+                };
+                rows.push(item.member(p.compact));
             }
             if rows.is_empty() {
-                rows.push(Item::new(&t[25], "·", Disabled));
+                rows.push(Item::new(&t[25], "·", Empty(g)));
             }
+            return rows;
         }
         Folder(g) => {
-            rows.push(lib(17, "↗", Library::OpenAll(g)));
+            if !book.groups[g as usize].members.is_empty() {
+                rows.push(lib(17, "↗", Library::OpenAll(g)));
+            }
             if !p.private {
-                rows.push(Item::new(&t[47], "✎", Editor(g)).split());
-                let group = &book.groups[g as usize];
-                for (title, first, selected, style) in [
-                    (29, 34, group.color, Library::Color as fn(u8, u8) -> Library),
-                    (30, 40, group.icon, Library::Icon),
-                ] {
-                    let mut choices = vec![];
-                    for i in 0..=6 {
-                        let label = if i == 0 { 31 } else { first + i as usize - 1 };
-                        let mut item = lib(label, if i == 0 { "−" } else { "●" }, style(g, i));
-                        if i == selected {
-                            item.label.insert_str(0, "✓ ");
-                        }
-                        choices.push(item);
-                    }
-                    rows.push(Item::new(&t[title], "›", Choices(choices)));
+                rows.push(Item::new(&t[47], "✎", Editor(g)));
+                if book.groups.len() < crate::ui::channel_tabs::LIMIT as usize {
+                    rows.push(Item::new(&t[53], "＋", Sub(g)));
                 }
             }
-            rows.push(Item::new(&t[13], "✎", Name(Some(g))).split());
-            rows.push(create());
-            rows.push(lib(14, "×", Library::RemoveGroup(g)).danger().split());
+            if book.next_divider().is_some() {
+                rows.push(lib(54, "─", Library::Insert(Some(g), u8::MAX)));
+            }
         }
-        OpenFavorite(i) => {
-            rows.push(lib(23, "↗", Library::OpenBackground(i)));
-            let mut choices = vec![lib(16, "★", Library::Assign(i, None))];
-            for (j, g) in book.groups.iter().enumerate() {
-                let title = if p.private { "••••" } else { &g.name };
-                choices.push(Item::new(
-                    title,
-                    "▸",
-                    Send(Input::Library(Library::Assign(i, Some(j as u8)))),
-                ));
-            }
-            rows.push(Item::new(&t[15], "→", Choices(choices)).split());
-            rows.push(create());
-            if let Some(group) = book.group_of(book.favorites[i as usize].channel) {
-                let member =
-                    |j: &u8| book.group_of(book.favorites[*j as usize].channel) == Some(group);
-                if let Some(j) = (0..i).rev().find(member) {
-                    rows.push(lib(18, "←", Library::MoveFavorite(i, j)).split());
-                }
-                if let Some(j) = (i + 1..book.favorites.len() as u8).find(member) {
-                    rows.push(lib(19, "→", Library::MoveFavorite(i, j)));
-                }
-            }
-            rows.push(lib(14, "×", Library::RemoveFavorite(i)).danger().split());
-        }
-        Divider(i) => rows.push(lib(33, "×", Library::DeleteDivider(i)).danger()),
+        OpenFavorite(i) => rows.push(lib(23, "↗", Library::OpenBackground(i))),
+        Divider(_) => {}
         _ => rows.push(create()),
     }
-    if context && let Some(at) = book.boundary(control) {
-        if at > 0 {
-            rows.push(lib(18, "←", Library::Place(control, at - 1)).split());
+    if context && let Some(entry) = book.entry(control) {
+        let parent = book.parent(entry);
+        let mut choices = vec![];
+        let transfer = |to| match control {
+            OpenFavorite(i) => Library::Assign(i, to),
+            _ => Library::Put(control, to, u8::MAX),
+        };
+        if parent.is_some() {
+            choices.push(lib(16, "★", transfer(None)));
         }
-        if at + 1 < book.sequence().len() as u8 {
-            rows.push(lib(19, "→", Library::Place(control, at + 1)));
+        for (j, g) in book.groups.iter().enumerate() {
+            let j = j as u8;
+            if parent == Some(j) || matches!(control,Folder(i) if book.contains_group(i,j)) {
+                continue;
+            }
+            choices.push(Item::new(
+                if p.private { "••••" } else { &g.name },
+                "▸",
+                Send(Input::Library(transfer(Some(j)))),
+            ));
         }
-    }
-    if context
-        && book.next_divider().is_some()
-        && matches!(
-            control,
-            More | Folder(_) | OpenFavorite(_) | Divider(_) | CycleFavorites
-        )
-    {
-        let at = book
-            .boundary(control)
-            .map_or_else(|| book.sequence().len() as u8, |i| i + 1);
-        rows.push(lib(32, "│", Library::Divider(at)).split());
+        if !choices.is_empty() {
+            rows.push(Item::new(&t[15], "→", Choices(choices)).split());
+        }
+        if parent.is_none() {
+            rows.push(create());
+        }
+        if let Some(at) = book.boundary(control) {
+            let shift = |pos| {
+                if parent.is_none() {
+                    Library::Place(control, pos)
+                } else {
+                    Library::Put(control, parent, pos)
+                }
+            };
+            if at > 0 {
+                rows.push(if parent.is_some() {
+                    lib(55, "↑", shift(at - 1))
+                } else {
+                    lib(18, "←", shift(at - 1))
+                });
+            }
+            if at + 1 < book.list(parent).len() as u8 {
+                rows.push(if parent.is_some() {
+                    lib(56, "↓", shift(at + 1))
+                } else {
+                    lib(19, "→", shift(at + 1))
+                });
+            }
+            if book.next_divider().is_some() {
+                rows.push(lib(
+                    32,
+                    if parent.is_some() { "─" } else { "│" },
+                    Library::Insert(parent, at + 1),
+                ));
+            }
+        }
+        rows.push(Item::new(&t[58], "·", Disabled).split());
+        match control {
+            Folder(i) => rows.push(lib(57, "×", Library::RemoveGroup(i)).danger()),
+            Divider(i) => rows.push(lib(33, "×", Library::DeleteDivider(i)).danger()),
+            OpenFavorite(i) => rows.push(lib(14, "×", Library::RemoveFavorite(i)).danger()),
+            _ => {}
+        }
+    } else if context && matches!(control, More | CycleFavorites) && book.next_divider().is_some() {
+        rows.push(lib(32, "│", Library::Divider(u8::MAX)));
     }
     rows.retain(|r| match r.command {
         Name(None) => !p.private && book.groups.len() < crate::ui::channel_tabs::LIMIT as usize,
@@ -242,9 +277,7 @@ impl List {
             rows.push(Item::new("…", "›", Command::Choices(more)));
         }
 
-        let members = rows
-            .iter()
-            .any(|r| matches!(r.command, Command::Send(Input::OpenMember(_))));
+        let members = rows.iter().any(|r| r.control().is_some());
         let min = if members { 92. } else { WIDTH };
         let width = rows
             .iter()
@@ -335,11 +368,7 @@ pub(super) fn member_at(x: f32, y: f32) -> Option<(Control, bool)> {
         let list = menu.lists.iter().rev().find(|l| l.contains(x, y))?;
         let (index, top) = list.hit(x, y)?;
         let row = &list.rows[index];
-        if let Command::Send(Input::OpenMember(i)) = row.command {
-            Some((Control::OpenFavorite(i), y >= top + row.height / 2.))
-        } else {
-            None
-        }
+        Some((row.control()?, y >= top + row.height / 2.))
     })
 }
 
@@ -532,8 +561,8 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             return true;
         };
         if mouse == Mouse::Right {
-            if let Command::Send(Input::OpenMember(i)) = menu.lists[level].rows[index].command {
-                let rows = items(frame, Control::OpenFavorite(i), true);
+            if let Some(control) = menu.lists[level].rows[index].control() {
+                let rows = items(frame, control, true);
                 menu.lists.truncate(level + 1);
                 menu.lists[level].hover = Some(index);
                 menu.pressed = None;
@@ -548,8 +577,13 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             menu.lists.truncate(level + 1);
             let list = &mut menu.lists[level];
             list.hover = Some(index);
-            if let Command::Choices(children) = &list.rows[index].command {
-                let sub = list.child(children.clone(), top, menu.width, menu.height);
+            let children = match &list.rows[index].command {
+                Command::Choices(v) => Some(v.clone()),
+                Command::Branch(i) => Some(items(frame, Control::Folder(*i), false)),
+                _ => None,
+            };
+            if let Some(children) = children {
+                let sub = list.child(children, top, menu.width, menu.height);
                 menu.lists.push(sub);
             }
             bridge.dirty.store(true, Ordering::Release);
@@ -563,7 +597,10 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
         {
             let action = &menu.lists[level].rows[index].command;
             if middle {
-                if let Command::Send(Input::OpenMember(i)) = action {
+                if let Command::Branch(i) = action {
+                    command = Some(Command::Send(Input::Library(Library::OpenAll(*i))));
+                    *state = None;
+                } else if let Command::Send(Input::OpenMember(i)) = action {
                     command = Some(Command::Send(Input::Library(Library::OpenBackground(*i))));
                     *state = None;
                 }
@@ -571,7 +608,8 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             }
             if matches!(
                 action,
-                Command::Editor(_)
+                Command::Sub(_)
+                    | Command::Editor(_)
                     | Command::Name(_)
                     | Command::Create(_)
                     | Command::SaveNew(_)
@@ -591,13 +629,14 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             Command::Send(input) => {
                 let _ = bridge.tx.try_send(Message::Action(frame.revision, input));
             }
-            Command::Name(_) | Command::Create(_) | Command::SaveNew(_) => {
+            Command::Sub(_) | Command::Name(_) | Command::Create(_) | Command::SaveNew(_) => {
                 let (kind, index, rename) = match action {
                     Command::Create(target) => {
                         *super::CREATE.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some((frame.revision, target));
                         ("native", 0, false)
                     }
+                    Command::Sub(i) => ("sub", i, false),
                     Command::SaveNew(slot) => ("savegroup", slot, false),
                     Command::Name(i) => ("folder", i.unwrap_or(u8::MAX), i.is_some()),
                     _ => unreachable!(),
@@ -666,21 +705,58 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
         } else {
             0xdbdee1
         };
-        if let Command::Send(Input::OpenMember(index)) = item.command {
-            let b = panel.all_favs.get(index as usize)?;
+        if let Some(control) = item.control()
+            && !matches!(item.command, Command::Empty(_))
+        {
+            use crate::ui::channel_tabs::bar::Button;
+            let divider = Button::new(control, "");
+            let b = match control {
+                Control::OpenFavorite(i) => panel.all_favs.get(i as usize)?,
+                Control::Folder(i) => panel.folders.get(i as usize)?,
+                _ => &divider,
+            };
             let font = panel.fav_font(b);
             // SAFETY: create distinct children from the same validated snapshot as the strip.
-            let mut content = unsafe {
-                draw::content(
-                    builders,
-                    panel,
-                    b,
-                    list.width - 2. * list.pad,
-                    font,
-                    true,
-                    false,
-                )
-            }?;
+            let mut content = if matches!(control, Control::Divider(_)) {
+                let style = Style {
+                    width: Some(Length::Fraction(1.)),
+                    height: Some(Length::Px(1.)),
+                    background: Some(Hsla::rgb(0x80848e, 0.85)),
+                    ..Style::default()
+                };
+                // SAFETY: fresh horizontal rule owned by this row.
+                vec![unsafe {
+                    draw::make(
+                        builders,
+                        Block {
+                            style,
+                            ..Block::default()
+                        },
+                    )
+                }?]
+            } else {
+                // SAFETY: fresh children with the current frame's builders.
+                unsafe {
+                    draw::content(
+                        builders,
+                        panel,
+                        b,
+                        list.width
+                            - 2. * list.pad
+                            - if matches!(control, Control::Folder(_)) {
+                                16.
+                            } else {
+                                0.
+                            },
+                        font,
+                        true,
+                        false,
+                    )
+                }?
+            };
+            if matches!(control, Control::Folder(_)) {
+                content.push(Child::Text("›"));
+            }
             let mut style = Style {
                 flex: Some(Direction::Row),
                 align: Some(Align::Center),
@@ -718,15 +794,6 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
         let mut tint = fg;
         let mut fallback = icon;
         let path = match &item.command {
-            Command::Send(Input::Library(Library::Color(_, c))) if *c != 0 => {
-                tint = crate::ui::channel_tabs::COLORS[*c as usize - 1];
-                None
-            }
-            Command::Send(Input::Library(Library::Icon(_, i))) if *i != 0 => {
-                let (path, symbol) = crate::ui::channel_tabs::SYMBOLS[*i as usize - 1];
-                fallback = symbol;
-                Some(path)
-            }
             Command::Send(Input::Library(Library::Assign(_, Some(g)) | Library::SaveTab(_, g))) => {
                 let (color, icon) = panel.decoration(Control::Folder(*g));
                 tint = color.unwrap_or(fg);
@@ -990,8 +1057,14 @@ mod tests {
         );
         assert!(event(&bridge, &frame, 22., 68., Mouse::Move));
         assert_eq!(MENU.with(|m| m.borrow().as_ref().unwrap().lists.len()), 2);
-        assert!(event(&bridge, &frame, 238., 105., Mouse::Down));
-        assert!(event(&bridge, &frame, 238., 105., Mouse::Up));
+        let child = MENU.with(|m| {
+            let menu = m.borrow();
+            let list = &menu.as_ref().unwrap().lists[1];
+            (list.x + 14., list.y + 15.)
+        });
+        for mouse in [Mouse::Down, Mouse::Up] {
+            assert!(event(&bridge, &frame, child.0, child.1, mouse));
+        }
         assert!(matches!(
             rx.try_recv(),
             Ok(Message::Action(
@@ -1011,7 +1084,9 @@ mod tests {
         ));
         frame.book.groups[0]
             .members
-            .push(frame.book.favorites[0].channel);
+            .push(crate::ui::channel_tabs::Entry::Channel(
+                frame.book.favorites[0].channel,
+            ));
         open(
             &bridge,
             &frame,

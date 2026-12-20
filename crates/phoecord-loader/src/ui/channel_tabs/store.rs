@@ -32,7 +32,7 @@ fn invalid() -> io::Error {
 }
 
 fn decode(bytes: &[u8], account: u64) -> io::Result<Book> {
-    let value: serde_json::Value = serde_json::from_slice(bytes)?;
+    let mut value: serde_json::Value = serde_json::from_slice(bytes)?;
     let book = match value["version"].as_u64() {
         Some(1) => {
             // The flat import format uses channel ids for selection. Format
@@ -52,7 +52,31 @@ fn decode(bytes: &[u8], account: u64) -> io::Result<Book> {
             }
             book
         }
-        Some(2 | 3) => {
+        Some(2 | 3 | 4) => {
+            // RC8 displayed members by favourite order, independently of assignment order.
+            if value["version"] != 4 {
+                let ids: Vec<_> = value["favorites"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|r| r["channel"].clone())
+                    .collect();
+                if let Some(groups) = value.get_mut("groups").and_then(|v| v.as_array_mut()) {
+                    for g in groups {
+                        let members = g
+                            .get_mut("members")
+                            .and_then(|v| v.as_array_mut())
+                            .ok_or_else(invalid)?;
+                        if members.len() > LIMIT as usize || members.iter().any(|m| !m.is_u64()) {
+                            return Err(invalid());
+                        }
+                        members.sort_by_key(|c| ids.iter().position(|i| i == c));
+                        for m in members {
+                            *m = serde_json::json!({"Channel":m});
+                        }
+                    }
+                }
+            }
             let saved: SessionFile = serde_json::from_value(value.clone())?;
             if saved.account != account {
                 return Err(invalid());
@@ -98,7 +122,7 @@ pub fn save(root: &Path, account: u64, book: &Book) -> io::Result<()> {
         return Err(invalid());
     }
     let bytes = serde_json::to_vec(&SessionFile {
-        version: 3,
+        version: 4,
         account,
         book: book.clone(),
     })?;
@@ -152,7 +176,7 @@ mod tests {
         let bytes = fs::read(path(root, A)).unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["version"],
-            3
+            4
         );
         #[cfg(unix)]
         {
@@ -192,7 +216,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = path(dir.path(), A);
         for bad in [
-            json!({"version":4,"account":A,"tabs":[]}),
+            json!({"version":5,"account":A,"tabs":[]}),
             json!({"version":2,"account":A,"tabs":[{"slot":1,"route":{"channel":A}}]}),
             json!({"version":2,"account":A,"tabs":[{"slot":32,"route":{"channel":A,"guild":null}}]}),
             json!({"version":1,"account":A,"channels":[{"channel":2,"guild":null}]}),
@@ -230,7 +254,7 @@ fn folder_membership_survives_restart_rename_and_reorder() {
     tabs.library(Divider(1));
     tabs.library(Place(super::bar::Control::Divider(0), 2));
     tabs.library(Place(super::bar::Control::Folder(0), 1));
-    tabs.library(MoveFavorite(0, 1));
+
     tabs.book.name_group(Some(0), "  Игры ");
     save(tmp.path(), 123, &tabs.book).unwrap();
     let mut loaded = Tabs::start(load(tmp.path(), 123).unwrap());
@@ -250,16 +274,18 @@ fn folder_membership_survives_restart_rename_and_reorder() {
     );
     assert!(!loaded.book.order.contains(&super::Entry::Divider(0)));
     loaded.library(OpenAll(0));
-    assert_eq!(loaded.book.tabs[0].route, loaded.book.favorites[1]);
+    assert_eq!(loaded.book.tabs[0].route, loaded.book.favorites[0]);
     assert_eq!(loaded.pending, None);
-    loaded.library(Assign(1, Some(1)));
+    loaded.library(Assign(0, Some(1)));
     assert!(loaded.book.groups[0].members.is_empty());
     loaded.library(RemoveGroup(0));
     assert_eq!(loaded.book.favorites.len(), 2);
-    loaded.library(Assign(1, Some(0)));
-    loaded.library(RemoveFavorite(1));
+    loaded.library(Assign(0, Some(0)));
+    loaded.library(RemoveFavorite(0));
     assert!(loaded.book.groups[0].members.is_empty());
-    loaded.book.groups[0].members.push(10);
+    loaded.book.groups[0]
+        .members
+        .push(super::Entry::Channel(10));
     assert!(!loaded.book.valid());
 }
 
@@ -318,4 +344,39 @@ fn custom_art_round_trip_and_invalid_payloads() {
     b.groups[0].pixels.push(0);
     assert!(!b.valid());
     assert_eq!(load(tmp.path(), 42).unwrap().groups[0].pixels.len(), 100);
+}
+
+#[test]
+fn v3_visible_order_nested_rules_and_dissolve() {
+    use super::Entry::*;
+    let a = 1000000000000000001u64;
+    let b = a + 1;
+    let old = serde_json::json!({"version":3,"account":42,"selected":null,"tabs":[],
+        "groups":[{"name":"A","members":[b,a],"icon":2}],
+        "favorites":[{"channel":a,"guild":null},{"channel":b,"guild":null}]});
+    let mut book = decode(&serde_json::to_vec(&old).unwrap(), 42).unwrap();
+    assert_eq!(book.list(Some(0)), [Channel(a), Channel(b)]);
+    book.subgroup(0, "B");
+    book.subgroup(1, "C");
+    book.relocate(&[Channel(a)], Some(2), 0);
+    for i in 0..64 {
+        book.relocate(&[Divider(i)], Some(1), i);
+    }
+    assert_eq!(book.next_divider(), None);
+    let before = book.clone();
+    book.relocate(&[Channel(b), Group(0)], Some(2), 0);
+    assert_eq!(book, before);
+    let tmp = tempfile::tempdir().unwrap();
+    save(tmp.path(), 42, &book).unwrap();
+    assert_eq!(load(tmp.path(), 42).unwrap(), book);
+    book.dissolve(1);
+    assert_eq!(book.list(Some(0))[65], Group(1));
+    assert_eq!(book.group_of(a), Some(1));
+    assert!(book.valid());
+    book.groups[1].members.push(Divider(0));
+    assert!(!book.valid());
+    book.groups[1].members.pop();
+    book.order.clear();
+    book.groups[1].members.push(Group(0));
+    assert!(!book.valid());
 }

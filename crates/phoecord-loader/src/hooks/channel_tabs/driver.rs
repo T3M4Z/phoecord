@@ -317,6 +317,7 @@ impl Driver {
                 Input::SaveNew(slot, name) => session
                     .tabs
                     .save_tab(slot, crate::ui::channel_tabs::Destination::New(&name)),
+                Input::Subgroup(i, name) => session.tabs.book.subgroup(i, &name),
                 Input::Name(index, name) => session.tabs.book.name_group(index, &name),
                 #[cfg(any(windows, test))]
                 Input::Style(index, draft) => {

@@ -92,15 +92,6 @@ fn plan(
             }
             lib(Cue::Inside, Library::Assign(i, Some(g)))
         }
-        (OpenFavorite(a), OpenFavorite(b))
-            if book.group_of(book.favorites[b as usize].channel).is_some() =>
-        {
-            let j = index(a as usize, b as usize, after) as u8;
-            if a == j {
-                return None;
-            }
-            lib(edge, Library::MoveFavorite(a, j))
-        }
         (Folder(_) | Divider(_) | OpenFavorite(_), target) => {
             let at = book.boundary(target)?;
             let old = book.boundary(source);

@@ -84,6 +84,7 @@ enum Input {
     #[cfg(any(windows, test))]
     OpenMember(u8),
     Name(Option<u8>, String),
+    Subgroup(u8, String),
     SaveNew(u8, String),
     #[cfg(any(not(windows), test))]
     Background(u64, Option<u64>),
@@ -643,7 +644,7 @@ pub(crate) fn local_form(events: &mut Vec<crate::ui::modal::Outgoing>) {
                 if let Some((id, value)) = field.take()
                     && id == *modal
                     && let Some((kind, rest)) = id.split_once('_')
-                    && matches!(kind, "folder" | "savegroup" | "native" | "style")
+                    && matches!(kind, "folder" | "savegroup" | "native" | "style" | "sub")
                     && let Some((r, g)) = rest.split_once('_')
                     && let (Ok(rev), Ok(index)) = (r.parse::<u64>(), g.parse::<u8>())
                     && let Some(bridge) = BRIDGE.get()
@@ -669,7 +670,9 @@ pub(crate) fn local_form(events: &mut Vec<crate::ui::modal::Outgoing>) {
                     }
                     let _ = bridge.tx.try_send(Message::Action(
                         rev,
-                        if kind == "savegroup" {
+                        if kind == "sub" {
+                            Input::Subgroup(index, value)
+                        } else if kind == "savegroup" {
                             Input::SaveNew(index, value)
                         } else {
                             Input::Name((index != u8::MAX).then_some(index), value)

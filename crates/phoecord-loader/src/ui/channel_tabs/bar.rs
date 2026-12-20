@@ -103,7 +103,7 @@ impl Control {
         let base = 3 * usize::from(LIMIT);
         match self {
             Self::CloseCurrent => base + 63,
-            Self::Divider(i) => base + 46 + usize::from(i),
+            Self::Divider(i) => base + 96 + usize::from(i),
             Self::Folder(i) => base + 64 + usize::from(i),
             Self::CycleFavorites => base + 13 + usize::from(LIMIT),
             Self::Favorite => base + 12,
@@ -137,7 +137,7 @@ pub struct Button {
 }
 
 impl Button {
-    fn new(control: Control, label: impl Into<String>) -> Self {
+    pub(crate) fn new(control: Control, label: impl Into<String>) -> Self {
         Self {
             control,
             label: label.into(),
@@ -159,6 +159,7 @@ pub struct Panel {
     pub favorites: Vec<Button>,
     pub favorite_widths: Vec<usize>,
     pub second_row: Option<usize>,
+    pub folders: Vec<Button>,
     pub all_favs: Vec<Button>,
     pub private: bool,
     pub nav: Vec<Button>,
@@ -546,6 +547,12 @@ impl Bar {
                 "erase",
                 "error",
                 "brush",
+                "sub",
+                "inside",
+                "up",
+                "down",
+                "dissolve",
+                "hint",
             ]
             .iter()
             .map(|k| labels.get(&format!("channel-tabs-{k}")))
@@ -576,7 +583,10 @@ impl Bar {
                 let mut unread = false;
                 if options.unread && !options.privacy {
                     for route in &tabs.book.favorites {
-                        if g.members.contains(&route.channel)
+                        if tabs
+                            .book
+                            .group_of(route.channel)
+                            .is_some_and(|j| tabs.book.contains_group(i as u8, j))
                             && let Some(c) = data.get(route)
                         {
                             mentions = mentions.saturating_add(c.mentions);
@@ -593,7 +603,11 @@ impl Bar {
                 } else {
                     String::new()
                 };
-                entries.push(Button::new(Folder(i as u8), format!("{badge}{name}")));
+                let folder = Button::new(Folder(i as u8), format!("{badge}{name}"));
+                panel.folders.push(folder.clone());
+                if tabs.book.parent(super::Entry::Group(i as u8)).is_none() {
+                    entries.push(folder);
+                }
             }
         }
         for (i, &route) in tabs.book.favorites.iter().enumerate() {
