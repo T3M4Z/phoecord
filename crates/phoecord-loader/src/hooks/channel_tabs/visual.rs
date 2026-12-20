@@ -1,0 +1,303 @@
+//! Test-only adapter. Capture the production Block tree before ABI conversion.
+//! Child tokens are private to this thread and are never passed to GPUI.
+use super::{Bridge, Snapshot, drag, draw, editor, popup};
+use crate::hooks::{
+    abi::Memory,
+    element::{Block, Child, stand_in::BUILDERS},
+    style::{Align, Direction, Hsla, Justify, Length, Style},
+};
+use crate::ui::channel_tabs::{
+    Action, Library, Route, Tabs,
+    bar::{Bar, Control::*, Labels, Options},
+};
+use phoecord_transport::phoenix_store::channels::Channel;
+use std::{
+    cell::RefCell,
+    fmt::Write,
+    sync::{Arc, mpsc},
+};
+
+#[derive(Default)]
+struct Scene {
+    nodes: Vec<String>,
+    html: String,
+}
+thread_local! {static SCENE:RefCell<Option<Scene>>=const{RefCell::new(None)};}
+fn color(c: Hsla) -> String {
+    format!(
+        "hsla({},{:.2}%,{:.2}%,{})",
+        360. * c.h,
+        100. * c.s,
+        100. * c.l,
+        c.a
+    )
+}
+fn css(s: Style) -> String {
+    let mut out = String::new();
+    macro_rules! put {
+        ($key:expr,$val:expr) => {
+            write!(out, "{}:{};", $key, $val).unwrap()
+        };
+    }
+    if let Some(axis) = s.flex {
+        put!("display", "flex");
+        put!(
+            "flex-direction",
+            match axis {
+                Direction::Column => "column",
+                Direction::ColumnReverse => "column-reverse",
+                Direction::Row => "row",
+            }
+        );
+    }
+    if s.wrap {
+        put!("flex-wrap", "wrap");
+    }
+    if s.clip {
+        put!("overflow", "hidden");
+    }
+    if let Some(a) = s.align {
+        put!(
+            "align-items",
+            match a {
+                Align::Center => "center",
+                Align::End | Align::FlexEnd => "flex-end",
+                Align::Stretch => "stretch",
+                _ => "flex-start",
+            }
+        );
+    }
+    if let Some(j) = s.justify {
+        put!(
+            "justify-content",
+            match j {
+                Justify::Center => "center",
+                Justify::End | Justify::FlexEnd => "flex-end",
+                Justify::SpaceBetween => "space-between",
+                _ => "flex-start",
+            }
+        );
+    }
+    for (k, v) in [
+        ("width", s.width),
+        ("height", s.height),
+        ("min-width", s.min_width),
+        ("min-height", s.min_height),
+        ("max-height", s.max_height),
+    ] {
+        if let Some(l) = v {
+            put!(
+                k,
+                match l {
+                    Length::Fraction(p) => format!("{}%", p * 100.),
+                    Length::Px(x) => format!("{x}px"),
+                    Length::Auto => "auto".into(),
+                }
+            );
+        }
+    }
+    for (k, v) in [("padding", s.padding), ("margin", s.margin)] {
+        if let Some(e) = v {
+            put!(
+                k,
+                format!("{}px {}px {}px {}px", e.top, e.right, e.bottom, e.left)
+            );
+        }
+    }
+    if let Some(edges) = s.inset {
+        put!("position", "absolute");
+        for (k, v) in ["top", "right", "bottom", "left"].into_iter().zip(edges) {
+            if let Some(p) = v {
+                put!(k, format!("{p}px"));
+            }
+        }
+    }
+    for (k, v) in [
+        ("border-radius", s.radius),
+        ("gap", s.gap),
+        ("font-size", s.text_size),
+    ] {
+        if let Some(p) = v {
+            put!(k, format!("{p}px"));
+        }
+    }
+    for (k, v) in [("color", s.text_color), ("background", s.background)] {
+        if let Some(c) = v {
+            put!(k, color(c));
+        }
+    }
+    for (k, v) in [
+        ("flex-shrink", s.shrink),
+        ("flex-grow", s.grow),
+        ("opacity", s.opacity),
+    ] {
+        if let Some(n) = v {
+            put!(k, n);
+        }
+    }
+    if let Some(border) = s.border {
+        put!(
+            "border",
+            format!("{}px solid {}", border.width, color(border.color))
+        );
+    }
+    out
+}
+pub(super) fn capture(block: Block<'_>) -> Option<Child> {
+    SCENE.with_borrow_mut(|slot| {
+        let s = slot.as_mut()?;
+        let mut html = format!("<div style='{}'>", css(block.style));
+        for child in block.children {
+            match child {
+                Child::Ready([id, 0, 0, 0]) => html.push_str(&std::mem::take(&mut s.nodes[*id])),
+                Child::Text(v) => write!(
+                    html,
+                    "<span>{}</span>",
+                    v.replace('&', "&amp;")
+                        .replace('<', "&lt;")
+                        .replace('>', "&gt;")
+                )
+                .unwrap(),
+                _ => panic!("unexpected native element in offline capture"),
+            }
+        }
+        html.push_str("</div>");
+        let id = s.nodes.len();
+        s.nodes.push(html);
+        Some(Child::Ready([id, 0, 0, 0]))
+    })
+}
+pub(super) fn place(child: Child, x: f32, y: f32) -> bool {
+    SCENE.with_borrow_mut(|slot| {
+        let Some(s) = slot else { return false };
+        let Child::Ready([id, 0, 0, 0]) = child else {
+            panic!()
+        };
+        write!(
+            s.html,
+            "<section style='left:{x}px;top:{y}px'>{}</section>",
+            s.nodes[id]
+        )
+        .unwrap();
+        true
+    })
+}
+struct Words;
+impl Memory for Words {
+    fn read(&self, at: usize, buf: &mut [u8]) -> bool {
+        if buf.len() != 8 || !(128..160).contains(&at) {
+            return false;
+        }
+        buf.copy_from_slice(&u64::from(at < 152).to_le_bytes());
+        true
+    }
+}
+fn fixture(w: usize, lang: &str) -> Snapshot {
+    let mut t = Tabs::default();
+    let mut data = std::collections::HashMap::new();
+    for (i, name) in ["разработка", "дизайн-интерфейса", "релизы", "объявления"]
+        .iter()
+        .enumerate()
+    {
+        let r = Route {
+            channel: 1000000000000000001 + i as u64,
+            guild: Some(1000000000000000000),
+        };
+        t.observe(r, true);
+        data.insert(
+            r,
+            Channel {
+                guild: r.guild,
+                name: Some(name.to_string()),
+                guild_name: None,
+                icon: None,
+                mentions: if i == 1 { 3 } else { 0 },
+                unread: i == 1,
+            },
+        );
+    }
+    t.book.tabs[0].pinned = true;
+    t.book.name_group(None, "Проекты");
+    t.book.name_group(None, "Работа");
+    t.book.subgroup(0, "Документы");
+    t.book.groups[0].icon = 2;
+    t.book.groups[0].rgb = Some(0x95b8ff);
+    let r: Vec<_> = t.book.tabs.iter().map(|v| v.route).collect();
+    t.book.save_copies(&r[..2], Some(0), 0);
+    t.book.save_copies(&r[2..], None, 2);
+    t.library(Library::Divider(1));
+    t.library(Library::Rail(2));
+    let panel = Bar::default().panel(
+        &t,
+        Options {
+            viewport: w,
+            drag_list: true,
+            unread: true,
+            ..Default::default()
+        },
+        &Labels::new(lang.into()),
+        &data,
+        None,
+    );
+    Snapshot {
+        revision: 3,
+        account: 1,
+        channel: 2,
+        book: t.book,
+        panel,
+        awaiting_mount: false,
+    }
+}
+#[test]
+#[ignore = "run scripts/channel_tabs_visual.py to export synthetic frames"]
+fn export_channel_tabs() {
+    let out = std::path::PathBuf::from(std::env::var_os("CHANNEL_TABS_VISUAL").unwrap());
+    let (tx, _) = mpsc::sync_channel(4);
+    let b = Bridge::new(tx, Arc::new(|_| {}));
+    for (w, h, lang) in [
+        (1024, 640, "ru"),
+        (640, 480, "ru"),
+        (820, 560, "en"),
+        (820, 560, "pl"),
+    ] {
+        for kind in [
+            "design", "preview", "tab", "folder", "list", "art", "drag", "edge", "multi",
+        ] {
+            SCENE.with_borrow_mut(|v| *v = Some(Scene::default()));
+            let f = fixture(w, lang);
+            let h = h as f32;
+            let tab = Edit(Action::Select(1));
+            if kind == "drag" || kind == "multi" {
+                drag::choose(&f, tab, false, true);
+                drag::choose(&f, Edit(Action::Select(0)), false, true);
+                if kind == "drag" {
+                    drag::preview(&f, tab, Some((Folder(0), false, true)), (42., 50., h));
+                }
+            }
+            // SAFETY: all blocks and final placements intercepted by capture.
+            unsafe { draw::mount(&BUILDERS, &Words, 128, &f.panel) }.unwrap();
+            match kind {
+                "design" | "art" | "preview" => editor::sample(&b, &f, kind, h),
+                "tab" | "multi" => popup::sample(&f, tab, true, 125., 42., h, Some(5)),
+                "edge" => popup::sample(&f, tab, true, w as f32 - 20., h - 20., h, Some(28)),
+                "folder" => popup::sample(&f, Folder(0), true, 12., 72., h, Some(82)),
+                "list" => popup::sample(&f, Folder(0), false, 6., 68., h, None),
+                // SAFETY: same isolated scene as the strip.
+                "drag" => unsafe { drag::ghost(&BUILDERS, &Words, 128, &f) }.unwrap(),
+                _ => unreachable!(),
+            }
+            let scene = SCENE.with_borrow_mut(Option::take).unwrap();
+            let html = format!(
+                "<!doctype html><meta charset=utf-8><style>*{{box-sizing:border-box}}body{{margin:0;background:#101115;color:#eee;font:13px/1.25 'Segoe UI','Liberation Sans',sans-serif}}section{{position:absolute;width:100%}}div{{position:relative}}span{{white-space:pre;flex-shrink:0}}</style>{}",
+                scene.html
+            );
+            std::fs::write(
+                out.join(format!("{kind}-{lang}-{w}-{}.html", h as usize)),
+                html,
+            )
+            .unwrap();
+            drag::clear();
+            drag::reset();
+        }
+    }
+}

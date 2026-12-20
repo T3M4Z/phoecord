@@ -1834,3 +1834,40 @@ mod tests {
         assert!(rx.try_recv().is_err());
     }
 }
+
+#[cfg(test)]
+pub(super) fn sample(
+    f: &Snapshot,
+    c: Control,
+    context: bool,
+    x: f32,
+    y: f32,
+    height: f32,
+    branch: Option<u8>,
+) {
+    let w = f.panel.viewport as f32;
+    let mut list = List::new(x, y, items(f, c, context), w, height);
+    let mut child = None;
+    if let Some(id) = branch {
+        let mut top = list.y + list.pad;
+        for (i, r) in list.rows.iter().enumerate() {
+            if r.line {
+                top += SEP;
+            }
+            if r.id == Some(id) {
+                list.hover = Some(i);
+                if let Command::Choices(rows) = &r.command {
+                    child = Some(list.child(rows.clone(), top, w, height));
+                }
+                break;
+            }
+            top += r.height + list.gap;
+        }
+    }
+    for l in [Some(list), child].into_iter().flatten() {
+        // SAFETY: only synthetic data, no client pointers.
+        let el =
+            unsafe { layer(&crate::hooks::element::stand_in::BUILDERS, &l, &f.panel) }.unwrap();
+        super::visual::place(el, l.x, l.y);
+    }
+}

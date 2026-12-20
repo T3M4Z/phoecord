@@ -13,6 +13,8 @@ mod pointer;
 #[cfg(any(windows, test))]
 mod popup;
 mod session;
+#[cfg(test)]
+mod visual;
 
 use super::{
     ProcessMemory,

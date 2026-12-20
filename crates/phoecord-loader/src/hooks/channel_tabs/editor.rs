@@ -1042,3 +1042,26 @@ mod tests {
         assert_eq!(v[55], 0x010203ff);
     }
 }
+
+#[cfg(test)]
+pub(super) fn sample(b: &Bridge, f: &Snapshot, kind: &str, height: f32) {
+    if kind == "art" {
+        open(b, f, 0);
+    } else {
+        design(b, f);
+    }
+    let mut d = state().take().unwrap();
+    if kind == "preview" {
+        d.design.as_mut().unwrap().change(Tool::Preview);
+    }
+    // SAFETY: rendering synthetic data into an isolated capture.
+    let el = unsafe {
+        layer(
+            &crate::hooks::element::stand_in::BUILDERS,
+            &d,
+            &f.panel.menu,
+        )
+    }
+    .unwrap();
+    super::visual::place(el, (f.panel.viewport as f32 - W) / 2., (height - H) / 2.);
+}

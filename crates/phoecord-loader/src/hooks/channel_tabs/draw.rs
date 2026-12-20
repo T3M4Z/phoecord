@@ -31,6 +31,10 @@ fn row_style() -> Style {
 /// All builders and their layout belong to this client. Called only inside
 /// the current render on the UI thread, each child consumed once.
 pub(super) unsafe fn make(builders: &Builders, block: Block<'_>) -> Option<Child> {
+    #[cfg(test)]
+    if let Some(result) = super::visual::capture(block) {
+        return Some(result);
+    }
     // SAFETY: the caller passes only this draw's children.
     let built = unsafe { builders.block(&block) }.ok()?;
     (built.styled && (block.click.is_none() || built.clickable)).then_some(built.element)
@@ -521,6 +525,10 @@ pub(super) unsafe fn mount(
     // SAFETY: takes the rows once and moves the original into the remaining
     // space only once all checks on the root and pane have succeeded.
     let built = unsafe { make(builders, root) }.ok_or("strip layout unavailable")?;
+    #[cfg(test)]
+    if super::visual::place(built, 0., 0.) {
+        return Ok(());
+    }
     // SAFETY: out and the builders belong to this draw, and built is unconsumed.
     match unsafe { builders.above_pane(memory, out, built) } {
         Ok(true) => Ok(()),

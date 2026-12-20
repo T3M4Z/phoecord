@@ -617,6 +617,10 @@ pub(super) unsafe fn ghost(
                 ..Block::default()
             },
         )?;
+        #[cfg(test)]
+        if super::visual::place(child, at.right, at.top) {
+            return Some(());
+        }
         builders.overlay(mem, out, &[child], at).ok()?.then_some(())
     }
 }
