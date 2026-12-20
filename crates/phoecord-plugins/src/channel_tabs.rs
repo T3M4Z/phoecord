@@ -4,6 +4,7 @@
 use phoecord_core::{Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, Verdict};
 
 pub const ID: &str = "channel_tabs";
+pub const DM_MENU: &str = "dm_tabs";
 pub const MENU: &str = "open_in_tab";
 
 pub type Toggle = (&'static str, bool, &'static str);
@@ -47,7 +48,10 @@ impl Default for ChannelTabs {
         );
         m.authors = vec!["PhoeCord contributors".into()];
         m.menu = vec![
-            MenuEntry::new(MENU, "channel-tabs-open")
+            MenuEntry::new(DM_MENU, "channel-tabs-dm-native")
+                .with_icon("Copy")
+                .in_menu(MenuKind::User),
+            MenuEntry::new(MENU, "channel-tabs-native")
                 .with_icon("Copy")
                 .in_menu(MenuKind::Channel),
         ];

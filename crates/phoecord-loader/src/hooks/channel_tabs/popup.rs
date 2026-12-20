@@ -22,6 +22,7 @@ enum Command {
     Send(Input),
     Name(Option<u8>),
     SaveNew(u8),
+    Create(super::Target),
     Choices(Vec<Item>),
     Disabled,
 }
@@ -388,7 +389,7 @@ pub(super) fn open(
     height: f32,
 ) {
     let p = &frame.panel;
-    let width = p.viewport as f32;
+
     let folder = (!context && matches!(control, Control::Folder(_))).then_some(control);
     let mut point = point;
     if folder.is_some() {
@@ -405,6 +406,62 @@ pub(super) fn open(
         }
     }
     let rows = items(frame, control, context);
+    show(bridge, frame, folder, point, height, rows);
+}
+
+pub(super) fn native(
+    bridge: &Bridge,
+    frame: &Snapshot,
+    target: super::Target,
+    point: (f32, f32),
+    height: f32,
+) {
+    use super::Native::*;
+    let t = &frame.panel.menu;
+    let op = |label: &str, icon, action| {
+        Item::new(label, icon, Command::Send(Input::Native(target, action)))
+    };
+    let mut rows = vec![
+        op(&t[48], "＋", Foreground),
+        op(&t[23], "↗", Background),
+        op(&t[1], "★", Favorite).split(),
+    ];
+    let mut groups: Vec<_> = frame
+        .book
+        .groups
+        .iter()
+        .enumerate()
+        .map(|(i, g)| {
+            op(
+                if frame.panel.private {
+                    "••••"
+                } else {
+                    &g.name
+                },
+                "▸",
+                Group(i as u8),
+            )
+        })
+        .collect();
+    if !frame.panel.private && frame.book.groups.len() < crate::ui::channel_tabs::LIMIT as usize {
+        groups.push(Item::new(&t[12], "＋", Command::Create(target)));
+    }
+    if !groups.is_empty() {
+        rows.push(Item::new(&t[28], "›", Command::Choices(groups)));
+    }
+    bridge.trace("channel tabs: native menu opened");
+    show(bridge, frame, None, point, height, rows);
+}
+
+fn show(
+    bridge: &Bridge,
+    frame: &Snapshot,
+    folder: Option<Control>,
+    point: (f32, f32),
+    height: f32,
+    rows: Vec<Item>,
+) {
+    let width = frame.panel.viewport as f32;
     if rows.is_empty() {
         return;
     }
@@ -512,7 +569,7 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             }
             if matches!(
                 action,
-                Command::Name(_) | Command::SaveNew(_) | Command::Send(_)
+                Command::Name(_) | Command::Create(_) | Command::SaveNew(_) | Command::Send(_)
             ) {
                 command = Some(action.clone());
                 *state = None;
@@ -527,8 +584,13 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             Command::Send(input) => {
                 let _ = bridge.tx.try_send(Message::Action(frame.revision, input));
             }
-            Command::Name(_) | Command::SaveNew(_) => {
+            Command::Name(_) | Command::Create(_) | Command::SaveNew(_) => {
                 let (kind, index, rename) = match action {
+                    Command::Create(target) => {
+                        *super::CREATE.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some((frame.revision, target));
+                        ("native", 0, false)
+                    }
                     Command::SaveNew(slot) => ("savegroup", slot, false),
                     Command::Name(i) => ("folder", i.unwrap_or(u8::MAX), i.is_some()),
                     _ => unreachable!(),
@@ -875,6 +937,26 @@ mod tests {
             panel,
             awaiting_mount: false,
         };
+        native(
+            &bridge,
+            &frame,
+            super::super::Target::User(1),
+            (10., 10.),
+            620.,
+        );
+        for mouse in [Mouse::Down, Mouse::Up] {
+            assert!(event(&bridge, &frame, 22., 24., mouse));
+        }
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Message::Action(
+                2,
+                Input::Native(
+                    super::super::Target::User(1),
+                    super::super::Native::Foreground
+                )
+            ))
+        ));
         let target = Control::Edit(Action::Select(0));
         open(&bridge, &frame, target, true, (10., 10.), 620.);
         let mut out = [1usize, 2, 3, 0];

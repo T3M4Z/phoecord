@@ -2115,7 +2115,11 @@ fn click_of(menu: &Menu, template: &[u8]) -> Option<MenuClick> {
 /// some entries fit only some messages or channels ([`super::menu_gate`]), and a message entry may
 /// declare a condition ([`MenuWhen`]).
 fn offered(slot: &Slot, click: &MenuClick, grouped: bool) -> bool {
-    if slot.plugin == channel_tabs::ID && !super::channel_tabs::menu_ready() {
+    if slot.plugin == channel_tabs::ID
+        && (!super::channel_tabs::menu_ready()
+            || (slot.entry == channel_tabs::DM_MENU
+                && (!cfg!(windows) || !matches!(click, MenuClick::User { guild_id: None, .. }))))
+    {
         return false;
     }
     let target = match click {
@@ -2663,15 +2667,24 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, app: usi
                     "context menu: a click without the menu's ids; not sent".into()
                 });
             };
-            // ChannelTabs is local to this window. A menu click creates
-            // a background tab without forwarding any command to the proxy.
-            if slot.plugin == channel_tabs::ID && slot.entry == channel_tabs::MENU {
-                if let MenuClick::Channel {
-                    channel_id,
-                    guild_id,
-                } = click
-                {
-                    super::channel_tabs::background(channel_id, guild_id);
+            // Local only. A user menu's last channel is not the clicked DM.
+            if slot.plugin == channel_tabs::ID {
+                match click {
+                    MenuClick::Channel {
+                        channel_id,
+                        guild_id,
+                    } if slot.entry == channel_tabs::MENU => {
+                        super::channel_tabs::background(channel_id, guild_id)
+                    }
+                    #[cfg(windows)]
+                    MenuClick::User {
+                        user_id,
+                        guild_id: None,
+                        ..
+                    } if slot.entry == channel_tabs::DM_MENU => {
+                        super::channel_tabs::direct(user_id)
+                    }
+                    _ => {}
                 }
                 return;
             }

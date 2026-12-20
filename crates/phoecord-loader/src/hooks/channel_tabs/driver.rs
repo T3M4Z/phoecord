@@ -143,6 +143,20 @@ impl Driver {
                     .as_ref()
                     .and_then(|c| c.get(id, guild))
             };
+            #[cfg(any(windows, test))]
+            let message = match message {
+                Some(Message::Action(rev, Input::Native(super::Target::User(peer), action))) => {
+                    let id = cache
+                        .get_or_init(|| files.and_then(|path| Channels::open(path, user)))
+                        .as_ref()
+                        .and_then(|c| c.dm_for(peer));
+                    Some(Message::Action(
+                        rev,
+                        Input::Native(super::Target::Channel(id.unwrap_or(0), Some(0)), action),
+                    ))
+                }
+                other => other,
+            };
             self.update(bridge, message, &config, user, &lookup, Instant::now());
         } else {
             self.reset(bridge);
@@ -304,6 +318,16 @@ impl Driver {
                     .tabs
                     .save_tab(slot, crate::ui::channel_tabs::Destination::New(&name)),
                 Input::Name(index, name) => session.tabs.book.name_group(index, &name),
+                #[cfg(any(windows, test))]
+                Input::Native(target, action) => {
+                    if options.diagnostics {
+                        (bridge.log)("channel tabs: native action accepted");
+                    }
+                    if let super::Target::Channel(channel, guild) = target {
+                        request = session.native(channel, guild, action, lookup);
+                    }
+                }
+                #[cfg(any(not(windows), test))]
                 Input::Background(channel, guild) => session.background(channel, guild, lookup),
             }
         }

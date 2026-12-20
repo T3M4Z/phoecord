@@ -204,7 +204,7 @@ impl Book {
         self.tabs.iter().position(|t| t.slot == slot)
     }
 
-    fn insert(&mut self, route: Route, at: usize, pinned: bool) -> Option<u8> {
+    pub(crate) fn insert(&mut self, route: Route, at: usize, pinned: bool) -> Option<u8> {
         if !route.valid() {
             return None;
         }
@@ -299,6 +299,13 @@ impl Tabs {
         let Some(route) = self.book.tab(slot).map(|t| t.route) else {
             return;
         };
+        self.save_route(route, destination);
+    }
+
+    pub fn save_route(&mut self, route: Route, destination: Destination<'_>) {
+        if !route.valid() {
+            return;
+        }
         let book = &mut self.book;
         let index = book
             .favorites

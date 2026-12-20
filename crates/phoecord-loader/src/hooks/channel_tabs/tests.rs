@@ -761,3 +761,20 @@ fn app_content_owns_the_strip_and_the_pane_remains_intact() {
     assert!(stand_in::take().is_empty());
     assert_eq!(c.bridge.drawn.load(Ordering::Acquire), 0);
 }
+
+#[test]
+fn native_menu_saves_without_navigating_and_foreground_waits_for_pane() {
+    use super::super::{Native, Target};
+    let mut c = Client::new();
+    c.paint(A);
+    let target = Target::Channel(C, Some(SERVER + 1));
+    c.click(Input::Native(target, Native::Create("Team".into())));
+    let saved = c.paint(A);
+    assert_eq!(saved.book.group_of(C), Some(0));
+    assert_eq!(saved.book.tabs.len(), 1);
+    c.click(Input::Native(target, Native::Favorite));
+    assert_eq!(c.paint(A).book.group_of(C), Some(0));
+    c.click(Input::Native(target, Native::Foreground));
+    assert_eq!(c.session().tabs.pending, Some(1));
+    assert_eq!(c.paint(C).book.selected, Some(1));
+}

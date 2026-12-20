@@ -52,6 +52,24 @@ struct Observed {
     hint: Option<Route>,
 }
 
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug)]
+enum Target {
+    Channel(u64, Option<u64>),
+    User(u64),
+}
+#[cfg(any(windows, test))]
+#[derive(Clone, Debug)]
+enum Native {
+    Foreground,
+    Background,
+    Favorite,
+    Group(u8),
+    Create(String),
+}
+#[cfg(any(windows, test))]
+static CREATE: Mutex<Option<(u64, Target)>> = Mutex::new(None);
+
 #[derive(Clone, Debug)]
 enum Input {
     Button(usize),
@@ -65,7 +83,10 @@ enum Input {
     OpenMember(u8),
     Name(Option<u8>, String),
     SaveNew(u8, String),
+    #[cfg(any(not(windows), test))]
     Background(u64, Option<u64>),
+    #[cfg(any(windows, test))]
+    Native(Target, Native),
 }
 
 #[derive(Clone, Debug)]
@@ -225,7 +246,19 @@ pub(super) fn background(channel: u64, guild: Option<u64>) {
         && guild.is_none_or(plausible_snowflake)
         && let Some(bridge) = BRIDGE.get()
     {
+        #[cfg(not(windows))]
         bridge.send(Input::Background(channel, guild));
+        #[cfg(windows)]
+        pointer::native(bridge, Target::Channel(channel, guild));
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn direct(user: u64) {
+    if plausible_snowflake(user)
+        && let Some(bridge) = BRIDGE.get()
+    {
+        pointer::native(bridge, Target::User(user));
     }
 }
 
@@ -605,12 +638,25 @@ pub(crate) fn local_form(events: &mut Vec<crate::ui::modal::Outgoing>) {
                 if let Some((id, value)) = field.take()
                     && id == *modal
                     && let Some((kind, rest)) = id.split_once('_')
-                    && matches!(kind, "folder" | "savegroup")
+                    && matches!(kind, "folder" | "savegroup" | "native")
                     && let Some((r, g)) = rest.split_once('_')
                     && let (Ok(rev), Ok(index)) = (r.parse::<u64>(), g.parse::<u8>())
                     && let Some(bridge) = BRIDGE.get()
                     && bridge.drawn.load(Ordering::Acquire) == rev
                 {
+                    if kind == "native" {
+                        #[cfg(any(windows, test))]
+                        if let Some((r, target)) =
+                            CREATE.lock().unwrap_or_else(|e| e.into_inner()).take()
+                            && r == rev
+                        {
+                            let _ = bridge.tx.try_send(Message::Action(
+                                rev,
+                                Input::Native(target, Native::Create(value)),
+                            ));
+                        }
+                        return false;
+                    }
                     let _ = bridge.tx.try_send(Message::Action(
                         rev,
                         if kind == "savegroup" {

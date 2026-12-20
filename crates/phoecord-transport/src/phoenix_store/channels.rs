@@ -122,6 +122,45 @@ impl Channels {
         serde_json::from_str(&text).ok()
     }
 
+    /// A user menu can carry the active chat, unrelated to this recipient.
+    /// Only accept a unique one-to-one DM in this account's bounded cache scan.
+    pub fn dm_for(&self, user: u64) -> Option<u64> {
+        if user == self.account || user == 0 {
+            return None;
+        }
+        let mut query=self.db.prepare("SELECT k, CAST(v AS TEXT) FROM channels WHERE k >= '00000000000000000000:' AND k < '00000000000000000000;' AND length(v)<=65536 LIMIT 1025").ok()?;
+        let mut rows = query.query([]).ok()?;
+        let mut found = None;
+        for _ in 0..=1024 {
+            let Some(row) = rows.next().ok()? else {
+                return found;
+            };
+            let text: String = row.get(1).ok()?;
+            let Ok(v) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            if v["type"] != 1 {
+                continue;
+            }
+            let mut peers = ["recipient_ids", "recipients"]
+                .iter()
+                .filter_map(|k| v[*k].as_array())
+                .flatten()
+                .filter_map(|v| id(v).or_else(|| id(&v["id"])))
+                .filter(|p| *p != self.account);
+            if peers.next() != Some(user) || peers.any(|p| p != user) {
+                continue;
+            }
+            let channel = id(&v["id"])?;
+            if row.get::<_, String>(0).ok()? != format!("00000000000000000000:{channel:020}")
+                || found.replace(channel).is_some()
+            {
+                return None;
+            }
+        }
+        None
+    }
+
     fn guild(&self, guild: u64) -> Option<Value> {
         let data = self.row(
             "SELECT CAST(v AS TEXT) FROM guilds WHERE k = ?1 AND length(v) <= 262144",
@@ -386,6 +425,8 @@ mod tests {
             json!({"id":11, "type":1, "recipient_ids":["42","19"],
             "recipients":[{"id":19,"global_name":"Ира","avatar":"0123456789abcdef0123456789abcdef"}]}),
         );
+        assert_eq!(cache.dm_for(19), Some(11));
+        assert_eq!(cache.dm_for(42), None);
         let peer = cache.get(11, None).unwrap();
         assert_eq!(peer.name.as_deref(), Some("Ира"));
         assert!(peer.icon.unwrap().contains("/avatars/19/"));

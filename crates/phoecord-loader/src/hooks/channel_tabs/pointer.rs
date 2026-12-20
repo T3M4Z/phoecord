@@ -506,3 +506,23 @@ fn logical_hits_exclude_window_controls_and_respect_nav_and_compact_height() {
     assert_eq!(hit(&frame, boundary, 30.), Some(Control::Folder(1)));
     assert_eq!(hit(&frame, boundary, 48.), None);
 }
+
+pub(super) fn native(bridge: &Bridge, target: super::Target) {
+    let hwnd = WINDOW.get() as HWND;
+    let Some((_, scale)) = size(hwnd) else { return };
+    let Some(frame) = FRAME.with(|v| v.borrow().clone()) else {
+        return;
+    };
+    let mut point = windows_sys::Win32::Foundation::POINT::default();
+    // SAFETY: writable stack point and this thread's foreground window.
+    let pos = unsafe {
+        if GetCursorPos(&mut point) != 0
+            && windows_sys::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut point) != 0
+        {
+            (point.x as f32 / scale, point.y as f32 / scale)
+        } else {
+            (12., 36.)
+        }
+    };
+    popup::native(bridge, &frame, target, pos, HEIGHT.get());
+}

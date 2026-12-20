@@ -155,6 +155,52 @@ impl Session {
         self.bar.reveal(&self.tabs, Some(slot), self.options);
     }
 
+    #[cfg(any(windows, test))]
+    pub fn native(
+        &mut self,
+        channel: u64,
+        guild: Option<u64>,
+        action: super::Native,
+        lookup: &Lookup<'_>,
+    ) -> Option<Route> {
+        use super::Native::*;
+        use crate::ui::channel_tabs::Destination;
+        self.notice = Some("channel-tabs-unavailable");
+        if channel == 0 {
+            return None;
+        }
+        let data = lookup(channel, guild)?;
+        let route = Route {
+            channel,
+            guild: data.guild,
+        };
+        if !route.valid() || guild.is_some_and(|g| g != route.guild.unwrap_or(0)) {
+            return None;
+        }
+        self.notice = None;
+        self.data.insert(route, data);
+        match action {
+            Background => self.background(channel, route.guild, lookup),
+            Foreground => {
+                self.notice = Some("channel-tabs-full");
+                let slot = self
+                    .tabs
+                    .book
+                    .insert(route, self.tabs.book.tabs.len(), false)?;
+                return self.press(Control::Edit(Action::Select(slot)));
+            }
+            Favorite => {
+                let list = &mut self.tabs.book.favorites;
+                if !list.contains(&route) && list.len() < LIMIT as usize {
+                    list.push(route);
+                }
+            }
+            Group(i) => self.tabs.save_route(route, Destination::Existing(i)),
+            Create(name) => self.tabs.save_route(route, Destination::New(&name)),
+        }
+        None
+    }
+
     pub fn refresh_one(&mut self, route: Route, lookup: &Lookup<'_>) -> bool {
         let Some(data) = lookup(route.channel, Some(route.guild.unwrap_or(0)))
             .filter(|data| data.guild == route.guild)
