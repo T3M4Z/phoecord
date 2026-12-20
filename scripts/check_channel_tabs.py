@@ -9,7 +9,7 @@ from pathlib import Path
 
 TARGETS = ("chat_pane_render", "chat_pane_element_render")
 ROUTES = ("same server", "cross server", "server to dm", "dm to server")
-INPUT_EVENTS = ("selection changed", "transfer applied", "brush started",
+INPUT_EVENTS = ("selection changed", "transfer applied", "brush started", "art undo", "art redo", "folders restored",
                 "drop submitted", "group editor opened", "group style applied", "editor paint refused", "native menu opened", "native action accepted", "shortcut accepted", "menu opened", "menu painted", "menu paint refused", "name form unavailable", "menu action", "window input ready", "window input unavailable", "caption hit on strip",
                 "mouse down on strip", "mouse up on strip", "GPUI click callback",
                 "input dequeued", "tab handler accepted", "gesture handler accepted",

@@ -219,9 +219,11 @@ fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
         {
             return false;
         }
-        if key == 27 && !repeated {
-            release_mouse();
-            super::editor::cancel(bridge);
+        if !repeated && let Some(f) = FRAME.with(|v| v.borrow().clone()) {
+            if key == 27 {
+                release_mouse();
+            }
+            super::editor::shortcut(bridge, &f, key, mods);
         }
         return true;
     }

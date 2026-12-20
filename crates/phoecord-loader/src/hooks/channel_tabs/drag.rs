@@ -332,7 +332,6 @@ fn preview_rows(count: usize, h: i32) -> usize {
 }
 
 /// Passive overlay, no handlers. The height budget includes a remainder row.
-#[cfg(windows)]
 pub(super) unsafe fn ghost(
     builders: &crate::hooks::element::Builders,
     mem: &dyn crate::hooks::abi::Memory,
@@ -391,17 +390,13 @@ pub(super) unsafe fn ghost(
         from_bottom: false,
     };
     let mut rows = Vec::new();
-    for i in 0..budget {
+    for (i, &item) in items.iter().take(budget).enumerate() {
         let mut parts = vec![];
         let mut color = 0xffffff;
         if i == show {
             parts.push(Child::Text(intern(&format!("+ {}", n - show))?));
         } else {
-            let c = if budget == 1 {
-                preview.source
-            } else {
-                items[i]
-            };
+            let c = if budget == 1 { preview.source } else { item };
             let count = n > 1 && budget == 1;
             if count {
                 parts.push(Child::Text(intern(&format!("×{n}"))?));

@@ -327,13 +327,15 @@ impl Driver {
                 Input::Subgroup(i, name) => session.tabs.book.subgroup(i, &name),
                 Input::Name(index, name) => session.tabs.book.name_group(index, &name),
                 #[cfg(any(windows, test))]
-                Input::Style(index, draft) => {
+                Input::Style(index, draft, gallery) => {
                     let mut book = view.book.clone();
                     if !options.privacy
                         && let Some(group) = book.groups.get_mut(index as usize)
+                        && group.uid == draft.uid
                         && group.members == draft.members
                     {
                         *group = draft;
+                        book.gallery = gallery;
                         if book.valid() {
                             session.tabs.book = book;
                             if options.diagnostics {

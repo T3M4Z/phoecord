@@ -30,11 +30,11 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(counts["handed off"], 0)
 
     def test_selection_transfer_and_strokes_are_distinct(self):
-        events = ["selection changed", "selection changed", "brush started", "drop submitted",
+        events = ["selection changed", "selection changed", "brush started", "art undo", "art redo", "folders restored", "drop submitted",
                   "transfer applied", "transfer applied private-name"]
         counts = check.events([f"[1.000] [pid 1] channel tabs: {event}" for event in events])
         self.assertEqual(counts["selection changed"], 2)
-        for key in ("brush started", "drop submitted", "transfer applied"):
+        for key in ("brush started", "art undo", "art redo", "folders restored", "drop submitted", "transfer applied"):
             self.assertEqual(counts[key], 1)
         self.assertFalse(any("private-name" in key for key in counts))
         self.assertEqual(counts["navigation requested"], 0)

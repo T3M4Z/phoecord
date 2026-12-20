@@ -383,8 +383,22 @@ fn custom_art_round_trip_and_invalid_payloads() {
         g.rgb = Some(0xffffff);
         g.pixels = vec![u32::MAX; 100];
     }
+    b.gallery = vec![vec![u32::MAX; 100]; super::GALLERY];
+    for i in 0..super::BOOKMARKS {
+        b.favorites.push(super::Route {
+            channel: 1000000000000000001 + i as u64,
+            guild: Some(1000000000000000000),
+        });
+        b.order.push(super::Entry::Bookmark(i as u8));
+    }
     save(tmp.path(), 42, &b).unwrap();
     assert_eq!(load(tmp.path(), 42).unwrap(), b);
+    b.gallery.push(vec![0; 100]);
+    assert!(!b.valid());
+    b.gallery.pop();
+    b.gallery[0].pop();
+    assert!(!b.valid());
+    b.gallery[0].push(0);
     b.groups[0].rgb = Some(0x1000000);
     assert!(save(tmp.path(), 42, &b).is_err());
     b.groups[0].rgb = None;

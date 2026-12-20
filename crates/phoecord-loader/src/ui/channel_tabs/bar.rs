@@ -564,6 +564,9 @@ impl Bar {
                 "full-icons",
                 "confirm-delete",
                 "keep-pin",
+                "delete-art",
+                "only-art",
+                "skip-group",
             ]
             .iter()
             .map(|k| labels.get(&format!("channel-tabs-{k}")))

@@ -13,7 +13,7 @@ use std::sync::{
 };
 
 const W: f32 = 398.;
-const H: f32 = 394.;
+const H: f32 = 430.;
 const TILE: u32 = 0x303237;
 const ACCENT: u32 = 0x4752c4;
 static DRAFT: Mutex<Option<Draft>> = Mutex::new(None);
@@ -25,7 +25,12 @@ struct Draft {
     rev: u64,
     index: u8,
     group: Group,
-    erase: bool,
+    gallery: Vec<Vec<u32>>,
+    library: bool,
+    confirm: Option<Op>,
+    undo: Vec<Art>,
+    redo: Vec<Art>,
+    recorded: bool,
     error: bool,
     busy: bool,
     hits: Vec<([f32; 4], Op)>,
@@ -39,7 +44,14 @@ enum Op {
     Color(Option<u32>),
     Icon(u8),
     Pixel(usize),
-    Erase,
+    Undo,
+    Redo,
+    Clear,
+    Keep,
+    Library,
+    Load(usize),
+    Delete,
+    SaveLibrary,
     Import,
     Save,
     Cancel,
@@ -64,7 +76,12 @@ pub(super) fn open(bridge: &Bridge, f: &Snapshot, index: u8) {
             rev: f.revision,
             index,
             group: g.clone(),
-            erase: false,
+            gallery: f.book.gallery.clone(),
+            library: false,
+            confirm: None,
+            undo: vec![],
+            redo: vec![],
+            recorded: false,
             error: false,
             busy: false,
             hits: vec![],
@@ -219,6 +236,7 @@ fn finish(token: u64, result: Option<Option<Vec<u32>>>) {
         d.busy = false;
         if let Some(pic) = result {
             if let Some(pixels) = pic {
+                d.checkpoint();
                 d.group.pixels = pixels;
                 d.group.icon = 0;
             } else {
@@ -270,10 +288,80 @@ pub(super) fn stop() {
 pub(super) fn drawing() -> bool {
     state().as_ref().is_some_and(|d| d.stroke.is_some())
 }
+type Art = (u8, Vec<u32>);
+pub(super) fn shortcut(bridge: &Bridge, f: &Snapshot, key: u8, mods: u8) {
+    let mut guard = state();
+    let Some(d) = guard.as_mut() else { return };
+    if d.rev != f.revision || f.panel.private {
+        *guard = None;
+        return;
+    }
+    match (key, mods) {
+        (27, _) => {
+            d.stroke = None;
+            d.pressed = None;
+            if !d.warn(f, Op::Cancel) {
+                *guard = None;
+            }
+        }
+        (b'Z', 1 | 3) | (b'Y', 1) if !d.busy && d.stroke.is_none() => {
+            d.history(bridge, key == b'Y' || mods == 3)
+        }
+        _ => return,
+    }
+    bridge.dirty.store(true, Ordering::Release);
+}
 impl Draft {
+    fn art(&self) -> Art {
+        (self.group.icon, self.group.pixels.clone())
+    }
+    fn checkpoint(&mut self) {
+        if self.undo.len() == 32 {
+            self.undo.remove(0);
+        }
+        self.undo.push(self.art());
+        self.redo.clear();
+        self.confirm = None;
+    }
+    fn history(&mut self, bridge: &Bridge, redo: bool) {
+        self.confirm = None;
+        let old = self.art();
+        let (src, dst) = if redo {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        if let Some((icon, pixels)) = src.pop() {
+            dst.push(old);
+            self.group.icon = icon;
+            self.group.pixels = pixels;
+            bridge.trace(if redo {
+                "channel tabs: art redo"
+            } else {
+                "channel tabs: art undo"
+            });
+        }
+    }
+    fn warn(&mut self, f: &Snapshot, op: Op) -> bool {
+        let dirty = f.book.groups.get(self.index as usize) != Some(&self.group);
+        let required = match op {
+            Op::Cancel => dirty || self.gallery != f.book.gallery,
+            Op::SaveLibrary => dirty,
+            Op::Delete => true,
+            Op::Clear => self.group.icon != 0 || !self.group.pixels.is_empty(),
+            _ => false,
+        };
+        if self.confirm.take() != Some(op) && required {
+            self.confirm = Some(op);
+            true
+        } else {
+            false
+        }
+    }
+
     fn layout(&mut self) {
         // Text does not affect geometry. Cache hit rectangles for mouse moves.
-        let empty = vec![String::new(); 53];
+        let empty = vec![String::new(); 78];
         self.hits = self
             .tiles(&empty)
             .into_iter()
@@ -283,7 +371,6 @@ impl Draft {
     fn color(&mut self, c: Option<u32>) {
         self.group.rgb = c;
         self.group.color = 0;
-        self.erase = false;
     }
     fn tiles(&self, t: &[String]) -> Vec<Tile> {
         use Op::*;
@@ -303,7 +390,16 @@ impl Draft {
             &draw::clipped(&self.group.name, 225., 14.),
             TILE,
         );
-        push([298., 12., 86., 32.], Cancel, "×", TILE);
+        push(
+            [298., 12., 86., 32.],
+            Cancel,
+            if self.confirm == Some(Cancel) {
+                &t[66]
+            } else {
+                "×"
+            },
+            TILE,
+        );
         for (i, c) in COLORS.iter().copied().enumerate() {
             push([14. + i as f32 * 28., 54., 24., 24.], Color(Some(c)), "", c);
         }
@@ -345,49 +441,97 @@ impl Draft {
                 );
             }
         }
+        let query = draw::clipped(&self.search, 82., 12.);
         push(
-            [14., 162., 158., 24.],
+            [14., 162., 94., 24.],
             Field(2),
             if self.search.is_empty() {
-                "⌕  SVG"
+                "⌕ SVG"
             } else {
-                &self.search
+                &query
             },
             TILE,
         );
-        push([176., 162., 54., 24.], Icon(0), "↺", TILE);
+        push(
+            [112., 162., 118., 24.],
+            Library,
+            if self.library { "‹ SVG" } else { &t[67] },
+            if self.library { ACCENT } else { TILE },
+        );
         push(
             [238., 162., 146., 24.],
             Import,
             if self.busy { "…" } else { &t[49] },
             TILE,
         );
-        for (pos, (i, _)) in SYMBOLS
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| {
-                v.0[6..v.0.len() - 4]
-                    .to_ascii_lowercase()
-                    .contains(&self.search)
-            })
-            .enumerate()
-        {
-            let icon = i as u8 + 1;
+        if self.library {
+            for (i, pic) in self.gallery.iter().enumerate() {
+                push(
+                    [
+                        14. + (i % 4) as f32 * 54.,
+                        192. + (i / 4) as f32 * 28.,
+                        50.,
+                        25.,
+                    ],
+                    Load(i),
+                    "",
+                    if &self.group.pixels == pic {
+                        ACCENT
+                    } else {
+                        TILE
+                    },
+                );
+            }
+            if !self.gallery.is_empty() {
+                push(
+                    [14., 306., 99., 30.],
+                    Delete,
+                    if self.confirm == Some(Delete) {
+                        &t[66]
+                    } else {
+                        &t[75]
+                    },
+                    0x913540,
+                );
+            }
             push(
-                [
-                    14. + (pos % 6) as f32 * 36.,
-                    192. + (pos / 6) as f32 * 36.,
-                    33.,
-                    33.,
-                ],
-                Icon(icon),
-                "",
-                if self.group.icon == icon {
-                    ACCENT
+                [117., 306., 113., 30.],
+                SaveLibrary,
+                if self.confirm == Some(SaveLibrary) {
+                    &t[66]
                 } else {
-                    TILE
+                    &t[76]
                 },
+                TILE,
             );
+        } else {
+            for (pos, (i, _)) in SYMBOLS
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| {
+                    v.0[6..v.0.len() - 4]
+                        .to_ascii_lowercase()
+                        .contains(&self.search)
+                })
+                .enumerate()
+            {
+                let icon = i as u8 + 1;
+                push(
+                    [
+                        14. + (pos % 6) as f32 * 36.,
+                        192. + (pos / 6) as f32 * 36.,
+                        33.,
+                        33.,
+                    ],
+                    Icon(icon),
+                    "",
+                    if self.group.icon == icon {
+                        ACCENT
+                    } else {
+                        TILE
+                    },
+                );
+            }
         }
         for i in 0..100 {
             let p = self.group.pixels.get(i).copied().unwrap_or(0);
@@ -412,13 +556,43 @@ impl Draft {
                 c,
             );
         }
-        push([14., 348., 132., 32.], Save, &t[21], ACCENT);
-        push([152., 348., 78., 32.], Cancel, &t[22], TILE);
+        push([14., 346., 105., 28.], Undo, &format!("↶  {}", t[70]), TILE);
         push(
-            [238., 348., 146., 32.],
-            Erase,
-            if self.erase { &t[52] } else { &t[50] },
-            if self.erase { ACCENT } else { TILE },
+            [123., 346., 107., 28.],
+            Redo,
+            &format!("↷  {}", t[71]),
+            TILE,
+        );
+        push(
+            [238., 346., 146., 28.],
+            Clear,
+            if self.confirm == Some(Clear) {
+                &t[66]
+            } else {
+                &t[65]
+            },
+            0x873840,
+        );
+        push([14., 386., 105., 30.], Save, &t[21], ACCENT);
+        push(
+            [123., 386., 107., 30.],
+            Cancel,
+            if self.confirm == Some(Cancel) {
+                &t[66]
+            } else {
+                &t[22]
+            },
+            TILE,
+        );
+        push(
+            [238., 386., 146., 30.],
+            Keep,
+            if self.gallery.contains(&self.group.pixels) {
+                "✓"
+            } else {
+                &t[68]
+            },
+            TILE,
         );
         out
     }
@@ -451,12 +625,15 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
         && matches!(mouse, Mouse::Down | Mouse::Right)
     {
         d.pressed = None;
+        d.confirm = None;
+        d.recorded = false;
+        d.error = false;
         d.stroke = Some((i, mouse == Mouse::Right));
         bridge.trace("channel tabs: brush started");
     }
     if let Some((from, right)) = d.stroke {
         if let Some(i) = cell {
-            let color = if right || d.erase {
+            let color = if right {
                 0
             } else {
                 (d.group.tint().unwrap_or(0xdbdee1) << 8) | 255
@@ -464,11 +641,19 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
             if (color != 0 || !d.group.pixels.is_empty())
                 && (from != i || d.group.pixels.get(i) != Some(&color))
             {
-                d.group.icon = 0;
-                d.group.pixels.resize(100, 0);
-                line(&mut d.group.pixels, from, i, color);
-                if d.group.pixels.iter().all(|p| *p == 0) {
-                    d.group.pixels.clear();
+                let mut next = d.group.pixels.clone();
+                next.resize(100, 0);
+                line(&mut next, from, i, color);
+                if next.iter().all(|p| *p == 0) {
+                    next.clear();
+                }
+                if next != d.group.pixels {
+                    if !d.recorded {
+                        d.checkpoint();
+                        d.recorded = true;
+                    }
+                    d.group.icon = 0;
+                    d.group.pixels = next;
                 }
                 bridge.dirty.store(true, Ordering::Release);
             }
@@ -499,14 +684,25 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
     }
     d.error = false;
     bridge.dirty.store(true, Ordering::Release);
+    if op == Delete && !d.gallery.contains(&d.group.pixels) {
+        return true;
+    }
+    if d.warn(f, op) {
+        return true;
+    }
     match op {
         Cancel => *guard = None,
-        Save if !d.busy => {
+        Save | SaveLibrary if !d.busy => {
+            let group = if op == SaveLibrary {
+                f.book.groups[d.index as usize].clone()
+            } else {
+                d.group.clone()
+            };
             if bridge
                 .tx
                 .try_send(Message::Action(
                     f.revision,
-                    Input::Style(d.index, d.group.clone()),
+                    Input::Style(d.index, group, d.gallery.clone()),
                 ))
                 .is_ok()
             {
@@ -517,13 +713,54 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
         }
         Color(c) => d.color(c),
         Icon(i) => {
+            if d.group.icon != i {
+                d.checkpoint();
+            }
             d.group.icon = i;
             d.group.pixels.clear();
             d.search.clear();
             d.layout();
         }
         Pixel(_) => {}
-        Erase => d.erase = !d.erase,
+        Clear => {
+            if d.group.icon != 0 || !d.group.pixels.is_empty() {
+                d.checkpoint();
+                d.group.icon = 0;
+                d.group.pixels.clear();
+            }
+        }
+        Undo | Redo => d.history(bridge, op == Redo),
+        Library => {
+            d.library = !d.library;
+            d.layout();
+        }
+        Keep => {
+            if d.group.pixels.is_empty() {
+                return true;
+            }
+            if !d.gallery.contains(&d.group.pixels) {
+                if d.gallery.len() == crate::ui::channel_tabs::GALLERY {
+                    d.error = true;
+                } else {
+                    d.gallery.push(d.group.pixels.clone());
+                }
+            }
+            d.library = true;
+            d.layout();
+        }
+        Delete => {
+            if let Some(i) = d.gallery.iter().position(|p| p == &d.group.pixels) {
+                d.gallery.remove(i);
+            }
+            d.layout();
+        }
+        Load(i) => {
+            if d.group.pixels != d.gallery[i] {
+                d.checkpoint();
+                d.group.pixels = d.gallery[i].clone();
+                d.group.icon = 0;
+            }
+        }
         Import if !d.busy => {
             d.busy = true;
             let token = d.token;
@@ -531,6 +768,10 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
             import(token);
         }
         Field(key) => {
+            if key == 2 {
+                d.library = false;
+                d.layout();
+            }
             drop(guard);
             form(bridge, f, key);
         }
@@ -556,7 +797,10 @@ unsafe fn layer(builders: &Builders, d: &Draft, t: &[String]) -> Option<Child> {
             Op::Field(0) => d.group.icon,
             _ => 0,
         };
-        if preview && !d.group.pixels.is_empty() {
+        if let Op::Load(i) = tile.op {
+            // SAFETY: validated personal thumbnails share the group artwork format.
+            content.push(unsafe { draw::artwork(builders, &d.gallery[i]) }?);
+        } else if preview && !d.group.pixels.is_empty() {
             // SAFETY: only the draft's bounded RGBA grid.
             content.push(unsafe { draw::artwork(builders, &d.group.pixels) }?);
         } else if let Some((path, fallback)) =
@@ -565,8 +809,21 @@ unsafe fn layer(builders: &Builders, d: &Draft, t: &[String]) -> Option<Child> {
             // SAFETY: only bundled icon paths.
             content.push(unsafe { builders.icon(path, 16., fg) }.unwrap_or(Child::Text(fallback)));
         }
-        if preview && d.error {
-            content.push(Child::Text(intern(&t[51])?));
+        let warning = match d.confirm {
+            Some(Op::Cancel) => Some(69),
+            Some(Op::Delete) => Some(73),
+            Some(Op::SaveLibrary) => Some(77),
+            _ if d.error => Some(
+                if d.library && d.gallery.len() == crate::ui::channel_tabs::GALLERY {
+                    72
+                } else {
+                    51
+                },
+            ),
+            _ => None,
+        };
+        if preview && let Some(idx) = warning {
+            content.push(Child::Text(intern(&t[idx])?));
         } else if !tile.text.is_empty() {
             content.push(Child::Text(intern(&tile.text)?));
         }
@@ -582,7 +839,17 @@ unsafe fn layer(builders: &Builders, d: &Draft, t: &[String]) -> Option<Child> {
             gap: Some(6.),
             text_size: Some(if preview { 14. } else { 12. }),
             text_color: Some(Hsla::rgb(
-                if preview && d.error { 0xff8888 } else { fg },
+                if preview && warning.is_some() {
+                    0xff8888
+                } else if (tile.op == Op::Delete && !d.gallery.contains(&d.group.pixels))
+                    || (tile.op == Op::Undo && d.undo.is_empty())
+                    || (tile.op == Op::Redo && d.redo.is_empty())
+                    || (tile.op == Op::Keep && d.group.pixels.is_empty())
+                {
+                    0x93969e
+                } else {
+                    fg
+                },
                 1.,
             )),
             radius: Some(if swatch { 1. } else { 5. }),

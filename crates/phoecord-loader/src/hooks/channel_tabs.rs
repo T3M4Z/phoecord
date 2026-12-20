@@ -93,7 +93,7 @@ enum Input {
     #[cfg(any(windows, test))]
     Native(Target, Native),
     #[cfg(any(windows, test))]
-    Style(u8, crate::ui::channel_tabs::Group),
+    Style(u8, crate::ui::channel_tabs::Group, Vec<Vec<u32>>),
 }
 
 #[derive(Clone, Debug)]

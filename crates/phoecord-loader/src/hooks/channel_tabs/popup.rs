@@ -1559,17 +1559,42 @@ mod tests {
         ] {
             assert!(editor::event(&bridge, &frame, x + dx, y + dy, mouse));
         }
-        for (dx, dy) in [(30., 358.)] {
+        editor::shortcut(&bridge, &frame, b'Z', 1);
+        for (dx, dy) in [
+            (300., 400.),
+            (160., 355.),
+            (300., 400.),
+            (300., 355.),
+            (300., 355.),
+            (28., 210.),
+            (85., 210.),
+            (30., 398.),
+        ] {
             for mouse in [Mouse::Down, Mouse::Up] {
                 assert!(editor::event(&bridge, &frame, x + dx, y + dy, mouse));
             }
         }
         assert!(
-            matches!(rx.try_recv(),Ok(Message::Action(2,Input::Style(0,g))) if g.rgb==Some(0x123456) && g.pixels[..2]==[0x123456ff;2] && g.pixels[2..].iter().all(|p|*p==0))
+            matches!(rx.try_recv(),Ok(Message::Action(2,Input::Style(0,g,pics))) if pics.len()==2 && pics[0][..10]==[0x123456ff;10] && pics[1]==g.pixels && g.rgb==Some(0x123456) && g.pixels[..2]==[0x123456ff;2] && g.pixels[2..].iter().all(|p|*p==0))
         );
         editor::open(&bridge, &frame, 0);
-        editor::cancel(&bridge);
+        editor::field(&bridge, frame.revision, 1, "#ffffff");
+        editor::shortcut(&bridge, &frame, 27, 0);
+        assert!(editor::active());
+        editor::shortcut(&bridge, &frame, 27, 0);
         assert!(!editor::active());
+        use super::super::drag;
+        let src = Control::Folder(0);
+        drag::choose(&frame, src, false, true);
+        drag::choose(&frame, Control::OpenFavorite(0), false, true);
+        drag::preview(&frame, src, None, (899., 538., 540.));
+        for expanded in [false, true] {
+            frame.panel.drag_list = expanded;
+            // SAFETY: synthetic root with checked stand-in builders.
+            assert!(unsafe { drag::ghost(&stand_in::BUILDERS, &Words(at), at, &frame) }.is_some());
+        }
+        drag::clear();
+        drag::reset();
         open(&bridge, &frame, Control::Folder(0), true, (10., 10.), 620.);
         frame.revision += 1;
         assert!(!event(&bridge, &frame, 22., 24., Mouse::Down));
