@@ -456,6 +456,7 @@ impl<M: Memory> Surface<M> {
                     // SAFETY: compose on the same validated render result as the strip.
                     unsafe {
                         popup::paint(&self.bridge, &self.builders, &self.memory, out, snapshot);
+                        let _ = drag::ghost(&self.builders, &self.memory, out, snapshot);
                     }
                     pointer::publish(snapshot);
                 }

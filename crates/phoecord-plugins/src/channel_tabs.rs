@@ -10,19 +10,28 @@ pub type Toggle = (&'static str, bool, &'static str);
 pub const OPEN_NEW: Toggle = ("newTabOnNavigate", false, "channel-tabs-auto");
 pub const RESTORE: Toggle = ("restoreSelected", false, "channel-tabs-restore");
 pub const UNREAD: Toggle = ("showUnread", true, "channel-tabs-unread");
+pub const COMPACT_PINS: Toggle = ("compactPinned", false, "channel-tabs-compact-pins");
 pub const COMPACT: Toggle = ("compact", false, "channel-tabs-compact");
 pub const TRACE: Toggle = ("diagnostics", false, "channel-tabs-diagnostics");
 pub const NAV: Toggle = ("showNavButtons", true, "channel-tabs-nav");
 pub const FAV_BAR: Toggle = ("showFavBar", true, "channel-tabs-fav-bar");
 pub const PRIVACY: Toggle = ("privacyMode", false, "channel-tabs-privacy");
 pub const OPTIONS: &[Toggle] = &[
-    OPEN_NEW, RESTORE, UNREAD, COMPACT, NAV, FAV_BAR, PRIVACY, TRACE,
+    OPEN_NEW,
+    RESTORE,
+    UNREAD,
+    COMPACT,
+    COMPACT_PINS,
+    NAV,
+    FAV_BAR,
+    PRIVACY,
+    TRACE,
 ];
 
 pub const SHORTCUTS: [(&str, &str, &str); 4] = [
     ("closeShortcut", "Ctrl+W", "channel-tabs-key-close"),
-    ("nextShortcut", "Ctrl+PageDown", "channel-tabs-key-next"),
-    ("previousShortcut", "Ctrl+PageUp", "channel-tabs-key-prev"),
+    ("nextShortcut", "Ctrl+E", "channel-tabs-key-next"),
+    ("previousShortcut", "Ctrl+Q", "channel-tabs-key-prev"),
     ("newShortcut", "Ctrl+T", "channel-tabs-key-new"),
 ];
 

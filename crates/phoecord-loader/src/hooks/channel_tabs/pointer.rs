@@ -322,8 +322,10 @@ fn handle(m: &MSG) -> bool {
                     }
                 }
             }
-            let dest = member.or_else(|| target.and_then(|c| drag::side(&frame, c, x)));
-            let (changed, input) = drag::preview(&frame, source, dest);
+            let dest = member
+                .map(|(c, a)| (c, a, false))
+                .or_else(|| target.and_then(|c| drag::side(&frame, c, x)));
+            let (changed, input) = drag::preview(&frame, source, dest, (x, y, HEIGHT.get()));
             if changed {
                 bridge.dirty.store(true, Ordering::Release);
             }

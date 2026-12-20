@@ -57,12 +57,12 @@ pub struct Group {
 pub enum Library {
     Color(u8, u8),
     Icon(u8, u8),
-    Divider(Option<u8>, u8),
+    Divider(u8),
+    Place(bar::Control, u8),
     DeleteDivider(u8),
-    DropFavorite(u8, u8),
+
     SaveTab(u8, u8),
     Assign(u8, Option<u8>),
-    MoveGroup(u8, u8),
     RemoveGroup(u8),
     OpenAll(u8),
     MoveFavorite(u8, u8),
@@ -79,13 +79,19 @@ fn valid_name(s: &str) -> bool {
             .any(|c| c.is_control() || matches!(c,'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Entry {
+    Group(u8),
+    Channel(u64),
+    Divider(u8),
+}
+
 /// The only persistent UI state. No labels, messages, credentials, timestamps
 /// or unconfirmed destinations are needed to resume a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Book {
-    /// Boundaries in the groups + ungrouped channels sequence, independent of pagination.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub dividers: Vec<u8>,
+    pub order: Vec<Entry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub favorites: Vec<Route>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -106,23 +112,50 @@ pub const SYMBOLS: [(&str, &str); 6] = [
 ];
 
 impl Book {
-    pub fn boundary(&self, c: bar::Control) -> Option<u8> {
+    pub fn entry(&self, c: bar::Control) -> Option<Entry> {
+        use bar::Control::*;
         match c {
-            bar::Control::Folder(i) if (i as usize) < self.groups.len() => Some(i),
-            bar::Control::OpenFavorite(i) => {
-                let route = self.favorites.get(i as usize)?;
-                if self.group_of(route.channel).is_some() {
-                    return None;
-                }
-                Some(
-                    (self.groups.len()
-                        + self.favorites[..i as usize]
-                            .iter()
-                            .filter(|r| self.group_of(r.channel).is_none())
-                            .count()) as u8,
-                )
-            }
+            Folder(i) if (i as usize) < self.groups.len() => Some(Entry::Group(i)),
+            OpenFavorite(i) => Some(Entry::Channel(self.favorites.get(i as usize)?.channel)),
+            Divider(i) if self.order.contains(&Entry::Divider(i)) => Some(Entry::Divider(i)),
             _ => None,
+        }
+    }
+    pub fn sequence(&self) -> Vec<Entry> {
+        let mut seq = self.order.clone();
+        for e in (0..self.groups.len()).map(|i| Entry::Group(i as u8)).chain(
+            self.favorites
+                .iter()
+                .filter(|r| self.group_of(r.channel).is_none())
+                .map(|r| Entry::Channel(r.channel)),
+        ) {
+            if !seq.contains(&e) {
+                seq.push(e);
+            }
+        }
+        seq
+    }
+    pub fn boundary(&self, c: bar::Control) -> Option<u8> {
+        let entry = self.entry(c)?;
+        self.sequence()
+            .iter()
+            .position(|e| *e == entry)
+            .map(|i| i as u8)
+    }
+    pub fn next_divider(&self) -> Option<u8> {
+        (0..DIVIDERS as u8).find(|i| !self.order.contains(&Entry::Divider(*i)))
+    }
+    fn place(&mut self, e: Entry, pos: u8) {
+        let mut seq = self.sequence();
+        seq.retain(|v| *v != e);
+        seq.insert((pos as usize).min(seq.len()), e);
+        self.order = seq;
+    }
+    pub fn migrate(&mut self, legacy: &[u8]) {
+        let mut slots = legacy.iter().copied().enumerate().collect::<Vec<_>>();
+        slots.sort_by_key(|&(_, at)| std::cmp::Reverse(at));
+        for (i, at) in slots {
+            self.place(Entry::Divider(i as u8), at);
         }
     }
 
@@ -157,6 +190,7 @@ impl Book {
             return;
         }
         let old = self.favorites.remove(i);
+        self.order.retain(|e| *e != Entry::Channel(old.channel));
         for g in &mut self.groups {
             g.members.retain(|v| *v != old.channel);
         }
@@ -189,8 +223,18 @@ impl Book {
 
     pub fn valid(&self) -> bool {
         let mut used = std::collections::HashSet::new();
-        self.dividers.len() <= DIVIDERS
-            && self.dividers.iter().all(|v| *v <= LIMIT * 2)
+        self.order.len() <= 2 * LIMIT as usize + DIVIDERS
+            && self.order.iter().enumerate().all(|(i, e)| {
+                !self.order[..i].contains(e)
+                    && match *e {
+                        Entry::Group(g) => (g as usize) < self.groups.len(),
+                        Entry::Channel(c) => {
+                            self.favorites.iter().any(|r| r.channel == c)
+                                && self.group_of(c).is_none()
+                        }
+                        Entry::Divider(d) => (d as usize) < DIVIDERS,
+                    }
+            })
             && self.groups.len() <= LIMIT as usize
             && self.groups.iter().all(|g| {
                 g.color as usize <= COLORS.len()
@@ -298,22 +342,21 @@ impl Tabs {
                     group.icon = i;
                 }
             }
-            Divider(index, pos) if pos <= LIMIT * 2 && !book.dividers.contains(&pos) => match index
-            {
-                Some(i) => {
-                    if let Some(d) = book.dividers.get_mut(i as usize) {
-                        *d = pos;
-                    }
+            Divider(pos) => {
+                if let Some(id) = book.next_divider() {
+                    book.place(Entry::Divider(id), pos)
                 }
-                None if book.dividers.len() < DIVIDERS => book.dividers.push(pos),
-                _ => {}
-            },
-            DeleteDivider(i) if (i as usize) < book.dividers.len() => {
-                book.dividers.remove(i as usize);
             }
-            DropFavorite(a, b) if usize::from(a.max(b)) < book.favorites.len() => {
-                self.library(Assign(a, None));
-                self.library(MoveFavorite(a, b));
+            DeleteDivider(i) => book.order.retain(|e| *e != Entry::Divider(i)),
+            Place(c, pos) => {
+                if let Some(e) = book.entry(c) {
+                    if let Entry::Channel(id) = e {
+                        for g in &mut book.groups {
+                            g.members.retain(|m| *m != id);
+                        }
+                    }
+                    book.place(e, pos);
+                }
             }
             SaveTab(slot, g) => self.save_tab(slot, Destination::Existing(g)),
             Assign(i, to) => {
@@ -328,14 +371,19 @@ impl Tabs {
                 }
                 if let Some(g) = to {
                     book.groups[g as usize].members.push(route.channel);
+                    book.order.retain(|e| *e != Entry::Channel(route.channel));
                 }
-            }
-            MoveGroup(a, b) if usize::from(a.max(b)) < book.groups.len() => {
-                let g = book.groups.remove(a as usize);
-                book.groups.insert(b as usize, g);
             }
             RemoveGroup(i) if (i as usize) < book.groups.len() => {
                 book.groups.remove(i as usize);
+                book.order.retain(|e| *e != Entry::Group(i));
+                for e in &mut book.order {
+                    if let Entry::Group(j) = e
+                        && *j > i
+                    {
+                        *j -= 1;
+                    }
+                }
             }
             MoveFavorite(a, b) if usize::from(a.max(b)) < book.favorites.len() => {
                 let r = book.favorites.remove(a as usize);

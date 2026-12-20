@@ -312,7 +312,9 @@ unsafe fn button(
             hovered.then_some(Hsla::rgb(0x303238, 1.))
         },
         text_color: Some(Hsla::rgb(
-            if let Some(color) = panel.decoration(b.control).0 {
+            if matches!(b.control, Control::Edit(Action::Unpin(_))) {
+                0xffcd70
+            } else if let Some(color) = panel.decoration(b.control).0 {
                 color
             } else if b.active || hovered || expanded {
                 0xffffff
@@ -398,7 +400,9 @@ pub(super) unsafe fn mount(
                     shrink: Some(if panel.viewport == 0 { 1. } else { 0. }),
                     radius: Some(4.),
                     blocks_hits: true,
-                    background: if b.active {
+                    background: if matches!(end.control, Control::Edit(Action::Unpin(_))) && !over {
+                        Some(Hsla::rgb(if b.active { 0x524739 } else { 0x332f2b }, 1.))
+                    } else if b.active {
                         Some(Hsla::rgb(0x393c41, 1.))
                     } else {
                         over.then_some(Hsla::rgb(0x303238, 1.))

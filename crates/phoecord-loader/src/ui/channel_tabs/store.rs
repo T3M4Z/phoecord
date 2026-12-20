@@ -53,11 +53,22 @@ fn decode(bytes: &[u8], account: u64) -> io::Result<Book> {
             book
         }
         Some(2) => {
-            let saved: FileV2 = serde_json::from_value(value)?;
+            let saved: FileV2 = serde_json::from_value(value.clone())?;
             if saved.account != account {
                 return Err(invalid());
             }
-            saved.book
+            let mut book = saved.book;
+            if let Some(dividers) = value.get("dividers") {
+                let legacy: Vec<u8> = serde_json::from_value(dividers.clone())?;
+                if !book.order.is_empty()
+                    || legacy.len() > super::DIVIDERS
+                    || legacy.iter().any(|i| *i > 2 * LIMIT)
+                {
+                    return Err(invalid());
+                }
+                book.migrate(&legacy);
+            }
+            book
         }
         _ => return Err(invalid()),
     };
@@ -164,7 +175,7 @@ mod tests {
         let book = decode(&serde_json::to_vec(&old).unwrap(), A).unwrap();
         assert_eq!(book.group_of(A), Some(0));
         assert_eq!((book.groups[0].icon, book.groups[0].color), (0, 0));
-        assert!(book.dividers.is_empty());
+        assert!(book.order.is_empty());
         for bad in ["icon", "color"] {
             let mut invalid = old.clone();
             invalid["groups"][0][bad] = json!(7);
@@ -212,33 +223,33 @@ fn folder_membership_survives_restart_rename_and_reorder() {
     tabs.library(Assign(0, Some(0)));
     tabs.library(Color(0, 4));
     tabs.library(Icon(0, 2));
-    tabs.library(Divider(None, 1));
-    tabs.library(Divider(Some(0), 2));
-    tabs.library(MoveGroup(0, 1));
+    tabs.library(Divider(1));
+    tabs.library(Place(super::bar::Control::Divider(0), 2));
+    tabs.library(Place(super::bar::Control::Folder(0), 1));
     tabs.library(MoveFavorite(0, 1));
-    tabs.book.name_group(Some(1), "  Игры ");
+    tabs.book.name_group(Some(0), "  Игры ");
     save(tmp.path(), 123, &tabs.book).unwrap();
     let mut loaded = Tabs::start(load(tmp.path(), 123).unwrap());
     assert_eq!(loaded.book, tabs.book);
-    assert_eq!(loaded.book.groups[1].name, "Игры");
+    assert_eq!(loaded.book.groups[0].name, "Игры");
     assert_eq!(
-        (loaded.book.groups[1].color, loaded.book.groups[1].icon),
+        (loaded.book.groups[0].color, loaded.book.groups[0].icon),
         (4, 2)
     );
-    assert_eq!(loaded.book.dividers, [2]);
+    assert_eq!(loaded.book.order[2], super::Entry::Divider(0));
     loaded.library(DeleteDivider(0));
-    loaded.library(Color(1, 0));
-    loaded.library(Icon(1, 0));
+    loaded.library(Color(0, 0));
+    loaded.library(Icon(0, 0));
     assert_eq!(
-        (loaded.book.groups[1].color, loaded.book.groups[1].icon),
+        (loaded.book.groups[0].color, loaded.book.groups[0].icon),
         (0, 0)
     );
-    assert!(loaded.book.dividers.is_empty());
-    loaded.library(OpenAll(1));
+    assert!(!loaded.book.order.contains(&super::Entry::Divider(0)));
+    loaded.library(OpenAll(0));
     assert_eq!(loaded.book.tabs[0].route, loaded.book.favorites[1]);
     assert_eq!(loaded.pending, None);
-    loaded.library(Assign(1, Some(0)));
-    assert!(loaded.book.groups[1].members.is_empty());
+    loaded.library(Assign(1, Some(1)));
+    assert!(loaded.book.groups[0].members.is_empty());
     loaded.library(RemoveGroup(0));
     assert_eq!(loaded.book.favorites.len(), 2);
     loaded.library(Assign(1, Some(0)));
@@ -246,4 +257,41 @@ fn folder_membership_survives_restart_rename_and_reorder() {
     assert!(loaded.book.groups[0].members.is_empty());
     loaded.book.groups[0].members.push(10);
     assert!(!loaded.book.valid());
+}
+
+#[test]
+fn legacy_order_migrates_and_mixed_neighbours_roundtrip() {
+    use super::{Entry::*, Library, Tabs, bar::Control};
+    let tmp = tempfile::tempdir().unwrap();
+    let a = 1000000000000000001_u64;
+    let b = a + 1;
+    let old = serde_json::json!({"version":2,"account":42,"selected":null,"tabs":[],
+        "groups":[{"name":"first","color":3,"icon":5,"members":[b]},{"name":"second","members":[]}],
+        "favorites":[{"channel":a,"guild":null},{"channel":b,"guild":null}],"dividers":[1,2]});
+    let mut t = Tabs::start(decode(&serde_json::to_vec(&old).unwrap(), 42).unwrap());
+    assert_eq!(
+        t.book.sequence(),
+        [Group(0), Divider(0), Group(1), Divider(1), Channel(a)]
+    );
+    t.library(Library::Place(Control::OpenFavorite(0), 0));
+    t.library(Library::Place(Control::Folder(1), 1));
+    t.library(Library::Divider(3));
+    assert_eq!(
+        t.book.sequence(),
+        [
+            Channel(a),
+            Group(1),
+            Group(0),
+            Divider(2),
+            Divider(0),
+            Divider(1)
+        ]
+    );
+    t.library(Library::DeleteDivider(0));
+    t.library(Library::RemoveGroup(1));
+    assert_eq!(t.book.group_of(b), Some(0));
+    assert_eq!(t.book.groups[0].icon, 5);
+    assert_eq!(t.book.groups[0].color, 3);
+    save(tmp.path(), 42, &t.book).unwrap();
+    assert_eq!(load(tmp.path(), 42).unwrap(), t.book);
 }

@@ -18,6 +18,7 @@ pub struct Options {
     pub restore: bool,
     pub unread: bool,
     pub compact: bool,
+    pub compact_pins: bool,
     pub diagnostics: bool,
 }
 
@@ -41,6 +42,7 @@ impl Options {
             restore: read(plugin::RESTORE),
             unread: read(plugin::UNREAD),
             compact: read(plugin::COMPACT),
+            compact_pins: read(plugin::COMPACT_PINS),
             diagnostics: read(plugin::TRACE),
         }
     }
@@ -480,7 +482,7 @@ impl Bar {
                 .book
                 .tabs
                 .iter()
-                .filter(|t| t.minimized)
+                .filter(|t| t.minimized || (options.compact_pins && t.pinned))
                 .map(|t| t.slot)
                 .collect(),
             menu: [
@@ -530,6 +532,9 @@ impl Bar {
                 "pin",
                 "clock",
                 "tag",
+                "pin-help",
+                "edit",
+                "foreground",
             ]
             .iter()
             .map(|k| labels.get(&format!("channel-tabs-{k}")))
@@ -603,15 +608,18 @@ impl Bar {
                 entries.push(button);
             }
         }
-        if options.viewport > 0 && !entries.is_empty() {
-            let mut dividers: Vec<_> = tabs.book.dividers.iter().copied().enumerate().collect();
-            dividers.sort_by_key(|&(_, at)| std::cmp::Reverse(at));
-            for (i, at) in dividers {
-                entries.insert(
-                    usize::from(at).min(entries.len()),
-                    Button::new(Divider(i as u8), ""),
-                );
+        if options.viewport > 0 {
+            let seq = tabs.book.sequence();
+            for e in &seq {
+                if let super::Entry::Divider(i) = e {
+                    entries.push(Button::new(Divider(*i), ""));
+                }
             }
+            entries.sort_by_key(|b| {
+                tabs.book
+                    .entry(b.control)
+                    .and_then(|e| seq.iter().position(|v| *v == e))
+            });
         }
         if options.hide_fav {
             entries.clear();

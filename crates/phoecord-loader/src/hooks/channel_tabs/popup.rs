@@ -116,6 +116,7 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
                 if tab.pinned { "◇" } else { "◆" },
                 Gesture::Pin,
             ));
+            rows.push(Item::new(&t[46], "·", Disabled));
             rows.push(act(10, "↶", Gesture::Reopen).split());
             let mut close = vec![
                 act(8, "↔", Gesture::Others),
@@ -142,12 +143,6 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
         }
         Folder(g) => {
             rows.push(lib(17, "↗", Library::OpenAll(g)));
-            if g > 0 {
-                rows.push(lib(18, "←", Library::MoveGroup(g, g - 1)).split());
-            }
-            if usize::from(g) + 1 < book.groups.len() {
-                rows.push(lib(19, "→", Library::MoveGroup(g, g + 1)));
-            }
             if !p.private {
                 let group = &book.groups[g as usize];
                 for (title, first, selected, style) in [
@@ -183,23 +178,40 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
             }
             rows.push(Item::new(&t[15], "→", Choices(choices)).split());
             rows.push(create());
-            if i > 0 {
-                rows.push(lib(18, "←", Library::MoveFavorite(i, i - 1)).split());
-            }
-            if usize::from(i) + 1 < book.favorites.len() {
-                rows.push(lib(19, "→", Library::MoveFavorite(i, i + 1)));
+            if let Some(group) = book.group_of(book.favorites[i as usize].channel) {
+                let member =
+                    |j: &u8| book.group_of(book.favorites[*j as usize].channel) == Some(group);
+                if let Some(j) = (0..i).rev().find(member) {
+                    rows.push(lib(18, "←", Library::MoveFavorite(i, j)).split());
+                }
+                if let Some(j) = (i + 1..book.favorites.len() as u8).find(member) {
+                    rows.push(lib(19, "→", Library::MoveFavorite(i, j)));
+                }
             }
             rows.push(lib(14, "×", Library::RemoveFavorite(i)).danger().split());
         }
         Divider(i) => rows.push(lib(33, "×", Library::DeleteDivider(i)).danger()),
         _ => rows.push(create()),
     }
+    if context && let Some(at) = book.boundary(control) {
+        if at > 0 {
+            rows.push(lib(18, "←", Library::Place(control, at - 1)).split());
+        }
+        if at + 1 < book.sequence().len() as u8 {
+            rows.push(lib(19, "→", Library::Place(control, at + 1)));
+        }
+    }
     if context
-        && book.dividers.len() < crate::ui::channel_tabs::DIVIDERS
-        && let Some(at) = book.boundary(control)
-        && !book.dividers.contains(&(at + 1))
+        && book.next_divider().is_some()
+        && matches!(
+            control,
+            More | Folder(_) | OpenFavorite(_) | Divider(_) | CycleFavorites
+        )
     {
-        rows.push(lib(32, "│", Library::Divider(None, at + 1)).split());
+        let at = book
+            .boundary(control)
+            .map_or_else(|| book.sequence().len() as u8, |i| i + 1);
+        rows.push(lib(32, "│", Library::Divider(at)).split());
     }
     rows.retain(|r| match r.command {
         Name(None) => !p.private && book.groups.len() < crate::ui::channel_tabs::LIMIT as usize,
@@ -900,8 +912,9 @@ mod tests {
         ));
         open(&bridge, &frame, target, true, (10., 10.), 620.);
         assert!(event(&bridge, &frame, 22., 83., Mouse::Move));
+        let child_x = MENU.with(|m| m.borrow().as_ref().unwrap().lists[1].x + 10.);
         for mouse in [Mouse::Down, Mouse::Up] {
-            assert!(event(&bridge, &frame, 238., 84., mouse));
+            assert!(event(&bridge, &frame, child_x, 84., mouse));
         }
         assert!(matches!(
             rx.try_recv(),
