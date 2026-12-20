@@ -3034,9 +3034,15 @@ pub fn modal_surface(
         std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
     // On the proxy transport the plugins run in the proxy: what the user does with their
     // windows goes back over the pipe, and their windows come in over it.
-    let deliver: modal::Deliver = std::sync::Arc::new(|said| match in_process() {
-        Some(transport) => transport.modal_said(said),
-        None => relay_said(said),
+    let deliver: modal::Deliver = std::sync::Arc::new(|mut said| {
+        crate::hooks::channel_tabs::local_form(&mut said);
+        if said.is_empty() {
+            return;
+        }
+        match in_process() {
+            Some(transport) => transport.modal_said(said),
+            None => relay_said(said),
+        }
     });
     // The Sessions, Experiments, Implicit Friends and QuestMaster settings pages open their plugin's
     // window and answer it.

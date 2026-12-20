@@ -179,7 +179,14 @@ impl Driver {
         }
         let mut options = Options::from_config(config);
         options.viewport = bridge.viewport.load(Ordering::Acquire) as usize;
-        bridge.trace.store(options.diagnostics, Ordering::Release);
+        let previous_trace = bridge.trace.swap(options.diagnostics, Ordering::AcqRel);
+        if self.session.is_none() || previous_trace != options.diagnostics {
+            (bridge.log)(if options.diagnostics {
+                "channel tabs: diagnostics enabled"
+            } else {
+                "channel tabs: diagnostics disabled"
+            });
+        }
         let allow_restore = options.restore;
         options.restore &= !self.resumed.contains(&user);
         let fresh = self.session.is_none();
@@ -255,23 +262,26 @@ impl Driver {
             match input {
                 Input::Button(key) => {
                     if let Some(control) = view.panel.control(key) {
-                        bridge.trace("channel tabs: tab handler accepted");
+                        if options.diagnostics {
+                            (bridge.log)("channel tabs: tab handler accepted");
+                        }
                         request = session.press(control);
                     }
                 }
-                #[cfg(windows)]
+                #[cfg(any(windows, test))]
                 Input::Gesture(slot, op) => {
-                    bridge.trace("channel tabs: gesture handler accepted");
+                    if options.diagnostics {
+                        (bridge.log)("channel tabs: gesture handler accepted");
+                    }
                     request = session.gesture(slot, op);
                 }
-                #[cfg(windows)]
-                Input::ReorderFav(from, to) => {
-                    let fav = &mut session.tabs.book.favorites;
-                    if usize::from(from) < fav.len() && usize::from(to) < fav.len() {
-                        let r = fav.remove(usize::from(from));
-                        fav.insert(usize::from(to), r);
-                    }
+                #[cfg(any(windows, test))]
+                Input::Library(op) => session.tabs.library(op),
+                #[cfg(any(windows, test))]
+                Input::OpenMember(i) => {
+                    request = session.press(crate::ui::channel_tabs::bar::Control::OpenFavorite(i));
                 }
+                Input::Name(index, name) => session.tabs.book.name_group(index, &name),
                 Input::Background(channel, guild) => session.background(channel, guild, lookup),
             }
         }

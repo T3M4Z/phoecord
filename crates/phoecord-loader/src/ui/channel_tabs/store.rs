@@ -180,3 +180,38 @@ mod tests {
         assert!(load(dir.path(), A).is_err());
     }
 }
+
+#[test]
+fn folder_membership_survives_restart_rename_and_reorder() {
+    use super::{Library::*, Tabs};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut tabs = Tabs::default();
+    for channel in [1000000000000000001, 1000000000000000002] {
+        tabs.book.favorites.push(Route {
+            channel,
+            guild: None,
+        });
+    }
+    tabs.book.name_group(None, "one");
+    tabs.book.name_group(None, "two");
+    tabs.library(Assign(0, Some(0)));
+    tabs.library(MoveGroup(0, 1));
+    tabs.library(MoveFavorite(0, 1));
+    tabs.book.name_group(Some(1), "  Игры ");
+    save(tmp.path(), 123, &tabs.book).unwrap();
+    let mut loaded = Tabs::start(load(tmp.path(), 123).unwrap());
+    assert_eq!(loaded.book, tabs.book);
+    assert_eq!(loaded.book.groups[1].name, "Игры");
+    loaded.library(OpenAll(1));
+    assert_eq!(loaded.book.tabs[0].route, loaded.book.favorites[1]);
+    assert_eq!(loaded.pending, None);
+    loaded.library(Assign(1, Some(0)));
+    assert!(loaded.book.groups[1].members.is_empty());
+    loaded.library(RemoveGroup(0));
+    assert_eq!(loaded.book.favorites.len(), 2);
+    loaded.library(Assign(1, Some(0)));
+    loaded.library(RemoveFavorite(1));
+    assert!(loaded.book.groups[0].members.is_empty());
+    loaded.book.groups[0].members.push(10);
+    assert!(!loaded.book.valid());
+}

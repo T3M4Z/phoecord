@@ -1,9 +1,9 @@
 //! Window-local input for the app strip. GPUI's routed click doesn't carry
 //! the button or the drag source. Bind only the rendering thread's own HWND.
 //! Keep the exact painted snapshot through a press, including popup tracking.
-use super::{BRIDGE, Bridge, Input, Message, Snapshot, draw};
+use super::{BRIDGE, Bridge, Input, Message, Snapshot, draw, popup};
 use crate::ui::channel_tabs::{
-    Action,
+    Action, Library,
     bar::{Control, Gesture},
 };
 use std::{
@@ -21,7 +21,7 @@ thread_local! {
     static FRAME:RefCell<Option<Arc<Snapshot>>>=const{RefCell::new(None)};
     static DOWN:Cell<Option<(u32,u64,Control,f32,f32)>>=const{Cell::new(None)};
     static HOVER:Cell<Option<Control>>=const{Cell::new(None)};
-    static MENU:Cell<bool>=const{Cell::new(false)};
+    static HEIGHT:Cell<f32>=const{Cell::new(540.)};
 }
 
 fn size(hwnd: HWND) -> Option<(usize, f32)> {
@@ -36,6 +36,7 @@ fn size(hwnd: HWND) -> Option<(usize, f32)> {
             return None;
         }
         let scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.;
+        HEIGHT.set(rect.bottom as f32 / scale);
         let width = (rect.right as f32 / scale) as usize;
         (width >= 420).then_some((width, scale))
     }
@@ -84,9 +85,20 @@ fn hit(frame: &Snapshot, x: f32, y: f32) -> Option<Control> {
             return None;
         }
         let mut edge = 3.;
+        let mut body = None;
         for (b, w) in draw::cells(p) {
             edge += w;
+            if let Control::Edit(Action::Select(_)) = b.control {
+                body = Some(b.control);
+            }
             if x < edge {
+                if matches!(
+                    b.control,
+                    Control::Edit(Action::Close(_) | Action::Unpin(_))
+                ) && (x >= edge - 6. || (y - h / 2.).abs() >= 8.)
+                {
+                    return body;
+                }
                 return Some(b.control);
             }
         }
@@ -99,60 +111,21 @@ fn hit(frame: &Snapshot, x: f32, y: f32) -> Option<Control> {
     None
 }
 
-fn popup(m: &MSG, frame: &Snapshot, slot: u8) -> Option<Gesture> {
-    use Gesture::*;
-    let tab = frame.book.tab(slot)?;
-    let saved = frame.book.favorites.contains(&tab.route);
-    let items = [
-        (0, Duplicate),
-        (if saved { 2 } else { 1 }, Favorite),
-        (if tab.minimized { 4 } else { 3 }, Minimize),
-        (if tab.pinned { 6 } else { 5 }, Pin),
-        (7, Close),
-        (8, Others),
-        (11, Left),
-        (9, Right),
-        (10, Reopen),
-    ];
-    // SAFETY: local popup on its owner's UI thread, strings copied by
-    // AppendMenuW, command returned directly without WM_COMMAND delivery.
-    unsafe {
-        let menu = CreatePopupMenu();
-        if menu.is_null() {
-            return None;
-        }
-        for (i, (k, op)) in items.iter().enumerate() {
-            if *op == Close && tab.pinned {
-                continue;
-            }
-            let label: Vec<u16> = frame.panel.menu[*k].encode_utf16().chain(Some(0)).collect();
-            AppendMenuW(menu, MF_STRING, i + 1, label.as_ptr());
-        }
-        MENU.set(true);
-        let command = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-            m.pt.x,
-            m.pt.y,
-            0,
-            m.hwnd,
-            std::ptr::null(),
-        );
-        MENU.set(false);
-        DestroyMenu(menu);
-        items
-            .get((command as usize).checked_sub(1)?)
-            .map(|(_, op)| *op)
-    }
-}
-
 fn handle(m: &MSG) -> bool {
-    if MENU.get() || WINDOW.get() == 0 || WINDOW.get() != m.hwnd as usize {
+    if WINDOW.get() == 0 || WINDOW.get() != m.hwnd as usize {
         return false;
     }
     let Some(bridge) = BRIDGE.get() else {
         return false;
     };
+    if matches!(m.message, WM_KILLFOCUS | WM_CANCELMODE | WM_SIZE) {
+        DOWN.take();
+        popup::dismiss(bridge);
+        return false;
+    }
+    if m.message == WM_KEYDOWN && m.wParam == 27 {
+        return popup::dismiss(bridge);
+    }
     let caption = m.wParam == HTCAPTION as usize;
     let kind = match m.message {
         WM_NCLBUTTONDOWN if caption => WM_LBUTTONDOWN,
@@ -190,6 +163,16 @@ fn handle(m: &MSG) -> bool {
         }
     }
     let (x, y) = (pt.x as f32 / scale, pt.y as f32 / scale);
+    let mouse = match kind {
+        WM_MOUSEMOVE => popup::Mouse::Move,
+        WM_RBUTTONDOWN => popup::Mouse::Right,
+        WM_LBUTTONDOWN | WM_MBUTTONDOWN => popup::Mouse::Down,
+        _ => popup::Mouse::Up,
+    };
+    if popup::event(bridge, &frame, x, y, mouse) {
+        DOWN.take();
+        return kind != WM_MOUSEMOVE;
+    }
     let target = hit(&frame, x, y);
     if kind == WM_MOUSEMOVE {
         if HOVER.replace(target) != target {
@@ -199,6 +182,17 @@ fn handle(m: &MSG) -> bool {
     }
     let start = DOWN.take();
     if down {
+        if kind == WM_RBUTTONDOWN
+            && target.is_none()
+            && x >= 3.
+            && x < width as f32 - 144.
+            && y >= 0.
+            && y < if frame.panel.compact { 22. } else { 32. }
+        {
+            popup::open(bridge, &frame, Control::More, true, (x, y), HEIGHT.get());
+            bridge.trace("channel tabs: mouse down on strip");
+            return true;
+        }
         let Some(control) = target else { return false };
         if kind != m.message {
             bridge.trace("channel tabs: caption hit on strip");
@@ -224,16 +218,31 @@ fn handle(m: &MSG) -> bool {
             Input::Gesture(a, Gesture::Move(b))
         }
         (WM_LBUTTONDOWN, OpenFavorite(a), OpenFavorite(b)) if a != b && (sx - x).abs() > 20. => {
-            Input::ReorderFav(a, b)
+            Input::Library(Library::MoveFavorite(a, b))
+        }
+        (WM_LBUTTONDOWN, OpenFavorite(i), Control::Folder(g)) => {
+            Input::Library(Library::Assign(i, Some(g)))
+        }
+        (WM_LBUTTONDOWN, Control::Folder(a), Control::Folder(b))
+            if a != b && (sx - x).abs() > 20. =>
+        {
+            Input::Library(Library::MoveGroup(a, b))
         }
         _ if source != dest => return true,
-        (WM_MBUTTONDOWN, Edit(Select(slot)), _) => Input::Gesture(slot, Gesture::Close),
-        (WM_RBUTTONDOWN, Edit(Select(slot)), _) => {
-            let Some(op) = popup(m, &frame, slot) else {
-                return true;
-            };
-            Input::Gesture(slot, op)
+        (WM_LBUTTONDOWN, Control::Folder(_), _) | (WM_RBUTTONDOWN, _, _) => {
+            popup::open(
+                bridge,
+                &frame,
+                source,
+                button == WM_RBUTTONDOWN,
+                (x, y),
+                HEIGHT.get(),
+            );
+            return true;
         }
+        (WM_MBUTTONDOWN, Control::Folder(i), _) => Input::Library(Library::OpenAll(i)),
+        (WM_MBUTTONDOWN, OpenFavorite(i), _) => Input::Library(Library::OpenBackground(i)),
+        (WM_MBUTTONDOWN, Edit(Select(slot)), _) => Input::Gesture(slot, Gesture::Close),
         (WM_LBUTTONDOWN, _, _) => Input::Button(source.key()),
         _ => return true,
     };
@@ -300,6 +309,20 @@ fn logical_hits_exclude_window_controls_and_respect_nav_and_compact_height() {
     assert_eq!(hit(&frame, 14., 8.), Some(Control::Back));
     assert_eq!(
         hit(&frame, 140., 8.),
+        Some(Control::Edit(Action::Select(0)))
+    );
+    // Nav ends at 114. A 220 px tab ends at 334 with a 6 px inset.
+    assert_eq!(
+        hit(&frame, 311., 9.),
+        Some(Control::Edit(Action::Select(0)))
+    );
+    assert_eq!(hit(&frame, 312., 9.), Some(Control::Edit(Action::Close(0))));
+    assert_eq!(
+        hit(&frame, 328., 9.),
+        Some(Control::Edit(Action::Select(0)))
+    );
+    assert_eq!(
+        hit(&frame, 320., 1.),
         Some(Control::Edit(Action::Select(0)))
     );
     assert_eq!(hit(&frame, 140., 23.), None);

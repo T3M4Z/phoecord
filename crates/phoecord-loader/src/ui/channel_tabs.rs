@@ -40,17 +40,81 @@ pub struct Tab {
     pub minimized: bool,
 }
 
+/// Membership uses channel IDs so moving a favourite keeps it in its folder.
+/// Positions are addressed only within a checked book revision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Group {
+    pub name: String,
+    pub members: Vec<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Library {
+    Assign(u8, Option<u8>),
+    MoveGroup(u8, u8),
+    RemoveGroup(u8),
+    OpenAll(u8),
+    MoveFavorite(u8, u8),
+    RemoveFavorite(u8),
+    OpenBackground(u8),
+}
+
+fn valid_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.trim() == s
+        && s.len() <= 96
+        && !s
+            .chars()
+            .any(|c| c.is_control() || matches!(c,'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+}
+
 /// The only persistent UI state. No labels, messages, credentials, timestamps
 /// or unconfirmed destinations are needed to resume a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Book {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub favorites: Vec<Route>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Group>,
     pub tabs: Vec<Tab>,
     pub selected: Option<u8>,
 }
 
 impl Book {
+    pub fn name_group(&mut self, at: Option<u8>, name: &str) {
+        let name = name.trim();
+        if !valid_name(name) {
+            return;
+        }
+        match at {
+            Some(i) => {
+                if let Some(g) = self.groups.get_mut(i as usize) {
+                    g.name = name.to_owned()
+                }
+            }
+            None if self.groups.len() < LIMIT as usize => self.groups.push(Group {
+                name: name.to_owned(),
+                members: vec![],
+            }),
+            _ => {}
+        }
+    }
+    pub fn group_of(&self, channel: u64) -> Option<u8> {
+        self.groups
+            .iter()
+            .position(|g| g.members.contains(&channel))
+            .map(|i| i as u8)
+    }
+    pub fn remove_favorite(&mut self, i: usize) {
+        if i >= self.favorites.len() {
+            return;
+        }
+        let old = self.favorites.remove(i);
+        for g in &mut self.groups {
+            g.members.retain(|v| *v != old.channel);
+        }
+    }
+
     pub fn tab(&self, slot: u8) -> Option<&Tab> {
         self.tabs.iter().find(|t| t.slot == slot)
     }
@@ -77,7 +141,15 @@ impl Book {
     }
 
     pub fn valid(&self) -> bool {
-        self.favorites.len() <= usize::from(LIMIT)
+        let mut used = std::collections::HashSet::new();
+        self.groups.len() <= LIMIT as usize
+            && self.groups.iter().all(|g| {
+                valid_name(&g.name)
+                    && g.members
+                        .iter()
+                        .all(|c| used.insert(*c) && self.favorites.iter().any(|r| r.channel == *c))
+            })
+            && self.favorites.len() <= usize::from(LIMIT)
             && self.favorites.iter().enumerate().all(|(i, route)| {
                 route.valid()
                     && !self.favorites[..i]
@@ -122,6 +194,56 @@ pub struct Tabs {
 }
 
 impl Tabs {
+    pub fn library(&mut self, op: Library) {
+        use Library::*;
+        let book = &mut self.book;
+        match op {
+            Assign(i, to) => {
+                let Some(route) = book.favorites.get(i as usize) else {
+                    return;
+                };
+                if to.is_some_and(|g| g as usize >= book.groups.len()) {
+                    return;
+                }
+                for g in &mut book.groups {
+                    g.members.retain(|v| *v != route.channel);
+                }
+                if let Some(g) = to {
+                    book.groups[g as usize].members.push(route.channel);
+                }
+            }
+            MoveGroup(a, b) if usize::from(a.max(b)) < book.groups.len() => {
+                let g = book.groups.remove(a as usize);
+                book.groups.insert(b as usize, g);
+            }
+            RemoveGroup(i) if (i as usize) < book.groups.len() => {
+                book.groups.remove(i as usize);
+            }
+            MoveFavorite(a, b) if usize::from(a.max(b)) < book.favorites.len() => {
+                let r = book.favorites.remove(a as usize);
+                book.favorites.insert(b as usize, r);
+            }
+            RemoveFavorite(i) => book.remove_favorite(i as usize),
+            OpenAll(i) => {
+                let routes = book
+                    .favorites
+                    .iter()
+                    .copied()
+                    .filter(|r| book.group_of(r.channel) == Some(i))
+                    .collect::<Vec<_>>();
+                for r in routes {
+                    self.background(r);
+                }
+            }
+            OpenBackground(i) => {
+                if let Some(&r) = book.favorites.get(i as usize) {
+                    self.background(r);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn start(book: Book) -> Self {
         Self {
             book,

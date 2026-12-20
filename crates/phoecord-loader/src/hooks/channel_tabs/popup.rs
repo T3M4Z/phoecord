@@ -1,0 +1,569 @@
+//! GPUI popovers for the app strip. The Phoenix menu hook extends an
+//! existing native menu and cannot open one for an arbitrary GPUI child.
+use super::{Bridge, Input, Message, Snapshot, draw};
+use crate::hooks::{
+    abi::Memory,
+    element::{Block, Builders, Child, Placement, intern},
+    style::{Align, Direction, Edges, Hsla, Length, Style},
+};
+use crate::ui::channel_tabs::{
+    Action, Library,
+    bar::{Control, Gesture},
+};
+use std::{cell::RefCell, sync::atomic::Ordering};
+
+const WIDTH: f32 = 216.;
+const PAD: f32 = 6.;
+const ROW: f32 = 30.;
+const SEP: f32 = 9.;
+
+#[derive(Clone)]
+enum Command {
+    Send(Input),
+    Name(Option<u8>),
+    Choices(Vec<Item>),
+    Disabled,
+}
+#[derive(Clone)]
+struct Item {
+    label: String,
+    icon: &'static str,
+    command: Command,
+    danger: bool,
+    line: bool,
+}
+
+impl Item {
+    fn new(label: &str, icon: &'static str, command: Command) -> Self {
+        Self {
+            label: label.to_owned(),
+            icon,
+            command,
+            danger: false,
+            line: false,
+        }
+    }
+    fn split(mut self) -> Self {
+        self.line = true;
+        self
+    }
+    fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+}
+
+fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
+    use Command::*;
+    use Control::*;
+    let book = &frame.book;
+    let p = &frame.panel;
+    let t = &p.menu;
+    let lib = |i: usize, icon, op| Item::new(&t[i], icon, Send(Input::Library(op)));
+    let mut rows = Vec::new();
+    let create = || Item::new(&t[12], "＋", Name(None));
+    match control {
+        Edit(Action::Select(slot) | Action::Close(slot) | Action::Unpin(slot)) => {
+            let Some(tab) = book.tab(slot) else {
+                return rows;
+            };
+            let saved = book.favorites.contains(&tab.route);
+            let act = |i: usize, icon, op| Item::new(&t[i], icon, Send(Input::Gesture(slot, op)));
+            rows.push(act(0, "⧉", Gesture::Duplicate));
+            rows.push(act(if saved { 2 } else { 1 }, "★", Gesture::Favorite));
+            rows.push(
+                act(
+                    if tab.minimized { 4 } else { 3 },
+                    if tab.minimized { "□" } else { "−" },
+                    Gesture::Minimize,
+                )
+                .split(),
+            );
+            rows.push(act(if tab.pinned { 6 } else { 5 }, "◆", Gesture::Pin));
+            rows.push(act(10, "↶", Gesture::Reopen).split());
+            let mut close = vec![
+                act(8, "↔", Gesture::Others),
+                act(11, "←", Gesture::Left),
+                act(9, "→", Gesture::Right),
+            ];
+            if !tab.pinned {
+                close.insert(0, act(7, "×", Gesture::Close).danger());
+            }
+            rows.push(Item::new(&t[24], "×", Choices(close)).danger().split());
+            if !p.private {
+                rows.push(create().split());
+            }
+        }
+        Folder(g) if !context => {
+            for (i, r) in book.favorites.iter().enumerate() {
+                if book.group_of(r.channel) == Some(g) {
+                    rows.push(Item::new(
+                        &p.all_favs[i].label,
+                        "★",
+                        Send(Input::OpenMember(i as u8)),
+                    ));
+                }
+            }
+            if rows.is_empty() {
+                rows.push(Item::new(&t[25], "·", Disabled));
+            }
+        }
+        Folder(g) => {
+            rows.push(lib(17, "↗", Library::OpenAll(g)));
+            if g > 0 {
+                rows.push(lib(18, "←", Library::MoveGroup(g, g - 1)).split());
+            }
+            if usize::from(g) + 1 < book.groups.len() {
+                rows.push(lib(19, "→", Library::MoveGroup(g, g + 1)));
+            }
+            rows.push(Item::new(&t[13], "✎", Name(Some(g))).split());
+            rows.push(create());
+            rows.push(lib(14, "×", Library::RemoveGroup(g)).danger().split());
+        }
+        OpenFavorite(i) => {
+            rows.push(lib(23, "↗", Library::OpenBackground(i)));
+            let mut choices = vec![lib(16, "★", Library::Assign(i, None))];
+            for (j, g) in book.groups.iter().enumerate() {
+                let title = if p.private { "••••" } else { &g.name };
+                choices.push(Item::new(
+                    title,
+                    "▸",
+                    Send(Input::Library(Library::Assign(i, Some(j as u8)))),
+                ));
+            }
+            rows.push(Item::new(&t[15], "→", Choices(choices)).split());
+            rows.push(create());
+            if i > 0 {
+                rows.push(lib(18, "←", Library::MoveFavorite(i, i - 1)).split());
+            }
+            if usize::from(i) + 1 < book.favorites.len() {
+                rows.push(lib(19, "→", Library::MoveFavorite(i, i + 1)));
+            }
+            rows.push(lib(14, "×", Library::RemoveFavorite(i)).danger().split());
+        }
+        _ => rows.push(create()),
+    }
+    rows
+}
+
+struct List {
+    x: f32,
+    y: f32,
+    rows: Vec<Item>,
+    hover: Option<usize>,
+}
+impl List {
+    fn new(x: f32, y: f32, mut rows: Vec<Item>, w: f32, h: f32) -> Self {
+        // Keep long folders and move destinations reachable at high DPI.
+        let limit = ((h - 2. * PAD) / (ROW + SEP)).floor().max(2.) as usize;
+        if rows.len() > limit {
+            let more = rows.split_off(limit - 1);
+            rows.push(Item::new("…", "›", Command::Choices(more)));
+        }
+
+        let mut list = Self {
+            x: x.clamp(0., (w - WIDTH).max(0.)),
+            y,
+            rows,
+            hover: None,
+        };
+        list.y = y.clamp(0., (h - list.height()).max(0.));
+        list
+    }
+    fn height(&self) -> f32 {
+        2. * PAD
+            + self
+                .rows
+                .iter()
+                .map(|r| ROW + if r.line { SEP } else { 0. })
+                .sum::<f32>()
+    }
+    fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x < self.x + WIDTH && y >= self.y && y < self.y + self.height()
+    }
+    fn hit(&self, x: f32, y: f32) -> Option<(usize, f32)> {
+        if !self.contains(x, y) {
+            return None;
+        }
+        let mut top = self.y + PAD;
+        for (i, r) in self.rows.iter().enumerate() {
+            if r.line {
+                top += SEP;
+            }
+            if y >= top && y < top + ROW {
+                return Some((i, top));
+            }
+            top += ROW;
+        }
+        None
+    }
+}
+
+struct Menu {
+    rev: u64,
+    width: f32,
+    height: f32,
+    lists: Vec<List>,
+    pressed: Option<(usize, usize)>,
+}
+thread_local! {static MENU:RefCell<Option<Menu>>=const{RefCell::new(None)};}
+
+pub(super) fn dismiss(bridge: &Bridge) -> bool {
+    let open = MENU.with(|cell| cell.take().is_some());
+    if open {
+        bridge.dirty.store(true, Ordering::Release);
+    }
+    open
+}
+
+pub(super) fn open(
+    bridge: &Bridge,
+    frame: &Snapshot,
+    control: Control,
+    context: bool,
+    point: (f32, f32),
+    height: f32,
+) {
+    let width = frame.panel.viewport as f32;
+    let rows = items(frame, control, context);
+    if rows.is_empty() {
+        return;
+    }
+    MENU.with(|cell| {
+        cell.replace(Some(Menu {
+            rev: frame.revision,
+            width,
+            height,
+            lists: vec![List::new(point.0, point.1, rows, width, height)],
+            pressed: None,
+        }))
+    });
+    bridge.trace("channel tabs: menu opened");
+    bridge.dirty.store(true, Ordering::Release);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Mouse {
+    Move,
+    Down,
+    Up,
+    Right,
+}
+pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mouse) -> bool {
+    let mut command = None;
+    let taken = MENU.with(|cell| {
+        let mut state = cell.borrow_mut();
+        let Some(menu) = state.as_mut() else {
+            return false;
+        };
+        if menu.rev != frame.revision {
+            *state = None;
+            return false;
+        }
+        let Some(level) = menu.lists.iter().rposition(|l| l.contains(x, y)) else {
+            if mouse == Mouse::Down {
+                *state = None;
+                bridge.dirty.store(true, Ordering::Release);
+                return true;
+            }
+            return mouse != Mouse::Right;
+        };
+        let Some((index, top)) = menu.lists[level].hit(x, y) else {
+            return true;
+        };
+        if mouse == Mouse::Right {
+            if let Command::Send(Input::OpenMember(i)) = menu.lists[level].rows[index].command {
+                let rows = items(frame, Control::OpenFavorite(i), true);
+                menu.lists = vec![List::new(x, y, rows, menu.width, menu.height)];
+                bridge.dirty.store(true, Ordering::Release);
+            }
+            return true;
+        }
+        if menu.lists[level].hover != Some(index) {
+            menu.lists.truncate(level + 1);
+            let list = &mut menu.lists[level];
+            list.hover = Some(index);
+            if let Command::Choices(children) = &list.rows[index].command {
+                let left = if list.x + 2. * WIDTH <= menu.width {
+                    list.x + WIDTH - 2.
+                } else {
+                    list.x - WIDTH + 2.
+                };
+                let sub = List::new(left, top - PAD, children.clone(), menu.width, menu.height);
+                menu.lists.push(sub);
+            }
+            bridge.dirty.store(true, Ordering::Release);
+        }
+        if mouse == Mouse::Down {
+            menu.pressed = Some((level, index));
+        }
+        if mouse == Mouse::Up && menu.pressed.take() == Some((level, index)) {
+            let action = &menu.lists[level].rows[index].command;
+            if matches!(action, Command::Name(_) | Command::Send(_)) {
+                command = Some(action.clone());
+                *state = None;
+            }
+        }
+        true
+    });
+    if let Some(action) = command {
+        bridge.dirty.store(true, Ordering::Release);
+        bridge.trace("channel tabs: menu action");
+        match action {
+            Command::Send(input) => {
+                let _ = bridge.tx.try_send(Message::Action(frame.revision, input));
+            }
+            Command::Name(i) => {
+                use phoecord_core::{Modal, ModalButton};
+                use phoecord_transport::modal::ModalSink;
+                let t = &frame.panel.menu;
+                let modal = Modal::new(
+                    format!("folder_{}_{}", frame.revision, i.unwrap_or(u8::MAX)),
+                    t[if i.is_some() { 13 } else { 26 }].clone(),
+                )
+                .field("name", t[20].clone())
+                .button(ModalButton::new("save", t[21].clone()))
+                .button(ModalButton::new("cancel", t[22].clone()));
+                if crate::ui::modal::SharedSink
+                    .open("channel_tabs", modal)
+                    .is_err()
+                {
+                    bridge.trace("channel tabs: name form unavailable");
+                }
+            }
+            _ => {}
+        }
+    }
+    taken
+}
+
+// SAFETY: called only in the validated app render with the current frame's
+// builders. Each child is consumed by one row and each row by one overlay.
+unsafe fn layer(builders: &Builders, list: &List) -> Option<Child> {
+    let mut children = Vec::new();
+    for (i, item) in list.rows.iter().enumerate() {
+        let selected = list.hover == Some(i);
+        if item.line {
+            let line = Block {
+                style: Style {
+                    height: Some(Length::Px(1.)),
+                    width: Some(Length::Fraction(1.)),
+                    background: Some(Hsla::rgb(0x414248, 1.)),
+                    ..Style::default()
+                },
+                ..Block::default()
+            };
+            // SAFETY: each separator belongs to this render.
+            let child = unsafe { draw::make(builders, line) }?;
+            let space = Block {
+                style: Style {
+                    height: Some(Length::Px(SEP)),
+                    padding: Some(Edges::xy(4., 4.)),
+                    ..Style::default()
+                },
+                children: &[child],
+                ..Block::default()
+            };
+            // SAFETY: consume the separator once.
+            children.push(unsafe { draw::make(builders, space) }?);
+        }
+        let fg = if selected {
+            0xffffff
+        } else if item.danger {
+            0xff656b
+        } else {
+            0xdbdee1
+        };
+        let label = draw::clipped(&item.label, 154., 13.);
+        let icon = if matches!(item.command, Command::Choices(_)) {
+            "›"
+        } else {
+            item.icon
+        };
+        let text = Block {
+            style: Style {
+                grow: Some(1.),
+                min_width: Some(Length::Px(0.)),
+                clip: true,
+                ..Style::default()
+            },
+            children: &[Child::Text(intern(&label)?)],
+            ..Block::default()
+        };
+        // SAFETY: the label is an interned single-line string.
+        let text = unsafe { draw::make(builders, text) }?;
+        let row = Block {
+            style: Style {
+                flex: Some(Direction::Row),
+                align: Some(Align::Center),
+                width: Some(Length::Fraction(1.)),
+                height: Some(Length::Px(ROW)),
+                padding: Some(Edges::xy(9., 0.)),
+                radius: Some(4.),
+                pointer: true,
+                text_size: Some(13.),
+                text_color: Some(Hsla::rgb(fg, 1.)),
+                background: selected
+                    .then_some(Hsla::rgb(if item.danger { 0xda373c } else { 0x4752c4 }, 1.)),
+                ..Style::default()
+            },
+            children: &[text, Child::Text(icon)],
+            ..Block::default()
+        };
+        // SAFETY: no child is shared with a sibling.
+        children.push(unsafe { draw::make(builders, row) }?);
+    }
+    let block = Block {
+        style: Style {
+            flex: Some(Direction::Column),
+            width: Some(Length::Px(WIDTH)),
+            height: Some(Length::Px(list.height())),
+            padding: Some(Edges::xy(PAD, PAD)),
+            background: Some(Hsla::rgb(0x18191c, 1.)),
+            radius: Some(8.),
+            clip: true,
+            blocks_hits: true,
+            ..Style::default()
+        },
+        children: &children,
+        ..Block::default()
+    };
+    // SAFETY: takes all rows once.
+    unsafe { draw::make(builders, block) }
+}
+
+pub(super) unsafe fn paint(
+    builders: &Builders,
+    memory: &dyn Memory,
+    out: usize,
+    frame: &Snapshot,
+) -> bool {
+    MENU.with(|cell| {
+        let mut state = cell.borrow_mut();
+        let Some(menu) = state.as_ref() else {
+            return false;
+        };
+        if menu.rev != frame.revision || menu.width != frame.panel.viewport as f32 {
+            *state = None;
+            return false;
+        }
+        for list in &menu.lists {
+            let at = Placement {
+                top: list.y,
+                right: list.x,
+                from_bottom: false,
+                from_left: true,
+            };
+            // SAFETY: wrap the just-drawn GPUI root in order, never reusing
+            // a previous result or retaining its address past the render.
+            let ok = unsafe {
+                layer(builders, list).is_some_and(|child| {
+                    matches!(builders.overlay(memory, out, &[child], at), Ok(true))
+                })
+            };
+            if !ok {
+                *state = None;
+                return false;
+            }
+        }
+        true
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hooks::element::stand_in;
+    use crate::ui::channel_tabs::{
+        Route, Tabs,
+        bar::{Bar, Labels, Options},
+    };
+    use std::sync::{Arc, mpsc};
+    struct Words(usize);
+    impl Memory for Words {
+        fn read(&self, at: usize, buf: &mut [u8]) -> bool {
+            let Some(i) = at.checked_sub(self.0) else {
+                return false;
+            };
+            let Some(word) = [1u64, 2, 3, 0].get(i / 8) else {
+                return false;
+            };
+            buf.copy_from_slice(&word.to_le_bytes());
+            true
+        }
+    }
+
+    #[test]
+    fn menu_owns_only_the_opening_revision_and_uses_gpui() {
+        let (tx, rx) = mpsc::sync_channel(10);
+        let bridge = Bridge::new(tx, Arc::new(|_| {}));
+        let mut tabs = Tabs::default();
+        tabs.observe(
+            Route {
+                channel: 1000000000000000001,
+                guild: None,
+            },
+            true,
+        );
+        tabs.book.favorites.push(tabs.book.tabs[0].route);
+        tabs.book.name_group(None, "Group");
+        let panel = Bar::default().panel(
+            &tabs,
+            Options {
+                viewport: 900,
+                ..Options::default()
+            },
+            &Labels::new("en".into()),
+            &Default::default(),
+            None,
+        );
+        let mut frame = Snapshot {
+            revision: 2,
+            account: 1,
+            channel: 2,
+            book: tabs.book,
+            panel,
+            awaiting_mount: false,
+        };
+        let target = Control::Edit(Action::Select(0));
+        open(&bridge, &frame, target, true, (10., 10.), 620.);
+        let mut out = [1usize, 2, 3, 0];
+        let at = (&raw mut out) as usize;
+        stand_in::take();
+        // SAFETY: the stand-in writes a four-word element into local storage.
+        assert!(unsafe { paint(&stand_in::BUILDERS, &Words(at), at, &frame) });
+        assert_ne!(out, [1, 2, 3, 0]);
+        assert!(!stand_in::take().is_empty());
+        for mouse in [Mouse::Move, Mouse::Down, Mouse::Up] {
+            assert!(event(&bridge, &frame, 22., 24., mouse));
+        }
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Message::Action(2, Input::Gesture(0, Gesture::Duplicate)))
+        ));
+        open(
+            &bridge,
+            &frame,
+            Control::OpenFavorite(0),
+            true,
+            (10., 10.),
+            620.,
+        );
+        assert!(event(&bridge, &frame, 22., 68., Mouse::Move));
+        assert_eq!(MENU.with(|m| m.borrow().as_ref().unwrap().lists.len()), 2);
+        assert!(event(&bridge, &frame, 238., 105., Mouse::Down));
+        assert!(event(&bridge, &frame, 238., 105., Mouse::Up));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Message::Action(
+                2,
+                Input::Library(Library::Assign(0, Some(0)))
+            ))
+        ));
+        open(&bridge, &frame, Control::Folder(0), true, (10., 10.), 620.);
+        frame.revision += 1;
+        assert!(!event(&bridge, &frame, 22., 24., Mouse::Down));
+        assert!(!dismiss(&bridge));
+        assert!(rx.try_recv().is_err());
+    }
+}

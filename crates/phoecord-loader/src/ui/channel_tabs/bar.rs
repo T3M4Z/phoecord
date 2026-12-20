@@ -45,7 +45,7 @@ impl Options {
 
     fn width(self) -> usize {
         if self.viewport > 0 {
-            (self.viewport.saturating_sub(345) / 116).clamp(1, 32)
+            (self.viewport.saturating_sub(349) / 100).clamp(1, 32)
         } else if self.compact {
             5
         } else {
@@ -77,6 +77,8 @@ impl Labels {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
+    CloseCurrent,
+    Folder(u8),
     CycleFavorites,
     Favorite,
     OpenFavorite(u8),
@@ -95,6 +97,8 @@ impl Control {
         use Action::*;
         let base = 3 * usize::from(LIMIT);
         match self {
+            Self::CloseCurrent => base + 63,
+            Self::Folder(i) => base + 64 + usize::from(i),
             Self::CycleFavorites => base + 13 + usize::from(LIMIT),
             Self::Favorite => base + 12,
             Self::OpenFavorite(i) => base + 13 + usize::from(i),
@@ -144,6 +148,8 @@ pub struct Panel {
     pub icons: HashMap<usize, String>,
     pub compact: bool,
     pub favorites: Vec<Button>,
+    pub all_favs: Vec<Button>,
+    pub private: bool,
     pub nav: Vec<Button>,
     pub strip: Vec<Button>,
     pub tools: Vec<Button>,
@@ -153,23 +159,14 @@ pub struct Panel {
 impl Panel {
     pub fn visible(&self) -> impl Iterator<Item = &Button> {
         let menu = !self.tools.is_empty();
-        let current = self.strip.iter().find_map(|b| match b.control {
-            Control::Edit(Action::Select(slot)) if b.active => {
-                Some(Control::Edit(Action::Close(slot)))
-            }
-            _ => None,
-        });
         self.nav
             .iter()
             .filter(move |_| !menu)
             .chain(
                 self.strip
                     .iter()
-                    .filter(move |b| !menu && Some(b.control) == current),
+                    .filter(move |b| !menu || b.control == Control::More),
             )
-            .chain(self.strip.iter().filter(move |b| {
-                Some(b.control) != current && (!menu || b.control == Control::More)
-            }))
             .chain(&self.tools)
     }
     pub fn control(&self, key: usize) -> Option<Control> {
@@ -240,7 +237,7 @@ impl Bar {
             Gesture::Favorite => {
                 let list = &mut tabs.book.favorites;
                 if let Some(at) = list.iter().position(|r| *r == tab.route) {
-                    list.remove(at);
+                    tabs.book.remove_favorite(at);
                 } else if list.len() < usize::from(LIMIT) {
                     list.push(tab.route);
                 }
@@ -273,15 +270,18 @@ impl Bar {
     pub fn press(&mut self, control: Control, tabs: &mut Tabs, options: Options) -> Option<Route> {
         let width = options.width();
         match control {
+            Control::CloseCurrent => {
+                return self.press(Control::Edit(Action::Close(tabs.active()?)), tabs, options);
+            }
+            Control::Folder(_) => return None,
             Control::CycleFavorites => {
-                self.favorite_page =
-                    (self.favorite_page + 1) % tabs.book.favorites.len().div_ceil(5).max(1);
+                self.favorite_page = self.favorite_page.wrapping_add(1);
             }
             Control::Favorite => {
                 let route = tabs.book.tab(tabs.active()?)?.route;
                 let list = &mut tabs.book.favorites;
                 if let Some(at) = list.iter().position(|r| r.channel == route.channel) {
-                    list.remove(at);
+                    tabs.book.remove_favorite(at);
                 } else if list.len() < usize::from(LIMIT) {
                     list.push(route);
                 }
@@ -346,6 +346,7 @@ impl Bar {
         let width = options.width();
         let mut panel = Panel {
             viewport: options.viewport,
+            private: options.privacy,
             minimized: tabs
                 .book
                 .tabs
@@ -366,6 +367,22 @@ impl Bar {
                 "right",
                 "reopen",
                 "left",
+                "new-group",
+                "rename",
+                "delete",
+                "move-to",
+                "ungroup",
+                "open-all",
+                "move-left",
+                "move-right",
+                "name",
+                "save",
+                "cancel",
+                "background",
+                "close-menu",
+                "empty",
+                "new-fav-group",
+                "more-items",
             ]
             .iter()
             .map(|k| labels.get(&format!("channel-tabs-{k}")))
@@ -374,12 +391,18 @@ impl Bar {
             notice,
             ..Panel::default()
         };
-        let pages = tabs.book.favorites.len().div_ceil(5).max(1);
-        let start = (self.favorite_page % pages) * 5;
-        if pages > 1 {
-            panel.favorites.push(Button::new(CycleFavorites, "»"));
+        let mut entries = Vec::new();
+        if options.viewport > 0 {
+            for (i, g) in tabs.book.groups.iter().enumerate() {
+                let name = if options.privacy {
+                    "••••".into()
+                } else {
+                    shorten(&g.name, 15)
+                };
+                entries.push(Button::new(Folder(i as u8), format!("▸ {name}")));
+            }
         }
-        for (i, &route) in tabs.book.favorites.iter().enumerate().skip(start).take(5) {
+        for (i, &route) in tabs.book.favorites.iter().enumerate() {
             let tab = Tab {
                 route,
                 slot: 0,
@@ -394,15 +417,38 @@ impl Bar {
                 tabs.shown == Some(route),
                 None,
             );
-            panel
-                .favorites
-                .push(Button::new(OpenFavorite(i as u8), name));
+            let button = Button::new(
+                OpenFavorite(i as u8),
+                if options.privacy {
+                    "••••".to_owned()
+                } else {
+                    name
+                },
+            );
+            panel.all_favs.push(button.clone());
+            if options.viewport == 0 || tabs.book.group_of(route.channel).is_none() {
+                entries.push(button);
+            }
         }
+        let pages = entries.len().div_ceil(5).max(1);
+        if pages > 1 {
+            panel.favorites.push(Button::new(CycleFavorites, "»"));
+        }
+        panel.favorites.extend(
+            entries
+                .into_iter()
+                .skip((self.favorite_page % pages) * 5)
+                .take(5),
+        );
         if options.hide_fav {
             panel.favorites.clear();
         }
         if active.is_some() && !options.hide_nav {
-            panel.nav = vec![Button::new(Back, "‹"), Button::new(Forward, "›")];
+            panel.nav = vec![
+                Button::new(Back, "‹"),
+                Button::new(Forward, "›"),
+                Button::new(CloseCurrent, "×"),
+            ];
         }
         if self.first > 0 {
             panel.strip.push(Button::new(Previous, "«"));

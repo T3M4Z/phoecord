@@ -658,7 +658,10 @@ fn route_diagnostics_are_opt_in_and_never_treat_an_unsent_request_as_a_handoff()
     c.paint(A);
     c.click(Input::Background(B, None));
     c.paint(A);
-    assert!(messages.lock().unwrap().is_empty());
+    assert_eq!(
+        messages.lock().unwrap().as_slice(),
+        &["channel tabs: diagnostics disabled"]
+    );
     c.config
         .plugins
         .get_mut(ID)

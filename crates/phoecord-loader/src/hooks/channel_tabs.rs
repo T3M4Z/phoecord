@@ -6,6 +6,8 @@ mod draw;
 mod driver;
 #[cfg(windows)]
 mod pointer;
+#[cfg(any(windows, test))]
+mod popup;
 mod session;
 
 use super::{
@@ -48,17 +50,20 @@ struct Observed {
     hint: Option<Route>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Input {
     Button(usize),
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     Gesture(u8, crate::ui::channel_tabs::bar::Gesture),
-    #[cfg(windows)]
-    ReorderFav(u8, u8),
+    #[cfg(any(windows, test))]
+    Library(crate::ui::channel_tabs::Library),
+    #[cfg(any(windows, test))]
+    OpenMember(u8),
+    Name(Option<u8>, String),
     Background(u64, Option<u64>),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Message {
     Changed,
     Note(&'static str),
@@ -439,6 +444,10 @@ impl<M: Memory> Surface<M> {
             Ok(()) => {
                 #[cfg(windows)]
                 if snapshot.panel.viewport != 0 {
+                    // SAFETY: compose on the same validated render result as the strip.
+                    unsafe {
+                        popup::paint(&self.builders, &self.memory, out, snapshot);
+                    }
                     pointer::publish(snapshot);
                 }
                 let before = self.bridge.drawn.swap(snapshot.revision, Ordering::AcqRel);
@@ -558,4 +567,40 @@ pub(crate) unsafe fn add(
         hooks.add(View::Typing, Hook(shared));
     }
     Ok(())
+}
+
+// Keep local group names out of plugin and proxy event delivery. Saving
+// goes through the same revision and active-account gate as a tab click.
+pub(crate) fn local_form(events: &mut Vec<crate::ui::modal::Outgoing>) {
+    use crate::ui::modal::Outgoing;
+    let mut field = None;
+    events.retain(|event| {
+        if event.plugin() != "channel_tabs" {
+            return true;
+        }
+        match event {
+            Outgoing::Field {
+                modal,
+                field: key,
+                value,
+                ..
+            } if key == "name" => field = Some((modal.clone(), value.clone())),
+            Outgoing::Action { modal, action, .. } if action == "save" => {
+                if let Some((id, value)) = field.take()
+                    && id == *modal
+                    && let Some((r, g)) = id.strip_prefix("folder_").and_then(|v| v.split_once('_'))
+                    && let (Ok(rev), Ok(index)) = (r.parse::<u64>(), g.parse::<u8>())
+                    && let Some(bridge) = BRIDGE.get()
+                    && bridge.drawn.load(Ordering::Acquire) == rev
+                {
+                    let _ = bridge.tx.try_send(Message::Action(
+                        rev,
+                        Input::Name((index != u8::MAX).then_some(index), value),
+                    ));
+                }
+            }
+            _ => {}
+        }
+        false
+    });
 }

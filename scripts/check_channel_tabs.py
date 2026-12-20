@@ -9,7 +9,7 @@ from pathlib import Path
 
 TARGETS = ("chat_pane_render", "chat_pane_element_render")
 ROUTES = ("same server", "cross server", "server to dm", "dm to server")
-INPUT_EVENTS = ("window input ready", "window input unavailable", "caption hit on strip",
+INPUT_EVENTS = ("menu opened", "menu action", "window input ready", "window input unavailable", "caption hit on strip",
                 "mouse down on strip", "mouse up on strip", "GPUI click callback",
                 "input dequeued", "tab handler accepted", "gesture handler accepted",
                 "navigation requested")
@@ -67,6 +67,8 @@ def events(lines):
             pid = source
         if pid != source:
             continue
+        if event in ("diagnostics enabled", "diagnostics disabled"):
+            counts["diagnostics"] = 1 if event.endswith("enabled") else -1
         if event in INPUT_EVENTS:
             counts[event] += 1
         if event == "registered paired chat renders":
@@ -102,6 +104,10 @@ def events(lines):
 def report_log(path, require_routes):
     with path.open(encoding="utf-8-sig", errors="replace") as log:
         counts = events(log)
+    mode = {1: "enabled", -1: "disabled", 0: "unknown (no RC5 marker)"}
+    print(f"diagnostics            {mode[counts['diagnostics']]}")
+    if counts["diagnostics"] != 1:
+        print("Zero input counters cannot establish whether the mouse reached the strip.")
     for key in ("registered", "mounted", "mounted on app content", "mounted on chat pane", "off", "waiting", "save errors", *INPUT_EVENTS, "handed off",
                 "unconfirmed", *ROUTES, "other pane changes"):
         print(f"{key:<22} {counts[key]}")

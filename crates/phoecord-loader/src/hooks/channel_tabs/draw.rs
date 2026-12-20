@@ -30,7 +30,7 @@ fn row_style() -> Style {
 /// # Safety
 /// All builders and their layout belong to this client. Called only inside
 /// the current render on the UI thread, each child consumed once.
-unsafe fn make(builders: &Builders, block: Block<'_>) -> Option<Child> {
+pub(super) unsafe fn make(builders: &Builders, block: Block<'_>) -> Option<Child> {
     // SAFETY: the caller passes only this draw's children.
     let built = unsafe { builders.block(&block) }.ok()?;
     (built.styled && (block.click.is_none() || built.clickable)).then_some(built.element)
@@ -50,8 +50,8 @@ pub(super) fn cells(panel: &Panel) -> Vec<(&Button, f32)> {
                 n += 1;
                 0.
             }
-            Control::Edit(Action::Close(_) | Action::Unpin(_)) if row.len() == 2 => 41.,
-            Control::Edit(Action::Close(_) | Action::Unpin(_)) => 16.,
+            Control::CloseCurrent => 41.,
+            Control::Edit(Action::Close(_) | Action::Unpin(_)) => 22.,
             Control::Edit(Action::Duplicate) => {
                 if panel.compact {
                     18.
@@ -71,7 +71,7 @@ pub(super) fn cells(panel: &Panel) -> Vec<(&Button, f32)> {
     };
     let width = ((available - fixed) / n.max(1) as f32)
         .floor()
-        .clamp(100., 220.);
+        .clamp(78., 198.);
     for (_, w) in &mut row {
         if *w == 0. {
             *w = width;
@@ -90,6 +90,33 @@ pub(super) fn fav_width(panel: &Panel) -> f32 {
     }
 }
 
+pub(super) fn clipped(text: &str, room: f32, font: f32) -> String {
+    let mut used = 0.;
+    let mut result = String::new();
+    for c in text.chars() {
+        let w = if c as u32 >= 0x2e80 {
+            font
+        } else {
+            font * 0.58
+        };
+        if used + w > room {
+            while used + font > room {
+                let Some(prev) = result.pop() else { break };
+                used -= if prev as u32 >= 0x2e80 {
+                    font
+                } else {
+                    font * 0.58
+                };
+            }
+            result.push('…');
+            break;
+        }
+        result.push(c);
+        used += w;
+    }
+    result
+}
+
 unsafe fn button(
     builders: &Builders,
     b: &Button,
@@ -99,7 +126,7 @@ unsafe fn button(
 ) -> Option<Child> {
     let compact = panel.compact;
     let select = matches!(b.control, Control::Edit(Action::Select(_)));
-    let favorite = matches!(b.control, Control::OpenFavorite(_));
+    let favorite = matches!(b.control, Control::OpenFavorite(_) | Control::Folder(_));
     let close = matches!(
         b.control,
         Control::Edit(Action::Close(_) | Action::Unpin(_))
@@ -138,7 +165,13 @@ unsafe fn button(
         }
     }
     if width > 32. || !select {
-        children.push(Child::Text(intern(&b.label)?));
+        let label = if select || favorite {
+            let space = width - 12. - if children.is_empty() { 0. } else { 26. };
+            clipped(&b.label, space, if compact { 12. } else { 13. })
+        } else {
+            b.label.clone()
+        };
+        children.push(Child::Text(intern(&label)?));
     } else if children.is_empty() {
         children.push(Child::Text(intern(
             &b.label.chars().take(2).collect::<String>(),
@@ -157,7 +190,9 @@ unsafe fn button(
             Justify::Center
         }),
         width: (!tool).then_some(Length::Px(width)),
-        height: Some(Length::Px(if compact {
+        height: Some(Length::Px(if close {
+            16.
+        } else if compact {
             22.
         } else if favorite {
             28.
@@ -177,7 +212,11 @@ unsafe fn button(
             if select || favorite || tool { 6. } else { 0. },
             0.,
         )),
-        background: if b.active {
+        background: if select {
+            None
+        } else if close && hovered {
+            Some(Hsla::rgb(0xed4245, 1.))
+        } else if b.active {
             Some(Hsla::rgb(0x393c41, 1.))
         } else {
             hovered.then_some(Hsla::rgb(0x303238, 1.))
@@ -237,12 +276,47 @@ pub(super) unsafe fn mount(
     if !panel.strip.is_empty() {
         let tool = !panel.tools.is_empty();
         let mut children = Vec::new();
-        for (b, width) in cells(panel) {
-            // SAFETY: built on this thread during this render.
-            children.push(
-                unsafe { button(builders, b, tool, panel, width) }
-                    .ok_or("button, style or click unavailable")?,
-            );
+        let row = cells(panel);
+        let mut it = row.into_iter();
+        while let Some((b, width)) = it.next() {
+            // SAFETY: only the current row consumes this child.
+            let body =
+                unsafe { button(builders, b, tool, panel, width) }.ok_or("button unavailable")?;
+            if let Control::Edit(Action::Select(slot)) = b.control {
+                let (end, space) = it.next().ok_or("missing tab end")?;
+                if !matches!(end.control,Control::Edit(Action::Close(s)|Action::Unpin(s)) if s==slot)
+                {
+                    return Err("invalid tab end");
+                }
+                // SAFETY: distinct close listener and element within the same container.
+                let close = unsafe { button(builders, end, false, panel, 16.) }
+                    .ok_or("close unavailable")?;
+                #[cfg(windows)]
+                let over =
+                    super::pointer::hovered(b.control) || super::pointer::hovered(end.control);
+                #[cfg(not(windows))]
+                let over = false;
+                let group = Block {
+                    style: Style {
+                        width: Some(Length::Px(width + space)),
+                        shrink: Some(if panel.viewport == 0 { 1. } else { 0. }),
+                        radius: Some(4.),
+                        blocks_hits: true,
+                        background: if b.active {
+                            Some(Hsla::rgb(0x393c41, 1.))
+                        } else {
+                            over.then_some(Hsla::rgb(0x303238, 1.))
+                        },
+                        ..row_style()
+                    },
+                    children: &[body, close],
+                    ..Block::default()
+                };
+                // SAFETY: both controls have a single parent and the parent clips its children.
+                children.push(unsafe { make(builders, group) }.ok_or("tab unavailable")?);
+            } else {
+                children.push(body);
+            }
         }
         let block = Block {
             style: Style {

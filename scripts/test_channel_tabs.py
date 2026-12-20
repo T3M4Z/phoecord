@@ -19,6 +19,16 @@ class Diagnostics(unittest.TestCase):
         redirect.__enter__()
         self.addCleanup(redirect.__exit__, None, None, None)
 
+    def test_diagnostics_mode_is_explicit_and_per_launch(self):
+        def read(*labels):
+            return check.events([f"[1.000] [pid 1] channel tabs: {label}" for label in labels])
+        self.assertEqual(read("mounted on app content")["diagnostics"], 0)
+        self.assertEqual(read("diagnostics disabled")["diagnostics"], -1)
+        counts = read("diagnostics disabled", "diagnostics enabled", "menu opened")
+        self.assertEqual(counts["diagnostics"], 1)
+        self.assertEqual(counts["menu opened"], 1)
+        self.assertEqual(counts["handed off"], 0)
+
     def test_mouse_stages_do_not_imply_navigation(self):
         counts = check.events([f"[1.000] [pid 1] channel tabs: {label}" for label in check.INPUT_EVENTS])
         self.assertEqual(counts["mouse down on strip"], 1)

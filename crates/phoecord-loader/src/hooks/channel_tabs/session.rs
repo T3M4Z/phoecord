@@ -115,7 +115,7 @@ impl Session {
         None
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     pub fn gesture(
         &mut self,
         slot: u8,
