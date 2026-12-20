@@ -309,6 +309,10 @@ impl Driver {
                     request = session.gesture(slot, op);
                 }
                 #[cfg(any(windows, test))]
+                Input::CloseSelected(slots) => {
+                    request = session.close_selected(&slots);
+                }
+                #[cfg(any(windows, test))]
                 Input::Menus(menus) => {
                     if !options.privacy && crate::ui::channel_tabs::valid_menus(&menus) {
                         session.tabs.book.menus = menus;

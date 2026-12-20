@@ -629,6 +629,48 @@ mod tests {
         bar::{Bar, Labels, Options},
     };
     #[test]
+    fn divider_round_trip_across_bars_preserves_identity() {
+        let mut f = Snapshot {
+            revision: 112,
+            account: 1,
+            channel: 2,
+            book: Book::default(),
+            panel: Default::default(),
+            awaiting_mount: false,
+        };
+        f.book.insert(
+            Route {
+                channel: 1000000000000000001,
+                guild: None,
+            },
+            0,
+            true,
+        );
+        f.book.relocate(&[Entry::Divider(12)], None, 0);
+        f.book.name_group(None, "Target");
+        let before = f.book.tabs.clone();
+        for (target, inside) in [(Edit(Select(0)), false), (Folder(0), true)] {
+            let (_, Some(Input::Batch(op))) = preview(
+                &f,
+                Divider(12),
+                Some((target, true, inside)),
+                (3., 3., 400.),
+            ) else {
+                panic!()
+            };
+            op.apply(&mut f.book);
+            assert_eq!(f.book.tabs, before);
+            assert!(f.book.valid());
+            if !inside {
+                assert_eq!(f.book.rails, [(12, 1)]);
+            }
+            f.revision += 1;
+            clear();
+        }
+        assert_eq!(f.book.list(Some(0)), [Entry::Divider(12)]);
+        assert!(f.book.rails.is_empty());
+    }
+    #[test]
     fn tab_drop_uses_empty_shelf_and_distinguishes_edge_from_inside() {
         let mut tabs = Tabs::default();
         for i in 0..2 {

@@ -1,7 +1,7 @@
-name: ChannelTabs RC10 for Windows
+name: ChannelTabs pre-release for Windows
 on:
   push:
-    branches: [feat/channel-tabs-rc10]
+    branches: ['feat/channel-tabs-rc*']
     paths:
       - .github/workflows/channel-tabs-rc.yml
       - scripts/package/channel-tabs.ru.md
@@ -10,19 +10,27 @@ on:
 permissions:
   contents: read
 
-concurrency: channel-tabs-rc10
+concurrency: channel-tabs-candidate
 
 jobs:
   package:
-    if: github.repository == 'T3M4Z/phoecord' && github.ref == 'refs/heads/feat/channel-tabs-rc10'
+    if: github.repository == 'T3M4Z/phoecord' && startsWith(github.ref, 'refs/heads/feat/channel-tabs-rc')
     runs-on: windows-latest
     env:
-      TAG: channel-tabs-1.4.0-rc.10
+      CHANNEL_TABS_COMMIT: ${{ github.sha }}
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Resolve plugin release identity
+        shell: bash
+        run: |
+          v=$(tr -d '\r\n' < crates/phoecord-plugins/channel-tabs.version)
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.([0-9]+)$ ]]
+          [[ "$GITHUB_REF_NAME" == "feat/channel-tabs-rc${BASH_REMATCH[1]}" ]]
+          echo "TAG=channel-tabs-$v" >> "$GITHUB_ENV"
+          echo "BUILD=$v+g${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
       - name: Check ChannelTabs and the GPUI click key ranges
         shell: bash
@@ -40,7 +48,10 @@ jobs:
           cargo build --release --locked -p phoecord-loader
           cargo build --release --locked -p phoecord-installer-gui
           bash scripts/package/windows-zip.sh "$TAG" out
-          cp scripts/package/channel-tabs.ru.md out/INSTALL-RU.md
+          target/release/phoecord.exe --version | tee out/BUILD.txt
+          grep -F "ChannelTabs $BUILD" out/BUILD.txt
+          echo "Commit $GITHUB_SHA" >> out/BUILD.txt
+          sed -e "s/@BUILD@/$BUILD/g" -e "s/@TAG@/$TAG/g" -e "s/@COMMIT@/$GITHUB_SHA/g" scripts/package/channel-tabs.ru.md > out/INSTALL-RU.md
           cd out
           zip="phoecord-$TAG-windows-x86_64.zip"
           python - "$zip" <<'PY'
@@ -48,6 +59,7 @@ jobs:
           import sys
           with ZipFile(sys.argv[1], 'a', ZIP_DEFLATED) as z:
               z.write('INSTALL-RU.md')
+              z.write('BUILD.txt')
               z.write('../scripts/check_channel_tabs.py', 'scripts/check_channel_tabs.py')
           with ZipFile(sys.argv[1]) as z:
               assert z.testzip() is None
@@ -58,11 +70,11 @@ jobs:
                   assert data[:2]==b'MZ' and data[pos:pos+6]==bytes.fromhex("504500006486")
               assert z.read('INSTALL-RU.md') == open('INSTALL-RU.md','rb').read()
           PY
-          sha256sum "$zip" INSTALL-RU.md > SHA256SUMS
+          sha256sum "$zip" INSTALL-RU.md BUILD.txt > SHA256SUMS
           sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: channel-tabs-rc10-windows-x86_64
+          name: channel-tabs-candidate-windows-x86_64
           path: out/*
           if-no-files-found: error
 
@@ -75,11 +87,17 @@ jobs:
     steps:
       - uses: actions/download-artifact@v5
         with:
-          name: channel-tabs-rc10-windows-x86_64
+          name: channel-tabs-candidate-windows-x86_64
       - name: Stage the checksummed build for review
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c SHA256SUMS
-          gh release create channel-tabs-1.4.0-rc.10 phoecord-channel-tabs-1.4.0-rc.10-windows-x86_64.zip SHA256SUMS INSTALL-RU.md \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title 'PhoeCord 1.4.0 · ChannelTabs RC10 · Windows x86_64' --notes-file INSTALL-RU.md
+          files=(phoecord-channel-tabs-*-windows-x86_64.zip)
+          test "${#files[@]}" -eq 1
+          tag=${files[0]#phoecord-}
+          tag=${tag%-windows-x86_64.zip}
+          [[ "$tag" =~ ^channel-tabs-[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]
+          grep -F "Commit $GITHUB_SHA" BUILD.txt
+          gh release create "$tag" "${files[0]}" SHA256SUMS INSTALL-RU.md BUILD.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "ChannelTabs ${tag#channel-tabs-} · Windows x86_64" --notes-file INSTALL-RU.md

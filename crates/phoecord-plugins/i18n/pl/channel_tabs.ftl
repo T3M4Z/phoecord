@@ -127,3 +127,4 @@ channel-tabs-remove-tree = Wraz z zawartością folderów
 channel-tabs-tab-set = Wybrane karty
 channel-tabs-save-set = Zapisz karty w
 channel-tabs-full-set = Brak miejsca na karty
+channel-tabs-close-selected = Zamknij nieprzypięte

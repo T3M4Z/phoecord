@@ -11,7 +11,7 @@ const CATALOG: [&[u8]; 7] = [
     &[15, 16, 32, 81, 33, 83],
     &[79, 15, 102, 97, 83],
     &[12, 32, 80, 84],
-    &[106, 5, 83],
+    &[106, 5, 108, 83],
 ];
 pub(in super::super) fn defaults(kind: u8) -> MenuLayout {
     MenuLayout {
@@ -93,7 +93,10 @@ pub(super) fn commands(f: &Snapshot, c: Control) -> (u8, Vec<Item>) {
     use Control::*;
     let t = &f.panel.menu;
     let b = &f.book;
-    let picked = drag::collection(c);
+    let picked = drag::collection(match c {
+        Edit(Action::Close(i) | Action::Unpin(i)) => Edit(Action::Select(i)),
+        _ => c,
+    });
     let (kind, mut rows) = if picked.len() > 1 {
         let entries = drag::roots(b, &picked);
         let slots: Vec<_> = picked
@@ -168,8 +171,18 @@ pub(super) fn commands(f: &Snapshot, c: Control) -> (u8, Vec<Item>) {
             rows.push(batch(
                 if pin { 5 } else { 6 },
                 if pin { "◆" } else { "◇" },
-                Batch::Pin(slots, pin),
+                Batch::Pin(slots.clone(), pin),
             ));
+            if pin {
+                let count = slots
+                    .iter()
+                    .filter(|&&s| b.tab(s).is_some_and(|tab| !tab.pinned))
+                    .count();
+                let mut confirm =
+                    Item::action(t, 66, "×", Command::Send(Input::CloseSelected(slots))).danger();
+                confirm.label.push_str(&format!(" ({count})"));
+                rows.push(Item::action(t, 108, "×", Command::Choices(vec![confirm])).danger());
+            }
         } else if !entries.is_empty() {
             let mut confirm = batch(66, "×", Batch::Remove(entries.clone())).danger();
             confirm

@@ -127,3 +127,4 @@ channel-tabs-remove-tree = Вместе с содержимым папок
 channel-tabs-tab-set = Выбор вкладок
 channel-tabs-save-set = Сохранить вкладки в
 channel-tabs-full-set = Не хватает места для вкладок
+channel-tabs-close-selected = Закрыть незакреплённые

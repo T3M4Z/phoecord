@@ -86,6 +86,8 @@ enum Input {
     #[cfg(any(windows, test))]
     Menus(Vec<crate::ui::channel_tabs::MenuLayout>),
     #[cfg(any(windows, test))]
+    CloseSelected(Vec<u8>),
+    #[cfg(any(windows, test))]
     OpenMember(u8),
     Name(Option<u8>, String),
     Subgroup(u8, String),

@@ -400,7 +400,7 @@ impl Draft {
 
     fn layout(&mut self) {
         // Text does not affect geometry. Cache hit rectangles for mouse moves.
-        let empty = vec![String::new(); 108];
+        let empty = vec![String::new(); 109];
         self.hits = self
             .tiles(&empty)
             .into_iter()

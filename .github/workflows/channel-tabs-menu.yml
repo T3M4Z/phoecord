@@ -1,7 +1,7 @@
 name: ChannelTabs Windows context menu tests
 on:
   push:
-    branches: [feat/channel-tabs-rc10]
+    branches: ['feat/channel-tabs-rc*']
     paths:
       - .github/workflows/channel-tabs-menu.yml
       - crates/phoecord-loader/src/hooks/context_menu.rs

@@ -85,6 +85,12 @@ mod tests {
     fn native_only_and_no_unsolicited_navigation_by_default() {
         let tabs = ChannelTabs::default();
         assert_eq!(tabs.manifest().id, ID);
+        assert_eq!(tabs.manifest().version, BUILD);
+        assert_eq!(
+            BUILD.split_once('+').unwrap().0,
+            include_str!("../channel-tabs.version").trim()
+        );
+
         assert!(!tabs.wants(&EventKind::Dispatch { name: "READY" }));
         let settings = crate::settings::specs(ID);
         assert_eq!(settings.len(), OPTIONS.len() + SHORTCUTS.len());

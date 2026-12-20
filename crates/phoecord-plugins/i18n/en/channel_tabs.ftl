@@ -127,3 +127,4 @@ channel-tabs-remove-tree = Including folder contents
 channel-tabs-tab-set = Selected tabs
 channel-tabs-save-set = Save tabs to
 channel-tabs-full-set = Not enough tab slots
+channel-tabs-close-selected = Close unpinned tabs

@@ -170,7 +170,9 @@ fn available(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
             let saved = book.saved_at(tab.route, None).is_some();
             let total = book.favorites.iter().filter(|r| **r == tab.route).count();
             let act = |i: usize, icon, op| Item::action(t, i, icon, Send(Input::Gesture(slot, op)));
-            rows.push(act(0, "⧉", Gesture::Duplicate));
+            if book.tabs.len() < crate::ui::channel_tabs::LIMIT as usize {
+                rows.push(act(0, "⧉", Gesture::Duplicate));
+            }
             let limit = crate::ui::channel_tabs::LIMIT as usize;
             let room = book.favorites.len() < crate::ui::channel_tabs::BOOKMARKS;
             if saved || room {
@@ -284,7 +286,11 @@ fn available(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
                 rows.push(Item::action(t, 82, "＋", Choices(add)));
             }
         }
-        OpenFavorite(i) => rows.push(lib(23, "↗", Library::OpenBackground(i))),
+        OpenFavorite(i) => {
+            let mut item = lib(23, "↗", Library::OpenBackground(i));
+            item.note = Some(t[99].clone());
+            rows.push(item);
+        }
         Divider(_) => {}
         _ => {}
     }
@@ -977,6 +983,7 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
     if let Some(action) = command {
         bridge.dirty.store(true, Ordering::Release);
         bridge.trace("channel tabs: menu action");
+        super::drag::reset();
         match action {
             Command::Design => super::editor::design(bridge, frame),
             Command::Editor(i) => super::editor::open(bridge, frame, i),
@@ -1656,7 +1663,7 @@ mod tests {
             (10., 10.),
             620.,
         );
-        assert!(event(&bridge, &frame, 22., 68., Mouse::Move));
+        assert!(event(&bridge, &frame, 22., 78., Mouse::Move));
         assert_eq!(MENU.with(|m| m.borrow().as_ref().unwrap().lists.len()), 2);
         let child = MENU.with(|m| {
             let menu = m.borrow();
@@ -1702,7 +1709,10 @@ mod tests {
         let (x, y) = MENU.with(|m| {
             let m = m.borrow();
             let child = &m.as_ref().unwrap().lists[1];
-            (child.x + 12., child.y + 55.)
+            (
+                child.x + 12.,
+                child.y + child.pad + child.rows[0].height + SEP + 10.,
+            )
         });
         assert!(event(&bridge, &frame, x, y, Mouse::Move));
         assert_eq!(depth(), 3);

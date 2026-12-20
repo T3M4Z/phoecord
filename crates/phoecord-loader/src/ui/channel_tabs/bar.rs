@@ -600,6 +600,7 @@ impl Bar {
                 "tab-set",
                 "save-set",
                 "full-set",
+                "close-selected",
             ]
             .iter()
             .map(|k| labels.get(&format!("channel-tabs-{k}")))

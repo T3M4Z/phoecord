@@ -125,6 +125,22 @@ impl Session {
         self.bar.gesture(slot, op, &mut self.tabs, self.options)
     }
 
+    #[cfg(any(windows, test))]
+    pub fn close_selected(&mut self, slots: &[u8]) -> Option<Route> {
+        // Removing the active slot last avoids navigating through intermediate neighbours.
+        let active = self.tabs.active();
+        for &s in slots {
+            if Some(s) != active {
+                self.press(Control::Edit(Action::Close(s)));
+            }
+        }
+        if let Some(s) = active
+            && slots.contains(&s)
+        {
+            return self.press(Control::Edit(Action::Close(s)));
+        }
+        None
+    }
     pub fn press(&mut self, control: Control) -> Option<Route> {
         self.notice = None;
         self.bar.press(control, &mut self.tabs, self.options)
@@ -245,4 +261,23 @@ impl Session {
             notice.map(|k| labels.get(k)),
         )
     }
+}
+
+#[test]
+fn close_selection_preserves_pins_and_only_requests_the_final_neighbor() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut session = Session::load(tmp.path(), 42, Options::default());
+    let route = |i: u64| Route {
+        channel: 1000000000000000001 + i,
+        guild: None,
+    };
+    for i in 0..4 {
+        session.tabs.observe(route(i), true);
+    }
+    session.tabs.book.tabs[1].pinned = true;
+    session.tabs.book.to_rail(0, 3, None);
+    assert_eq!(session.close_selected(&[3, 1, 2]), Some(route(1)));
+    assert_eq!(session.tabs.book.tabs.len(), 2);
+    assert_eq!(session.tabs.book.rails, [(0, 2)]);
+    assert!(session.tabs.book.valid());
 }
