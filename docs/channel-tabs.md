@@ -6,6 +6,8 @@ ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.co
 
 ## RC8 handoff
 
+[RC8 Windows x86_64 pre-release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.4.0-rc.8) points to `a05db8f1`. [Packaging and targeted tests](https://github.com/T3M4Z/phoecord/actions/runs/50623689499) and [Windows menu and settings suites](https://github.com/T3M4Z/phoecord/actions/runs/50623855041) passed. The downloaded ZIP SHA-256 is `863c299aa709efad4db679bf467d939d26938fa2f6a9628624455d976bf44e8b`. Both checksums, CRCs, AMD64 headers, guide and diagnostic script were verified before publication. Locally, 46 ChannelTabs loader tests, formatting, workspace Clippy and six diagnostic tests passed. Two additional Linux context menu tests could not read local memory because this kernel returned ENOSYS for process_vm_readv. Those tests passed on Windows. None of these checks verifies the signed-in Phoenix UI.
+
 Start with the [Russian acceptance checklist](../scripts/package/channel-tabs.ru.md). The working branch is `feat/channel-tabs-rc8`, based on RC7 at `9f16c22e`. Keep the existing app mount and paired renders. There is no need to rediscover the surface.
 
 - The Windows strip draws a passive drag copy at the cursor. It reads the original geometry even while that overlay is visible. Move a favourite onto the central 52% of a folder to file it inside, or onto either edge to position it alongside. A tab dropped on a group saves the route without closing its tab.
