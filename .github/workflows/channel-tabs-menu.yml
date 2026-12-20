@@ -1,0 +1,29 @@
+name: ChannelTabs Windows context menu tests
+on:
+  push:
+    branches: [feat/channel-tabs-rc8]
+    paths:
+      - .github/workflows/channel-tabs-menu.yml
+      - crates/phoecord-loader/src/hooks/context_menu.rs
+      - crates/phoecord-loader/src/hooks/channel_tabs/**
+      - crates/phoecord-plugins/src/channel_tabs.rs
+
+permissions:
+  contents: read
+
+jobs:
+  menus:
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check native menu targets, plugin coexistence and settings
+        shell: bash
+        run: |
+          cargo test --locked -p phoecord-loader --lib hooks::context_menu
+          cargo test --locked -p phoecord-loader --lib ui::section
+          cargo test --locked -p phoecord-plugins --lib menu
