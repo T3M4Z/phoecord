@@ -352,6 +352,7 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
 }
 
 struct List {
+    owner: Option<u64>,
     pad: f32,
     gap: f32,
     width: f32,
@@ -395,6 +396,7 @@ impl List {
             .min(if members { 232. } else { 288. })
             .min(w);
         let mut list = Self {
+            owner: None,
             pad: if members { 4. } else { PAD },
             gap: if members { 3. } else { 0. },
             width,
@@ -453,6 +455,8 @@ impl List {
 }
 
 struct Menu {
+    account: u64,
+    channel: u64,
     folder: Option<Control>,
     painted: bool,
     private: bool,
@@ -462,6 +466,126 @@ struct Menu {
     lists: Vec<List>,
     pressed: Option<(usize, usize, bool)>,
 }
+// A folder list survives edits. Command lists, hover and pressed indices
+// belong to exactly one snapshot. Rebuild from UIDs, never replay an input.
+fn anchor(frame: &Snapshot, control: Control) -> Option<(f32, f32)> {
+    let p = &frame.panel;
+    let mut bottom = if p.compact { 22. } else { 32. };
+    for start in p.favorite_rows() {
+        bottom += if p.compact { 26. } else { 32. };
+        let mut x = 3.;
+        for (b, w) in p.cells(start) {
+            if b.control == control {
+                return Some((x, bottom + 3.));
+            }
+            x += w;
+        }
+    }
+    None
+}
+impl Menu {
+    fn retain_folders(&mut self) {
+        self.pressed = None;
+        self.lists
+            .truncate(self.lists.iter().take_while(|v| v.owner.is_some()).count());
+        if let Some(last) = self.lists.last_mut() {
+            last.hover = None;
+        }
+    }
+    fn rebuild(&mut self, frame: &Snapshot) -> bool {
+        use crate::ui::channel_tabs::Entry;
+        if self.account != frame.account
+            || self.channel != frame.channel
+            || self.private != frame.panel.private
+        {
+            return false;
+        }
+        let book = &frame.book;
+        let Some(mut g) = self
+            .lists
+            .iter()
+            .rev()
+            .filter_map(|l| l.owner)
+            .find_map(|uid| {
+                book.groups
+                    .iter()
+                    .position(|v| v.uid == uid)
+                    .map(|i| i as u8)
+            })
+        else {
+            return false;
+        };
+        let mut path = vec![g];
+        while let Some(parent) = book.parent(Entry::Group(g)) {
+            path.push(parent);
+            g = parent;
+        }
+        let root = Control::Folder(g);
+        let Some((x, y)) = anchor(frame, root) else {
+            return false;
+        };
+        self.folder = Some(root);
+        self.width = frame.panel.viewport as f32;
+        self.rev = frame.revision;
+        self.pressed = None;
+        let mut list = List::new(x, y, items(frame, root, false), self.width, self.height);
+        list.owner = Some(book.groups[g as usize].uid);
+        self.lists.clear();
+        for i in path.into_iter().rev().skip(1) {
+            // Follow overflow links when the branch moved beyond the first page.
+            loop {
+                let mut top = list.y + list.pad;
+                let mut found = None;
+                for (j, row) in list.rows.iter().enumerate() {
+                    if row.line {
+                        top += SEP
+                    }
+                    match &row.command {
+                        Command::Branch(k) if *k == i => {
+                            found = Some((j, items(frame, Control::Folder(i), false), false));
+                            break;
+                        }
+                        Command::Choices(more) => {
+                            found = Some((j, more.clone(), true));
+                            break;
+                        }
+                        _ => {}
+                    }
+                    top += row.height + list.gap;
+                }
+                let Some((j, rows, more)) = found else {
+                    return false;
+                };
+                list.hover = Some(j);
+                let mut child = list.child(rows, top, self.width, self.height);
+                child.owner = if more {
+                    list.owner
+                } else {
+                    Some(book.groups[i as usize].uid)
+                };
+                self.lists.push(list);
+                list = child;
+                if !more {
+                    break;
+                }
+            }
+        }
+        self.lists.push(list);
+        true
+    }
+}
+pub(super) fn finish_edit(bridge: &Bridge) {
+    MENU.with_borrow_mut(|state| {
+        if let Some(menu) = state {
+            menu.retain_folders();
+            if menu.lists.is_empty() {
+                *state = None;
+            }
+            bridge.dirty.store(true, Ordering::Release);
+        }
+    });
+}
+
 thread_local! {static MENU:RefCell<Option<Menu>>=const{RefCell::new(None)};}
 
 #[cfg(windows)]
@@ -536,23 +660,8 @@ pub(super) fn open(
     point: (f32, f32),
     height: f32,
 ) {
-    let p = &frame.panel;
-
     let folder = (!context && matches!(control, Control::Folder(_))).then_some(control);
-    let mut point = point;
-    if folder.is_some() {
-        let mut bottom = if p.compact { 22. } else { 32. };
-        for start in p.favorite_rows() {
-            bottom += if p.compact { 26. } else { 32. };
-            let mut x = 3.;
-            for (b, w) in p.cells(start) {
-                if b.control == control {
-                    point = (x, bottom + 3.);
-                }
-                x += w;
-            }
-        }
-    }
+    let point = folder.and_then(|c| anchor(frame, c)).unwrap_or(point);
     let rows = items(frame, control, context);
     show(bridge, frame, folder, point, height, rows);
 }
@@ -601,14 +710,20 @@ fn show(
         return;
     }
     MENU.with(|cell| {
+        let mut list = List::new(point.0, point.1, rows, width, height);
+        if let Some(Control::Folder(i)) = folder {
+            list.owner = Some(frame.book.groups[i as usize].uid);
+        }
         cell.replace(Some(Menu {
+            account: frame.account,
+            channel: frame.channel,
             folder,
             painted: false,
             private: frame.panel.private,
             rev: frame.revision,
             width,
             height,
-            lists: vec![List::new(point.0, point.1, rows, width, height)],
+            lists: vec![list],
             pressed: None,
         }))
     });
@@ -708,7 +823,11 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
                 _ => None,
             };
             if let Some(children) = children {
-                let sub = list.child(children, top, menu.width, menu.height);
+                let mut sub = list.child(children, top, menu.width, menu.height);
+                sub.owner = match list.rows[index].command {
+                    Command::Branch(i) => Some(frame.book.groups[i as usize].uid),
+                    _ => list.owner,
+                };
                 menu.lists.push(sub);
             }
             bridge.dirty.store(true, Ordering::Release);
@@ -740,8 +859,24 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
                     | Command::SaveNew(_)
                     | Command::Send(_)
             ) {
+                let preserve = matches!(
+                    action,
+                    Command::Sub(_)
+                        | Command::Editor(_)
+                        | Command::Name(_)
+                        | Command::Send(Input::Library(_))
+                ) && !matches!(
+                    action,
+                    Command::Send(Input::Library(
+                        Library::OpenBackground(_) | Library::OpenAll(_)
+                    ))
+                );
                 command = Some(action.clone());
-                *state = None;
+                if preserve && menu.folder.is_some() {
+                    menu.retain_folders();
+                } else {
+                    *state = None;
+                }
             }
         }
         true
@@ -1064,7 +1199,17 @@ pub(super) unsafe fn paint(
             || menu.width != frame.panel.viewport as f32
             || menu.private != frame.panel.private
         {
-            *state = None;
+            if !menu.rebuild(frame) {
+                *state = None;
+                return false;
+            }
+            bridge.trace("channel tabs: folders restored");
+        }
+        if super::editor::active()
+            || crate::ui::modal::shared()
+                .try_lock()
+                .is_ok_and(|m| m.is_open())
+        {
             return false;
         }
         for list in &menu.lists {
@@ -1184,6 +1329,54 @@ mod tests {
             tabs.book.parent(crate::ui::channel_tabs::Entry::Divider(0)),
             Some(1)
         );
+    }
+    #[test]
+    fn path_survives_command_reorder_reparent_and_dissolution() {
+        use crate::ui::channel_tabs::Entry;
+        let (tx, _) = mpsc::sync_channel(5);
+        let bridge = Bridge::new(tx, Arc::new(|_| {}));
+        let mut tabs = Tabs::default();
+        tabs.book.name_group(None, "A");
+        tabs.book.subgroup(0, "B");
+        tabs.book.name_group(None, "C");
+        let snapshot = |tabs: &Tabs, revision| Snapshot {
+            revision,
+            account: 3,
+            channel: 7,
+            book: tabs.book.clone(),
+            panel: Bar::default().panel(
+                tabs,
+                Options {
+                    viewport: 1000,
+                    ..Default::default()
+                },
+                &Labels::new("en".into()),
+                &Default::default(),
+                None,
+            ),
+            awaiting_mount: false,
+        };
+        let f = snapshot(&tabs, 1);
+        open(&bridge, &f, Control::Folder(0), false, (10., 10.), 550.);
+        assert!(event(&bridge, &f, 12., 85., Mouse::Move));
+        finish_edit(&bridge);
+        let mut menu = MENU.take().unwrap();
+        assert_eq!(menu.lists.len(), 2);
+        tabs.library(Library::Insert(Some(1), 0));
+        assert!(menu.rebuild(&snapshot(&tabs, 2)));
+        assert!(matches!(menu.lists[1].rows[0].command, Command::Rule(0)));
+        tabs.book.relocate(&[Entry::Group(1)], Some(2), 0);
+        assert!(menu.rebuild(&snapshot(&tabs, 3)));
+        assert_eq!(menu.folder, Some(Control::Folder(2)));
+        tabs.library(Library::RemoveGroup(1));
+        assert!(menu.rebuild(&snapshot(&tabs, 4)));
+        assert_eq!(menu.folder, Some(Control::Folder(1)));
+        assert_eq!(menu.lists.len(), 1);
+        let mut foreign = snapshot(&tabs, 5);
+        foreign.account = 4;
+        assert!(!menu.rebuild(&foreign));
+        tabs.library(Library::RemoveGroup(1));
+        assert!(!menu.rebuild(&snapshot(&tabs, 6)));
     }
     #[test]
     fn menu_owns_only_the_opening_revision_and_uses_gpui() {

@@ -165,7 +165,9 @@ pub(super) fn check_focus(bridge: &Bridge) {
         keys::cancel();
         drag::reset();
         cancel_drag(bridge);
-        popup::dismiss(bridge);
+        if !super::editor::active() {
+            popup::dismiss(bridge);
+        }
     }
 }
 
@@ -283,7 +285,11 @@ fn handle(m: &MSG) -> bool {
     ) {
         keys::cancel();
         cancel_drag(bridge);
-        popup::dismiss(bridge);
+        if m.message == WM_CAPTURECHANGED || super::editor::active() {
+            popup::finish_edit(bridge);
+        } else {
+            popup::dismiss(bridge);
+        }
         return false;
     }
     if matches!(m.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
@@ -297,7 +303,7 @@ fn handle(m: &MSG) -> bool {
         .map_or(true, |m| m.is_open())
     {
         cancel_drag(bridge);
-        popup::dismiss(bridge);
+        popup::finish_edit(bridge);
         return false;
     }
     let caption = m.wParam == HTCAPTION as usize;
@@ -399,7 +405,7 @@ fn handle(m: &MSG) -> bool {
                 cancel_drag(bridge);
                 if let Some(input) = input {
                     drag::reset();
-                    popup::dismiss(bridge);
+                    popup::finish_edit(bridge);
                     let _ = bridge.tx.try_send(Message::Action(rev, input));
                     bridge.trace("channel tabs: drop submitted");
                 }
