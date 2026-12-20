@@ -190,10 +190,7 @@ impl Session {
                 return self.press(Control::Edit(Action::Select(slot)));
             }
             Favorite => {
-                let list = &mut self.tabs.book.favorites;
-                if !list.contains(&route) && list.len() < LIMIT as usize {
-                    list.push(route);
-                }
+                self.tabs.book.save_copies(&[route], None, u8::MAX);
             }
             Group(i) => self.tabs.save_route(route, Destination::Existing(i)),
             Create(name) => self.tabs.save_route(route, Destination::New(&name)),
@@ -216,7 +213,10 @@ impl Session {
         self.data.clear();
         // Duplicates share their label and read state.
         for i in 0..self.tabs.book.favorites.len() {
-            self.refresh_one(self.tabs.book.favorites[i], lookup);
+            let route = self.tabs.book.favorites[i];
+            if !self.data.contains_key(&route) {
+                self.refresh_one(route, lookup);
+            }
         }
         for i in 0..self.tabs.book.tabs.len() {
             let route = self.tabs.book.tabs[i].route;

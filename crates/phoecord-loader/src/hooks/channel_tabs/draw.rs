@@ -440,6 +440,38 @@ pub(super) unsafe fn mount(
         // SAFETY: the row takes each button exactly once.
         rows.push(unsafe { make(builders, block) }.ok_or("row layout unavailable")?);
     }
+    #[cfg(any(windows, test))]
+    if panel.favorites.is_empty() && !panel.hide_fav && super::drag::tab_drag() {
+        let style = Style {
+            height: Some(Length::Px(if panel.compact { 22. } else { 28. })),
+            text_size: Some(12.),
+            background: Some(Hsla::rgb(
+                if super::drag::cue(Control::More).is_some() {
+                    0x4752c4
+                } else {
+                    0x303238
+                },
+                0.9,
+            )),
+            justify: Some(Justify::Center),
+            ..row_style()
+        };
+        let text = intern(&panel.menu[62]).ok_or("drop label unavailable")?;
+        // SAFETY: passive temporary target owned by this render.
+        rows.push(
+            unsafe {
+                make(
+                    builders,
+                    Block {
+                        style,
+                        children: &[Child::Text(text)],
+                        ..Block::default()
+                    },
+                )
+            }
+            .ok_or("drop row unavailable")?,
+        );
+    }
     for start in panel.favorite_rows() {
         let mut children = Vec::new();
         for (b, width) in panel.cells(start) {

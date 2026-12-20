@@ -12,6 +12,8 @@ pub mod store;
 mod tree;
 
 pub const LIMIT: u8 = 32;
+pub const BOOKMARKS: usize = 96;
+pub const GALLERY: usize = 16;
 
 /// A missing server means a confirmed direct message, never an unknown guild.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -46,6 +48,7 @@ pub struct Tab {
 /// Positions are addressed only within a checked book revision.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Group {
+    pub uid: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rgb: Option<u32>,
     /// 10 by 10, packed RGBA. Never store an imported filename or URL.
@@ -76,6 +79,8 @@ pub enum Library {
     Insert(Option<u8>, u8),
     Put(bar::Control, Option<u8>, u8),
     RemoveFavorite(u8),
+    RemoveAll(u8),
+    CopyTo(u8, Option<u8>),
     OpenBackground(u8),
 }
 
@@ -91,7 +96,7 @@ pub(crate) fn valid_name(s: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Entry {
     Group(u8),
-    Channel(u64),
+    Bookmark(u8),
     Divider(u8),
 }
 
@@ -99,6 +104,8 @@ pub enum Entry {
 /// or unconfirmed destinations are needed to resume a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Book {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gallery: Vec<Vec<u32>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub order: Vec<Entry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -143,7 +150,7 @@ impl Book {
         use bar::Control::*;
         match c {
             Folder(i) if (i as usize) < self.groups.len() => Some(Entry::Group(i)),
-            OpenFavorite(i) => Some(Entry::Channel(self.favorites.get(i as usize)?.channel)),
+            OpenFavorite(i) if (i as usize) < self.favorites.len() => Some(Entry::Bookmark(i)),
             Divider(i)
                 if self.order.contains(&Entry::Divider(i))
                     || self.parent(Entry::Divider(i)).is_some() =>
@@ -155,12 +162,10 @@ impl Book {
     }
     pub fn sequence(&self) -> Vec<Entry> {
         let mut seq = self.order.clone();
-        for e in (0..self.groups.len()).map(|i| Entry::Group(i as u8)).chain(
-            self.favorites
-                .iter()
-                .filter(|r| self.group_of(r.channel).is_none())
-                .map(|r| Entry::Channel(r.channel)),
-        ) {
+        for e in (0..self.groups.len())
+            .map(|i| Entry::Group(i as u8))
+            .chain((0..self.favorites.len()).map(|i| Entry::Bookmark(i as u8)))
+        {
             if !seq.contains(&e) && self.parent(e).is_none() {
                 seq.push(e);
             }
@@ -187,6 +192,13 @@ impl Book {
                 }
             }
             None if self.groups.len() < LIMIT as usize => self.groups.push(Group {
+                uid: self
+                    .groups
+                    .iter()
+                    .map(|g| g.uid)
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1),
                 name: name.to_owned(),
                 members: vec![],
                 color: 0,
@@ -197,16 +209,13 @@ impl Book {
             _ => {}
         }
     }
+    #[cfg(test)]
     pub fn group_of(&self, channel: u64) -> Option<u8> {
-        self.parent(Entry::Channel(channel))
+        self.favorites
+            .iter()
+            .position(|r| r.channel == channel)
+            .and_then(|i| self.parent(Entry::Bookmark(i as u8)))
     }
-    pub fn remove_favorite(&mut self, i: usize) {
-        if i < self.favorites.len() {
-            let r = self.favorites.remove(i);
-            self.detach(Entry::Channel(r.channel));
-        }
-    }
-
     pub fn tab(&self, slot: u8) -> Option<&Tab> {
         self.tabs.iter().find(|t| t.slot == slot)
     }
@@ -233,7 +242,12 @@ impl Book {
     }
 
     pub fn valid(&self) -> bool {
-        self.groups.len() <= LIMIT as usize
+        self.gallery.len() <= GALLERY
+            && self.gallery.iter().all(|p| p.len() == 100)
+            && self.groups.len() <= LIMIT as usize
+            && self.groups.iter().enumerate().all(|(i, g)| {
+                g.uid > 0 && g.uid < u64::MAX && !self.groups[..i].iter().any(|o| o.uid == g.uid)
+            })
             && self.tree_valid()
             && self.groups.iter().all(|g| {
                 g.color as usize <= COLORS.len()
@@ -242,12 +256,12 @@ impl Book {
                     && (g.pixels.is_empty() || (g.pixels.len() == 100 && g.icon == 0))
                     && valid_name(&g.name)
             })
-            && self.favorites.len() <= usize::from(LIMIT)
+            && self.favorites.len() <= BOOKMARKS
             && self.favorites.iter().enumerate().all(|(i, route)| {
                 route.valid()
                     && !self.favorites[..i]
                         .iter()
-                        .any(|r| r.channel == route.channel)
+                        .any(|r| r.channel == route.channel && r.guild != route.guild)
             })
             && self.tabs.len() <= usize::from(LIMIT)
             && self.tabs.iter().enumerate().all(|(i, tab)| {
@@ -305,12 +319,12 @@ impl Tabs {
             return;
         }
         let book = &mut self.book;
-        let index = book
-            .favorites
-            .iter()
-            .position(|r| r.channel == route.channel)
-            .unwrap_or(book.favorites.len());
-        if index >= LIMIT as usize || book.favorites.get(index).is_some_and(|r| *r != route) {
+        if book.favorites.len() >= BOOKMARKS
+            || book
+                .favorites
+                .iter()
+                .any(|r| r.channel == route.channel && *r != route)
+        {
             return;
         }
         let group = match destination {
@@ -325,12 +339,7 @@ impl Tabs {
             }
             _ => return,
         };
-        if index == book.favorites.len() {
-            book.favorites.push(route);
-        }
-        if book.group_of(route.channel) != Some(group) {
-            self.library(Library::Assign(index as u8, Some(group)));
-        }
+        book.save_copies(&[route], Some(group), u8::MAX);
     }
 
     pub fn library(&mut self, op: Library) {
@@ -367,15 +376,23 @@ impl Tabs {
             SaveTab(slot, g) => self.save_tab(slot, Destination::Existing(g)),
             Assign(i, to) => self.library(Put(bar::Control::OpenFavorite(i), to, u8::MAX)),
             RemoveGroup(i) if (i as usize) < book.groups.len() => book.dissolve(i),
+            RemoveAll(s) => {
+                if let Some(r) = book.tab(s).map(|t| t.route) {
+                    book.remove_all(r);
+                }
+            }
+            CopyTo(i, parent) => {
+                if let Some(&r) = book.favorites.get(i as usize) {
+                    book.save_copies(&[r], parent, u8::MAX);
+                }
+            }
             RemoveFavorite(i) => book.remove_favorite(i as usize),
             OpenAll(i) => {
                 let routes = book
                     .walk(Some(i))
                     .into_iter()
                     .filter_map(|e| match e {
-                        Entry::Channel(c) => {
-                            book.favorites.iter().find(|r| r.channel == c).copied()
-                        }
+                        Entry::Bookmark(i) => book.favorites.get(i as usize).copied(),
                         _ => None,
                     })
                     .collect::<Vec<_>>();
@@ -652,9 +669,9 @@ mod tests {
         for _ in 0..2 {
             tabs.library(Library::SaveTab(0, 1));
         }
-        assert_eq!(tabs.book.favorites, [A]);
-        assert_eq!(tabs.book.groups[1].members, [Entry::Channel(A.channel)]);
-        assert!(tabs.book.groups[0].members.is_empty());
+        assert_eq!(tabs.book.favorites, [A, A]);
+        assert_eq!(tabs.book.groups[1].members, [Entry::Bookmark(1)]);
+        assert_eq!(tabs.book.groups[0].members, [Entry::Bookmark(0)]);
         assert_eq!(tabs.book.tabs, before.tabs);
         assert_eq!(tabs.book.selected, before.selected);
         assert_eq!(tabs.pending, Some(2));

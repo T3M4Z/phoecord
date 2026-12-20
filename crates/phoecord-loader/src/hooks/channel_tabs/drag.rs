@@ -3,7 +3,7 @@
 use super::{Input, Snapshot, draw};
 use crate::ui::channel_tabs::{
     Action::Select,
-    Book, Entry, LIMIT, Library, Route,
+    Book, Entry, Route,
     bar::{
         Control::{self, *},
         Gesture,
@@ -125,7 +125,7 @@ fn collection(source: Control) -> Vec<Control> {
 pub(super) enum Batch {
     Shelf(Vec<Entry>, Option<u8>, u8),
     Tabs(Vec<u8>, usize),
-    Save(Vec<u8>, u8),
+    Save(Vec<Route>, Option<u8>, u8),
 }
 impl Batch {
     pub(super) fn apply(self, book: &mut Book) {
@@ -144,46 +144,10 @@ impl Batch {
                 book.tabs.retain(|t| !slots.contains(&t.slot));
                 book.tabs.splice(at..at, moving);
             }
-            Self::Save(slots, g) => {
-                let Some(routes) = saveable(book, &slots, g) else {
-                    return;
-                };
-                let entries: Vec<_> = routes.iter().map(|r| Entry::Channel(r.channel)).collect();
-                for route in routes {
-                    if !book.favorites.contains(&route) {
-                        book.favorites.push(route);
-                    }
-                }
-                book.relocate(&entries, Some(g), u8::MAX);
-            }
+            Self::Save(routes, parent, at) => book.save_copies(&routes, parent, at),
         }
     }
 }
-fn saveable(book: &Book, slots: &[u8], g: u8) -> Option<Vec<Route>> {
-    if g as usize >= book.groups.len() {
-        return None;
-    }
-    let mut routes = Vec::new();
-    let mut n = book.favorites.len();
-    for &slot in slots {
-        let r = book.tab(slot)?.route;
-        if routes.contains(&r) {
-            continue;
-        }
-        if book
-            .favorites
-            .iter()
-            .any(|other| other.channel == r.channel && *other != r)
-        {
-            return None;
-        }
-        n += usize::from(!book.favorites.contains(&r));
-        routes.push(r);
-    }
-    (n <= LIMIT as usize && routes.iter().any(|r| book.group_of(r.channel) != Some(g)))
-        .then_some(routes)
-}
-
 fn plan(
     f: &Snapshot,
     source: Control,
@@ -222,18 +186,26 @@ fn plan(
                     Some((edge, Input::Batch(Batch::Tabs(slots, pos))))
                 }
             }
-            Folder(g) => {
-                saveable(book, &slots, g)?;
-                Some((
-                    Cue::Inside,
-                    if slots.len() == 1 {
-                        Input::Library(Library::SaveTab(a, g))
-                    } else {
-                        Input::Batch(Batch::Save(slots, g))
-                    },
-                ))
+            _ => {
+                let (cue, parent, at) = match dest {
+                    Folder(g) if inside => (Cue::Inside, Some(g), u8::MAX),
+                    More => (Cue::Edge(true), None, book.sequence().len() as u8),
+                    _ => {
+                        let e = book.entry(dest)?;
+                        (edge, book.parent(e), book.boundary(dest)? + u8::from(after))
+                    }
+                };
+                let routes = slots
+                    .into_iter()
+                    .map(|s| book.tab(s).map(|t| t.route))
+                    .collect::<Option<Vec<_>>>()?;
+                if !book.can_save(&routes, parent)
+                    || (at == u8::MAX && routes.iter().all(|r| book.saved_at(*r, parent).is_some()))
+                {
+                    return None;
+                }
+                Some((cue, Input::Batch(Batch::Save(routes, parent, at))))
             }
-            _ => None,
         };
     }
     let entries = sources
@@ -323,8 +295,43 @@ pub(super) fn side(f: &Snapshot, c: Control, x: f32) -> Option<(Control, bool, b
     None
 }
 
-/// A passive, offset ghost. No click listeners, ids or hit blocking. The
-/// pointer adapter continues to test the original immutable strip geometry.
+pub(super) fn tab_drag() -> bool {
+    CURRENT
+        .get()
+        .is_some_and(|v| matches!(v.source, Edit(Select(_))))
+}
+
+// Whitespace after a row means after its last visible item (including on
+// overflow pages). The first ever save has its own temporary landing row.
+pub(super) fn gap(f: &Snapshot, x: f32, y: f32) -> Option<(Control, bool, bool)> {
+    let p = &f.panel;
+    if p.hide_fav || x < 3. || x >= p.viewport as f32 {
+        return None;
+    }
+    let top = if p.compact { 26. } else { 36. };
+    let height = if p.compact { 26. } else { 32. };
+    if y < top {
+        return None;
+    }
+    let row = ((y - top) / height).floor() as usize;
+    if p.favorites.is_empty() {
+        return (row == 0).then_some((More, true, false));
+    }
+    let start = p.favorite_rows().nth(row)?;
+    let mut end = 3.;
+    let mut last = None;
+    for (b, w) in p.cells(start) {
+        end += w;
+        last = Some(b.control);
+    }
+    (x >= end).then_some((last?, true, false))
+}
+
+fn preview_rows(count: usize, h: i32) -> usize {
+    count.min((h.max(0) as usize / 84).clamp(1, 6))
+}
+
+/// Passive overlay, no handlers. The height budget includes a remainder row.
 #[cfg(windows)]
 pub(super) unsafe fn ghost(
     builders: &crate::hooks::element::Builders,
@@ -333,89 +340,139 @@ pub(super) unsafe fn ghost(
     frame: &Snapshot,
 ) -> Option<()> {
     use crate::hooks::{
-        element::{Block, Placement},
+        element::{Block, Child, Placement, intern},
         style::{Align, Direction, Edges, Hsla, Length, Style},
     };
     let preview = CURRENT.get()?;
     let panel = &frame.panel;
-    let divider = crate::ui::channel_tabs::bar::Button::new(preview.source, "");
-    let b = panel
-        .strip
-        .iter()
-        .chain(&panel.favorites)
-        .chain(&panel.all_favs)
-        .chain(&panel.folders)
-        .find(|b| b.control == preview.source)
-        .or_else(|| matches!(preview.source, Divider(_)).then_some(&divider))?;
-    let count = collection(preview.source).len();
-    let width = if matches!(b.control, Divider(_)) {
-        18.
-    } else {
-        let text: f32 = b
-            .label
-            .chars()
-            .map(|c| crate::ui::channel_tabs::bar::advance(c, 13.))
-            .sum();
-        (text
-            + if panel.icons.contains_key(&b.control.key())
-                || panel.decoration(b.control).1.is_some()
-                || panel.artwork(b.control).is_some()
-            {
-                44.
-            } else {
-                18.
-            })
-        .clamp(44., 220.)
-    };
+    let items = collection(preview.source);
     let (x, y, h) = preview.point;
-    let left = if x as f32 + 16. + width > panel.viewport as f32 {
-        x as f32 - width - 12.
+    let n = items.len();
+    let expanded = panel.drag_list && n > 1;
+    let budget = if expanded { preview_rows(n, h) } else { 1 };
+    let show = if expanded && n > budget && budget > 1 {
+        budget - 1
     } else {
+        budget
+    };
+    let width = if expanded {
+        208.
+    } else {
+        let text = panel
+            .strip
+            .iter()
+            .chain(&panel.folders)
+            .chain(&panel.all_favs)
+            .find(|b| b.control == preview.source)
+            .map_or(0., |b| {
+                b.label
+                    .chars()
+                    .map(|c| crate::ui::channel_tabs::bar::advance(c, 13.))
+                    .sum::<f32>()
+            });
+        (text + if n > 1 { 86. } else { 46. }).clamp(44., 252.)
+    }
+    .min(panel.viewport as f32);
+    let height = budget as f32 * 26.;
+    let left = if x as f32 + 14. + width <= panel.viewport as f32 {
         x as f32 + 14.
+    } else {
+        x as f32 - width - 14.
+    };
+    let top = if y as f32 + 14. + height <= h as f32 {
+        y as f32 + 14.
+    } else {
+        y as f32 - height - 14.
     };
     let at = Placement {
-        right: left.clamp(0., (panel.viewport as f32 - width).max(0.)),
-        top: (y as f32 + 15.).clamp(0., (h as f32 - 32.).max(0.)),
+        right: left.max(0.),
+        top: top.max(0.),
         from_left: true,
         from_bottom: false,
     };
-    // SAFETY: same builders and live result as the strip. Every child is fresh.
-    let mut parts = unsafe { draw::content(builders, panel, b, width, 13., true, false) }?;
-    let width = if count > 1 {
-        use crate::hooks::element::{Child, intern};
-        parts.insert(0, Child::Text(intern(&format!("×{count}"))?));
-        width + 40.
-    } else {
-        width
-    };
-    let at = Placement {
-        right: at.right.min((panel.viewport as f32 - width).max(0.)),
-        ..at
-    };
-    let block = Block {
-        style: Style {
+    let mut rows = Vec::new();
+    for i in 0..budget {
+        let mut parts = vec![];
+        let mut color = 0xffffff;
+        if i == show {
+            parts.push(Child::Text(intern(&format!("+ {}", n - show))?));
+        } else {
+            let c = if budget == 1 {
+                preview.source
+            } else {
+                items[i]
+            };
+            let count = n > 1 && budget == 1;
+            if count {
+                parts.push(Child::Text(intern(&format!("×{n}"))?));
+            }
+            if matches!(c, Divider(_)) {
+                parts.push(Child::Text("────────────"));
+            } else {
+                let b = panel
+                    .strip
+                    .iter()
+                    .chain(&panel.folders)
+                    .chain(&panel.all_favs)
+                    .find(|b| b.control == c)?;
+                color = panel.decoration(c).0.unwrap_or(color);
+                // SAFETY: fresh passive contents from this validated frame.
+                parts.extend(unsafe {
+                    draw::content(
+                        builders,
+                        panel,
+                        b,
+                        width - if count { 40. } else { 0. },
+                        13.,
+                        true,
+                        false,
+                    )
+                }?);
+            }
+        }
+        let style = Style {
             flex: Some(Direction::Row),
             align: Some(Align::Center),
             gap: Some(6.),
             padding: Some(Edges::xy(6., 0.)),
             width: Some(Length::Px(width)),
-            height: Some(Length::Px(28.)),
-            radius: Some(6.),
-            text_color: Some(Hsla::rgb(
-                panel.decoration(b.control).0.unwrap_or(0xffffff),
-                0.94,
-            )),
+            height: Some(Length::Px(26.)),
+            text_color: Some(Hsla::rgb(color, 0.96)),
             text_size: Some(13.),
-            background: Some(Hsla::rgb(0x454b68, 0.83)),
             clip: true,
             ..Style::default()
-        },
-        children: &parts,
-        ..Block::default()
+        };
+        // SAFETY: each row consumes its own children once.
+        rows.push(unsafe {
+            draw::make(
+                builders,
+                Block {
+                    style,
+                    children: &parts,
+                    ..Block::default()
+                },
+            )
+        }?);
+    }
+    let style = Style {
+        flex: Some(Direction::Column),
+        width: Some(Length::Px(width)),
+        height: Some(Length::Px(height)),
+        radius: Some(6.),
+        background: Some(Hsla::rgb(0x454b68, 0.89)),
+        clip: true,
+        ..Style::default()
     };
-    // SAFETY: one new passive overlay, never retained across frames.
+    // SAFETY: one noninteractive layer above the current root.
     unsafe {
-        let child = draw::make(builders, block)?;
+        let child = draw::make(
+            builders,
+            Block {
+                style,
+                children: &rows,
+                ..Block::default()
+            },
+        )?;
         builders.overlay(mem, out, &[child], at).ok()?.then_some(())
     }
 }
@@ -424,9 +481,63 @@ pub(super) unsafe fn ghost(
 mod tests {
     use super::*;
     use crate::ui::channel_tabs::{
-        Route, Tabs,
+        Library, Route, Tabs,
         bar::{Bar, Labels, Options},
     };
+    #[test]
+    fn tab_drop_uses_empty_shelf_and_distinguishes_edge_from_inside() {
+        let mut tabs = Tabs::default();
+        for i in 0..2 {
+            tabs.observe(
+                Route {
+                    channel: 1000000000000000001 + i,
+                    guild: None,
+                },
+                true,
+            );
+        }
+        let mut f = Snapshot {
+            revision: 88,
+            account: 1,
+            channel: 2,
+            book: tabs.book,
+            panel: Default::default(),
+            awaiting_mount: false,
+        };
+        f.panel.viewport = 900;
+        let a = Edit(Select(0));
+        let b = Edit(Select(1));
+        choose(&f, b, false, true);
+        choose(&f, a, false, true);
+        let (_, Some(Input::Batch(op))) = preview(&f, b, gap(&f, 14., 43.), (14., 43., 600.))
+        else {
+            panic!()
+        };
+        assert!(tab_drag());
+        op.apply(&mut f.book);
+        clear();
+        f.book.name_group(None, "A");
+        f.book.relocate(&[Entry::Group(0)], None, 0);
+        let (Cue::Inside, Input::Batch(op)) = plan(&f, b, Folder(0), true, true).unwrap() else {
+            panic!()
+        };
+        op.apply(&mut f.book);
+        let (Cue::Edge(false), Input::Batch(op)) = plan(&f, b, Folder(0), false, false).unwrap()
+        else {
+            panic!()
+        };
+        op.apply(&mut f.book);
+        assert_eq!(
+            f.book.sequence(),
+            [Entry::Bookmark(0), Entry::Bookmark(1), Entry::Group(0)]
+        );
+        assert_eq!(f.book.favorites.len(), 4);
+        assert_eq!(f.book.tabs.len(), 2);
+        assert!(f.book.valid());
+        assert_eq!(preview_rows(40, 300), 3);
+        assert_eq!(preview_rows(40, 1024), 6);
+        reset();
+    }
     #[test]
     fn mixed_selection_keeps_visual_order_across_a_nested_move() {
         let mut tabs = Tabs::default();
@@ -467,11 +578,7 @@ mod tests {
         assert!(f.book.valid());
         assert_eq!(
             f.book.list(Some(1)),
-            [
-                Entry::Group(0),
-                Entry::Divider(0),
-                Entry::Channel(f.book.favorites[1].channel)
-            ]
+            [Entry::Group(0), Entry::Divider(0), Entry::Bookmark(1)]
         );
         f.revision += 1;
         sync(f.revision);
@@ -506,7 +613,7 @@ mod tests {
             panic!()
         };
         op.apply(&mut f.book);
-        assert_eq!(f.book.favorites.len(), 4);
+        assert_eq!(f.book.favorites.len(), 6);
         assert_eq!(f.book.tabs.len(), 4);
         assert_eq!(f.book.groups[1].members.len(), 2);
         assert!(f.book.valid());

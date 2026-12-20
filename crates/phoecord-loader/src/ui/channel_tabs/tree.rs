@@ -23,9 +23,7 @@ impl Book {
     pub fn control(&self, e: Entry) -> Option<Control> {
         Some(match e {
             Entry::Group(i) => Control::Folder(i),
-            Entry::Channel(c) => {
-                Control::OpenFavorite(self.favorites.iter().position(|r| r.channel == c)? as u8)
-            }
+            Entry::Bookmark(i) => Control::OpenFavorite(i),
             Entry::Divider(i) => Control::Divider(i),
         })
     }
@@ -71,7 +69,7 @@ impl Book {
                                 && self.parent(e).is_none_or(|p| !self.contains_group(i, p))
                         }
                         Entry::Divider(i) => (i as usize) < DIVIDERS,
-                        Entry::Channel(c) => self.favorites.iter().any(|r| r.channel == c),
+                        Entry::Bookmark(i) => (i as usize) < self.favorites.len(),
                     }
             })
     }
@@ -106,7 +104,7 @@ impl Book {
                             || parent.is_some_and(|p| self.contains_group(i, p))
                     }
                     Entry::Divider(i) => i as usize >= DIVIDERS,
-                    Entry::Channel(c) => !self.favorites.iter().any(|r| r.channel == c),
+                    Entry::Bookmark(i) => i as usize >= self.favorites.len(),
                 }
             {
                 return;
@@ -147,6 +145,96 @@ impl Book {
         self.name_group(None, name);
         if i < self.groups.len() {
             self.relocate(&[Entry::Group(i as u8)], Some(parent), u8::MAX);
+        }
+    }
+}
+
+impl Book {
+    pub fn saved_at(&self, r: super::Route, parent: Option<u8>) -> Option<u8> {
+        self.favorites.iter().enumerate().find_map(|(i, &route)| {
+            (route == r && self.parent(Entry::Bookmark(i as u8)) == parent).then_some(i as u8)
+        })
+    }
+    pub fn can_save(&self, routes: &[super::Route], parent: Option<u8>) -> bool {
+        !routes.is_empty()
+            && parent.is_none_or(|p| (p as usize) < self.groups.len())
+            && routes.iter().enumerate().all(|(i, r)| {
+                r.valid()
+                    && !self
+                        .favorites
+                        .iter()
+                        .chain(&routes[..i])
+                        .any(|prev| prev.channel == r.channel && prev != r)
+            })
+            && self.favorites.len()
+                + routes
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, r)| {
+                        !routes[..*i].contains(r) && self.saved_at(**r, parent).is_none()
+                    })
+                    .count()
+                <= super::BOOKMARKS
+    }
+    // The drop boundary belongs to the original list. An existing bookmark at
+    // this destination participates in a positional drop but not a plain save.
+    pub fn save_copies(&mut self, routes: &[super::Route], parent: Option<u8>, at: u8) {
+        if !self.can_save(routes, parent) {
+            return;
+        }
+        let mut entries = Vec::new();
+        let before = self.list(parent);
+        for &r in routes {
+            let id = if let Some(id) = self.saved_at(r, parent) {
+                if at == u8::MAX {
+                    continue;
+                }
+                id
+            } else {
+                let id = self.favorites.len() as u8;
+                self.favorites.push(r);
+                id
+            };
+            let entry = Entry::Bookmark(id);
+            if !entries.contains(&entry) {
+                entries.push(entry);
+            }
+        }
+        let pos = before
+            .iter()
+            .take(at as usize)
+            .filter(|e| !entries.contains(e))
+            .count();
+        self.relocate(&entries, parent, pos as u8);
+    }
+    pub fn remove_favorite(&mut self, i: usize) {
+        if i >= self.favorites.len() {
+            return;
+        }
+        self.favorites.remove(i);
+        self.detach(Entry::Bookmark(i as u8));
+        for list in self.lists() {
+            for e in list {
+                if let Entry::Bookmark(j) = e
+                    && (*j as usize) > i
+                {
+                    *j -= 1;
+                }
+            }
+        }
+    }
+    pub fn remove_all(&mut self, route: super::Route) {
+        for i in (0..self.favorites.len()).rev() {
+            if self.favorites[i] == route {
+                self.remove_favorite(i);
+            }
+        }
+    }
+    pub fn toggle_root(&mut self, r: super::Route) {
+        if let Some(i) = self.saved_at(r, None) {
+            self.remove_favorite(i as usize);
+        } else {
+            self.save_copies(&[r], None, u8::MAX);
         }
     }
 }

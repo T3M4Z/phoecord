@@ -18,6 +18,7 @@ pub struct Options {
     pub restore: bool,
     pub unread: bool,
     pub compact: bool,
+    pub drag_list: bool,
     pub compact_pins: bool,
     pub diagnostics: bool,
 }
@@ -42,6 +43,7 @@ impl Options {
             restore: read(plugin::RESTORE),
             unread: read(plugin::UNREAD),
             compact: read(plugin::COMPACT),
+            drag_list: read(plugin::DRAG_LIST),
             compact_pins: read(plugin::COMPACT_PINS),
             diagnostics: read(plugin::TRACE),
         }
@@ -107,7 +109,7 @@ impl Control {
             Self::Folder(i) => base + 64 + usize::from(i),
             Self::CycleFavorites => base + 13 + usize::from(LIMIT),
             Self::Favorite => base + 12,
-            Self::OpenFavorite(i) => base + 13 + usize::from(i),
+            Self::OpenFavorite(i) => base + 160 + usize::from(i),
             Self::Back => base + 10,
             Self::Forward => base + 11,
             Self::Previous => base,
@@ -148,6 +150,8 @@ impl Button {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Panel {
+    pub hide_fav: bool,
+    pub drag_list: bool,
     pub can_reopen: bool,
     pub styles: Vec<(Option<u32>, u8)>,
     pub pixels: Vec<Vec<u32>>,
@@ -374,12 +378,7 @@ impl Bar {
                 return self.press(Control::Edit(Action::Select(copy)), tabs, options);
             }
             Gesture::Favorite => {
-                let list = &mut tabs.book.favorites;
-                if let Some(at) = list.iter().position(|r| *r == tab.route) {
-                    tabs.book.remove_favorite(at);
-                } else if list.len() < usize::from(LIMIT) {
-                    list.push(tab.route);
-                }
+                tabs.book.toggle_root(tab.route);
             }
             Gesture::Reopen => return self.press(Control::Edit(Action::Reopen), tabs, options),
             Gesture::Left | Gesture::Right | Gesture::Others => {
@@ -418,12 +417,7 @@ impl Bar {
             }
             Control::Favorite => {
                 let route = tabs.book.tab(tabs.active()?)?.route;
-                let list = &mut tabs.book.favorites;
-                if let Some(at) = list.iter().position(|r| r.channel == route.channel) {
-                    tabs.book.remove_favorite(at);
-                } else if list.len() < usize::from(LIMIT) {
-                    list.push(route);
-                }
+                tabs.book.toggle_root(route);
                 self.expanded = false;
             }
             Control::OpenFavorite(i) => {
@@ -555,10 +549,27 @@ impl Bar {
                 "dissolve",
                 "hint",
                 "save-current",
+                "remove-all",
+                "copy-to",
+                "root-add",
+                "root-remove",
+                "drag-list",
+                "clear-art",
+                "confirm",
+                "library",
+                "keep",
+                "discard",
+                "undo",
+                "redo",
+                "full-icons",
+                "confirm-delete",
+                "keep-pin",
             ]
             .iter()
             .map(|k| labels.get(&format!("channel-tabs-{k}")))
             .collect(),
+            hide_fav: options.hide_fav,
+            drag_list: options.drag_list,
             can_reopen: tabs.can_reopen(),
             compact: options.compact,
             notice,
@@ -585,11 +596,13 @@ impl Bar {
                 let mut mentions = 0u32;
                 let mut unread = false;
                 if options.unread && !options.privacy {
-                    for route in &tabs.book.favorites {
+                    let mut seen = std::collections::HashSet::new();
+                    for (idx, route) in tabs.book.favorites.iter().enumerate() {
                         if tabs
                             .book
-                            .group_of(route.channel)
+                            .parent(super::Entry::Bookmark(idx as u8))
                             .is_some_and(|j| tabs.book.contains_group(i as u8, j))
+                            && seen.insert(route.channel)
                             && let Some(c) = data.get(route)
                         {
                             mentions = mentions.saturating_add(c.mentions);
@@ -637,7 +650,8 @@ impl Bar {
                 },
             );
             panel.all_favs.push(button.clone());
-            if options.viewport == 0 || tabs.book.group_of(route.channel).is_none() {
+            if options.viewport == 0 || tabs.book.parent(super::Entry::Bookmark(i as u8)).is_none()
+            {
                 entries.push(button);
             }
         }
@@ -707,12 +721,8 @@ impl Bar {
         }
         if self.expanded {
             if let Some(i) = active.and_then(|s| tabs.book.index(s)) {
-                let saved = tabs
-                    .book
-                    .favorites
-                    .iter()
-                    .any(|r| r.channel == tabs.book.tabs[i].route.channel);
-                if saved || tabs.book.favorites.len() < usize::from(LIMIT) {
+                let saved = tabs.book.saved_at(tabs.book.tabs[i].route, None).is_some();
+                if saved || tabs.book.favorites.len() < super::BOOKMARKS {
                     panel.tools.push(Button::new(
                         Favorite,
                         labels.get(if saved {

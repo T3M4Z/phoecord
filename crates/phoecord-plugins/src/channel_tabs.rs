@@ -17,12 +17,14 @@ pub const TRACE: Toggle = ("diagnostics", false, "channel-tabs-diagnostics");
 pub const NAV: Toggle = ("showNavButtons", true, "channel-tabs-nav");
 pub const FAV_BAR: Toggle = ("showFavBar", true, "channel-tabs-fav-bar");
 pub const PRIVACY: Toggle = ("privacyMode", false, "channel-tabs-privacy");
+pub const DRAG_LIST: Toggle = ("dragList", false, "channel-tabs-drag-list");
 pub const OPTIONS: &[Toggle] = &[
     OPEN_NEW,
     RESTORE,
     UNREAD,
     COMPACT,
     COMPACT_PINS,
+    DRAG_LIST,
     NAV,
     FAV_BAR,
     PRIVACY,

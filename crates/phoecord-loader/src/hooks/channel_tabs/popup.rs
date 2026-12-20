@@ -34,6 +34,7 @@ enum Command {
 #[derive(Clone)]
 struct Item {
     label: String,
+    note: Option<String>,
     icon: &'static str,
     command: Command,
     height: f32,
@@ -53,6 +54,7 @@ impl Item {
     fn new(label: &str, icon: &'static str, command: Command) -> Self {
         Self {
             label: label.to_owned(),
+            note: None,
             icon,
             command,
             height: ROW,
@@ -105,8 +107,8 @@ fn insertions(frame: &Snapshot, g: u8) -> Vec<Item> {
     let mut rows = vec![];
     if let Some(slot) = book.selected
         && let Some(tab) = book.tab(slot)
-        && book.group_of(tab.route.channel) != Some(g)
-        && (book.favorites.len() < limit || book.favorites.contains(&tab.route))
+        && book.saved_at(tab.route, Some(g)).is_none()
+        && book.favorites.len() < crate::ui::channel_tabs::BOOKMARKS
     {
         rows.push(Item::new(
             &t[59],
@@ -140,16 +142,20 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
             let Some(tab) = book.tab(slot) else {
                 return rows;
             };
-            let saved = book.favorites.contains(&tab.route);
+            let saved = book.saved_at(tab.route, None).is_some();
+            let total = book.favorites.iter().filter(|r| **r == tab.route).count();
             let act = |i: usize, icon, op| Item::new(&t[i], icon, Send(Input::Gesture(slot, op)));
             rows.push(act(0, "⧉", Gesture::Duplicate));
             let limit = crate::ui::channel_tabs::LIMIT as usize;
-            if saved || book.favorites.len() < limit {
-                rows.push(act(if saved { 2 } else { 1 }, "★", Gesture::Favorite));
+            let room = book.favorites.len() < crate::ui::channel_tabs::BOOKMARKS;
+            if saved || room {
+                rows.push(act(if saved { 63 } else { 62 }, "★", Gesture::Favorite));
+            }
+            if room {
                 let mut groups = Vec::new();
-                let current_group = book.group_of(tab.route.channel);
+
                 for (j, title) in destinations(frame) {
-                    let current = current_group == Some(j);
+                    let current = book.saved_at(tab.route, Some(j)).is_some();
                     groups.push(Item::new(
                         &title,
                         if current { "✓" } else { "▸" },
@@ -168,6 +174,11 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
                     rows.push(Item::new(&t[28], "▸", Choices(groups)));
                 }
             }
+            if total > usize::from(saved) {
+                let mut remove = lib(60, "×", Library::RemoveAll(slot)).danger();
+                remove.label.push_str(&format!(" ({total})"));
+                rows.push(Item::new(&t[60], "›", Choices(vec![remove])).danger());
+            }
             rows.push(
                 act(
                     if tab.minimized { 4 } else { 3 },
@@ -181,7 +192,10 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
                 if tab.pinned { "◇" } else { "◆" },
                 Gesture::Pin,
             ));
-            rows.push(Item::new(&t[46], "·", Disabled));
+            if let Some(pin) = rows.last_mut() {
+                pin.note = Some(t[if tab.pinned { 74 } else { 46 }].clone());
+                pin.height = 46.;
+            }
             if p.can_reopen {
                 rows.push(act(10, "↶", Gesture::Reopen).split());
             }
@@ -264,6 +278,27 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
         }
         if !choices.is_empty() {
             rows.push(Item::new(&t[15], "→", Choices(choices)).split());
+        }
+        if let OpenFavorite(i) = control
+            && book.favorites.len() < crate::ui::channel_tabs::BOOKMARKS
+        {
+            let r = book.favorites[i as usize];
+            let mut copies = vec![];
+            if book.saved_at(r, None).is_none() {
+                copies.push(lib(16, "★", Library::CopyTo(i, None)));
+            }
+            for (j, name) in destinations(frame) {
+                if book.saved_at(r, Some(j)).is_none() {
+                    copies.push(Item::new(
+                        &name,
+                        "▸",
+                        Send(Input::Library(Library::CopyTo(i, Some(j)))),
+                    ));
+                }
+            }
+            if !copies.is_empty() {
+                rows.push(Item::new(&t[61], "⧉", Choices(copies)));
+            }
         }
         if parent.is_none() {
             rows.push(create());
@@ -350,6 +385,11 @@ impl List {
         let width = rows
             .iter()
             .map(|r| r.label.chars().map(|c| advance(c, 13.)).sum::<f32>() + 58.)
+            .chain(
+                rows.iter()
+                    .filter_map(|r| r.note.as_ref())
+                    .map(|v| v.chars().map(|c| advance(c, 11.)).sum::<f32>() + 58.),
+            )
             .fold(min, f32::max)
             .ceil()
             .min(if members { 232. } else { 288. })
@@ -880,7 +920,10 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
         let mut fallback = icon;
         let path = match &item.command {
             Command::Send(Input::Library(
-                Library::Assign(_, Some(g)) | Library::Put(_, Some(g), _) | Library::SaveTab(_, g),
+                Library::Assign(_, Some(g))
+                | Library::CopyTo(_, Some(g))
+                | Library::Put(_, Some(g), _)
+                | Library::SaveTab(_, g),
             )) => {
                 let (color, icon) = panel.decoration(Control::Folder(*g));
                 tint = color.unwrap_or(fg);
@@ -927,14 +970,38 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
         };
         // SAFETY: the slot consumes one new icon.
         let slot = unsafe { draw::make(builders, slot) }?;
+        let mut lines = vec![Child::Text(intern(&label)?)];
+        if let Some(note) = &item.note {
+            let style = Style {
+                text_size: Some(11.),
+                text_color: Some(Hsla::rgb(if selected { 0xe5e8ff } else { 0xaeb2bc }, 1.)),
+                ..Style::default()
+            };
+            // SAFETY: the secondary label belongs to the same pin hit region.
+            lines.push(unsafe {
+                draw::make(
+                    builders,
+                    Block {
+                        style,
+                        children: &[Child::Text(intern(&draw::clipped(
+                            note,
+                            list.width - 58.,
+                            11.,
+                        ))?)],
+                        ..Block::default()
+                    },
+                )
+            }?);
+        }
         let text = Block {
             style: Style {
+                flex: Some(Direction::Column),
                 grow: Some(1.),
                 min_width: Some(Length::Px(0.)),
                 clip: true,
                 ..Style::default()
             },
-            children: &[Child::Text(intern(&label)?)],
+            children: &lines,
             ..Block::default()
         };
         // SAFETY: the label is an interned single-line string.
@@ -944,7 +1011,7 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
                 flex: Some(Direction::Row),
                 align: Some(Align::Center),
                 width: Some(Length::Fraction(1.)),
-                height: Some(Length::Px(ROW)),
+                height: Some(Length::Px(item.height)),
                 padding: Some(Edges::xy(9., 0.)),
                 gap: Some(8.),
                 radius: Some(4.),
@@ -1223,9 +1290,7 @@ mod tests {
         ));
         frame.book.groups[0]
             .members
-            .push(crate::ui::channel_tabs::Entry::Channel(
-                frame.book.favorites[0].channel,
-            ));
+            .push(crate::ui::channel_tabs::Entry::Bookmark(0));
         open(
             &bridge,
             &frame,

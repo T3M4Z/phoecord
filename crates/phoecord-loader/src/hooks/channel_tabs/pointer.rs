@@ -380,7 +380,9 @@ fn handle(m: &MSG) -> bool {
             if member.is_some() && kind == WM_MOUSEMOVE {
                 popup::event(bridge, &frame, x, y, popup::Mouse::Move);
             }
-            let dest = member.or_else(|| target.and_then(|c| drag::side(&frame, c, x)));
+            let dest = member
+                .or_else(|| target.and_then(|c| drag::side(&frame, c, x)))
+                .or_else(|| drag::gap(&frame, x, y));
             let (changed, input) = drag::preview(&frame, source, dest, (x, y, HEIGHT.get()));
             if changed {
                 if kind == WM_MOUSEMOVE

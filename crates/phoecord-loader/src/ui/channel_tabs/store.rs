@@ -52,9 +52,9 @@ fn decode(bytes: &[u8], account: u64) -> io::Result<Book> {
             }
             book
         }
-        Some(2..=4) => {
+        Some(2..=5) => {
             // RC8 displayed members by favourite order, independently of assignment order.
-            if value["version"] != 4 {
+            if value["version"] != 4 && value["version"] != 5 {
                 let ids: Vec<_> = value["favorites"]
                     .as_array()
                     .into_iter()
@@ -74,6 +74,53 @@ fn decode(bytes: &[u8], account: u64) -> io::Result<Book> {
                         for m in members {
                             *m = serde_json::json!({"Channel":m});
                         }
+                    }
+                }
+            }
+            if value["version"] != 5 {
+                // Legacy channel references are unique. Reject missing and ambiguous IDs.
+                let mut ids = std::collections::HashMap::new();
+                for (i, r) in value["favorites"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    if i >= LIMIT as usize
+                        || ids
+                            .insert(r["channel"].as_u64().ok_or_else(invalid)?, i)
+                            .is_some()
+                    {
+                        return Err(invalid());
+                    }
+                }
+                let convert = |entries: &mut Vec<serde_json::Value>| -> io::Result<()> {
+                    for e in entries {
+                        if let Some(id) = e.get("Channel") {
+                            if e.as_object().is_none_or(|o| o.len() != 1) {
+                                return Err(invalid());
+                            }
+                            let i = ids
+                                .get(&id.as_u64().ok_or_else(invalid)?)
+                                .ok_or_else(invalid)?;
+                            *e = serde_json::json!({"Bookmark":i});
+                        } else if e.get("Bookmark").is_some() {
+                            return Err(invalid());
+                        }
+                    }
+                    Ok(())
+                };
+                if let Some(order) = value.get_mut("order").and_then(|v| v.as_array_mut()) {
+                    convert(order)?;
+                }
+                if let Some(groups) = value.get_mut("groups").and_then(|v| v.as_array_mut()) {
+                    for (i, g) in groups.iter_mut().enumerate() {
+                        convert(
+                            g.get_mut("members")
+                                .and_then(|v| v.as_array_mut())
+                                .ok_or_else(invalid)?,
+                        )?;
+                        g["uid"] = serde_json::json!(i + 1);
                     }
                 }
             }
@@ -122,7 +169,7 @@ pub fn save(root: &Path, account: u64, book: &Book) -> io::Result<()> {
         return Err(invalid());
     }
     let bytes = serde_json::to_vec(&SessionFile {
-        version: 4,
+        version: 5,
         account,
         book: book.clone(),
     })?;
@@ -176,7 +223,7 @@ mod tests {
         let bytes = fs::read(path(root, A)).unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["version"],
-            4
+            5
         );
         #[cfg(unix)]
         {
@@ -216,7 +263,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = path(dir.path(), A);
         for bad in [
-            json!({"version":5,"account":A,"tabs":[]}),
+            json!({"version":6,"account":A,"tabs":[]}),
             json!({"version":2,"account":A,"tabs":[{"slot":1,"route":{"channel":A}}]}),
             json!({"version":2,"account":A,"tabs":[{"slot":32,"route":{"channel":A,"guild":null}}]}),
             json!({"version":1,"account":A,"channels":[{"channel":2,"guild":null}]}),
@@ -285,7 +332,7 @@ fn folder_membership_survives_restart_rename_and_reorder() {
     assert!(loaded.book.groups[0].members.is_empty());
     loaded.book.groups[0]
         .members
-        .push(super::Entry::Channel(10));
+        .push(super::Entry::Bookmark(100));
     assert!(!loaded.book.valid());
 }
 
@@ -301,7 +348,7 @@ fn legacy_order_migrates_and_mixed_neighbours_roundtrip() {
     let mut t = Tabs::start(decode(&serde_json::to_vec(&old).unwrap(), 42).unwrap());
     assert_eq!(
         t.book.sequence(),
-        [Group(0), Divider(0), Group(1), Divider(1), Channel(a)]
+        [Group(0), Divider(0), Group(1), Divider(1), Bookmark(0)]
     );
     t.library(Library::Place(Control::OpenFavorite(0), 0));
     t.library(Library::Place(Control::Folder(1), 1));
@@ -309,7 +356,7 @@ fn legacy_order_migrates_and_mixed_neighbours_roundtrip() {
     assert_eq!(
         t.book.sequence(),
         [
-            Channel(a),
+            Bookmark(0),
             Group(1),
             Group(0),
             Divider(2),
@@ -355,16 +402,16 @@ fn v3_visible_order_nested_rules_and_dissolve() {
         "groups":[{"name":"A","members":[b,a],"icon":2}],
         "favorites":[{"channel":a,"guild":null},{"channel":b,"guild":null}]});
     let mut book = decode(&serde_json::to_vec(&old).unwrap(), 42).unwrap();
-    assert_eq!(book.list(Some(0)), [Channel(a), Channel(b)]);
+    assert_eq!(book.list(Some(0)), [Bookmark(0), Bookmark(1)]);
     book.subgroup(0, "B");
     book.subgroup(1, "C");
-    book.relocate(&[Channel(a)], Some(2), 0);
+    book.relocate(&[Bookmark(0)], Some(2), 0);
     for i in 0..64 {
         book.relocate(&[Divider(i)], Some(1), i);
     }
     assert_eq!(book.next_divider(), None);
     let before = book.clone();
-    book.relocate(&[Channel(b), Group(0)], Some(2), 0);
+    book.relocate(&[Bookmark(1), Group(0)], Some(2), 0);
     assert_eq!(book, before);
     let tmp = tempfile::tempdir().unwrap();
     save(tmp.path(), 42, &book).unwrap();
@@ -379,4 +426,35 @@ fn v3_visible_order_nested_rules_and_dissolve() {
     book.order.clear();
     book.groups[1].members.push(Group(0));
     assert!(!book.valid());
+}
+
+#[test]
+fn rc9_bookmarks_migrate_and_copies_survive_renumbering() {
+    use super::{Entry::*, Library, Tabs};
+    let tmp = tempfile::tempdir().unwrap();
+    let a = 1000000000000000001u64;
+    let b = a + 1;
+    let old = serde_json::json!({"version":4,"account":42,"selected":0,"tabs":[{"slot":0,"route":{"channel":a,"guild":null}}],
+        "groups":[{"name":"A","members":[{"Group":1},{"Channel":a}]},{"name":"B","members":[]}],
+        "favorites":[{"channel":a,"guild":null},{"channel":b,"guild":null}],"order":[{"Divider":3},{"Channel":b},{"Group":0}]});
+    let mut t = Tabs::start(decode(&serde_json::to_vec(&old).unwrap(), 42).unwrap());
+    assert_eq!(t.book.sequence(), [Divider(3), Bookmark(1), Group(0)]);
+    assert_eq!(t.book.list(Some(0)), [Group(1), Bookmark(0)]);
+    t.library(Library::CopyTo(0, Some(1)));
+    t.library(Library::CopyTo(0, None));
+    t.library(Library::SaveTab(0, 1));
+    assert_eq!(t.book.favorites.len(), 4);
+    t.library(Library::RemoveFavorite(0));
+    assert_eq!(t.book.list(Some(1)), [Bookmark(1)]);
+    t.book.gallery.push(vec![0x123456ff; 100]);
+    save(tmp.path(), 42, &t.book).unwrap();
+    assert_eq!(load(tmp.path(), 42).unwrap(), t.book);
+    t.library(Library::RemoveAll(0));
+    assert_eq!(t.book.sequence(), [Divider(3), Bookmark(0), Group(0)]);
+    assert_eq!(t.book.favorites[0].channel, b);
+    assert_eq!(t.book.tabs[0].route.channel, a);
+    assert!(t.book.valid());
+    let mut broken = old;
+    broken["groups"][0]["members"][1]["Channel"] = serde_json::json!(b + 1);
+    assert!(decode(&serde_json::to_vec(&broken).unwrap(), 42).is_err());
 }
