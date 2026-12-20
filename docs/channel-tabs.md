@@ -2,9 +2,17 @@
 
 [Static check on Windows Stable 2.0.101989](https://github.com/T3M4Z/phoecord/actions/runs/50518964171), 2026-12-19. RC1 found three short dispatchers beside the view name. RC2 follows their direct calls and requires the native `chat-pane` ID with its length, unchanged view, window and context arguments, and a final conversion into the caller's result slot. One pair passed, including both entry checks. The element, style, text, click and frame targets resolved. This check reads the official image without running the client.
 
-ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs-rc6). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. The user confirmed RC2 in a signed-in Windows Stable 2.0.101989 client. RC3 was confirmed on that build with `mounted on app content`, but selection failed. The user confirmed the global strip, icons and Windows popup in RC4. The user confirmed global placement, the GPUI menu, integrated close targets and group creation in RC5. RC6 needs a signed-in test.
+ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs-rc7). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. The user confirmed RC2 in a signed-in Windows Stable 2.0.101989 client. RC3 was confirmed on that build with `mounted on app content`, but selection failed. The user confirmed the global strip, icons and Windows popup in RC4. The user confirmed global placement, the GPUI menu, integrated close targets and group creation in RC5. The user confirmed RC6 in Phoenix. RC7 awaits signed-in testing.
 
-## RC6 handoff
+## RC7 handoff
+
+See the [Windows checklist](../scripts/package/channel-tabs.ru.md). Original shortcut defaults are in BetterDiscord 2.8.10 lines 4446–4475. The four settings are normal PhoeCord text specs, rendered as recording buttons in the plugin modal. The settings host validates changes including reset against the other bindings before the regular engine or proxy commit. Record after opening a chat. Escape or 12 seconds cancels. The foreground HWND and thread must match. The adapter uses virtual keys and exact modifiers, ignores repeats, excludes plain typing, AltGr and common editing chords, and never registers OS hotkeys. Conflict detection covers these four actions and a reserved set. No enumeration of third-party bindings. The worker validates account, revision, book and binding again. Failed transitions still mark the tab. Pending requests no longer change labels.
+
+Drag follows the upstream 20 px threshold on either axis. Insertion uses the destination half and corrects the index after removal. A temporary GPUI marker leaves flex dimensions unchanged. Only release sends an edit. Escape, stale revisions and focus loss clear the preview. Folder members can move to another visible folder, within the dropdown, or beside a loose favourite. For off-page groups use the move submenu. Member context lists use the same popup stack as the dropdown, with one Escape per level.
+
+Group styles are two optional indices with zero for the default. Six text accents and six bundled icons with glyph fallbacks keep row height unchanged. Divider positions count groups and loose favourites across pages, without counting other dividers. Up to 16 boundaries can be added. Older sessions load with no decorations. RC6 can discard new optional fields on save, so back up before downgrading.
+
+## RC6 history
 
 [RC6 Windows x86_64 pre-release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.4.0-rc.6) at `7c90d77d` passed [Windows tests and packaging](https://github.com/T3M4Z/phoecord/actions/runs/50596779331). Downloaded ZIP SHA-256 `bfe2bf3493dcc6dc1edc00fb52c692c160308340e7c41cb46de76f12f2a2d5d1`. CRC and both checksums passed. The bundled checker and guide matched the source. Local verification covered 44 focused Rust tests, six diagnostic tests, formatting and workspace Clippy.
 
@@ -111,17 +119,21 @@ These checks cover the matching logic, a simulated GPUI tree, real file and SQLi
 | `newTabOnNavigate` | false | Open a new tab for unrepresented chats during ordinary navigation. Otherwise reuse the active unpinned tab |
 | `restoreSelected` | false | Request the saved selection once after the first confirmed chat and a successful mount, if the destination is still cached |
 | `showUnread` | true | Show cached unread and mention indicators on inactive tabs |
+| `closeShortcut` | Ctrl+W | Close the current unpinned tab |
+| `nextShortcut` | Ctrl+PageDown | Next tab |
+| `previousShortcut` | Ctrl+PageUp | Previous tab |
+| `newShortcut` | Ctrl+T | Duplicate like + |
 | `compact` | false | Use 22 px tabs (32 px by default) |
 | `privacyMode` | false | Hide names and images |
 | `showFavBar` | true | Show saved favourites |
 | `showNavButtons` | true | Show previous and next tab controls |
 | `diagnostics` | false | Log route categories and request outcomes without names or user, server and channel ids |
 
-To edit settings manually, quit Phoenix and run `phoecord paths`. In the reported configuration file find the existing `[plugins.channel_tabs]` section created by `enable`. Add or update the desired keys there. For the route test set `diagnostics = true` and `newTabOnNavigate = true`. Keep `restoreSelected = false` for the first run. Restart through this build.
+Use the plugin settings to record shortcuts. Disabled bindings use `Off`. To edit settings manually, quit Phoenix and run `phoecord paths`. In the reported configuration file find the existing `[plugins.channel_tabs]` section created by `enable`. Add or update the desired keys there. For the route test set `diagnostics = true` and `newTabOnNavigate = true`. Keep `restoreSelected = false` for the first run. Restart through this build.
 
 ## Data and removal
 
-Run `phoecord paths` with this build to find the data directory. Each account has a private `plugins/channel_tabs/<account>.json` file with a format version, account id, ordered slots, channel and optional server ids, pins, up to 32 favourite routes, up to 32 named groups with membership and the confirmed selection. Treat this file as personal data. Channel and recipient names, messages, credentials, drafts and pending requests are absent. Version 2 reads version 1 flat channel lists. Older builds ignore the optional favorites field and may drop it on save. Back up the session before downgrading. A malformed, oversized, foreign or newer file is left intact and changes stay in memory. Quit Phoenix and move the affected file aside to start fresh.
+Run `phoecord paths` with this build to find the data directory. Each account has a private `plugins/channel_tabs/<account>.json` file with a format version, account id, ordered slots, channel and optional server ids, pins, up to 32 favourite routes, up to 32 named groups with membership and styling, divider positions and the confirmed selection. Treat this file as personal data. Channel and recipient names, messages, credentials, drafts and pending requests are absent. Version 2 reads version 1 flat channel lists. Older builds ignore the optional favorites field and may drop it on save. Back up the session before downgrading. A malformed, oversized, foreign or newer file is left intact and changes stay in memory. Quit Phoenix and move the affected file aside to start fresh.
 
 The loader reads only the active account's local channel, guild, recipient and read-state data. It never picks the most recently modified database as an account fallback. The account switcher's `desktop.main_account` in `roaming_prefs.json` takes precedence over an old `device_prefs.json` entry. If the desktop preference and running engine disagree, the strip waits for the account change to settle.
 
