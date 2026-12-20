@@ -1,7 +1,7 @@
 name: ChannelTabs Stable image check
 on:
   push:
-    branches: [feat/channel-tabs]
+    branches: [feat/channel-tabs-rc8]
     paths:
       - .github/workflows/channel-tabs-image.yml
       - crates/phoecord-sigs/src/locate/views.rs
@@ -27,7 +27,7 @@ jobs:
           version,url,expected = info
           print(f"::notice::Windows Stable {version}", flush=True)
           if version != '2.0.101989':
-              print("::notice::Skipping RC2 fixture because Stable changed")
+              print("::notice::Skipping RC8 menu fixture because Stable changed")
               raise SystemExit(0)
           package = watch.get(url)
           if hashlib.sha256(package).hexdigest() != expected:
@@ -36,13 +36,13 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a") as out:
               print(f"PHOENIX_EXE={path}", file=out)
           PY
-      - name: Check both render contracts without executing the client
+      - name: Check menu targets without executing the client
         if: env.PHOENIX_EXE != ''
         env:
           CARGO_PROFILE_TEST_OPT_LEVEL: "1"
           CARGO_PROFILE_TEST_DEBUG: "0"
         run: |
           set -o pipefail
-          cargo test --locked -p phoecord-sigs --features file --lib check_chat_pane_image -- --ignored --nocapture 2>&1 | tee "$RUNNER_TEMP/report" || status=$?
-          grep '^pane-check ' "$RUNNER_TEMP/report" | sed 's/^/::notice::/' || true
+          cargo test --locked -p phoecord-sigs --features file --lib check_channel_tabs_menu_image -- --ignored --nocapture 2>&1 | tee "$RUNNER_TEMP/report" || status=$?
+          grep '^menu-check ' "$RUNNER_TEMP/report" | sed 's/^/::notice::/' || true
           exit "${status:-0}"

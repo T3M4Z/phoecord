@@ -1149,3 +1149,23 @@ fn closure_slot(ix: &Index<'_>, helper: usize) -> Found<usize> {
     slots.dedup();
     crate::one("Copy Link closure's channel slot", &slots)
 }
+
+#[cfg(all(test, feature = "file"))]
+#[test]
+#[ignore = "requires PHOENIX_EXE, a read-only client image"]
+fn check_channel_tabs_menu_image() {
+    let path = std::env::var("PHOENIX_EXE").unwrap();
+    let data = std::fs::read(&path).unwrap();
+    let file = crate::file::BinaryFile::parse(&path, &data).unwrap();
+    let ix = Index::new(file.image(), file.desktop_isa().unwrap());
+    let targets = crate::targets::Targets::locate(&ix);
+    for (name, value) in &targets.table {
+        if name.contains("channel_menu") || name.contains("user_menu") || name.contains("menu_grow")
+        {
+            println!(
+                "menu-check {name} resolved={}",
+                value.as_ref().is_ok_and(|v| *v != 0)
+            );
+        }
+    }
+}
