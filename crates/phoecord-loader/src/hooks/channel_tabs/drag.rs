@@ -48,8 +48,9 @@ pub(super) fn movable(c: Control) -> bool {
     )
 }
 
-// Selection belongs to one list in one immutable frame. Its ordering is the
-// list's visual ordering, independent of the order in which Ctrl was clicked.
+// A revision scopes indices to one account and one immutable tree. Folder
+// disclosure and paging never change these identities. Ctrl spans the tree,
+// Shift stays among siblings so hidden descendants cannot enter a range.
 #[derive(Default)]
 struct Selection {
     rev: u64,
@@ -76,12 +77,16 @@ pub(super) fn selected(c: Control) -> bool {
 pub(super) fn choose(f: &Snapshot, c: Control, range: bool, add: bool) {
     sync(f.revision);
     let book = &f.book;
-    let order: Vec<_> = if let Some(e) = book.entry(c) {
-        book.list(book.parent(e))
+    let siblings = |v| book.entry(v).and_then(|e| book.parent(e));
+    let order: Vec<_> = if book.entry(c).is_some() {
+        book.walk(None)
             .into_iter()
             .filter_map(|x| book.control(x))
             .collect()
     } else {
+        if book.rail(c).is_some() {
+            return;
+        }
         book.tabs.iter().map(|t| Edit(Select(t.slot))).collect()
     };
     let Some(to) = order.iter().position(|v| *v == c) else {
@@ -90,12 +95,18 @@ pub(super) fn choose(f: &Snapshot, c: Control, range: bool, add: bool) {
     PICK.with_borrow_mut(|s| {
         s.items.retain(|v| order.contains(v));
         let from = s.anchor.and_then(|a| order.iter().position(|v| *v == a));
-        if range && let Some(from) = from {
+        if range
+            && let Some(from) = from
+            && siblings(order[from]) == siblings(c)
+        {
             let span = &order[from.min(to)..=from.max(to)];
             s.items = order
                 .iter()
                 .copied()
-                .filter(|v| span.contains(v) || (add && s.items.contains(v)))
+                .filter(|v| {
+                    (span.contains(v) && siblings(*v) == siblings(c))
+                        || (add && s.items.contains(v))
+                })
                 .collect();
         } else {
             if !add {
@@ -111,7 +122,7 @@ pub(super) fn choose(f: &Snapshot, c: Control, range: bool, add: bool) {
         }
     });
 }
-fn collection(source: Control) -> Vec<Control> {
+pub(super) fn collection(source: Control) -> Vec<Control> {
     PICK.with_borrow(|s| {
         if s.items.contains(&source) {
             s.items.clone()
@@ -121,8 +132,46 @@ fn collection(source: Control) -> Vec<Control> {
     })
 }
 
+pub(super) fn roots(book: &Book, items: &[Control]) -> Vec<Entry> {
+    let all: Vec<_> = items.iter().filter_map(|&v| book.entry(v)).collect();
+    all.iter()
+        .copied()
+        .filter(|&e| {
+            book.parent(e).is_none_or(|p| {
+                !all.iter()
+                    .any(|a| matches!(a,Entry::Group(i) if book.contains_group(*i,p)))
+            })
+        })
+        .collect()
+}
+pub(super) fn flatten(book: &Book, items: &[Entry]) -> Vec<Entry> {
+    let mut result = Vec::new();
+    for &e in items {
+        result.push(e);
+        if let Entry::Group(i) = e {
+            result.extend(book.walk(Some(i)));
+        }
+    }
+    result
+}
+pub(super) fn routes(book: &Book, items: &[Entry]) -> Vec<Route> {
+    let mut out = Vec::new();
+    for e in flatten(book, items) {
+        if let Entry::Bookmark(i) = e
+            && let Some(&r) = book.favorites.get(i as usize)
+            && !out.contains(&r)
+        {
+            out.push(r);
+        }
+    }
+    out
+}
 #[derive(Clone, Debug)]
 pub(super) enum Batch {
+    Open(Vec<Route>, usize, bool),
+    Remove(Vec<Entry>),
+    Rail(u8, u8, Option<(u8, bool)>),
+    Pin(Vec<u8>, bool),
     Shelf(Vec<Entry>, Option<u8>, u8),
     Tabs(Vec<u8>, usize),
     Save(Vec<Route>, Option<u8>, u8),
@@ -130,6 +179,35 @@ pub(super) enum Batch {
 impl Batch {
     pub(super) fn apply(self, book: &mut Book) {
         match self {
+            Self::Open(routes, at, position) => {
+                book.open_routes(&routes, at, position);
+            }
+            Self::Pin(slots, value) => {
+                for tab in &mut book.tabs {
+                    if slots.contains(&tab.slot) {
+                        tab.pinned = value;
+                    }
+                }
+            }
+            Self::Rail(id, at, anchor) => book.to_rail(id, at, anchor),
+            Self::Remove(entries) => {
+                let all = flatten(book, &entries);
+                for i in (0..book.favorites.len()).rev() {
+                    if all.contains(&Entry::Bookmark(i as u8)) {
+                        book.remove_favorite(i);
+                    }
+                }
+                for e in &all {
+                    if matches!(e, Entry::Divider(_)) {
+                        book.detach(*e);
+                    }
+                }
+                for i in (0..book.groups.len()).rev() {
+                    if all.contains(&Entry::Group(i as u8)) {
+                        book.dissolve(i as u8);
+                    }
+                }
+            }
             Self::Shelf(entries, parent, at) => book.relocate(&entries, parent, at),
             Self::Tabs(slots, at) => {
                 let moving: Vec<_> = book
@@ -161,6 +239,41 @@ fn plan(
         return None;
     }
     let edge = Cue::Edge(after);
+    let rail = book.rail(dest);
+    let boundary = match dest {
+        Edit(Select(i)) => Some(book.tabs.iter().position(|t| t.slot == i)? + usize::from(after)),
+        Edit(crate::ui::channel_tabs::Action::Duplicate) => Some(book.tabs.len()),
+        _ => rail.map(usize::from),
+    };
+    if let Some(at) = boundary {
+        if let [Divider(id)] = sources.as_slice() {
+            if book.rails.len() >= crate::ui::channel_tabs::RAIL_LIMIT
+                && book.rail(source).is_none()
+            {
+                return None;
+            }
+            let anchor = if let Divider(i) = dest {
+                Some((i, after))
+            } else {
+                None
+            };
+            return Some((edge, Input::Batch(Batch::Rail(*id, at as u8, anchor))));
+        }
+        if !matches!(source, Edit(Select(_))) {
+            let routes = routes(book, &roots(book, &sources));
+            if routes.is_empty()
+                || book.tabs.len()
+                    + routes
+                        .iter()
+                        .filter(|r| !book.tabs.iter().any(|t| t.route == **r))
+                        .count()
+                    > crate::ui::channel_tabs::LIMIT as usize
+            {
+                return None;
+            }
+            return Some((edge, Input::Batch(Batch::Open(routes, at, true))));
+        }
+    }
     if let Edit(Select(a)) = source {
         let slots = sources
             .iter()
@@ -169,6 +282,15 @@ fn plan(
                 _ => None,
             })
             .collect::<Option<Vec<_>>>()?;
+        if let Some(at) = boundary
+            && !matches!(dest, Edit(Select(_)))
+        {
+            let pos = book.tabs[..at]
+                .iter()
+                .filter(|t| !slots.contains(&t.slot))
+                .count();
+            return Some((edge, Input::Batch(Batch::Tabs(slots, pos))));
+        }
         return match dest {
             Edit(Select(b)) => {
                 let target = book.tabs.iter().position(|t| t.slot == b)?;
@@ -208,10 +330,19 @@ fn plan(
             }
         };
     }
-    let entries = sources
-        .into_iter()
-        .map(|v| book.entry(v))
-        .collect::<Option<Vec<_>>>()?;
+    let entries = if let Divider(id) = source
+        && book.rail(source).is_some()
+    {
+        vec![Entry::Divider(id)]
+    } else {
+        roots(book, &sources)
+    };
+    if entries.is_empty() {
+        return None;
+    }
+    if dest == More {
+        return Some((edge, Input::Batch(Batch::Shelf(entries, None, u8::MAX))));
+    }
     let target = book.entry(dest)?;
     let (parent, at, cue) = if let Folder(i) = dest
         && inside
@@ -277,6 +408,14 @@ pub(super) fn side(f: &Snapshot, c: Control, x: f32) -> Option<(Control, bool, b
     };
     let mut left = 3.;
     for (b, w) in draw::cells(&f.panel) {
+        if b.control == c
+            && matches!(
+                c,
+                Divider(_) | Edit(crate::ui::channel_tabs::Action::Duplicate)
+            )
+        {
+            return Some((c, x >= left + w / 2., false));
+        }
         if b.control == c && matches!(c, Edit(Select(_))) {
             return Some((c, x >= left + (w + 22.) / 2., false));
         }
@@ -298,13 +437,23 @@ pub(super) fn side(f: &Snapshot, c: Control, x: f32) -> Option<(Control, bool, b
 pub(super) fn tab_drag() -> bool {
     CURRENT
         .get()
-        .is_some_and(|v| matches!(v.source, Edit(Select(_))))
+        .is_some_and(|v| matches!(v.source, Edit(Select(_)) | Divider(_)))
 }
 
 // Whitespace after a row means after its last visible item (including on
 // overflow pages). The first ever save has its own temporary landing row.
 pub(super) fn gap(f: &Snapshot, x: f32, y: f32) -> Option<(Control, bool, bool)> {
     let p = &f.panel;
+    if y >= 0. && y < if p.compact { 22. } else { 32. } && x >= 3. && x < p.viewport as f32 - 144. {
+        let row = draw::cells(p);
+        if x >= 3. + row.iter().map(|(_, w)| w).sum::<f32>() {
+            return row
+                .iter()
+                .rev()
+                .find(|(b, _)| matches!(b.control, Edit(Select(_)) | Divider(_)))
+                .map(|(b, _)| (b.control, true, false));
+        }
+    }
     if p.hide_fav || x < 3. || x >= p.viewport as f32 {
         return None;
     }

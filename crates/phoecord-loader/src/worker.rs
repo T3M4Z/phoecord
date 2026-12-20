@@ -4541,7 +4541,13 @@ pub fn channel_tabs_surface(
         && std::env::var_os("PHOECORD_TABS_PANE").is_none();
     // SAFETY: interactive builders and frame functions resolved above.
     match unsafe { channel_tabs::add(hooks, builders, frames, image, typing, app, out) } {
-        Ok(()) => log.log("channel tabs: registered paired chat renders"),
+        Ok(()) => {
+            log.log("channel tabs: registered paired chat renders");
+            log.log(&format!(
+                "channel tabs: build {}",
+                phoecord_plugins::channel_tabs::BUILD
+            ));
+        }
         Err(e) => log.log(&format!("channel tabs: off ({e})")),
     }
 }

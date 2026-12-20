@@ -357,6 +357,14 @@ fn handle(m: &MSG) -> bool {
         m.wParam
     };
     if kind == WM_LBUTTONDOWN && !super::editor::active() {
+        if member.is_none()
+            && popup::is_open()
+            && target.is_some()
+            && y < if frame.panel.compact { 50. } else { 64. }
+            && !popup::contains_point(x, y)
+        {
+            popup::dismiss(bridge);
+        }
         let source = member
             .map(|v| v.0)
             .or_else(|| (!popup::is_open()).then_some(target).flatten())
@@ -371,7 +379,11 @@ fn handle(m: &MSG) -> bool {
             bridge.dirty.store(true, Ordering::Release);
             return true;
         }
-        if source.is_none_or(|c| !drag::selected(c)) && drag::reset() {
+        if !popup::is_open()
+            && !matches!(source, Some(Control::Folder(_)))
+            && source.is_none_or(|c| !drag::selected(c))
+            && drag::reset()
+        {
             bridge.dirty.store(true, Ordering::Release);
         }
     }
@@ -434,7 +446,12 @@ fn handle(m: &MSG) -> bool {
         }
         return true;
     }
-    if kind == WM_LBUTTONUP && DOWN.get().is_some() && drag::reset() {
+    if kind == WM_LBUTTONUP
+        && DOWN
+            .get()
+            .is_some_and(|(_, _, c, ..)| !matches!(c, Control::Folder(_)))
+        && drag::reset()
+    {
         bridge.dirty.store(true, Ordering::Release);
     }
     if popup::event(bridge, &frame, x, y, mouse) {

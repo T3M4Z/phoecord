@@ -71,6 +71,7 @@ pub enum Library {
     Divider(u8),
     Place(bar::Control, u8),
     DeleteDivider(u8),
+    Rail(u8),
 
     SaveTab(u8, u8),
     Assign(u8, Option<u8>),
@@ -106,6 +107,11 @@ pub enum Entry {
 pub struct Book {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gallery: Vec<Vec<u32>>,
+    /// Divider id and number of real tabs to the left. Equal boundaries keep vector order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rails: Vec<(u8, u8)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menus: Vec<MenuLayout>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub order: Vec<Entry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -116,6 +122,36 @@ pub struct Book {
     pub selected: Option<u8>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuLayout {
+    pub kind: u8,
+    pub rows: Vec<MenuRow>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuRow {
+    /// Append-only command id. Never a dispatch target.
+    pub id: u8,
+    pub hidden: bool,
+    pub line: bool,
+    pub plain: bool,
+    pub nested: bool,
+    pub title: String,
+    pub note: Option<String>,
+}
+pub fn valid_menus(m: &[MenuLayout]) -> bool {
+    m.len() <= 8
+        && m.iter().enumerate().all(|(i, c)| {
+            !m[..i].iter().any(|a| a.kind == c.kind)
+                && c.rows.len() <= 24
+                && c.rows.iter().enumerate().all(|(j, r)| {
+                    !c.rows[..j].iter().any(|x| x.id == r.id)
+                        && [r.title.as_str(), r.note.as_deref().unwrap_or("")]
+                            .iter()
+                            .all(|s| s.len() <= 96 && !s.contains(char::is_control))
+                })
+        })
+}
+pub const RAIL_LIMIT: usize = 12;
 pub const DIVIDERS: usize = 64;
 pub const COLORS: [u32; 6] = [0x9fa8ff, 0x65c9ff, 0x66dfae, 0xffcd70, 0xff939d, 0xdba2ff];
 pub const SYMBOLS: [(&str, &str); 24] = [
@@ -229,6 +265,11 @@ impl Book {
             return None;
         }
         let slot = (0..LIMIT).find(|&slot| self.tab(slot).is_none())?;
+        for (_, pos) in &mut self.rails {
+            if *pos as usize > at {
+                *pos += 1;
+            }
+        }
         self.tabs.insert(
             at.min(self.tabs.len()),
             Tab {
@@ -241,8 +282,65 @@ impl Book {
         Some(slot)
     }
 
+    pub fn open_routes(&mut self, routes: &[Route], mut at: usize, position: bool) -> bool {
+        let mut unique = Vec::new();
+        for &r in routes {
+            if !r.valid()
+                || self
+                    .tabs
+                    .iter()
+                    .any(|t| t.route.channel == r.channel && t.route != r)
+            {
+                return false;
+            }
+            if !unique.contains(&r) {
+                unique.push(r);
+            }
+        }
+        let need = unique
+            .iter()
+            .filter(|r| !self.tabs.iter().any(|t| t.route == **r))
+            .count();
+        if unique.is_empty() || need + self.tabs.len() > LIMIT as usize || at > self.tabs.len() {
+            return false;
+        }
+        let mut slots = Vec::new();
+        for r in unique {
+            if let Some(tab) = self.tabs.iter().find(|t| t.route == r) {
+                if position {
+                    slots.push(tab.slot);
+                }
+            } else if let Some(slot) = self.insert(r, self.tabs.len(), false) {
+                slots.push(slot);
+            }
+        }
+        let mut picked = Vec::new();
+        for slot in slots {
+            let i = self.index(slot).expect("known tab");
+            at = at.saturating_sub(usize::from(i < at));
+            picked.push(self.tabs.remove(i));
+            for (_, p) in &mut self.rails {
+                if *p as usize > i {
+                    *p -= 1;
+                }
+            }
+        }
+        for (_, p) in &mut self.rails {
+            if *p as usize > at {
+                *p += picked.len() as u8;
+            }
+        }
+        self.tabs.splice(at..at, picked);
+        true
+    }
     pub fn valid(&self) -> bool {
-        self.gallery.len() <= GALLERY
+        valid_menus(&self.menus)
+            && self.rails.len() <= RAIL_LIMIT
+            && self
+                .rails
+                .iter()
+                .all(|&(_, at)| at as usize <= self.tabs.len())
+            && self.gallery.len() <= GALLERY
             && self.gallery.iter().all(|p| p.len() == 100)
             && self.groups.len() <= LIMIT as usize
             && self.groups.iter().enumerate().all(|(i, g)| {
@@ -366,6 +464,11 @@ impl Tabs {
                     book.relocate(&[Entry::Divider(i)], parent, pos)
                 }
             }
+            Rail(at) => {
+                if let Some(id) = book.next_divider() {
+                    book.to_rail(id, at, None);
+                }
+            }
             DeleteDivider(i) => book.detach(Entry::Divider(i)),
             Place(c, pos) => self.library(Put(c, None, pos)),
             Put(c, parent, pos) => {
@@ -396,9 +499,7 @@ impl Tabs {
                         _ => None,
                     })
                     .collect::<Vec<_>>();
-                for r in routes {
-                    self.background(r);
-                }
+                book.open_routes(&routes, book.tabs.len(), false);
             }
             OpenBackground(i) => {
                 if let Some(&r) = book.favorites.get(i as usize) {
@@ -511,6 +612,11 @@ impl Tabs {
     }
 
     fn remove(&mut self, at: usize) {
+        for (_, pos) in &mut self.book.rails {
+            if *pos as usize > at {
+                *pos -= 1;
+            }
+        }
         let tab = self.book.tabs.remove(at);
         self.closed = Some((at, tab));
         for state in [&mut self.pending, &mut self.failed, &mut self.book.selected] {

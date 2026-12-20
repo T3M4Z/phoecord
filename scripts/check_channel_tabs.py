@@ -68,6 +68,8 @@ def events(lines):
             pid = source
         if pid != source:
             continue
+        if re.fullmatch(r"build [0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?\+(?:g[a-f0-9]{12}|local)", event):
+            counts["build"] = event[6:]
         if event in ("diagnostics enabled", "diagnostics disabled"):
             counts["diagnostics"] = 1 if event.endswith("enabled") else -1
         if event in INPUT_EVENTS:
@@ -105,6 +107,7 @@ def events(lines):
 def report_log(path, require_routes):
     with path.open(encoding="utf-8-sig", errors="replace") as log:
         counts = events(log)
+    print("ChannelTabs", counts.get("build", "unknown"))
     mode = {1: "enabled", -1: "disabled", 0: "unknown (no RC5 marker)"}
     print(f"diagnostics            {mode[counts['diagnostics']]}")
     if counts["diagnostics"] != 1:

@@ -1244,6 +1244,12 @@ fn settings_modal(dialog: Dialog, remove_label: &str, ui: Ui<'_>) -> Node {
         children.push(Node::Muted(plain("phoenix-section-restart-note")));
     }
     children.push(Node::Heading(plain("phoenix-plugins-settings")));
+    if dialog.id == phoecord_plugins::channel_tabs::ID {
+        children.push(Node::Muted(format!(
+            "ChannelTabs {}",
+            phoecord_plugins::channel_tabs::BUILD
+        )));
+    }
     if dialog.fields.is_empty() {
         children.push(Node::Muted(plain("phoenix-plugins-settings-none")));
     }

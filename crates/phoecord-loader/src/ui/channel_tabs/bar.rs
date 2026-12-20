@@ -19,6 +19,7 @@ pub struct Options {
     pub unread: bool,
     pub compact: bool,
     pub drag_list: bool,
+    pub quick_save: bool,
     pub compact_pins: bool,
     pub diagnostics: bool,
 }
@@ -44,14 +45,15 @@ impl Options {
             unread: read(plugin::UNREAD),
             compact: read(plugin::COMPACT),
             drag_list: read(plugin::DRAG_LIST),
+            quick_save: read(plugin::QUICK_SAVE),
             compact_pins: read(plugin::COMPACT_PINS),
             diagnostics: read(plugin::TRACE),
         }
     }
 
-    fn width(self) -> usize {
+    fn width(self, rails: usize) -> usize {
         if self.viewport > 0 {
-            (self.viewport.saturating_sub(349) / 100).clamp(1, 32)
+            (self.viewport.saturating_sub(349 + rails * 10) / 100).clamp(1, 32)
         } else if self.compact {
             5
         } else {
@@ -152,6 +154,7 @@ impl Button {
 pub struct Panel {
     pub hide_fav: bool,
     pub drag_list: bool,
+    pub quick_save: bool,
     pub can_reopen: bool,
     pub styles: Vec<(Option<u32>, u8)>,
     pub pixels: Vec<Vec<u32>>,
@@ -343,7 +346,7 @@ pub struct Bar {
 
 impl Bar {
     pub fn reveal(&mut self, tabs: &Tabs, slot: Option<u8>, options: Options) {
-        let width = options.width();
+        let width = options.width(tabs.book.rails.len());
         let max = tabs.book.tabs.len().saturating_sub(width);
         self.first = self.first.min(max);
         if let Some(i) = slot.and_then(|s| tabs.book.index(s)) {
@@ -406,7 +409,7 @@ impl Bar {
         None
     }
     pub fn press(&mut self, control: Control, tabs: &mut Tabs, options: Options) -> Option<Route> {
-        let width = options.width();
+        let width = options.width(tabs.book.rails.len());
         match control {
             Control::CloseCurrent => {
                 return self.press(Control::Edit(Action::Close(tabs.active()?)), tabs, options);
@@ -476,7 +479,7 @@ impl Bar {
         use Action::*;
         use Control::*;
         let active = tabs.active();
-        let width = options.width();
+        let width = options.width(tabs.book.rails.len());
         let mut panel = Panel {
             bindings: options.bindings,
             viewport: options.viewport,
@@ -573,6 +576,7 @@ impl Bar {
             .collect(),
             hide_fav: options.hide_fav,
             drag_list: options.drag_list,
+            quick_save: options.quick_save,
             can_reopen: tabs.can_reopen(),
             compact: options.compact,
             notice,
@@ -684,7 +688,22 @@ impl Bar {
         if self.first > 0 {
             panel.strip.push(Button::new(Previous, "«"));
         }
-        for tab in tabs.book.tabs.iter().skip(self.first).take(width) {
+        let rails = |panel: &mut Panel, i: usize| {
+            for &(id, at) in &tabs.book.rails {
+                if at as usize == i {
+                    panel.strip.push(Button::new(Divider(id), ""));
+                }
+            }
+        };
+        for (i, tab) in tabs
+            .book
+            .tabs
+            .iter()
+            .enumerate()
+            .skip(self.first)
+            .take(width)
+        {
+            rails(&mut panel, i);
             let selected = active == Some(tab.slot);
             let detail = distinguish(tab, tabs, data, options);
             let name = title(
@@ -713,6 +732,8 @@ impl Bar {
         }
         if self.first + width < tabs.book.tabs.len() {
             panel.strip.push(Button::new(Next, "»"));
+        } else {
+            rails(&mut panel, tabs.book.tabs.len());
         }
         if tabs.book.tabs.len() < usize::from(LIMIT) && tabs.shown.is_some() {
             panel.strip.push(Button::new(Edit(Duplicate), "+"));

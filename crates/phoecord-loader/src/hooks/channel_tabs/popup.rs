@@ -597,6 +597,13 @@ pub(super) fn is_open() -> bool {
 pub(super) fn member_at(x: f32, y: f32) -> Option<(Control, bool)> {
     drop_at(x, y).map(|(c, a, _)| (c, a))
 }
+#[cfg(windows)]
+pub(super) fn contains_point(x: f32, y: f32) -> bool {
+    MENU.with_borrow(|m| {
+        m.as_ref()
+            .is_some_and(|m| m.lists.iter().any(|l| l.contains(x, y)))
+    })
+}
 pub(super) fn drop_at(x: f32, y: f32) -> Option<(Control, bool, bool)> {
     MENU.with(|cell| {
         let state = cell.borrow();

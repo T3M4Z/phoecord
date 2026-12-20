@@ -51,6 +51,7 @@ pub(super) fn cells(panel: &Panel) -> Vec<(&Button, f32)> {
                 0.
             }
             Control::CloseCurrent => 41.,
+            Control::Divider(_) => 10.,
             Control::Edit(Action::Close(_) | Action::Unpin(_)) => 22.,
             Control::Edit(Action::Duplicate) => {
                 if panel.compact {

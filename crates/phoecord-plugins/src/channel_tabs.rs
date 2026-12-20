@@ -3,6 +3,7 @@
 
 use phoecord_core::{Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, Verdict};
 
+pub const BUILD: &str = env!("CHANNEL_TABS_BUILD");
 pub const ID: &str = "channel_tabs";
 pub const DM_MENU: &str = "dm_tabs";
 pub const MENU: &str = "open_in_tab";
@@ -17,7 +18,8 @@ pub const TRACE: Toggle = ("diagnostics", false, "channel-tabs-diagnostics");
 pub const NAV: Toggle = ("showNavButtons", true, "channel-tabs-nav");
 pub const FAV_BAR: Toggle = ("showFavBar", true, "channel-tabs-fav-bar");
 pub const PRIVACY: Toggle = ("privacyMode", false, "channel-tabs-privacy");
-pub const DRAG_LIST: Toggle = ("dragList", false, "channel-tabs-drag-list");
+pub const DRAG_LIST: Toggle = ("dragList", true, "channel-tabs-drag-list");
+pub const QUICK_SAVE: Toggle = ("showSaveCurrent", false, "channel-tabs-quick-save");
 pub const OPTIONS: &[Toggle] = &[
     OPEN_NEW,
     RESTORE,
@@ -25,6 +27,7 @@ pub const OPTIONS: &[Toggle] = &[
     COMPACT,
     COMPACT_PINS,
     DRAG_LIST,
+    QUICK_SAVE,
     NAV,
     FAV_BAR,
     PRIVACY,
@@ -45,7 +48,7 @@ impl Default for ChannelTabs {
         let mut m = Manifest::new(
             ID,
             "ChannelTabs",
-            env!("CARGO_PKG_VERSION"),
+            BUILD,
             "Open channels and direct messages in tabs above the chat",
         );
         m.authors = vec!["PhoeCord contributors".into()];

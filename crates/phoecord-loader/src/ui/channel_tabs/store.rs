@@ -7,7 +7,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-const MAX_BYTES: u64 = 96 * 1024;
+const MAX_BYTES: u64 = 160 * 1024;
 
 #[derive(Deserialize, Serialize)]
 struct SessionFile {
@@ -52,9 +52,9 @@ fn decode(bytes: &[u8], account: u64) -> io::Result<Book> {
             }
             book
         }
-        Some(2..=5) => {
+        Some(2..=6) => {
             // RC8 displayed members by favourite order, independently of assignment order.
-            if value["version"] != 4 && value["version"] != 5 {
+            if value["version"].as_u64() < Some(4) {
                 let ids: Vec<_> = value["favorites"]
                     .as_array()
                     .into_iter()
@@ -77,7 +77,7 @@ fn decode(bytes: &[u8], account: u64) -> io::Result<Book> {
                     }
                 }
             }
-            if value["version"] != 5 {
+            if value["version"].as_u64() < Some(5) {
                 // Legacy channel references are unique. Reject missing and ambiguous IDs.
                 let mut ids = std::collections::HashMap::new();
                 for (i, r) in value["favorites"]
@@ -169,7 +169,7 @@ pub fn save(root: &Path, account: u64, book: &Book) -> io::Result<()> {
         return Err(invalid());
     }
     let bytes = serde_json::to_vec(&SessionFile {
-        version: 5,
+        version: 6,
         account,
         book: book.clone(),
     })?;
@@ -223,7 +223,7 @@ mod tests {
         let bytes = fs::read(path(root, A)).unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["version"],
-            5
+            6
         );
         #[cfg(unix)]
         {
@@ -263,7 +263,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = path(dir.path(), A);
         for bad in [
-            json!({"version":6,"account":A,"tabs":[]}),
+            json!({"version":7,"account":A,"tabs":[]}),
             json!({"version":2,"account":A,"tabs":[{"slot":1,"route":{"channel":A}}]}),
             json!({"version":2,"account":A,"tabs":[{"slot":32,"route":{"channel":A,"guild":null}}]}),
             json!({"version":1,"account":A,"channels":[{"channel":2,"guild":null}]}),

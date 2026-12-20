@@ -44,6 +44,7 @@ use std::time::{Duration, Instant};
 #[command(
     name = "phoecord",
     version,
+    long_version = concat!(env!("CARGO_PKG_VERSION"),"\nChannelTabs ").to_owned() + phoecord_plugins::channel_tabs::BUILD,
     disable_help_flag = true,
     disable_version_flag = true,
     disable_help_subcommand = true

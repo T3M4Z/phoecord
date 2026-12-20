@@ -58,6 +58,13 @@ impl Book {
     }
     pub(super) fn tree_valid(&self) -> bool {
         let mut seen = HashSet::new();
+        if !self
+            .rails
+            .iter()
+            .all(|&(id, _)| (id as usize) < DIVIDERS && seen.insert(Entry::Divider(id)))
+        {
+            return false;
+        }
         self.order
             .iter()
             .chain(self.groups.iter().flat_map(|g| &g.members))
@@ -73,8 +80,33 @@ impl Book {
                     }
             })
     }
+    pub fn rail(&self, c: Control) -> Option<u8> {
+        self.rails
+            .iter()
+            .find_map(|&(id, at)| (c == Control::Divider(id)).then_some(at))
+    }
+    pub fn to_rail(&mut self, id: u8, at: u8, anchor: Option<(u8, bool)>) {
+        if at as usize > self.tabs.len()
+            || id as usize >= DIVIDERS
+            || self.rails.len() >= super::RAIL_LIMIT && self.rail(Control::Divider(id)).is_none()
+        {
+            return;
+        }
+        self.detach(Entry::Divider(id));
+        let i = anchor
+            .and_then(|(k, after)| {
+                self.rails
+                    .iter()
+                    .position(|r| r.0 == k)
+                    .map(|i| i + usize::from(after))
+            })
+            .unwrap_or(self.rails.len());
+        self.rails.insert(i, (id, at));
+    }
     pub fn next_divider(&self) -> Option<u8> {
-        (0..DIVIDERS as u8).find(|&i| self.entry(Control::Divider(i)).is_none())
+        (0..DIVIDERS as u8).find(|&i| {
+            self.entry(Control::Divider(i)).is_none() && self.rail(Control::Divider(i)).is_none()
+        })
     }
     pub fn boundary(&self, c: Control) -> Option<u8> {
         let e = self.entry(c)?;
@@ -86,7 +118,8 @@ impl Book {
     fn lists(&mut self) -> impl Iterator<Item = &mut Vec<Entry>> {
         std::iter::once(&mut self.order).chain(self.groups.iter_mut().map(|g| &mut g.members))
     }
-    pub(super) fn detach(&mut self, e: Entry) {
+    pub(crate) fn detach(&mut self, e: Entry) {
+        self.rails.retain(|r| Entry::Divider(r.0) != e);
         for v in self.lists() {
             v.retain(|&x| x != e);
         }
@@ -111,6 +144,7 @@ impl Book {
             }
         }
         self.order = self.sequence();
+        self.rails.retain(|r| !items.contains(&Entry::Divider(r.0)));
         for v in self.lists() {
             v.retain(|e| !items.contains(e));
         }
@@ -121,7 +155,7 @@ impl Book {
         let at = (pos as usize).min(v.len());
         v.splice(at..at, items.iter().copied());
     }
-    pub(super) fn dissolve(&mut self, i: u8) {
+    pub(crate) fn dissolve(&mut self, i: u8) {
         self.order = self.sequence();
         let group = self.groups.remove(i as usize);
         for v in self.lists() {
