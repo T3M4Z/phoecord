@@ -2,9 +2,21 @@
 
 [Static check on Windows Stable 2.0.101989](https://github.com/T3M4Z/phoecord/actions/runs/50518964171), 2026-12-19. RC1 found three short dispatchers beside the view name. RC2 follows their direct calls and requires the native `chat-pane` ID with its length, unchanged view, window and context arguments, and a final conversion into the caller's result slot. One pair passed, including both entry checks. The element, style, text, click and frame targets resolved. This check reads the official image without running the client.
 
-ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs-rc7). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. The user confirmed RC2 in a signed-in Windows Stable 2.0.101989 client. RC3 was confirmed on that build with `mounted on app content`, but selection failed. The user confirmed the global strip, icons and Windows popup in RC4. The user confirmed global placement, the GPUI menu, integrated close targets and group creation in RC5. The user confirmed RC6 in Phoenix. RC7 awaits signed-in testing.
+ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs-rc8). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. The user confirmed RC2 in a signed-in Windows Stable 2.0.101989 client. RC3 was confirmed on that build with `mounted on app content`, but selection failed. The user confirmed the global strip, icons and Windows popup in RC4. The user confirmed global placement, the GPUI menu, integrated close targets and group creation in RC5. The user confirmed RC6 in Phoenix. The user confirmed dragging, insertion cues, group styling and configurable shortcuts in RC7. RC8 awaits signed-in testing.
 
-## RC7 handoff
+## RC8 handoff
+
+Start with the [Russian acceptance checklist](../scripts/package/channel-tabs.ru.md). The working branch is `feat/channel-tabs-rc8`, based on RC7 at `9f16c22e`. Keep the existing app mount and paired renders. There is no need to rediscover the surface.
+
+- The Windows strip draws a passive drag copy at the cursor. It reads the original geometry even while that overlay is visible. Move a favourite onto the central 52% of a folder to file it inside, or onto either edge to position it alongside. A tab dropped on a group saves the route without closing its tab.
+- `Book::sequence` orders group indices, loose channel IDs and independent divider IDs. Up to 16 dividers may be adjacent. The same place operation handles the menu and pointer. Removing a folder renumbers later references and exposes its members. Version 2 offsets are applied in reverse order against the old groups-first layout. Version 3 stores the mixed order and custom art. The per-account cap is 96 KiB. Quit Phoenix and back up both config and sessions before upgrading.
+- Right-click a group and choose Edit group. The name, colour code and SVG search open local PhoeCord fields. The draft includes 24 bundled symbols searchable by English asset name, a spectrum, six presets, HEX or decimal RGB and a 10×10 brush and eraser. Reset each property separately. Save applies one revision-checked edit. Esc discards the draft. Privacy mode hides styles and prevents editing.
+- The chooser and decoder run off the UI thread. Direct disk paths only, PNG or JPEG up to 2 MiB and 2048 px per side, decoder allocation limit 32 MiB. Only 100 packed RGBA samples enter storage. An import ticket prevents late completion overwriting another draft. Pixel runs use GPUI blocks. No local URL, source bytes, filename or remote image request is needed.
+- The [read-only Stable 2.0.101989 fixture check](https://github.com/T3M4Z/phoecord/actions/runs/50622420494) resolved both menu row builders, both push helpers and the channel anchor. Neither optional after-anchor was reported. These are static results. Check actual delivery for server, DM and group DM rows separately. Channel menus carry channel IDs. For a guildless user menu, the worker requires a unique type 1 peer in the current account cache (scan up to 1024 candidate rows). Never use the last chat as the user's DM. A group DM needs a channel menu. A missing or ambiguous destination cannot initiate navigation. Native Discord favourites and PinDMs remain independent.
+- New shortcut defaults apply only to missing values. Explicit bindings, including disabled ones, retain priority. Pinned tabs use a warm accent and keep their own channel during ordinary navigation. Compact pins are opt-in.
+- With diagnostics enabled, compare `native menu opened`, `menu painted`, `native action accepted`, the actual pane and `navigation confirmed`. Also check `drop submitted`, `group editor opened`, `editor paint refused` and `group style applied`. Only foreground navigation to another chat should need a change of pane.
+
+## RC7 history
 
 [RC7 Windows x86_64 pre-release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.4.0-rc.7) at `5174e0ed` passed [Windows tests and packaging](https://github.com/T3M4Z/phoecord/actions/runs/50608227203). Downloaded ZIP SHA-256 `c638649b92ea80ac1fd91b93e3c3add241cad71c689256483f846ff77b51c015`. The CRC, both checksums and all three AMD64 headers passed verification. The bundled guide and checker matched the source. Local checks passed for 50 focused Rust tests, the settings suites, six diagnostic tests, formatting and workspace Clippy.
 
@@ -108,7 +120,7 @@ These checks cover the matching logic, a simulated GPUI tree, real file and SQLi
 ## Use the strip
 
 - **+** duplicates the current channel or DM. Navigate in the sidebar to replace the new copy. The first tab stays where it was. Clicking a channel already in the strip selects its existing tab.
-- **Open in background tab** in a channel's context menu adds a tab without navigating. This needs the native channel menu and a readable entry in the current account's cache. Opening the same destination again reveals the existing tab. Use **+** for deliberate copies, including DMs.
+- **ChannelTabs → Open in background tab** on Windows adds a tab without navigating. This needs the native channel menu and a readable entry in the current account's cache. Opening the same destination again reveals the existing tab. Use **+** for deliberate copies, including DMs.
 - Click a tab to request its chat. Pending navigation keeps the title stable. The active highlight always follows a matching pane. An unconfirmed request gets **!** after five seconds. Click to retry or close it. No automatic retry loop runs.
 - **×** closes a tab. Closing the active tab requests the neighbor on the right, then the left at the end of the list. Closing the last tab leaves Phoenix in its current chat. Use **+** to add it back. Closing an inactive tab leaves the chat alone.
 - Right-click the target tab in Windows global mode. In fallback mode **⋯** replaces the tab row with actions for the active tab. Use Add to favourites to keep the channel in a separate row even after closing the tab. Use » to page through overflow. Drag to reorder tabs in Windows global mode or use the fallback move arrows. Pinned tabs survive bulk closes and ordinary navigation. Click **★** on any pinned tab to unpin it, then **×** to close it, even if you have lost access to the channel. **Reopen** restores the last removed tab in this session.
@@ -122,9 +134,10 @@ These checks cover the matching logic, a simulated GPUI tree, real file and SQLi
 | `restoreSelected` | false | Request the saved selection once after the first confirmed chat and a successful mount, if the destination is still cached |
 | `showUnread` | true | Show cached unread and mention indicators on inactive tabs |
 | `closeShortcut` | Ctrl+W | Close the current unpinned tab |
-| `nextShortcut` | Ctrl+PageDown | Next tab |
-| `previousShortcut` | Ctrl+PageUp | Previous tab |
+| `nextShortcut` | Ctrl+E | Next tab |
+| `previousShortcut` | Ctrl+Q | Previous tab |
 | `newShortcut` | Ctrl+T | Duplicate like + |
+| `compactPinned` | false | Minimize pinned tabs without changing the individual minimize flag |
 | `compact` | false | Use 22 px tabs (32 px by default) |
 | `privacyMode` | false | Hide names and images |
 | `showFavBar` | true | Show saved favourites |
@@ -135,7 +148,7 @@ Use the plugin settings to record shortcuts. Disabled bindings use `Off`. To edi
 
 ## Data and removal
 
-Run `phoecord paths` with this build to find the data directory. Each account has a private `plugins/channel_tabs/<account>.json` file with a format version, account id, ordered slots, channel and optional server ids, pins, up to 32 favourite routes, up to 32 named groups with membership and styling, divider positions and the confirmed selection. Treat this file as personal data. Channel and recipient names, messages, credentials, drafts and pending requests are absent. Version 2 reads version 1 flat channel lists. Older builds ignore the optional favorites field and may drop it on save. Back up the session before downgrading. A malformed, oversized, foreign or newer file is left intact and changes stay in memory. Quit Phoenix and move the affected file aside to start fresh.
+Run `phoecord paths` with this build to find the data directory. Each account has a private `plugins/channel_tabs/<account>.json` file with a format version, account id, ordered slots, channel and optional server ids, pins, up to 32 favourite routes, up to 32 named groups with membership and styling, divider positions and the confirmed selection. Treat this file as personal data. Channel and recipient names, messages, credentials, drafts and pending requests are absent. Version 3 reads both version 1 flat lists and version 2 books. Save a copy before the upgrade. Restore the old copy when reverting to RC7. Custom group names and pixel art are persistent. A malformed, oversized, foreign or newer file is left intact and changes stay in memory. Quit Phoenix and move the affected file aside to start fresh.
 
 The loader reads only the active account's local channel, guild, recipient and read-state data. It never picks the most recently modified database as an account fallback. The account switcher's `desktop.main_account` in `roaming_prefs.json` takes precedence over an old `device_prefs.json` entry. If the desktop preference and running engine disagree, the strip waits for the account change to settle.
 

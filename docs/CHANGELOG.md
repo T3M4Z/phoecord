@@ -6,6 +6,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- ChannelTabs RC8 adds a mixed favourites row, drag copies, compact pins, a group editor with local artwork and Windows menu actions for channels and direct messages. New profiles use Ctrl+Q and Ctrl+E to cycle tabs.
+
 - ChannelTabs group colours and icons, movable dividers and drop previews for tabs, favourites and group members.
 
 - ChannelTabs on Windows supports recording, resetting and disabling shortcuts in the plugin settings.

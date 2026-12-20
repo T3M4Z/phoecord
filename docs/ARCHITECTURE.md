@@ -314,7 +314,7 @@ What broke from 0.1.0.2498 to Discord 2.0.x, and the second route each chain got
 
 ### ChannelTabs in the chat pane (P.86, fork)
 
-The built-in plugin registers its settings and a channel menu entry. The loader owns the strip because the v1 plugin API cannot mount a native view or direct Phoenix to a channel. There is no new WIT, IPC or guest permission. Both transports use the same local handler.
+The built-in plugin registers its settings and entries for channel and user menus. The Windows handler opens one local GPUI action list. Only the worker resolves DM recipients against the active account. The shelf and editor use revision-checked commands and share the same per-account book. The loader owns the strip because the v1 plugin API cannot mount a native view or direct Phoenix to a channel. There is no new WIT, IPC or guest permission. Both transports use the same local handler.
 
 On Windows and Linux x64 the structural locator must pair the borrowed `ChatPaneView` render with the GPUI closure that returns its `AnyElement`. The two wraps cooperate only within one render on one thread. The inner call supplies a checked channel id and a generation-bearing entity id. The outer call confirms the pane. RC3 uses DiscordApp’s existing overlay content slot when the root entity, element, image vtable and frame watcher are available. Otherwise the pane owns the strip. Ownership stays fixed for the launch to avoid a cached second strip. The frame watcher asks GPUI to redraw by entity id. A delayed request from the inner render covers launches without that watcher.
 
