@@ -572,9 +572,7 @@ impl Bar {
                 selected,
                 detail.as_deref(),
             );
-            let status = if tabs.pending == Some(tab.slot) {
-                "… "
-            } else if tabs.failed == Some(tab.slot) {
+            let status = if tabs.failed == Some(tab.slot) {
                 "! "
             } else {
                 ""
@@ -1087,4 +1085,36 @@ fn variable_width_rows_fit_and_every_group_is_reachable() {
         }
         assert_eq!(seen.len(), LIMIT as usize);
     }
+}
+
+#[test]
+fn pending_keeps_title_and_failure_still_marks_the_target() {
+    let mut tabs = Tabs::default();
+    for channel in [1000000000000000001, 1000000000000000002] {
+        tabs.observe(
+            Route {
+                channel,
+                guild: None,
+            },
+            true,
+        );
+    }
+    let title = |tabs: &Tabs| {
+        Bar::default()
+            .panel(
+                tabs,
+                Options::default(),
+                &Labels::new("en".into()),
+                &HashMap::new(),
+                None,
+            )
+            .strip[0]
+            .label
+            .clone()
+    };
+    let initial = title(&tabs);
+    assert!(tabs.apply(Action::Select(0)).is_some());
+    assert_eq!(title(&tabs), initial);
+    tabs.fail();
+    assert_eq!(title(&tabs), format!("! {initial}"));
 }

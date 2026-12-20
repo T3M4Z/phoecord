@@ -286,6 +286,24 @@ pub(super) fn expanded(control: Control) -> bool {
     MENU.with(|cell| cell.borrow().as_ref().and_then(|m| m.folder) == Some(control))
 }
 
+pub(super) fn escape(bridge: &Bridge) -> bool {
+    MENU.with(|cell| {
+        let mut state = cell.borrow_mut();
+        let Some(menu) = state.as_mut() else {
+            return false;
+        };
+        menu.pressed = None;
+        menu.lists.pop();
+        if let Some(parent) = menu.lists.last_mut() {
+            parent.hover = None;
+        } else {
+            *state = None;
+        }
+        bridge.dirty.store(true, Ordering::Release);
+        true
+    })
+}
+
 pub(super) fn dismiss(bridge: &Bridge) -> bool {
     let open = MENU.with(|cell| cell.take().is_some());
     if open {
@@ -390,8 +408,11 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
         if mouse == Mouse::Right {
             if let Command::Send(Input::OpenMember(i)) = menu.lists[level].rows[index].command {
                 let rows = items(frame, Control::OpenFavorite(i), true);
-                menu.folder = None;
-                menu.lists = vec![List::new(x, y, rows, menu.width, menu.height)];
+                menu.lists.truncate(level + 1);
+                menu.lists[level].hover = Some(index);
+                menu.pressed = None;
+                let child = menu.lists[level].child(rows, top, menu.width, menu.height);
+                menu.lists.push(child);
                 bridge.dirty.store(true, Ordering::Release);
             }
             return true;
@@ -819,6 +840,21 @@ mod tests {
             620.,
         );
         assert!(expanded(Control::Folder(0)));
+        assert!(event(&bridge, &frame, 14., 80., Mouse::Right));
+        let depth = || MENU.with(|m| m.borrow().as_ref().unwrap().lists.len());
+        assert_eq!(depth(), 2);
+        let (x, y) = MENU.with(|m| {
+            let m = m.borrow();
+            let child = &m.as_ref().unwrap().lists[1];
+            (child.x + 12., child.y + 55.)
+        });
+        assert!(event(&bridge, &frame, x, y, Mouse::Move));
+        assert_eq!(depth(), 3);
+        assert!(escape(&bridge));
+        assert_eq!(depth(), 2);
+        assert!(escape(&bridge));
+        assert!(expanded(Control::Folder(0)));
+        assert_eq!(depth(), 1);
         for mouse in [Mouse::Middle, Mouse::Up] {
             assert!(event(&bridge, &frame, 14., 80., mouse));
         }

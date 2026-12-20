@@ -134,7 +134,7 @@ fn handle(m: &MSG) -> bool {
         return false;
     }
     if m.message == WM_KEYDOWN && m.wParam == 27 {
-        return popup::dismiss(bridge);
+        return popup::escape(bridge);
     }
     if crate::ui::modal::shared()
         .try_lock()
