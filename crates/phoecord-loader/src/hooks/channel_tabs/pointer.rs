@@ -102,11 +102,21 @@ fn hit(frame: &Snapshot, x: f32, y: f32) -> Option<Control> {
                 return Some(b.control);
             }
         }
-    } else if y >= h + 4. && y < h + 4. + if p.compact { 22. } else { 28. } {
-        return p
-            .favorites
-            .get(((x - 3.) / draw::fav_width(p)) as usize)
-            .map(|b| b.control);
+    } else {
+        let height = if p.compact { 22. } else { 28. };
+        let mut top = h + 4.;
+        for start in p.favorite_rows() {
+            if y >= top && y < top + height {
+                let mut edge = 3.;
+                for (b, w) in p.cells(start) {
+                    edge += w;
+                    if x < edge {
+                        return Some(b.control);
+                    }
+                }
+            }
+            top += height + 4.;
+        }
     }
     None
 }
@@ -196,13 +206,8 @@ fn handle(m: &MSG) -> bool {
             && x < width as f32 - 144.
             && y >= 0.
             && y < (if frame.panel.compact { 22. } else { 32. })
-                + if frame.panel.favorites.is_empty() {
-                    0.
-                } else if frame.panel.compact {
-                    26.
-                } else {
-                    32.
-                }
+                + frame.panel.favorite_rows().count() as f32
+                    * if frame.panel.compact { 26. } else { 32. }
         {
             popup::open(bridge, &frame, Control::More, true, (x, y), HEIGHT.get());
             bridge.trace("channel tabs: mouse down on strip");

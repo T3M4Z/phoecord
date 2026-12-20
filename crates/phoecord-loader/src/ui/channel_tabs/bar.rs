@@ -148,6 +148,8 @@ pub struct Panel {
     pub icons: HashMap<usize, String>,
     pub compact: bool,
     pub favorites: Vec<Button>,
+    pub favorite_widths: Vec<usize>,
+    pub second_row: Option<usize>,
     pub all_favs: Vec<Button>,
     pub private: bool,
     pub nav: Vec<Button>,
@@ -156,7 +158,101 @@ pub struct Panel {
     pub notice: Option<String>,
 }
 
+/// Estimate advances off the UI thread. GPUI clips the final run as well.
+pub fn advance(c: char, font: f32) -> f32 {
+    font * match c {
+        'i' | 'l' | '!' | '.' | ',' | ' ' | '|' => 0.34,
+        'W' | 'M' | 'Ш' | 'Щ' | 'Ж' | '@' => 0.94,
+        _ if c as u32 >= 0x2e80 => 1.,
+        _ if c.is_uppercase() => 0.72,
+        _ => 0.58,
+    }
+}
+
 impl Panel {
+    pub fn fav_font(&self, b: &Button) -> f32 {
+        if self.compact || matches!(b.control, Control::Folder(_)) {
+            12.
+        } else {
+            13.
+        }
+    }
+
+    // Wrap at a cell boundary. Cap at two rows so large collections leave
+    // room for chat. Reserve a page control only when actually needed.
+    fn layout(&mut self, entries: &[Button], page: usize) {
+        let space = if self.viewport == 0 {
+            680
+        } else {
+            self.viewport.saturating_sub(6).max(64)
+        };
+        let widths: Vec<_> = entries
+            .iter()
+            .map(|b| {
+                let text: f32 = b.label.chars().map(|c| advance(c, self.fav_font(b))).sum();
+                let image = if self.icons.contains_key(&b.control.key()) {
+                    26
+                } else {
+                    0
+                };
+                (text.ceil() as usize + 12 + image)
+                    .clamp(24, 220)
+                    .min(space)
+            })
+            .collect();
+        let pack = |paged: bool| {
+            let mut pages = Vec::new();
+            let mut first = 0;
+            let mut split = None;
+            let mut used = if paged { 26 } else { 0 };
+            for (i, w) in widths.iter().enumerate() {
+                if used + w > space {
+                    if split.is_some() || self.viewport == 0 && i > first {
+                        pages.push((first, i, split));
+                        first = i;
+                        split = None;
+                        used = 26;
+                    }
+                    if split.is_some() || used + w > space {
+                        split = Some(i);
+                        used = 0;
+                    }
+                }
+                used += w;
+            }
+            pages.push((first, entries.len(), split));
+            pages
+        };
+        let mut pages = pack(false);
+        if pages.len() > 1 {
+            pages = pack(true);
+            self.favorites
+                .push(Button::new(Control::CycleFavorites, "»"));
+            self.favorite_widths.push(26);
+        }
+        let (first, last, split) = pages[page % pages.len()];
+        self.second_row = split.map(|i| i - first + self.favorites.len());
+        self.favorites.extend_from_slice(&entries[first..last]);
+        self.favorite_widths.extend_from_slice(&widths[first..last]);
+    }
+
+    pub fn favorite_rows(&self) -> impl Iterator<Item = usize> {
+        std::iter::once(0)
+            .chain(self.second_row)
+            .filter(|i| *i < self.favorites.len())
+    }
+
+    pub fn cells(&self, start: usize) -> impl Iterator<Item = (&Button, f32)> {
+        let end = if start == 0 {
+            self.second_row.unwrap_or(self.favorites.len())
+        } else {
+            self.favorites.len()
+        };
+        self.favorites[start..end]
+            .iter()
+            .zip(self.favorite_widths[start..end].iter().map(|w| *w as f32))
+    }
+
     pub fn visible(&self) -> impl Iterator<Item = &Button> {
         let menu = !self.tools.is_empty();
         self.nav
@@ -398,7 +494,7 @@ impl Bar {
                 let name = if options.privacy {
                     "••••".into()
                 } else {
-                    shorten(&g.name, 15)
+                    g.name.clone()
                 };
                 let mut mentions = 0u32;
                 let mut unread = false;
@@ -421,7 +517,7 @@ impl Bar {
                 } else {
                     String::new()
                 };
-                entries.push(Button::new(Folder(i as u8), format!("▸ {badge}{name}")));
+                entries.push(Button::new(Folder(i as u8), format!("{badge}{name}")));
             }
         }
         for (i, &route) in tabs.book.favorites.iter().enumerate() {
@@ -452,18 +548,8 @@ impl Bar {
                 entries.push(button);
             }
         }
-        let pages = entries.len().div_ceil(5).max(1);
-        if pages > 1 {
-            panel.favorites.push(Button::new(CycleFavorites, "»"));
-        }
-        panel.favorites.extend(
-            entries
-                .into_iter()
-                .skip((self.favorite_page % pages) * 5)
-                .take(5),
-        );
         if options.hide_fav {
-            panel.favorites.clear();
+            entries.clear();
         }
         if active.is_some() && !options.hide_nav {
             panel.nav = vec![
@@ -574,9 +660,10 @@ impl Bar {
                     b.label = "••••".into();
                 }
             }
+            panel.layout(&entries, self.favorite_page);
             return panel;
         }
-        for button in panel.strip.iter().chain(&panel.favorites) {
+        for button in panel.strip.iter().chain(&panel.all_favs) {
             let route = match button.control {
                 Edit(Select(slot)) => tabs.book.tab(slot).map(|t| t.route),
                 OpenFavorite(i) => tabs.book.favorites.get(usize::from(i)).copied(),
@@ -589,6 +676,7 @@ impl Bar {
                 panel.icons.insert(button.control.key(), icon.clone());
             }
         }
+        panel.layout(&entries, self.favorite_page);
         panel
     }
 }
@@ -651,7 +739,13 @@ fn title(
         ("@", "channel-tabs-dm")
     };
     let name = data.and_then(|d| d.name.as_deref());
-    let limit = if options.compact { 10 } else { 19 };
+    let limit = if options.viewport > 0 {
+        48
+    } else if options.compact {
+        10
+    } else {
+        19
+    };
     let name = match name {
         Some(name) => match detail {
             Some(extra) => format!(

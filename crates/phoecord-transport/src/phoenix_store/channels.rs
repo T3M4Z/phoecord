@@ -130,60 +130,74 @@ impl Channels {
         (data["id"].is_null() || id(&data["id"]) == Some(guild)).then_some(data)
     }
 
-    fn dm_icon(&self, channel: u64, data: &Value) -> Option<String> {
-        if data["type"].as_u64() == Some(3) {
-            return cdn("channel-icons", channel, &data["icon"]);
+    // Phoenix can keep IDs and embedded recipients simultaneously. Join by
+    // validated user ID, never by position, and prefer explicit channel names.
+    fn direct(&self, channel: u64, data: &Value) -> (Option<String>, Option<String>) {
+        let group = data["type"].as_u64() == Some(3);
+        let name = label(&data["name"]);
+        let mut icon = group
+            .then(|| cdn("channel-icons", channel, &data["icon"]))
+            .flatten();
+        if group && name.is_some() {
+            return (name, icon);
         }
-        let peers = data["recipient_ids"]
+        let embedded = data["recipients"]
             .as_array()
-            .or_else(|| data["recipients"].as_array())?;
-        let peer = peers.iter().find_map(|v| {
-            let user = id(v).or_else(|| id(&v["id"]))?;
-            (user != self.account).then_some(user)
-        })?;
-        let row = self.row(
-            "SELECT CAST(v AS TEXT) FROM users WHERE k = ?1 AND length(v) <= 65536",
-            &format!("{peer:020}"),
-        )?;
-        if id(&row["id"]) != Some(peer) {
-            return None;
-        }
-        cdn("avatars", peer, &row["avatar"]).or_else(|| {
-            Some(format!(
-                "https://cdn.discordapp.com/embed/avatars/{}.png",
-                (peer >> 22) % 6
-            ))
-        })
-    }
-
-    fn recipient(&self, user: u64) -> Option<String> {
-        let data = self.row(
-            "SELECT CAST(v AS TEXT) FROM users WHERE k = ?1 AND length(v) <= 65536",
-            &format!("{user:020}"),
-        )?;
-        if id(&data["id"]) != Some(user) {
-            return None;
-        }
-        label(&data["global_name"]).or_else(|| label(&data["username"]))
-    }
-
-    fn dm_name(&self, data: &Value) -> Option<String> {
-        let recipients = data["recipient_ids"]
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let mut seen = Vec::new();
+        let mut names = Vec::new();
+        let user_id = |v: &Value| id(v).or_else(|| id(&v["id"]));
+        for entry in data["recipient_ids"]
             .as_array()
-            .or_else(|| data["recipients"].as_array())?;
-        let names = recipients
-            .iter()
+            .into_iter()
+            .flatten()
             .take(10)
-            .filter_map(|v| {
-                let uid = id(v).or_else(|| id(&v["id"]))?;
-                (uid != self.account).then_some(())?;
-                label(&v["global_name"])
-                    .or_else(|| label(&v["username"]))
-                    .or_else(|| self.recipient(uid))
-            })
-            .take(3)
-            .collect::<Vec<_>>();
-        (!names.is_empty()).then(|| names.join(", "))
+            .chain(embedded.iter().take(10))
+        {
+            let Some(user) = user_id(entry) else { continue };
+            if user == self.account || seen.contains(&user) {
+                continue;
+            }
+            seen.push(user);
+            let peer = embedded
+                .iter()
+                .take(10)
+                .find(|v| user_id(v) == Some(user))
+                .unwrap_or(entry);
+            let cached = self
+                .row(
+                    "SELECT CAST(v AS TEXT) FROM users WHERE k = ?1 AND length(v) <= 65536",
+                    &format!("{user:020}"),
+                )
+                .filter(|v| id(&v["id"]) == Some(user))
+                .unwrap_or_default();
+            if let Some(display) = label(&peer["global_name"])
+                .or_else(|| label(&cached["global_name"]))
+                .or_else(|| label(&peer["username"]))
+                .or_else(|| label(&cached["username"]))
+            {
+                names.push(display);
+            }
+            if !group {
+                icon = cdn("avatars", user, &peer["avatar"])
+                    .or_else(|| cdn("avatars", user, &cached["avatar"]))
+                    .or_else(|| {
+                        Some(format!(
+                            "https://cdn.discordapp.com/embed/avatars/{}.png",
+                            (user >> 22) % 6
+                        ))
+                    });
+                break;
+            }
+            if names.len() == 3 {
+                break;
+            }
+        }
+        (
+            name.or_else(|| (!names.is_empty()).then(|| names.join(", "))),
+            icon,
+        )
     }
 
     /// Phoenix keys channels by two zero-padded snowflakes. Use a direct key
@@ -220,8 +234,11 @@ impl Channels {
             (1.., 0 | 5 | 10..=12) => Some(guild),
             _ => return None,
         };
-        let name =
-            label(&data["name"]).or_else(|| guild.is_none().then(|| self.dm_name(&data)).flatten());
+        let (name, dm_icon) = if guild.is_some() {
+            (label(&data["name"]), None)
+        } else {
+            self.direct(channel, &data)
+        };
         let read = self
             .row(
                 "SELECT CAST(v AS TEXT) FROM read_states WHERE k = ?1 AND length(v) <= 65536",
@@ -238,7 +255,7 @@ impl Channels {
             Some(g) => server.as_ref().and_then(|v| {
                 cdn("icons", g, &v["icon"]).or_else(|| cdn("icons", g, &v["properties"]["icon"]))
             }),
-            None => self.dm_icon(channel, &data),
+            None => dm_icon,
         };
         Some(Channel {
             icon,
@@ -363,6 +380,31 @@ mod tests {
         assert_eq!(cache.get(5, None).unwrap().name.as_deref(), Some("Вася"));
         assert_eq!(cache.get(6, None).unwrap().name.as_deref(), Some("J, Вася"));
         assert_eq!(cache.get(7, None).unwrap().name.as_deref(), Some("Our DM"));
+        insert(
+            0,
+            11,
+            json!({"id":11, "type":1, "recipient_ids":["42","19"],
+            "recipients":[{"id":19,"global_name":"Ира","avatar":"0123456789abcdef0123456789abcdef"}]}),
+        );
+        let peer = cache.get(11, None).unwrap();
+        assert_eq!(peer.name.as_deref(), Some("Ира"));
+        assert!(peer.icon.unwrap().contains("/avatars/19/"));
+        insert(
+            0,
+            12,
+            json!({"id":12, "type":3,"recipient_ids":["42","3","19"],
+            "recipients":[{"id":19,"username":"Ann"},{"id":3,"username":"Other"}]}),
+        );
+        assert_eq!(
+            cache.get(12, None).unwrap().name.as_deref(),
+            Some("Вася, Ann")
+        );
+        insert(
+            0,
+            13,
+            json!({"id":13, "type":3,"recipient_ids":[], "recipients":[{"id":19,"username":"Ann"}]}),
+        );
+        assert_eq!(cache.get(13, None).unwrap().name.as_deref(), Some("Ann"));
         for bad in [
             json!({"id":"8","guild_id":"7","type":0}),
             json!({"id":"9","guild_id":"8","type":0}),

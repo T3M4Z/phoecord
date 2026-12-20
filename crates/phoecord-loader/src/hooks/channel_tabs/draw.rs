@@ -10,7 +10,7 @@ use crate::hooks::{
 };
 use crate::ui::channel_tabs::{
     Action,
-    bar::{Button, Control, Panel},
+    bar::{Button, Control, Panel, advance},
 };
 
 fn row_style() -> Style {
@@ -80,33 +80,15 @@ pub(super) fn cells(panel: &Panel) -> Vec<(&Button, f32)> {
     row
 }
 
-pub(super) fn fav_width(panel: &Panel) -> f32 {
-    if panel.viewport == 0 {
-        150.
-    } else {
-        ((panel.viewport as f32 - 24.) / panel.favorites.len().max(1) as f32)
-            .floor()
-            .clamp(32., 160.)
-    }
-}
-
 pub(super) fn clipped(text: &str, room: f32, font: f32) -> String {
     let mut used = 0.;
     let mut result = String::new();
     for c in text.chars() {
-        let w = if c as u32 >= 0x2e80 {
-            font
-        } else {
-            font * 0.58
-        };
+        let w = advance(c, font);
         if used + w > room {
             while used + font > room {
                 let Some(prev) = result.pop() else { break };
-                used -= if prev as u32 >= 0x2e80 {
-                    font
-                } else {
-                    font * 0.58
-                };
+                used -= advance(prev, font);
             }
             result.push('…');
             break;
@@ -117,21 +99,16 @@ pub(super) fn clipped(text: &str, room: f32, font: f32) -> String {
     result
 }
 
-unsafe fn button(
+/// Shared tab, favourite, and dropdown content. Width includes 6px on each side.
+pub(super) unsafe fn content(
     builders: &Builders,
-    b: &Button,
-    tool: bool,
     panel: &Panel,
+    b: &Button,
     width: f32,
-) -> Option<Child> {
-    let compact = panel.compact;
-    let select = matches!(b.control, Control::Edit(Action::Select(_)));
-    let favorite = matches!(b.control, Control::OpenFavorite(_) | Control::Folder(_));
-    let close = matches!(
-        b.control,
-        Control::Edit(Action::Close(_) | Action::Unpin(_))
-    );
-    let id = intern(&format!("phoecord-tab-{}", b.control.key()))?;
+    font: f32,
+    channel: bool,
+    minimized: bool,
+) -> Option<Vec<Child>> {
     let mut children = Vec::new();
     if let Some(url) = panel.icons.get(&b.control.key())
         && let Some(images) = super::IMAGES.get()
@@ -164,10 +141,10 @@ unsafe fn button(
             children.push(unsafe { make(builders, circle) }?);
         }
     }
-    if width > 32. || !select {
-        let label = if select || favorite {
+    if !minimized {
+        let label = if channel {
             let space = width - 12. - if children.is_empty() { 0. } else { 26. };
-            clipped(&b.label, space, if compact { 12. } else { 13. })
+            clipped(&b.label, space, font)
         } else {
             b.label.clone()
         };
@@ -177,6 +154,42 @@ unsafe fn button(
             &b.label.chars().take(2).collect::<String>(),
         )?));
     }
+    Some(children)
+}
+
+unsafe fn button(
+    builders: &Builders,
+    b: &Button,
+    tool: bool,
+    panel: &Panel,
+    width: f32,
+) -> Option<Child> {
+    let compact = panel.compact;
+    let select = matches!(b.control, Control::Edit(Action::Select(_)));
+    let favorite = matches!(b.control, Control::OpenFavorite(_) | Control::Folder(_));
+    let close = matches!(
+        b.control,
+        Control::Edit(Action::Close(_) | Action::Unpin(_))
+    );
+    let id = intern(&format!("phoecord-tab-{}", b.control.key()))?;
+
+    #[cfg(any(windows, test))]
+    let expanded = matches!(b.control, Control::Folder(_)) && super::popup::expanded(b.control);
+    #[cfg(not(any(windows, test)))]
+    let expanded = false;
+    let font = panel.fav_font(b);
+    // SAFETY: fresh children of the current render.
+    let children = unsafe {
+        content(
+            builders,
+            panel,
+            b,
+            width,
+            font,
+            select || favorite,
+            select && width <= 32.,
+        )
+    }?;
     #[cfg(windows)]
     let hovered = panel.viewport > 0 && super::pointer::hovered(b.control);
     #[cfg(not(windows))]
@@ -216,13 +229,13 @@ unsafe fn button(
             None
         } else if close && hovered {
             Some(Hsla::rgb(0xed4245, 1.))
-        } else if b.active {
+        } else if b.active || expanded {
             Some(Hsla::rgb(0x393c41, 1.))
         } else {
             hovered.then_some(Hsla::rgb(0x303238, 1.))
         },
         text_color: Some(Hsla::rgb(
-            if b.active || hovered {
+            if b.active || hovered || expanded {
                 0xffffff
             } else {
                 0xdbdee1
@@ -231,7 +244,7 @@ unsafe fn button(
         )),
         radius: Some(4.),
         text_size: Some(if select || favorite || tool {
-            if compact { 12. } else { 13. }
+            font
         } else {
             18.
         }),
@@ -329,12 +342,12 @@ pub(super) unsafe fn mount(
         // SAFETY: the row takes each button exactly once.
         rows.push(unsafe { make(builders, block) }.ok_or("row layout unavailable")?);
     }
-    if !panel.favorites.is_empty() {
+    for start in panel.favorite_rows() {
         let mut children = Vec::new();
-        for b in &panel.favorites {
+        for (b, width) in panel.cells(start) {
             // SAFETY: the worker assigns disjoint bounded keys to favorites.
             children.push(
-                unsafe { button(builders, b, false, panel, fav_width(panel)) }
+                unsafe { button(builders, b, false, panel, width) }
                     .ok_or("favorite unavailable")?,
             );
         }

@@ -8,7 +8,7 @@ use crate::hooks::{
 };
 use crate::ui::channel_tabs::{
     Action, Library,
-    bar::{Control, Gesture},
+    bar::{Control, Gesture, Panel, advance},
 };
 use std::{cell::RefCell, sync::atomic::Ordering};
 
@@ -169,6 +169,7 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
 }
 
 struct List {
+    width: f32,
     x: f32,
     y: f32,
     rows: Vec<Item>,
@@ -183,14 +184,38 @@ impl List {
             rows.push(Item::new("…", "›", Command::Choices(more)));
         }
 
+        let members = rows
+            .iter()
+            .any(|r| matches!(r.command, Command::Send(Input::OpenMember(_))));
+        let min = if members { 92. } else { WIDTH };
+        let width = rows
+            .iter()
+            .map(|r| r.label.chars().map(|c| advance(c, 13.)).sum::<f32>() + 58.)
+            .fold(min, f32::max)
+            .ceil()
+            .min(if members { 232. } else { 288. })
+            .min(w);
         let mut list = Self {
-            x: x.clamp(0., (w - WIDTH).max(0.)),
+            width,
+            x: x.clamp(0., (w - width).max(0.)),
             y,
             rows,
             hover: None,
         };
         list.y = y.clamp(0., (h - list.height()).max(0.));
         list
+    }
+    fn child(&self, rows: Vec<Item>, top: f32, w: f32, h: f32) -> Self {
+        let mut child = Self::new(0., top - PAD, rows, w, h);
+        let right = self.x + self.width - 2.;
+        let left = self.x - child.width + 2.;
+        child.x = if right + child.width <= w || w - right >= self.x {
+            right
+        } else {
+            left
+        }
+        .clamp(0., (w - child.width).max(0.));
+        child
     }
     fn height(&self) -> f32 {
         2. * PAD
@@ -201,7 +226,7 @@ impl List {
                 .sum::<f32>()
     }
     fn contains(&self, x: f32, y: f32) -> bool {
-        x >= self.x && x < self.x + WIDTH && y >= self.y && y < self.y + self.height()
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height()
     }
     fn hit(&self, x: f32, y: f32) -> Option<(usize, f32)> {
         if !self.contains(x, y) {
@@ -222,6 +247,7 @@ impl List {
 }
 
 struct Menu {
+    folder: Option<Control>,
     painted: bool,
     private: bool,
     rev: u64,
@@ -231,6 +257,10 @@ struct Menu {
     pressed: Option<(usize, usize)>,
 }
 thread_local! {static MENU:RefCell<Option<Menu>>=const{RefCell::new(None)};}
+
+pub(super) fn expanded(control: Control) -> bool {
+    MENU.with(|cell| cell.borrow().as_ref().and_then(|m| m.folder) == Some(control))
+}
 
 pub(super) fn dismiss(bridge: &Bridge) -> bool {
     let open = MENU.with(|cell| cell.take().is_some());
@@ -248,13 +278,30 @@ pub(super) fn open(
     point: (f32, f32),
     height: f32,
 ) {
-    let width = frame.panel.viewport as f32;
+    let p = &frame.panel;
+    let width = p.viewport as f32;
+    let folder = (!context && matches!(control, Control::Folder(_))).then_some(control);
+    let mut point = point;
+    if folder.is_some() {
+        let mut bottom = if p.compact { 22. } else { 32. };
+        for start in p.favorite_rows() {
+            bottom += if p.compact { 26. } else { 32. };
+            let mut x = 3.;
+            for (b, w) in p.cells(start) {
+                if b.control == control {
+                    point = (x, bottom + 3.);
+                }
+                x += w;
+            }
+        }
+    }
     let rows = items(frame, control, context);
     if rows.is_empty() {
         return;
     }
     MENU.with(|cell| {
         cell.replace(Some(Menu {
+            folder,
             painted: false,
             private: frame.panel.private,
             rev: frame.revision,
@@ -300,6 +347,7 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
         if mouse == Mouse::Right {
             if let Command::Send(Input::OpenMember(i)) = menu.lists[level].rows[index].command {
                 let rows = items(frame, Control::OpenFavorite(i), true);
+                menu.folder = None;
                 menu.lists = vec![List::new(x, y, rows, menu.width, menu.height)];
                 bridge.dirty.store(true, Ordering::Release);
             }
@@ -310,12 +358,7 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             let list = &mut menu.lists[level];
             list.hover = Some(index);
             if let Command::Choices(children) = &list.rows[index].command {
-                let left = if list.x + 2. * WIDTH <= menu.width {
-                    list.x + WIDTH - 2.
-                } else {
-                    list.x - WIDTH + 2.
-                };
-                let sub = List::new(left, top - PAD, children.clone(), menu.width, menu.height);
+                let sub = list.child(children.clone(), top, menu.width, menu.height);
                 menu.lists.push(sub);
             }
             bridge.dirty.store(true, Ordering::Release);
@@ -377,7 +420,7 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
 
 // SAFETY: called only in the validated app render with the current frame's
 // builders. Each child is consumed by one row and each row by one overlay.
-unsafe fn layer(builders: &Builders, list: &List) -> Option<Child> {
+unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child> {
     let mut children = Vec::new();
     for (i, item) in list.rows.iter().enumerate() {
         let selected = list.hover == Some(i);
@@ -412,12 +455,73 @@ unsafe fn layer(builders: &Builders, list: &List) -> Option<Child> {
         } else {
             0xdbdee1
         };
-        let label = draw::clipped(&item.label, 154., 13.);
+        if let Command::Send(Input::OpenMember(index)) = item.command {
+            let b = panel.all_favs.get(index as usize)?;
+            let font = panel.fav_font(b);
+            // SAFETY: create distinct children from the same validated snapshot as the strip.
+            let content = unsafe {
+                draw::content(builders, panel, b, list.width - 2. * PAD, font, true, false)
+            }?;
+            let row = Block {
+                style: Style {
+                    flex: Some(Direction::Row),
+                    align: Some(Align::Center),
+                    width: Some(Length::Fraction(1.)),
+                    height: Some(Length::Px(ROW)),
+                    padding: Some(Edges::xy(6., 0.)),
+                    gap: Some(6.),
+                    clip: true,
+                    radius: Some(4.),
+                    pointer: true,
+                    text_size: Some(font),
+                    text_color: Some(Hsla::rgb(fg, 1.)),
+                    background: selected.then_some(Hsla::rgb(0x393c41, 1.)),
+                    ..Style::default()
+                },
+                children: &content,
+                ..Block::default()
+            };
+            // SAFETY: each image and label is consumed once.
+            children.push(unsafe { draw::make(builders, row) }?);
+            continue;
+        }
+        let label = draw::clipped(&item.label, list.width - 58., 13.);
         let icon = if matches!(item.command, Command::Choices(_)) {
             "›"
         } else {
             item.icon
         };
+        // Reuse only bundled paths used elsewhere in PhoeCord. Preserve the
+        // original glyph when this build lacks the optional SVG constructors.
+        let path = match icon {
+            "★" => Some("icons/Star.svg"),
+            "⧉" => Some("icons/Copy.svg"),
+            "◆" if item.label == panel.menu[6] => Some("icons/PinUprightSlash.svg"),
+            "◆" => Some("icons/Pin.svg"),
+            "↗" => Some("icons/WindowLaunch.svg"),
+            "↔" => Some("icons/ArrowsLeftRight.svg"),
+            "▸" => Some("icons/Folder.svg"),
+            "×" if item.label == panel.menu[14] => Some("icons/Trash.svg"),
+            _ => None,
+        };
+        // SAFETY: located builders from this client and constant bundled paths only.
+        let glyph = path
+            .and_then(|path| unsafe { builders.icon(path, 16., fg) })
+            .unwrap_or(Child::Text(icon));
+        let slot = Block {
+            style: Style {
+                flex: Some(Direction::Row),
+                align: Some(Align::Center),
+                justify: Some(crate::hooks::style::Justify::Center),
+                width: Some(Length::Px(18.)),
+                shrink: Some(0.),
+                ..Style::default()
+            },
+            children: &[glyph],
+            ..Block::default()
+        };
+        // SAFETY: the slot consumes one new icon.
+        let slot = unsafe { draw::make(builders, slot) }?;
         let text = Block {
             style: Style {
                 grow: Some(1.),
@@ -437,6 +541,7 @@ unsafe fn layer(builders: &Builders, list: &List) -> Option<Child> {
                 width: Some(Length::Fraction(1.)),
                 height: Some(Length::Px(ROW)),
                 padding: Some(Edges::xy(9., 0.)),
+                gap: Some(8.),
                 radius: Some(4.),
                 pointer: true,
                 text_size: Some(13.),
@@ -445,7 +550,7 @@ unsafe fn layer(builders: &Builders, list: &List) -> Option<Child> {
                     .then_some(Hsla::rgb(if item.danger { 0xda373c } else { 0x4752c4 }, 1.)),
                 ..Style::default()
             },
-            children: &[text, Child::Text(icon)],
+            children: &[text, slot],
             ..Block::default()
         };
         // SAFETY: no child is shared with a sibling.
@@ -454,7 +559,7 @@ unsafe fn layer(builders: &Builders, list: &List) -> Option<Child> {
     let block = Block {
         style: Style {
             flex: Some(Direction::Column),
-            width: Some(Length::Px(WIDTH)),
+            width: Some(Length::Px(list.width)),
             height: Some(Length::Px(list.height())),
             padding: Some(Edges::xy(PAD, PAD)),
             background: Some(Hsla::rgb(0x18191c, 1.)),
@@ -499,7 +604,7 @@ pub(super) unsafe fn paint(
             // SAFETY: wrap the just-drawn GPUI root in order, never reusing
             // a previous result or retaining its address past the render.
             let ok = unsafe {
-                layer(builders, list).is_some_and(|child| {
+                layer(builders, list, &frame.panel).is_some_and(|child| {
                     matches!(builders.overlay(memory, out, &[child], at), Ok(true))
                 })
             };
