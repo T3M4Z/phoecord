@@ -6,6 +6,8 @@ ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.co
 
 ## RC10 audit and handoff
 
+[RC10 Windows x86_64 pre-release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.4.0-rc.10) is tagged at `5052bc31`. [Windows tests and packaging](https://github.com/T3M4Z/phoecord/actions/runs/50656205869) and [menu and settings tests](https://github.com/T3M4Z/phoecord/actions/runs/50656205818) passed. Downloaded ZIP SHA-256 `3dff50e2b2882cf8ecf42c7f139bfcf64736693a8e63ced3b52ca5e77addd9a0`. Verified both checksums, archive integrity, three AMD64 headers and exact guide and diagnostic script contents before publication. Local checks included 54 loader tests filtered by channel_tabs, related settings, menu, transport and render tests, seven diagnostics tests, formatting and workspace Clippy with warnings denied.
+
 Branch `feat/channel-tabs-rc10` starts at RC9 handoff `82dd11eb`. Follow the [Russian upgrade, rollback and live test guide](../scripts/package/channel-tabs.ru.md). Back up the account file and config before launching. Keep the confirmed app mount and pane observation independent of shelf state.
 
 | Problem observed in RC9 or found during review | RC10 behaviour | Boundary to check live |
