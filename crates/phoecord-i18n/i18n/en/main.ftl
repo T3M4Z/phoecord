@@ -1613,3 +1613,6 @@ phoenix-tabs-reset = Reset
 phoenix-tabs-conflict = Already assigned to another tab action
 phoenix-tabs-invalid = Reserved or unsupported. Try Ctrl or Alt with a key, or a function key.
 phoenix-tabs-unavailable = Open a Phoenix chat on Windows before recording
+
+phoenix-tabs-design = Edit ChannelTabs menus
+phoenix-tabs-design-next = Close settings and right-click the tab strip within two minutes. Turn off privacy mode first.

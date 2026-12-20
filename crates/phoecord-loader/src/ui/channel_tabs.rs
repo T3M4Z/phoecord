@@ -46,7 +46,7 @@ pub struct Tab {
 
 /// Membership uses channel IDs so moving a favourite keeps it in its folder.
 /// Positions are addressed only within a checked book revision.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Group {
     pub uid: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -147,7 +147,7 @@ pub fn valid_menus(m: &[MenuLayout]) -> bool {
                     !c.rows[..j].iter().any(|x| x.id == r.id)
                         && [r.title.as_str(), r.note.as_deref().unwrap_or("")]
                             .iter()
-                            .all(|s| s.len() <= 96 && !s.contains(char::is_control))
+                            .all(|s| s.is_empty() || valid_name(s))
                 })
         })
 }

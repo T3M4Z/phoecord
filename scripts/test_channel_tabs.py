@@ -19,6 +19,13 @@ class Diagnostics(unittest.TestCase):
         redirect.__enter__()
         self.addCleanup(redirect.__exit__, None, None, None)
 
+    def test_build_marker_is_strict_and_local_to_launch(self):
+        marker = "[1.000] [pid 1] channel tabs: build "
+        build = "1.0.0-rc.11+g123456abcdef"
+        self.assertEqual(check.events([marker+build])["build"], build)
+        self.assertNotIn("build", check.events([marker+build+" username"]))
+        self.assertNotIn("build", check.events([marker+build, "[2.000] [pid 2] client build: version 2"]))
+
     def test_diagnostics_mode_is_explicit_and_per_launch(self):
         def read(*labels):
             return check.events([f"[1.000] [pid 1] channel tabs: {label}" for label in labels])

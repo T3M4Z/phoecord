@@ -472,3 +472,78 @@ fn rc9_bookmarks_migrate_and_copies_survive_renumbering() {
     broken["groups"][0]["members"][1]["Channel"] = serde_json::json!(b + 1);
     assert!(decode(&serde_json::to_vec(&broken).unwrap(), 42).is_err());
 }
+
+#[test]
+fn v5_upgrade_rails_survive_closes_and_never_enter_navigation() {
+    use super::{
+        Action, Entry, Library, MenuLayout, MenuRow, Tabs,
+        bar::{Bar, Control, Options},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let r = |i: u64| Route {
+        channel: 1000000000000000001 + i,
+        guild: None,
+    };
+    let mut t = Tabs::default();
+    for i in 0..3 {
+        t.observe(r(i), true);
+    }
+    t.book.name_group(None, "A");
+    t.book.save_copies(&[r(0)], Some(0), 0);
+    t.book.save_copies(&[r(0)], None, 0);
+    t.book.gallery.push(vec![1; 100]);
+    let v5 = serde_json::to_vec(&SessionFile {
+        account: 42,
+        version: 5,
+        book: t.book.clone(),
+    })
+    .unwrap();
+    let b = decode(&v5, 42).unwrap();
+    assert_eq!(b, t.book);
+    t.library(Library::Rail(1));
+    t.library(Library::Rail(1));
+    assert_eq!(t.book.rails, [(0, 1), (1, 1)]);
+    assert_eq!(
+        Bar::default().press(Control::Forward, &mut t, Options::default()),
+        Some(r(0))
+    );
+    t.apply(Action::Close(1));
+    t.apply(Action::Close(0));
+    assert_eq!(t.book.rails, [(0, 0), (1, 0)]);
+    t.book.relocate(&[Entry::Divider(0)], Some(0), 0);
+    t.book.to_rail(0, 0, Some((1, false)));
+    t.book.menus.push(MenuLayout {
+        kind: 2,
+        rows: vec![MenuRow {
+            id: 47,
+            hidden: true,
+            ..Default::default()
+        }],
+    });
+    save(tmp.path(), 42, &t.book).unwrap();
+    assert_eq!(load(tmp.path(), 42).unwrap(), t.book);
+    t.book.order.push(Entry::Divider(0));
+    assert!(!t.book.valid());
+    t.book.order.pop();
+    t.book.menus[0].rows.push(MenuRow {
+        id: 47,
+        ..Default::default()
+    });
+    assert!(!t.book.valid());
+}
+#[test]
+fn open_batch_checks_capacity_before_reordering() {
+    let mut b = Book::default();
+    let r = |i: u64| Route {
+        channel: 1000000000000000001 + i,
+        guild: None,
+    };
+    for i in 0..31 {
+        b.insert(r(i), 0, true);
+    }
+    let old = b.clone();
+    assert!(!b.open_routes(&[r(2), r(32), r(33)], 0, true));
+    assert_eq!(old, b);
+    assert!(b.open_routes(&[r(2), r(32), r(32)], 0, true));
+    assert!(b.tabs[0].pinned && b.valid() && b.tabs.len() == 32);
+}

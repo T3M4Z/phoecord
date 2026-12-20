@@ -19,6 +19,7 @@ const SEP: f32 = 9.;
 
 #[derive(Clone)]
 enum Command {
+    Design,
     Send(Input),
     Name(Option<u8>),
     SaveNew(u8),
@@ -33,6 +34,7 @@ enum Command {
 }
 #[derive(Clone)]
 struct Item {
+    id: Option<u8>,
     label: String,
     note: Option<String>,
     icon: &'static str,
@@ -51,8 +53,20 @@ impl Item {
             _ => None,
         }
     }
+    fn action(t: &[String], i: usize, icon: &'static str, command: Command) -> Self {
+        let mut row = Self::new(&t[i], icon, command);
+        row.id = Some(match i {
+            63 => 62,
+            4 => 3,
+            6 => 5,
+            7..=9 | 11 => 24,
+            _ => i as u8,
+        });
+        row
+    }
     fn new(label: &str, icon: &'static str, command: Command) -> Self {
         Self {
+            id: None,
             label: label.to_owned(),
             note: None,
             icon,
@@ -105,38 +119,49 @@ fn insertions(frame: &Snapshot, g: u8) -> Vec<Item> {
     let book = &frame.book;
     let limit = crate::ui::channel_tabs::LIMIT as usize;
     let mut rows = vec![];
-    if let Some(slot) = book.selected
+    if frame.panel.quick_save
+        && let Some(slot) = book.selected
         && let Some(tab) = book.tab(slot)
         && book.saved_at(tab.route, Some(g)).is_none()
         && book.favorites.len() < crate::ui::channel_tabs::BOOKMARKS
     {
-        rows.push(Item::new(
-            &t[59],
+        rows.push(Item::action(
+            t,
+            59,
             "★",
             Send(Input::Library(Library::SaveTab(slot, g))),
         ));
     }
     if !frame.panel.private && book.groups.len() < limit {
-        rows.push(Item::new(&t[53], "＋", Sub(g)));
+        rows.push(Item::action(t, 53, "＋", Sub(g)));
     }
     if book.next_divider().is_some() {
-        rows.push(Item::new(
-            &t[54],
+        rows.push(Item::action(
+            t,
+            54,
             "─",
             Send(Input::Library(Library::Insert(Some(g), u8::MAX))),
         ));
     }
     rows
 }
+pub(super) mod actions;
 fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
+    if !context {
+        return available(frame, control, false);
+    }
+    let (kind, rows) = actions::commands(frame, control);
+    actions::layout(frame, kind, rows)
+}
+fn available(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
     use Command::*;
     use Control::*;
     let book = &frame.book;
     let p = &frame.panel;
     let t = &p.menu;
-    let lib = |i: usize, icon, op| Item::new(&t[i], icon, Send(Input::Library(op)));
+    let lib = |i: usize, icon, op| Item::action(t, i, icon, Send(Input::Library(op)));
     let mut rows = Vec::new();
-    let create = || Item::new(&t[12], "＋", Name(None));
+    let create = || Item::action(t, 12, "＋", Name(None));
     match control {
         Edit(Action::Select(slot) | Action::Close(slot) | Action::Unpin(slot)) => {
             let Some(tab) = book.tab(slot) else {
@@ -144,7 +169,7 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
             };
             let saved = book.saved_at(tab.route, None).is_some();
             let total = book.favorites.iter().filter(|r| **r == tab.route).count();
-            let act = |i: usize, icon, op| Item::new(&t[i], icon, Send(Input::Gesture(slot, op)));
+            let act = |i: usize, icon, op| Item::action(t, i, icon, Send(Input::Gesture(slot, op)));
             rows.push(act(0, "⧉", Gesture::Duplicate));
             let limit = crate::ui::channel_tabs::LIMIT as usize;
             let room = book.favorites.len() < crate::ui::channel_tabs::BOOKMARKS;
@@ -167,17 +192,17 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
                     ));
                 }
                 if !p.private && book.groups.len() < limit {
-                    let new = Item::new(&t[12], "＋", SaveNew(slot));
+                    let new = Item::action(t, 12, "＋", SaveNew(slot));
                     groups.push(if groups.is_empty() { new } else { new.split() });
                 }
                 if !groups.is_empty() {
-                    rows.push(Item::new(&t[28], "▸", Choices(groups)));
+                    rows.push(Item::action(t, 28, "▸", Choices(groups)));
                 }
             }
             if total > usize::from(saved) {
                 let mut remove = lib(60, "×", Library::RemoveAll(slot)).danger();
                 remove.label.push_str(&format!(" ({total})"));
-                rows.push(Item::new(&t[60], "›", Choices(vec![remove])).danger());
+                rows.push(Item::action(t, 60, "›", Choices(vec![remove])).danger());
             }
             rows.push(
                 act(
@@ -216,7 +241,7 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
             if close.len() == 1 {
                 rows.push(close.remove(0).split());
             } else if !close.is_empty() {
-                rows.push(Item::new(&t[24], "×", Choices(close)).danger().split());
+                rows.push(Item::action(t, 24, "×", Choices(close)).danger().split());
             }
         }
         Folder(g) if !context => {
@@ -239,22 +264,29 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
                 rows.push(item.member(p.compact));
             }
             if rows.is_empty() {
-                rows.push(Item::new(&t[25], "·", Empty(g)));
+                rows.push(Item::action(t, 25, "·", Empty(g)));
             }
             return rows;
         }
         Folder(g) => {
-            if !book.groups[g as usize].members.is_empty() {
+            if book
+                .walk(Some(g))
+                .iter()
+                .any(|e| matches!(e, crate::ui::channel_tabs::Entry::Bookmark(_)))
+            {
                 rows.push(lib(17, "↗", Library::OpenAll(g)));
             }
             if !p.private {
-                rows.push(Item::new(&t[47], "✎", Editor(g)));
+                rows.push(Item::action(t, 47, "✎", Editor(g)));
             }
-            rows.extend(insertions(frame, g));
+            let add = insertions(frame, g);
+            if !add.is_empty() {
+                rows.push(Item::action(t, 82, "＋", Choices(add)));
+            }
         }
         OpenFavorite(i) => rows.push(lib(23, "↗", Library::OpenBackground(i))),
         Divider(_) => {}
-        _ => rows.push(create()),
+        _ => {}
     }
     if context && let Some(entry) = book.entry(control) {
         let parent = book.parent(entry);
@@ -277,7 +309,7 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
             ));
         }
         if !choices.is_empty() {
-            rows.push(Item::new(&t[15], "→", Choices(choices)).split());
+            rows.push(Item::action(t, 15, "→", Choices(choices)).split());
         }
         if let OpenFavorite(i) = control
             && book.favorites.len() < crate::ui::channel_tabs::BOOKMARKS
@@ -297,12 +329,10 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
                 }
             }
             if !copies.is_empty() {
-                rows.push(Item::new(&t[61], "⧉", Choices(copies)));
+                rows.push(Item::action(t, 61, "⧉", Choices(copies)));
             }
         }
-        if parent.is_none() {
-            rows.push(create());
-        }
+        let mut shift_rows = vec![];
         if let Some(at) = book.boundary(control) {
             let shift = |pos| {
                 if parent.is_none() {
@@ -312,14 +342,14 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
                 }
             };
             if at > 0 {
-                rows.push(if parent.is_some() {
+                shift_rows.push(if parent.is_some() {
                     lib(55, "↑", shift(at - 1))
                 } else {
                     lib(18, "←", shift(at - 1))
                 });
             }
             if at + 1 < book.list(parent).len() as u8 {
-                rows.push(if parent.is_some() {
+                shift_rows.push(if parent.is_some() {
                     lib(56, "↓", shift(at + 1))
                 } else {
                     lib(19, "→", shift(at + 1))
@@ -333,7 +363,10 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
                 ));
             }
         }
-        rows.push(Item::new(&t[58], "·", Disabled).split());
+        if !shift_rows.is_empty() {
+            rows.push(Item::action(t, 81, "↔", Choices(shift_rows)));
+        }
+
         match control {
             Folder(i) => rows.push(lib(57, "×", Library::RemoveGroup(i)).danger()),
             Divider(i) => rows.push(lib(33, "×", Library::DeleteDivider(i)).danger()),
@@ -342,6 +375,47 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
         }
     } else if context && matches!(control, More | CycleFavorites) && book.next_divider().is_some() {
         rows.push(lib(32, "│", Library::Divider(u8::MAX)));
+    }
+    if let Divider(id) = control
+        && book.rail(control).is_some()
+    {
+        rows.push(Item::action(
+            t,
+            16,
+            "★",
+            Send(Input::Batch(super::drag::Batch::Shelf(
+                vec![crate::ui::channel_tabs::Entry::Divider(id)],
+                None,
+                u8::MAX,
+            ))),
+        ));
+        rows.push(lib(33, "×", Library::DeleteDivider(id)).danger());
+    }
+    let can_rail =
+        book.rails.len() < crate::ui::channel_tabs::RAIL_LIMIT && book.next_divider().is_some();
+    if let Edit(Action::Select(i) | Action::Close(i) | Action::Unpin(i)) = control
+        && can_rail
+        && let Some(at) = book.tabs.iter().position(|t| t.slot == i)
+    {
+        rows.push(lib(80, "│", Library::Rail(at as u8 + 1)));
+    }
+    if matches!(
+        control,
+        More | CycleFavorites
+            | Edit(Action::Duplicate)
+            | Back
+            | Forward
+            | Previous
+            | Next
+            | CloseCurrent
+    ) {
+        rows.push(create());
+        if can_rail {
+            rows.push(lib(80, "│", Library::Rail(book.tabs.len() as u8)));
+        }
+        if !matches!(control, More | CycleFavorites) && book.next_divider().is_some() {
+            rows.push(lib(32, "│", Library::Divider(u8::MAX)));
+        }
     }
     rows.retain(|r| match r.command {
         Name(None) => !p.private && book.groups.len() < crate::ui::channel_tabs::LIMIT as usize,
@@ -667,6 +741,16 @@ pub(super) fn open(
     point: (f32, f32),
     height: f32,
 ) {
+    #[cfg(windows)]
+    if context && !frame.panel.private && super::designer_pending() {
+        super::DESIGN_REQUEST
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        dismiss(bridge);
+        super::editor::design(bridge, frame);
+        return;
+    }
     let folder = (!context && matches!(control, Control::Folder(_))).then_some(control);
     let point = folder.and_then(|c| anchor(frame, c)).unwrap_or(point);
     let rows = items(frame, control, context);
@@ -686,7 +770,7 @@ pub(super) fn native(
         Item::new(label, icon, Command::Send(Input::Native(target, action)))
     };
     let mut rows = vec![
-        op(&t[48], "＋", Foreground),
+        op(&t[98], "＋", Foreground),
         op(&t[23], "↗", Background),
         op(&t[1], "★", Favorite).split(),
     ];
@@ -695,10 +779,10 @@ pub(super) fn native(
         .map(|(i, title)| op(&title, "▸", Group(i)))
         .collect();
     if !frame.panel.private && frame.book.groups.len() < crate::ui::channel_tabs::LIMIT as usize {
-        groups.push(Item::new(&t[12], "＋", Command::Create(target)));
+        groups.push(Item::action(t, 12, "＋", Command::Create(target)));
     }
     if !groups.is_empty() {
-        rows.push(Item::new(&t[28], "›", Command::Choices(groups)));
+        rows.push(Item::action(t, 28, "›", Command::Choices(groups)));
     }
     bridge.trace("channel tabs: native menu opened");
     show(bridge, frame, None, point, height, rows);
@@ -859,7 +943,8 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             }
             if matches!(
                 action,
-                Command::Sub(_)
+                Command::Design
+                    | Command::Sub(_)
                     | Command::Editor(_)
                     | Command::Name(_)
                     | Command::Create(_)
@@ -871,6 +956,7 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
                     Command::Sub(_)
                         | Command::Editor(_)
                         | Command::Name(_)
+                        | Command::Send(Input::Batch(_))
                         | Command::Send(Input::Library(_))
                 ) && !matches!(
                     action,
@@ -892,6 +978,7 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
         bridge.dirty.store(true, Ordering::Release);
         bridge.trace("channel tabs: menu action");
         match action {
+            Command::Design => super::editor::design(bridge, frame),
             Command::Editor(i) => super::editor::open(bridge, frame, i),
             Command::Send(input) => {
                 let _ = bridge.tx.try_send(Message::Action(frame.revision, input));
@@ -1051,7 +1138,7 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
             continue;
         }
         let label = draw::clipped(&item.label, list.width - 58., 13.);
-        let icon = if matches!(item.command, Command::Choices(_)) {
+        let icon = if !item.icon.is_empty() && matches!(item.command, Command::Choices(_)) {
             "›"
         } else {
             item.icon
@@ -1066,7 +1153,10 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
                 | Library::CopyTo(_, Some(g))
                 | Library::Put(_, Some(g), _)
                 | Library::SaveTab(_, g),
-            )) => {
+            ))
+            | Command::Send(Input::Batch(
+                super::drag::Batch::Shelf(_, Some(g), _) | super::drag::Batch::Save(_, Some(g), _),
+            )) if icon == "▸" => {
                 let (color, icon) = panel.decoration(Control::Folder(*g));
                 tint = color.unwrap_or(fg);
                 let (path, symbol) = icon.unwrap_or(("icons/Folder.svg", "▸"));
@@ -1094,6 +1184,7 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
             },
         };
         // SAFETY: located builders from this client and constant bundled paths only.
+        let fallback = if fallback.is_empty() { " " } else { fallback };
         let glyph = path
             .and_then(|path| unsafe { builders.icon(path, 16., tint) })
             .unwrap_or(Child::Text(fallback));
@@ -1270,6 +1361,110 @@ mod tests {
         }
     }
 
+    #[test]
+    fn cross_level_selection_uses_one_order_and_normalizes_descendants() {
+        use super::super::drag::{self, Batch};
+        use crate::ui::channel_tabs::Entry;
+        use Control::*;
+        let mut tabs = Tabs::default();
+        let r = |i: u64| Route {
+            channel: 1000000000000000001 + i,
+            guild: None,
+        };
+        tabs.observe(r(0), true);
+        tabs.book.name_group(None, "A");
+        tabs.book.subgroup(0, "B");
+        tabs.book.save_copies(&[r(1)], Some(0), 0);
+        tabs.book.save_copies(&[r(2), r(1)], Some(1), 0);
+        let panel = Bar::default().panel(
+            &tabs,
+            Options {
+                viewport: 900,
+                ..Default::default()
+            },
+            &Labels::new("ru".into()),
+            &Default::default(),
+            None,
+        );
+        let mut f = Snapshot {
+            revision: 95,
+            account: 1,
+            channel: 2,
+            book: tabs.book,
+            panel,
+            awaiting_mount: false,
+        };
+        drag::choose(&f, OpenFavorite(1), false, true);
+        drag::choose(&f, OpenFavorite(0), false, true);
+        let rows = items(&f, OpenFavorite(1), true);
+        let Command::Send(Input::Batch(op)) = rows[0].command.clone() else {
+            panic!()
+        };
+        let mut book = f.book.clone();
+        op.apply(&mut book);
+        assert_eq!(
+            book.tabs.iter().map(|t| t.route).collect::<Vec<_>>(),
+            [r(0), r(1), r(2)]
+        );
+        assert_eq!(book.selected, f.book.selected);
+        let (_, Some(Input::Batch(drop))) = drag::preview(
+            &f,
+            OpenFavorite(1),
+            Some((Edit(Action::Select(0)), false, false)),
+            (0., 0., 400.),
+        ) else {
+            panic!()
+        };
+        drop.apply(&mut book);
+        assert_eq!(
+            book.tabs.iter().map(|t| t.route).collect::<Vec<_>>(),
+            [r(1), r(2), r(0)]
+        );
+        assert_eq!(book.favorites.len(), 3);
+        drag::choose(&f, Folder(0), false, true);
+        let roots = drag::roots(&f.book, &drag::collection(OpenFavorite(1)));
+        assert_eq!(roots, [Entry::Group(0)]);
+        assert_eq!(drag::routes(&book, &roots), [r(1), r(2)]);
+        assert!(
+            drag::preview(
+                &f,
+                Folder(0),
+                Some((Folder(1), false, true)),
+                (0., 0., 400.)
+            )
+            .1
+            .is_none()
+        );
+        Batch::Remove(roots).apply(&mut book);
+        assert!(
+            book.valid()
+                && book.groups.is_empty()
+                && book.favorites.is_empty()
+                && book.tabs.len() == 3
+        );
+        drag::clear();
+        drag::reset();
+        let c = Edit(Action::Select(0));
+        let mut prefs = actions::defaults(0);
+        prefs.rows[0].hidden = true;
+        prefs.rows[2].title = "Test".into();
+        prefs.rows[2].plain = true;
+        prefs.rows[2].note = Some("Note".into());
+        prefs.rows.swap(1, 2);
+        f.book.menus.push(prefs);
+        let rows = items(&f, c, true);
+        assert_eq!(rows[0].label, "Test");
+        assert_eq!(rows[0].icon, "");
+        assert_eq!(rows[0].note.as_deref(), Some("Note"));
+        assert!(!rows.iter().any(|r| r.id == Some(0)));
+        f.panel.private = true;
+        assert!(!items(&f, c, true).iter().any(|r| r.label == "Test"));
+        f.panel.private = false;
+        assert!(!insertions(&f, 1).iter().any(|r| r.id == Some(59)));
+        f.book.selected = Some(0);
+        f.panel.quick_save = true;
+        assert!(insertions(&f, 1).iter().any(|r| r.id == Some(59)));
+    }
     #[test]
     fn submenu_aligns_to_parent_and_flips_at_right_edge() {
         let rows = vec![Item::new("Test", "", Command::Disabled); 3];
@@ -1590,6 +1785,26 @@ mod tests {
         assert!(editor::active());
         editor::shortcut(&bridge, &frame, 27, 0);
         assert!(!editor::active());
+        editor::design(&bridge, &frame);
+        for (dx, dy, m) in [
+            (34., 83., Mouse::Down),
+            (35., 110., Mouse::Move),
+            (35., 110., Mouse::Up),
+            (245., 81., Mouse::Down),
+            (245., 81., Mouse::Up),
+            (300., 399., Mouse::Down),
+            (300., 399., Mouse::Up),
+        ] {
+            assert!(editor::event(&bridge, &frame, x + dx, y + dy, m));
+        }
+        // SAFETY: same synthetic root as the personal artwork test.
+        unsafe { editor::paint(&bridge, &stand_in::BUILDERS, &Words(at), at, &frame) };
+        for mouse in [Mouse::Down, Mouse::Up] {
+            assert!(editor::event(&bridge, &frame, x + 55., y + 400., mouse));
+        }
+        assert!(
+            matches!(rx.try_recv(),Ok(Message::Action(2,Input::Menus(m))) if m[0].rows[1].id==0&&m[0].rows[1].hidden)
+        );
         use super::super::drag;
         let src = Control::Folder(0);
         drag::choose(&frame, src, false, true);

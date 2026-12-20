@@ -1602,3 +1602,6 @@ phoenix-tabs-reset = Przywróć
 phoenix-tabs-conflict = Skrót jest już przypisany do innej czynności kart
 phoenix-tabs-invalid = Skrót zastrzeżony lub nieobsługiwany. Użyj Ctrl lub Alt z klawiszem albo klawisza funkcyjnego.
 phoenix-tabs-unavailable = Przed nagrywaniem otwórz czat Phoenix w Windows
+
+phoenix-tabs-design = Edytor menu ChannelTabs
+phoenix-tabs-design-next = Zamknij ustawienia i kliknij prawym przyciskiem pasek kart w ciągu dwóch minut. Wyłącz tryb prywatny.

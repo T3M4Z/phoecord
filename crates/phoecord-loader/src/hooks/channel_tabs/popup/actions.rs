@@ -1,0 +1,214 @@
+//! Bind presentation only after constructing the permitted commands for this frame.
+use super::super::drag::{self, Batch};
+use super::*;
+use crate::ui::channel_tabs::{Entry, LIMIT, MenuLayout, MenuRow};
+pub(in super::super) const KINDS: [usize; 7] = [85, 86, 40, 87, 88, 89, 105];
+// Stable label slots in Panel::menu. Append new labels, never renumber shipped slots.
+const CATALOG: [&[u8]; 7] = [
+    &[0, 62, 28, 60, 3, 5, 10, 24, 80, 83],
+    &[23, 15, 61, 32, 81, 14, 83],
+    &[17, 47, 82, 15, 32, 81, 57, 83],
+    &[15, 16, 32, 81, 33, 83],
+    &[79, 15, 102, 97, 83],
+    &[12, 32, 80, 84],
+    &[106, 5, 83],
+];
+pub(in super::super) fn defaults(kind: u8) -> MenuLayout {
+    MenuLayout {
+        kind,
+        rows: CATALOG[kind as usize]
+            .iter()
+            .map(|&id| MenuRow {
+                id,
+                line: matches!(id, 3 | 15 | 24 | 14 | 57 | 33 | 97 | 83 | 84),
+                nested: matches!(id, 81 | 80) && kind != 5,
+                ..Default::default()
+            })
+            .collect(),
+    }
+}
+pub(in super::super) fn merge(kind: u8, layouts: &[MenuLayout]) -> MenuLayout {
+    let mut m = defaults(kind);
+    if let Some(saved) = layouts.iter().find(|l| l.kind == kind) {
+        let mut rows: Vec<_> = saved
+            .rows
+            .iter()
+            .filter(|r| CATALOG[kind as usize].contains(&r.id))
+            .cloned()
+            .collect();
+        rows.extend(
+            m.rows
+                .into_iter()
+                .filter(|r| !saved.rows.iter().any(|x| x.id == r.id)),
+        );
+        m.rows = rows;
+    }
+    m
+}
+pub(super) fn layout(f: &Snapshot, kind: u8, mut rows: Vec<Item>) -> Vec<Item> {
+    let t = &f.panel.menu;
+    let mut main = vec![];
+    let mut more = vec![];
+    for spec in merge(kind, &f.book.menus).rows {
+        let Some(j) = rows.iter().position(|row| row.id == Some(spec.id)) else {
+            continue;
+        };
+        let mut row = rows.remove(j);
+        if spec.hidden {
+            continue;
+        }
+        // Preserve state-dependent verbs for reversible commands.
+        if !f.panel.private && !spec.title.is_empty() && !matches!(spec.id, 3 | 5 | 62) {
+            row.label = spec.title;
+        }
+        if !f.panel.private
+            && let Some(note) = spec.note
+        {
+            row.note = (!note.is_empty()).then_some(note);
+        }
+        if spec.plain {
+            row.icon = "";
+        }
+        row.height = if row.note.is_some() { 46. } else { ROW };
+        let target = if spec.nested { &mut more } else { &mut main };
+        row.line = spec.line && !target.is_empty();
+        target.push(row);
+    }
+    // Disabled capacity warning leads the menu. Commands unknown to an old
+    // customization retain their default visibility.
+    rows.append(&mut main);
+    let mut main = rows;
+    if !more.is_empty() {
+        main.push(Item::action(t, 27, "›", Command::Choices(more)));
+    }
+    if main.is_empty() && !f.panel.private {
+        main.push(Item::action(t, 84, "✎", Command::Design));
+    }
+    if let Some(first) = main.first_mut() {
+        first.line = false;
+    }
+    main
+}
+pub(super) fn commands(f: &Snapshot, c: Control) -> (u8, Vec<Item>) {
+    use Control::*;
+    let t = &f.panel.menu;
+    let b = &f.book;
+    let picked = drag::collection(c);
+    let (kind, mut rows) = if picked.len() > 1 {
+        let entries = drag::roots(b, &picked);
+        let slots: Vec<_> = picked
+            .iter()
+            .filter_map(|v| {
+                if let Edit(Action::Select(i)) = v {
+                    Some(*i)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let tabs = !slots.is_empty();
+        let routes = if tabs {
+            slots
+                .iter()
+                .filter_map(|&s| b.tab(s).map(|tab| tab.route))
+                .collect()
+        } else {
+            drag::routes(b, &entries)
+        };
+        let batch = |k: usize, icon, op| Item::action(t, k, icon, Command::Send(Input::Batch(op)));
+        let mut rows = vec![];
+        if !tabs && !routes.is_empty() {
+            let extra = routes
+                .iter()
+                .filter(|r| !b.tabs.iter().any(|tab| tab.route == **r))
+                .count();
+            if b.tabs.len() + extra <= LIMIT as usize {
+                let mut open = batch(79, "↗", Batch::Open(routes.clone(), b.tabs.len(), false));
+                open.note = Some(format!("{} · {}", routes.len(), t[99]));
+                rows.push(open);
+            } else {
+                rows.push(Item::action(t, 107, "!", Command::Disabled));
+            }
+        }
+        let mut moves = vec![];
+        let mut copies = vec![];
+        for (parent, label) in std::iter::once((None, t[16].clone()))
+            .chain(destinations(f).into_iter().map(|(i, s)| (Some(i), s)))
+        {
+            let dest = |op| {
+                Item::new(
+                    &label,
+                    if parent.is_none() { "★" } else { "▸" },
+                    Command::Send(Input::Batch(op)),
+                )
+            };
+            if !tabs && entries.iter().any(|&e|b.parent(e)!=parent)
+                && !entries.iter().any(|e|matches!(e,Entry::Group(i) if parent.is_some_and(|p|b.contains_group(*i,p)))){
+                moves.push(dest(Batch::Shelf(entries.clone(),parent,u8::MAX)));
+            }
+            if b.can_save(&routes, parent)
+                && routes.iter().any(|r| b.saved_at(*r, parent).is_none())
+            {
+                copies.push(dest(Batch::Save(routes.clone(), parent, u8::MAX)));
+            }
+        }
+        if !moves.is_empty() {
+            rows.push(Item::action(t, 15, "→", Command::Choices(moves)));
+        }
+        if !copies.is_empty() {
+            rows.push(Item::action(
+                t,
+                if tabs { 106 } else { 102 },
+                "⧉",
+                Command::Choices(copies),
+            ));
+        }
+        if tabs {
+            let pin = slots.iter().any(|&s| b.tab(s).is_some_and(|v| !v.pinned));
+            rows.push(batch(
+                if pin { 5 } else { 6 },
+                if pin { "◆" } else { "◇" },
+                Batch::Pin(slots, pin),
+            ));
+        } else if !entries.is_empty() {
+            let mut confirm = batch(66, "×", Batch::Remove(entries.clone())).danger();
+            confirm
+                .label
+                .push_str(&format!(" ({})", drag::flatten(b, &entries).len()));
+            if entries.iter().any(|e| matches!(e, Entry::Group(_))) {
+                confirm.note = Some(t[104].clone());
+                confirm.height = 46.;
+            }
+            rows.push(Item::action(t, 97, "×", Command::Choices(vec![confirm])).danger());
+        }
+        (if tabs { 6 } else { 4 }, rows)
+    } else {
+        let kind = match c {
+            Edit(Action::Select(_) | Action::Close(_) | Action::Unpin(_)) => 0,
+            OpenFavorite(_) => 1,
+            Folder(_) => 2,
+            Divider(_) => 3,
+            _ => 5,
+        };
+        (kind, available(f, c, true))
+    };
+    let mut tools = if kind == 5 {
+        vec![]
+    } else {
+        available(f, More, true)
+    };
+    if !f.panel.private {
+        tools.push(Item::action(t, 84, "✎", Command::Design));
+    }
+    if kind == 5 {
+        rows.extend(tools);
+    } else if !tools.is_empty() {
+        rows.push(Item::action(
+            t,
+            83,
+            "›",
+            Command::Choices(layout(f, 5, tools)),
+        ));
+    }
+    (kind, rows)
+}

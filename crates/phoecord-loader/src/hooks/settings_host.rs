@@ -391,6 +391,12 @@ impl Host {
             return;
         };
         RECORDER.set(keys::State::Idle);
+        #[cfg(windows)]
+        if let section::Press::TabMenus = press {
+            super::channel_tabs::request_designer();
+            self.forget();
+            return;
+        }
         if let section::Press::TabKey(i, change) = press {
             if change == Change::Record {
                 if super::channel_tabs::can_record() {

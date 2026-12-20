@@ -39,12 +39,22 @@ use phoecord_proxy::{Proxy, ca, server, trust};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+fn build_version() -> &'static str {
+    static VERSION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        format!(
+            "{}\nChannelTabs {}",
+            env!("CARGO_PKG_VERSION"),
+            phoecord_plugins::channel_tabs::BUILD
+        )
+    });
+    &VERSION
+}
 /// Help texts are set at run time by `help::localize`: clap wants `&'static str` here.
 #[derive(Parser)]
 #[command(
     name = "phoecord",
     version,
-    long_version = concat!(env!("CARGO_PKG_VERSION"),"\nChannelTabs ").to_owned() + phoecord_plugins::channel_tabs::BUILD,
+    long_version = build_version(),
     disable_help_flag = true,
     disable_version_flag = true,
     disable_help_subcommand = true

@@ -84,6 +84,8 @@ enum Input {
     #[cfg(any(windows, test))]
     Batch(drag::Batch),
     #[cfg(any(windows, test))]
+    Menus(Vec<crate::ui::channel_tabs::MenuLayout>),
+    #[cfg(any(windows, test))]
     OpenMember(u8),
     Name(Option<u8>, String),
     Subgroup(u8, String),
@@ -700,4 +702,19 @@ pub(super) fn can_record() -> bool {
     {
         false
     }
+}
+
+#[cfg(windows)]
+static DESIGN_REQUEST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+#[cfg(windows)]
+pub(super) fn request_designer() {
+    let mut req = DESIGN_REQUEST.lock().unwrap_or_else(|e| e.into_inner());
+    *req = Some(std::time::Instant::now());
+}
+#[cfg(windows)]
+pub(crate) fn designer_pending() -> bool {
+    DESIGN_REQUEST
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some_and(|at| at.elapsed().as_secs() < 120)
 }

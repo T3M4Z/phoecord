@@ -283,6 +283,8 @@ pub enum Node {
 /// What the user clicked. A switch also says the state it now shows.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Press {
+    #[cfg(windows)]
+    TabMenus,
     TabKey(usize, super::channel_tabs::keys::Change),
     Quick(QuickAction),
     AskRestart,
@@ -496,6 +498,8 @@ impl State {
             self.tags_open = false;
         }
         Some(match press {
+            #[cfg(windows)]
+            Press::TabMenus => return None,
             Press::TabKey(..) => return None, // handled by the settings host
             Press::FilterMenu => {
                 self.filter_open = !self.filter_open;
@@ -1245,6 +1249,17 @@ fn settings_modal(dialog: Dialog, remove_label: &str, ui: Ui<'_>) -> Node {
     }
     children.push(Node::Heading(plain("phoenix-plugins-settings")));
     if dialog.id == phoecord_plugins::channel_tabs::ID {
+        #[cfg(windows)]
+        {
+            children.push(Node::Buttons(vec![button(
+                plain("phoenix-tabs-design"),
+                ButtonTone::Primary,
+                Press::TabMenus,
+            )]));
+            if crate::hooks::channel_tabs::designer_pending() {
+                children.push(Node::Muted(plain("phoenix-tabs-design-next")));
+            }
+        }
         children.push(Node::Muted(format!(
             "ChannelTabs {}",
             phoecord_plugins::channel_tabs::BUILD

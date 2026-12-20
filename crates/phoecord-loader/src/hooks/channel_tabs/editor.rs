@@ -12,6 +12,8 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
+mod designer;
+use designer::{Design, Tool};
 const W: f32 = 398.;
 const H: f32 = 430.;
 const TILE: u32 = 0x303237;
@@ -20,6 +22,7 @@ static DRAFT: Mutex<Option<Draft>> = Mutex::new(None);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone)]
 struct Draft {
+    design: Option<Design>,
     search: String,
     token: u64,
     rev: u64,
@@ -40,6 +43,7 @@ struct Draft {
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Op {
+    Tool(Tool),
     Field(u8),
     Color(Option<u32>),
     Icon(u8),
@@ -67,15 +71,22 @@ pub(super) fn cancel(bridge: &Bridge) {
     bridge.dirty.store(true, Ordering::Release);
 }
 pub(super) fn open(bridge: &Bridge, f: &Snapshot, index: u8) {
-    if !f.panel.private
-        && let Some(g) = f.book.groups.get(index as usize)
-    {
+    if let Some(g) = f.book.groups.get(index as usize) {
+        begin(bridge, f, index, g.clone(), None);
+    }
+}
+pub(super) fn design(bridge: &Bridge, f: &Snapshot) {
+    begin(bridge, f, 0, Group::default(), Some(Design::new(f)));
+}
+fn begin(bridge: &Bridge, f: &Snapshot, index: u8, group: Group, design: Option<Design>) {
+    if !f.panel.private {
         let mut draft = Draft {
+            design,
             search: String::new(),
             token: NEXT.fetch_add(1, Ordering::Relaxed),
             rev: f.revision,
             index,
-            group: g.clone(),
+            group,
             gallery: f.book.gallery.clone(),
             library: false,
             confirm: None,
@@ -91,7 +102,11 @@ pub(super) fn open(bridge: &Bridge, f: &Snapshot, index: u8) {
         };
         draft.layout();
         *state() = Some(draft);
-        bridge.trace("channel tabs: group editor opened");
+        bridge.trace(if state().as_ref().is_some_and(|d| d.design.is_some()) {
+            "channel tabs: menu editor opened"
+        } else {
+            "channel tabs: group editor opened"
+        });
         bridge.dirty.store(true, Ordering::Release);
     }
 }
@@ -111,6 +126,20 @@ pub(super) fn field(bridge: &Bridge, rev: u64, key: u8, value: &str) {
     if let Some(d) = state().as_mut()
         && d.rev == rev
     {
+        if let Some(m) = &mut d.design {
+            if matches!(key, 3 | 4) && valid_name(value.trim()) {
+                let row = m.current();
+                if key == 3 {
+                    row.title = value.trim().into();
+                } else {
+                    row.note = Some(value.trim().into());
+                }
+                m.dirty = true;
+                d.layout();
+                bridge.dirty.store(true, Ordering::Release);
+            }
+            return;
+        }
         d.error = match key {
             0 if valid_name(value.trim()) => {
                 d.group.name = value.trim().to_owned();
@@ -138,12 +167,17 @@ fn form(bridge: &Bridge, f: &Snapshot, key: u8) {
     let label = match key {
         0 => &t[20],
         1 => "#RRGGBB / R, G, B",
+        3 => &t[103],
+        4 => &t[90],
         _ => "Star, User, Link, Image…",
     };
-    let m = Modal::new(format!("style_{}_{key}", f.revision), t[47].clone())
-        .field("name", label.to_owned())
-        .button(ModalButton::new("save", t[21].clone()))
-        .button(ModalButton::new("cancel", t[22].clone()));
+    let m = Modal::new(
+        format!("style_{}_{key}", f.revision),
+        t[if key > 2 { 84 } else { 47 }].clone(),
+    )
+    .field("name", label.to_owned())
+    .button(ModalButton::new("save", t[21].clone()))
+    .button(ModalButton::new("cancel", t[22].clone()));
     if crate::ui::modal::SharedSink.open("channel_tabs", m).is_ok() {
         bridge.form_pending.store(true, Ordering::Release);
     }
@@ -286,7 +320,9 @@ pub(super) fn stop() {
 }
 #[cfg(windows)]
 pub(super) fn drawing() -> bool {
-    state().as_ref().is_some_and(|d| d.stroke.is_some())
+    state().as_ref().is_some_and(|d| {
+        d.stroke.is_some() || matches!(d.pressed, Some(Op::Tool(designer::Tool::Row(_))))
+    })
 }
 type Art = (u8, Vec<u32>);
 pub(super) fn shortcut(bridge: &Bridge, f: &Snapshot, key: u8, mods: u8) {
@@ -343,7 +379,10 @@ impl Draft {
         }
     }
     fn warn(&mut self, f: &Snapshot, op: Op) -> bool {
-        let dirty = f.book.groups.get(self.index as usize) != Some(&self.group);
+        let dirty = self.design.as_ref().map_or_else(
+            || f.book.groups.get(self.index as usize) != Some(&self.group),
+            |m| m.dirty,
+        );
         let required = match op {
             Op::Cancel => dirty || self.gallery != f.book.gallery,
             Op::SaveLibrary => dirty,
@@ -361,7 +400,7 @@ impl Draft {
 
     fn layout(&mut self) {
         // Text does not affect geometry. Cache hit rectangles for mouse moves.
-        let empty = vec![String::new(); 78];
+        let empty = vec![String::new(); 108];
         self.hits = self
             .tiles(&empty)
             .into_iter()
@@ -373,6 +412,9 @@ impl Draft {
         self.group.color = 0;
     }
     fn tiles(&self, t: &[String]) -> Vec<Tile> {
+        if let Some(m) = &self.design {
+            return m.tiles(t, self);
+        }
         use Op::*;
         let mut out = Vec::new();
         let mut push = |rect, op, text: &str, bg| {
@@ -484,7 +526,7 @@ impl Draft {
             }
             if !self.gallery.is_empty() {
                 push(
-                    [14., 306., 99., 30.],
+                    [14., 306., 75., 30.],
                     Delete,
                     if self.confirm == Some(Delete) {
                         &t[66]
@@ -495,7 +537,7 @@ impl Draft {
                 );
             }
             push(
-                [117., 306., 113., 30.],
+                [93., 306., 137., 30.],
                 SaveLibrary,
                 if self.confirm == Some(SaveLibrary) {
                     &t[66]
@@ -615,7 +657,7 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
         .iter()
         .find_map(|&([a, b, w, h], op)| (x >= a && x < a + w && y >= b && y < b + h).then_some(op));
     // Include the visual gutters in the grid hit test.
-    let cell = if (240.0..384.0).contains(&x) && (192.0..336.0).contains(&y) {
+    let cell = if d.design.is_none() && (240.0..384.0).contains(&x) && (192.0..336.0).contains(&y) {
         Some((((y - 192.) / 14.4) as usize).min(9) * 10 + (((x - 240.) / 14.4) as usize).min(9))
     } else {
         None
@@ -675,6 +717,19 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
         d.pressed = hit;
         return true;
     }
+    if mouse == Mouse::Up
+        && let Some(design) = &mut d.design
+        && let Some(Op::Tool(designer::Tool::Row(a))) = d.pressed
+    {
+        d.pressed = None;
+        if let Some(Op::Tool(designer::Tool::Row(b))) = hit {
+            design.reorder(a, b);
+            d.confirm = None;
+            d.layout();
+        }
+        bridge.dirty.store(true, Ordering::Release);
+        return true;
+    }
     if mouse != Mouse::Up || d.pressed.take() != hit {
         return true;
     }
@@ -692,6 +747,22 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
     }
     match op {
         Cancel => *guard = None,
+        Tool(action) => {
+            if let Some(m) = &mut d.design {
+                m.change(action);
+                d.layout();
+            }
+        }
+        Save if d.design.is_some() => {
+            if let Some(m) = &d.design
+                && bridge
+                    .tx
+                    .try_send(Message::Action(f.revision, Input::Menus(m.saved())))
+                    .is_ok()
+            {
+                *guard = None;
+            }
+        }
         Save | SaveLibrary if !d.busy => {
             let group = if op == SaveLibrary {
                 f.book.groups[d.index as usize].clone()
@@ -828,7 +899,8 @@ unsafe fn layer(builders: &Builders, d: &Draft, t: &[String]) -> Option<Child> {
             content.push(Child::Text(intern(&tile.text)?));
         }
         let swatch = matches!(tile.op, Op::Pixel(_) | Op::Color(Some(_)));
-        let hover = d.hover == Some(tile.op);
+        let hover =
+            d.hover == Some(tile.op) && !matches!(tile.op, Op::Tool(designer::Tool::Row(_)));
         let style = Style {
             inset: Some([Some(y), None, None, Some(x)]),
             width: Some(Length::Px(w)),
