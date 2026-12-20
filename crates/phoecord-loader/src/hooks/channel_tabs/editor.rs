@@ -461,7 +461,9 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
             } else {
                 (d.group.tint().unwrap_or(0xdbdee1) << 8) | 255
             };
-            if color != 0 || !d.group.pixels.is_empty() {
+            if (color != 0 || !d.group.pixels.is_empty())
+                && (from != i || d.group.pixels.get(i) != Some(&color))
+            {
                 d.group.icon = 0;
                 d.group.pixels.resize(100, 0);
                 line(&mut d.group.pixels, from, i, color);

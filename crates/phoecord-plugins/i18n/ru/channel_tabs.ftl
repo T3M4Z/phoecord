@@ -78,3 +78,4 @@ channel-tabs-up = Выше
 channel-tabs-down = Ниже
 channel-tabs-dissolve = Разгруппировать
 channel-tabs-hint = Ctrl — выбор · Shift — диапазон
+channel-tabs-save-current = Сохранить текущую вкладку

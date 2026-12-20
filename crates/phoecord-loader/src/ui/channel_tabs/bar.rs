@@ -148,6 +148,7 @@ impl Button {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Panel {
+    pub can_reopen: bool,
     pub styles: Vec<(Option<u32>, u8)>,
     pub pixels: Vec<Vec<u32>>,
     pub bindings: super::keys::Bindings,
@@ -553,10 +554,12 @@ impl Bar {
                 "down",
                 "dissolve",
                 "hint",
+                "save-current",
             ]
             .iter()
             .map(|k| labels.get(&format!("channel-tabs-{k}")))
             .collect(),
+            can_reopen: tabs.can_reopen(),
             compact: options.compact,
             notice,
             ..Panel::default()

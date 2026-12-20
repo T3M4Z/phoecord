@@ -489,6 +489,9 @@ impl<M: Memory> Surface<M> {
     fn paint(&self, out: usize, snapshot: &Arc<Snapshot>, message: &'static str) {
         // SAFETY: both callers validate a current GPUI output slot on the
         // render thread, before its original element is returned.
+        #[cfg(windows)]
+        drag::sync(snapshot.revision);
+        // SAFETY: both callers supply this frame's validated GPUI result.
         match unsafe { draw::mount(&self.builders, &self.memory, out, &snapshot.panel) } {
             Ok(()) => {
                 #[cfg(windows)]

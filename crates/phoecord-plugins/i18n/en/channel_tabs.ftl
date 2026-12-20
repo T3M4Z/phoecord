@@ -78,3 +78,4 @@ channel-tabs-up = Move up
 channel-tabs-down = Move down
 channel-tabs-dissolve = Ungroup
 channel-tabs-hint = Ctrl: select · Shift: range
+channel-tabs-save-current = Save current tab here

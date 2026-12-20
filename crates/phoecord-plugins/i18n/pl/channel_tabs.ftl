@@ -78,3 +78,4 @@ channel-tabs-up = W górę
 channel-tabs-down = W dół
 channel-tabs-dissolve = Rozgrupuj
 channel-tabs-hint = Ctrl — wybór · Shift — zakres
+channel-tabs-save-current = Zapisz bieżącą kartę tutaj

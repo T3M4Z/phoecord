@@ -74,6 +74,58 @@ impl Item {
     }
 }
 
+// All three pickers use the displayed tree order. Start with the leaf
+// so truncation never hides the destination behind a long ancestor name.
+fn destinations(frame: &Snapshot) -> Vec<(u8, String)> {
+    use crate::ui::channel_tabs::Entry;
+    let book = &frame.book;
+    book.walk(None)
+        .into_iter()
+        .filter_map(|e| {
+            let Entry::Group(i) = e else { return None };
+            if frame.panel.private {
+                return Some((i, "••••".into()));
+            }
+            let mut label = book.groups[i as usize].name.clone();
+            let mut parent = book.parent(e);
+            while let Some(p) = parent {
+                label.push_str(" ‹ ");
+                label.push_str(&book.groups[p as usize].name);
+                parent = book.parent(Entry::Group(p));
+            }
+            Some((i, label))
+        })
+        .collect()
+}
+fn insertions(frame: &Snapshot, g: u8) -> Vec<Item> {
+    use Command::*;
+    let t = &frame.panel.menu;
+    let book = &frame.book;
+    let limit = crate::ui::channel_tabs::LIMIT as usize;
+    let mut rows = vec![];
+    if let Some(slot) = book.selected
+        && let Some(tab) = book.tab(slot)
+        && book.group_of(tab.route.channel) != Some(g)
+        && (book.favorites.len() < limit || book.favorites.contains(&tab.route))
+    {
+        rows.push(Item::new(
+            &t[59],
+            "★",
+            Send(Input::Library(Library::SaveTab(slot, g))),
+        ));
+    }
+    if !frame.panel.private && book.groups.len() < limit {
+        rows.push(Item::new(&t[53], "＋", Sub(g)));
+    }
+    if book.next_divider().is_some() {
+        rows.push(Item::new(
+            &t[54],
+            "─",
+            Send(Input::Library(Library::Insert(Some(g), u8::MAX))),
+        ));
+    }
+    rows
+}
 fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
     use Command::*;
     use Control::*;
@@ -96,16 +148,15 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
                 rows.push(act(if saved { 2 } else { 1 }, "★", Gesture::Favorite));
                 let mut groups = Vec::new();
                 let current_group = book.group_of(tab.route.channel);
-                for (j, g) in book.groups.iter().enumerate() {
-                    let title = if p.private { "••••" } else { &g.name };
-                    let current = current_group == Some(j as u8);
+                for (j, title) in destinations(frame) {
+                    let current = current_group == Some(j);
                     groups.push(Item::new(
-                        title,
+                        &title,
                         if current { "✓" } else { "▸" },
                         if current {
                             Disabled
                         } else {
-                            Send(Input::Library(Library::SaveTab(slot, j as u8)))
+                            Send(Input::Library(Library::SaveTab(slot, j)))
                         },
                     ));
                 }
@@ -131,16 +182,28 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
                 Gesture::Pin,
             ));
             rows.push(Item::new(&t[46], "·", Disabled));
-            rows.push(act(10, "↶", Gesture::Reopen).split());
-            let mut close = vec![
-                act(8, "↔", Gesture::Others),
-                act(11, "←", Gesture::Left),
-                act(9, "→", Gesture::Right),
-            ];
+            if p.can_reopen {
+                rows.push(act(10, "↶", Gesture::Reopen).split());
+            }
+            let mut close = vec![];
+            let at = book.tabs.iter().position(|t| t.slot == slot).unwrap();
+            let left = book.tabs[..at].iter().any(|t| !t.pinned);
+            let right = book.tabs[at + 1..].iter().any(|t| !t.pinned);
+            if left || right {
+                close.push(act(8, "↔", Gesture::Others));
+            }
+            if left && right {
+                close.push(act(11, "←", Gesture::Left));
+                close.push(act(9, "→", Gesture::Right));
+            }
             if !tab.pinned {
                 close.insert(0, act(7, "×", Gesture::Close).danger());
             }
-            rows.push(Item::new(&t[24], "×", Choices(close)).danger().split());
+            if close.len() == 1 {
+                rows.push(close.remove(0).split());
+            } else if !close.is_empty() {
+                rows.push(Item::new(&t[24], "×", Choices(close)).danger().split());
+            }
         }
         Folder(g) if !context => {
             for e in book.list(Some(g)) {
@@ -172,13 +235,8 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
             }
             if !p.private {
                 rows.push(Item::new(&t[47], "✎", Editor(g)));
-                if book.groups.len() < crate::ui::channel_tabs::LIMIT as usize {
-                    rows.push(Item::new(&t[53], "＋", Sub(g)));
-                }
             }
-            if book.next_divider().is_some() {
-                rows.push(lib(54, "─", Library::Insert(Some(g), u8::MAX)));
-            }
+            rows.extend(insertions(frame, g));
         }
         OpenFavorite(i) => rows.push(lib(23, "↗", Library::OpenBackground(i))),
         Divider(_) => {}
@@ -194,13 +252,12 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
         if parent.is_some() {
             choices.push(lib(16, "★", transfer(None)));
         }
-        for (j, g) in book.groups.iter().enumerate() {
-            let j = j as u8;
+        for (j, title) in destinations(frame) {
             if parent == Some(j) || matches!(control,Folder(i) if book.contains_group(i,j)) {
                 continue;
             }
             choices.push(Item::new(
-                if p.private { "••••" } else { &g.name },
+                &title,
                 "▸",
                 Send(Input::Library(transfer(Some(j)))),
             ));
@@ -271,12 +328,23 @@ struct List {
 impl List {
     fn new(x: f32, y: f32, mut rows: Vec<Item>, w: f32, h: f32) -> Self {
         // Keep long folders and move destinations reachable at high DPI.
-        let limit = ((h - 2. * PAD) / (ROW + SEP)).floor().max(2.) as usize;
-        if rows.len() > limit {
-            let more = rows.split_off(limit - 1);
+        // A horizontal rule uses less than half the space of a command.
+        // Reserve one overflow row only when the full list cannot fit.
+        let mut used = 2. * PAD;
+        let mut count = 0;
+        for (i, row) in rows.iter().enumerate() {
+            let cost = row.height + if row.line { SEP } else { 0. } + 3.;
+            let reserve = if i + 1 == rows.len() { 0. } else { ROW + 3. };
+            if used + cost + reserve > h {
+                break;
+            }
+            used += cost;
+            count += 1;
+        }
+        if count.max(1) < rows.len() {
+            let more = rows.split_off(count.max(1));
             rows.push(Item::new("…", "›", Command::Choices(more)));
         }
-
         let members = rows.iter().any(|r| r.control().is_some());
         let min = if members { 92. } else { WIDTH };
         let width = rows
@@ -466,22 +534,9 @@ pub(super) fn native(
         op(&t[23], "↗", Background),
         op(&t[1], "★", Favorite).split(),
     ];
-    let mut groups: Vec<_> = frame
-        .book
-        .groups
-        .iter()
-        .enumerate()
-        .map(|(i, g)| {
-            op(
-                if frame.panel.private {
-                    "••••"
-                } else {
-                    &g.name
-                },
-                "▸",
-                Group(i as u8),
-            )
-        })
+    let mut groups: Vec<_> = destinations(frame)
+        .into_iter()
+        .map(|(i, title)| op(&title, "▸", Group(i)))
         .collect();
     if !frame.panel.private && frame.book.groups.len() < crate::ui::channel_tabs::LIMIT as usize {
         groups.push(Item::new(&t[12], "＋", Command::Create(target)));
@@ -567,6 +622,27 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             return true;
         };
         let Some((index, top)) = hit else {
+            if mouse == Mouse::Right
+                && let Some(row) = menu.lists[level].rows.first()
+            {
+                let parent = match row.command {
+                    Command::Empty(i) => Some(i),
+                    _ => row
+                        .control()
+                        .and_then(|c| frame.book.entry(c))
+                        .and_then(|e| frame.book.parent(e)),
+                };
+                if let Some(g) = parent {
+                    let entries = insertions(frame, g);
+                    if !entries.is_empty() {
+                        menu.lists.truncate(level + 1);
+                        menu.pressed = None;
+                        let child = menu.lists[level].child(entries, y, menu.width, menu.height);
+                        menu.lists.push(child);
+                        bridge.dirty.store(true, Ordering::Release);
+                    }
+                }
+            }
             return true;
         };
         if mouse == Mouse::Right {
@@ -803,7 +879,9 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
         let mut tint = fg;
         let mut fallback = icon;
         let path = match &item.command {
-            Command::Send(Input::Library(Library::Assign(_, Some(g)) | Library::SaveTab(_, g))) => {
+            Command::Send(Input::Library(
+                Library::Assign(_, Some(g)) | Library::Put(_, Some(g), _) | Library::SaveTab(_, g),
+            )) => {
                 let (color, icon) = panel.decoration(Control::Folder(*g));
                 tint = color.unwrap_or(fg);
                 let (path, symbol) = icon.unwrap_or(("icons/Folder.svg", "▸"));

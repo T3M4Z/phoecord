@@ -73,7 +73,6 @@ pub(super) fn prepare(bridge: &Bridge) {
     }
 }
 pub(super) fn publish(snapshot: &Arc<Snapshot>) {
-    drag::sync(snapshot.revision);
     if DOWN
         .get()
         .is_some_and(|(_, rev, ..)| rev != snapshot.revision)
@@ -164,6 +163,7 @@ pub(super) fn check_focus(bridge: &Bridge) {
     // SAFETY: only compare handles on the bound render thread.
     if unsafe { GetForegroundWindow() } as usize != WINDOW.get() {
         keys::cancel();
+        drag::reset();
         cancel_drag(bridge);
         popup::dismiss(bridge);
     }
@@ -341,15 +341,22 @@ fn handle(m: &MSG) -> bool {
     let (x, y) = (pt.x as f32 / scale, pt.y as f32 / scale);
     let target = hit(&frame, x, y);
     let member = popup::drop_at(x, y);
+    let modifiers = if kind != m.message && kind == WM_LBUTTONDOWN {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+        // SAFETY: caption wParam holds HTCAPTION rather than client modifier flags.
+        unsafe { usize::from(GetKeyState(17) < 0) * 8 + usize::from(GetKeyState(16) < 0) * 4 }
+    } else {
+        m.wParam
+    };
     if kind == WM_LBUTTONDOWN && !super::editor::active() {
         let source = member
             .map(|v| v.0)
             .or_else(|| (!popup::is_open()).then_some(target).flatten())
             .filter(|v| drag::movable(*v));
         if let Some(c) = source
-            && m.wParam & 12 != 0
+            && modifiers & 12 != 0
         {
-            drag::choose(&frame, c, m.wParam & 4 != 0, m.wParam & 8 != 0);
+            drag::choose(&frame, c, modifiers & 4 != 0, modifiers & 8 != 0);
             DOWN.take();
             popup::cancel_press();
             bridge.trace("channel tabs: selection changed");
@@ -376,6 +383,14 @@ fn handle(m: &MSG) -> bool {
             let dest = member.or_else(|| target.and_then(|c| drag::side(&frame, c, x)));
             let (changed, input) = drag::preview(&frame, source, dest, (x, y, HEIGHT.get()));
             if changed {
+                if kind == WM_MOUSEMOVE
+                    && member.is_none()
+                    && let Some((folder @ Control::Folder(_), _, true)) = dest
+                    && drag::cue(folder) == Some(drag::Cue::Inside)
+                    && !popup::expanded(folder)
+                {
+                    popup::open(bridge, &frame, folder, false, (x, y), HEIGHT.get());
+                }
                 bridge.dirty.store(true, Ordering::Release);
             }
             if kind == WM_LBUTTONUP {
