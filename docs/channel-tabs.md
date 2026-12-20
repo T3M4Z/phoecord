@@ -6,6 +6,8 @@ ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.co
 
 ## RC9 audit and handoff
 
+[RC9 Windows x86_64 pre-release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.4.0-rc.9) points to `df3f10a4`. Both the [Windows package job](https://github.com/T3M4Z/phoecord/actions/runs/50635665050) and [menu and settings tests](https://github.com/T3M4Z/phoecord/actions/runs/50635665158) passed. Downloaded ZIP SHA-256 `d26ec45422281ebc72cd1183f81a182f5fdfa68136de4bda4a1aaff688bd196d`. Both checksums, ZIP integrity, three AMD64 headers, bundled guide and checker were verified. Local checks included 51 ChannelTabs loader tests, seven diagnostic tests, formatting and workspace Clippy with warnings denied. Signed-in Phoenix behaviour still requires the live checklist.
+
 Work continues on `feat/channel-tabs-rc9` from RC8 commit `01c23f94`. Use the [Windows upgrade and acceptance guide](../scripts/package/channel-tabs.ru.md). Keep the paired pane render, app mount, account checks and single-instance navigation confirmation. The Windows adapter still tests the original logical rectangles while the passive copy follows the cursor.
 
 | Finding | RC9 decision | Verify in Phoenix |
