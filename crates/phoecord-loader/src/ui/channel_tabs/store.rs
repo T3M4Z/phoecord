@@ -158,6 +158,21 @@ mod tests {
     }
 
     #[test]
+    fn rc6_groups_migrate_without_decoration_and_invalid_styles_are_rejected() {
+        let old = json!({"version":2,"account":A,"tabs":[],"selected":null,
+            "favorites":[{"channel":A,"guild":null}],"groups":[{"name":"Original","members":[A]}]});
+        let book = decode(&serde_json::to_vec(&old).unwrap(), A).unwrap();
+        assert_eq!(book.group_of(A), Some(0));
+        assert_eq!((book.groups[0].icon, book.groups[0].color), (0, 0));
+        assert!(book.dividers.is_empty());
+        for bad in ["icon", "color"] {
+            let mut invalid = old.clone();
+            invalid["groups"][0][bad] = json!(7);
+            assert!(decode(&serde_json::to_vec(&invalid).unwrap(), A).is_err());
+        }
+    }
+
+    #[test]
     fn reject_unknown_versions_malformed_routes_invalid_slots_and_large_files() {
         let dir = tempfile::tempdir().unwrap();
         let file = path(dir.path(), A);
@@ -195,6 +210,10 @@ fn folder_membership_survives_restart_rename_and_reorder() {
     tabs.book.name_group(None, "one");
     tabs.book.name_group(None, "two");
     tabs.library(Assign(0, Some(0)));
+    tabs.library(Color(0, 4));
+    tabs.library(Icon(0, 2));
+    tabs.library(Divider(None, 1));
+    tabs.library(Divider(Some(0), 2));
     tabs.library(MoveGroup(0, 1));
     tabs.library(MoveFavorite(0, 1));
     tabs.book.name_group(Some(1), "  Игры ");
@@ -202,6 +221,19 @@ fn folder_membership_survives_restart_rename_and_reorder() {
     let mut loaded = Tabs::start(load(tmp.path(), 123).unwrap());
     assert_eq!(loaded.book, tabs.book);
     assert_eq!(loaded.book.groups[1].name, "Игры");
+    assert_eq!(
+        (loaded.book.groups[1].color, loaded.book.groups[1].icon),
+        (4, 2)
+    );
+    assert_eq!(loaded.book.dividers, [2]);
+    loaded.library(DeleteDivider(0));
+    loaded.library(Color(1, 0));
+    loaded.library(Icon(1, 0));
+    assert_eq!(
+        (loaded.book.groups[1].color, loaded.book.groups[1].icon),
+        (0, 0)
+    );
+    assert!(loaded.book.dividers.is_empty());
     loaded.library(OpenAll(1));
     assert_eq!(loaded.book.tabs[0].route, loaded.book.favorites[1]);
     assert_eq!(loaded.pending, None);

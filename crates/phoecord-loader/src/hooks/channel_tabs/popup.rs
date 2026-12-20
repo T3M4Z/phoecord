@@ -148,6 +148,24 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
             if usize::from(g) + 1 < book.groups.len() {
                 rows.push(lib(19, "→", Library::MoveGroup(g, g + 1)));
             }
+            if !p.private {
+                let group = &book.groups[g as usize];
+                for (title, first, selected, style) in [
+                    (29, 34, group.color, Library::Color as fn(u8, u8) -> Library),
+                    (30, 40, group.icon, Library::Icon),
+                ] {
+                    let mut choices = vec![];
+                    for i in 0..=6 {
+                        let label = if i == 0 { 31 } else { first + i as usize - 1 };
+                        let mut item = lib(label, if i == 0 { "−" } else { "●" }, style(g, i));
+                        if i == selected {
+                            item.label.insert_str(0, "✓ ");
+                        }
+                        choices.push(item);
+                    }
+                    rows.push(Item::new(&t[title], "›", Choices(choices)));
+                }
+            }
             rows.push(Item::new(&t[13], "✎", Name(Some(g))).split());
             rows.push(create());
             rows.push(lib(14, "×", Library::RemoveGroup(g)).danger().split());
@@ -173,7 +191,15 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
             }
             rows.push(lib(14, "×", Library::RemoveFavorite(i)).danger().split());
         }
+        Divider(i) => rows.push(lib(33, "×", Library::DeleteDivider(i)).danger()),
         _ => rows.push(create()),
+    }
+    if context
+        && book.dividers.len() < crate::ui::channel_tabs::DIVIDERS
+        && let Some(at) = book.boundary(control)
+        && !book.dividers.contains(&(at + 1))
+    {
+        rows.push(lib(32, "│", Library::Divider(None, at + 1)).split());
     }
     rows.retain(|r| match r.command {
         Name(None) => !p.private && book.groups.len() < crate::ui::channel_tabs::LIMIT as usize,
@@ -285,6 +311,30 @@ thread_local! {static MENU:RefCell<Option<Menu>>=const{RefCell::new(None)};}
 #[cfg(windows)]
 pub(super) fn is_open() -> bool {
     MENU.with(|m| m.borrow().is_some())
+}
+
+pub(super) fn member_at(x: f32, y: f32) -> Option<(Control, bool)> {
+    MENU.with(|cell| {
+        let state = cell.borrow();
+        let menu = state.as_ref()?;
+        let list = menu.lists.iter().rev().find(|l| l.contains(x, y))?;
+        let (index, top) = list.hit(x, y)?;
+        let row = &list.rows[index];
+        if let Command::Send(Input::OpenMember(i)) = row.command {
+            Some((Control::OpenFavorite(i), y >= top + row.height / 2.))
+        } else {
+            None
+        }
+    })
+}
+
+#[cfg(windows)]
+pub(super) fn cancel_press() {
+    MENU.with(|m| {
+        if let Some(menu) = m.borrow_mut().as_mut() {
+            menu.pressed = None;
+        }
+    });
 }
 
 pub(super) fn expanded(control: Control) -> bool {
@@ -539,7 +589,7 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
             let b = panel.all_favs.get(index as usize)?;
             let font = panel.fav_font(b);
             // SAFETY: create distinct children from the same validated snapshot as the strip.
-            let content = unsafe {
+            let mut content = unsafe {
                 draw::content(
                     builders,
                     panel,
@@ -550,22 +600,25 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
                     false,
                 )
             }?;
+            let mut style = Style {
+                flex: Some(Direction::Row),
+                align: Some(Align::Center),
+                width: Some(Length::Fraction(1.)),
+                height: Some(Length::Px(item.height)),
+                padding: Some(Edges::xy(6., 0.)),
+                gap: Some(6.),
+                clip: true,
+                radius: Some(4.),
+                pointer: true,
+                text_size: Some(font),
+                text_color: Some(Hsla::rgb(fg, 1.)),
+                background: selected.then_some(Hsla::rgb(0x393c41, 1.)),
+                ..Style::default()
+            };
+            // SAFETY: the dropdown owns the row and its preview.
+            unsafe { draw::feedback(builders, b.control, true, &mut content, &mut style) };
             let row = Block {
-                style: Style {
-                    flex: Some(Direction::Row),
-                    align: Some(Align::Center),
-                    width: Some(Length::Fraction(1.)),
-                    height: Some(Length::Px(item.height)),
-                    padding: Some(Edges::xy(6., 0.)),
-                    gap: Some(6.),
-                    clip: true,
-                    radius: Some(4.),
-                    pointer: true,
-                    text_size: Some(font),
-                    text_color: Some(Hsla::rgb(fg, 1.)),
-                    background: selected.then_some(Hsla::rgb(0x393c41, 1.)),
-                    ..Style::default()
-                },
+                style,
                 children: &content,
                 ..Block::default()
             };
@@ -581,34 +634,55 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
         };
         // Reuse only bundled paths used elsewhere in PhoeCord. Preserve the
         // original glyph when this build lacks the optional SVG constructors.
-        let path = match icon {
-            "★" => Some("icons/Star.svg"),
-            "⧉" => Some("icons/Copy.svg"),
-            "◇" => Some("icons/PinUprightSlash.svg"),
-            "◆" => Some("icons/Pin.svg"),
-            "↗" => Some("icons/WindowLaunch.svg"),
-            "↔" => Some("icons/ArrowsLeftRight.svg"),
-            "▸" => Some("icons/Folder.svg"),
-            "×" if matches!(
-                item.command,
-                Command::Send(Input::Library(
-                    Library::RemoveGroup(_) | Library::RemoveFavorite(_)
-                ))
-            ) =>
-            {
-                Some("icons/Trash.svg")
+        let mut tint = fg;
+        let mut fallback = icon;
+        let path = match &item.command {
+            Command::Send(Input::Library(Library::Color(_, c))) if *c != 0 => {
+                tint = crate::ui::channel_tabs::COLORS[*c as usize - 1];
+                None
             }
-            _ => None,
+            Command::Send(Input::Library(Library::Icon(_, i))) if *i != 0 => {
+                let (path, symbol) = crate::ui::channel_tabs::SYMBOLS[*i as usize - 1];
+                fallback = symbol;
+                Some(path)
+            }
+            Command::Send(Input::Library(Library::Assign(_, Some(g)) | Library::SaveTab(_, g))) => {
+                let (color, icon) = panel.decoration(Control::Folder(*g));
+                tint = color.unwrap_or(fg);
+                let (path, symbol) = icon.unwrap_or(("icons/Folder.svg", "▸"));
+                fallback = symbol;
+                Some(path)
+            }
+            _ => match icon {
+                "★" => Some("icons/Star.svg"),
+                "⧉" => Some("icons/Copy.svg"),
+                "◇" => Some("icons/PinUprightSlash.svg"),
+                "◆" => Some("icons/Pin.svg"),
+                "↗" => Some("icons/WindowLaunch.svg"),
+                "↔" => Some("icons/ArrowsLeftRight.svg"),
+                "▸" => Some("icons/Folder.svg"),
+                "×" if matches!(
+                    item.command,
+                    Command::Send(Input::Library(
+                        Library::RemoveGroup(_) | Library::RemoveFavorite(_)
+                    ))
+                ) =>
+                {
+                    Some("icons/Trash.svg")
+                }
+                _ => None,
+            },
         };
         // SAFETY: located builders from this client and constant bundled paths only.
         let glyph = path
-            .and_then(|path| unsafe { builders.icon(path, 16., fg) })
-            .unwrap_or(Child::Text(icon));
+            .and_then(|path| unsafe { builders.icon(path, 16., tint) })
+            .unwrap_or(Child::Text(fallback));
         let slot = Block {
             style: Style {
                 flex: Some(Direction::Row),
                 align: Some(Align::Center),
                 justify: Some(crate::hooks::style::Justify::Center),
+                text_color: Some(Hsla::rgb(tint, 1.)),
                 width: Some(Length::Px(18.)),
                 shrink: Some(0.),
                 ..Style::default()
@@ -845,6 +919,7 @@ mod tests {
             620.,
         );
         assert!(expanded(Control::Folder(0)));
+        assert_eq!(member_at(14., 80.), Some((Control::OpenFavorite(0), false)));
         assert!(event(&bridge, &frame, 14., 80., Mouse::Right));
         let depth = || MENU.with(|m| m.borrow().as_ref().unwrap().lists.len());
         assert_eq!(depth(), 2);
@@ -871,6 +946,23 @@ mod tests {
             ))
         ));
         assert!(!expanded(Control::Folder(0)));
+        open(&bridge, &frame, Control::Folder(0), false, (14., 50.), 620.);
+        assert!(event(&bridge, &frame, 14., 80., Mouse::Right));
+        assert!(event(&bridge, &frame, 800., 590., Mouse::Down));
+        assert!(!expanded(Control::Folder(0)));
+        open(&bridge, &frame, Control::Folder(0), false, (14., 50.), 620.);
+        assert!(event(&bridge, &frame, 14., 80., Mouse::Right));
+        for mouse in [Mouse::Down, Mouse::Up] {
+            assert!(event(&bridge, &frame, x, y - 38., mouse));
+        }
+        assert!(!expanded(Control::Folder(0)));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Message::Action(
+                2,
+                Input::Library(Library::OpenBackground(0))
+            ))
+        ));
         open(&bridge, &frame, Control::Folder(0), true, (10., 10.), 620.);
         frame.revision += 1;
         assert!(!event(&bridge, &frame, 22., 24., Mouse::Down));

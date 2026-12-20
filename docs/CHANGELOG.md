@@ -6,6 +6,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- ChannelTabs group colours and icons, movable dividers and drop previews for tabs, favourites and group members.
+
 - ChannelTabs on Windows supports recording, resetting and disabling shortcuts in the plugin settings.
 
 - ChannelTabs RC6 saves tabs directly to groups, sizes favourite rows to content and shares channel images with dropdowns.

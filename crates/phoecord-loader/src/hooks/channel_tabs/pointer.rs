@@ -1,7 +1,7 @@
 //! Window-local input for the app strip. GPUI's routed click doesn't carry
 //! the button or the drag source. Bind only the rendering thread's own HWND.
 //! Keep the exact painted snapshot through a press, including popup tracking.
-use super::{BRIDGE, Bridge, Input, Message, Snapshot, draw, popup};
+use super::{BRIDGE, Bridge, Input, Message, Snapshot, drag, draw, popup};
 use crate::ui::channel_tabs::{
     Action, Library,
     bar::{Control, Gesture},
@@ -18,6 +18,7 @@ use windows_sys::Win32::{
 };
 
 thread_local! {
+    static CAPTURED:Cell<bool>=const{Cell::new(false)};
     static WINDOW:Cell<usize>=const {Cell::new(0)};
     static FRAME:RefCell<Option<Arc<Snapshot>>>=const{RefCell::new(None)};
     static DOWN:Cell<Option<(u32,u64,Control,f32,f32)>>=const{Cell::new(None)};
@@ -72,6 +73,14 @@ pub(super) fn prepare(bridge: &Bridge) {
     }
 }
 pub(super) fn publish(snapshot: &Arc<Snapshot>) {
+    if DOWN
+        .get()
+        .is_some_and(|(_, rev, ..)| rev != snapshot.revision)
+    {
+        DOWN.take();
+        release_mouse();
+        drag::clear();
+    }
     FRAME.with(|v| *v.borrow_mut() = Some(snapshot.clone()));
 }
 
@@ -126,10 +135,42 @@ pub(super) fn can_record() -> bool {
     WINDOW.get() != 0 && size(WINDOW.get() as HWND).is_some()
 }
 
+fn release_mouse() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture};
+    // SAFETY: only release capture that this gesture acquired and still owns.
+    unsafe {
+        if CAPTURED.take() && GetCapture() as usize == WINDOW.get() {
+            ReleaseCapture();
+        }
+    }
+}
+
+pub(super) fn check_focus(bridge: &Bridge) {
+    if WINDOW.get() == 0 {
+        return;
+    }
+    // SAFETY: only compare handles on the bound render thread.
+    if unsafe { GetForegroundWindow() } as usize != WINDOW.get() {
+        keys::cancel();
+        cancel_drag(bridge);
+        popup::dismiss(bridge);
+    }
+}
+
+fn cancel_drag(bridge: &Bridge) {
+    release_mouse();
+    DOWN.take();
+    popup::cancel_press();
+    if drag::clear() {
+        bridge.dirty.store(true, Ordering::Release);
+    }
+}
+
 fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
     let Some((width, _)) = size(m.hwnd) else {
         keys::cancel();
+        cancel_drag(bridge);
         return false;
     };
     // SAFETY: query only modifier bits in the foreground window's own queue.
@@ -149,7 +190,11 @@ fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
         return false;
     }
     if key == 27 {
-        if DOWN.take().is_some() {
+        if repeated {
+            return popup::is_open() || drag::active();
+        }
+        if DOWN.get().is_some() {
+            cancel_drag(bridge);
             bridge.dirty.store(true, Ordering::Release);
             return true;
         }
@@ -158,7 +203,8 @@ fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
     let Some(chord) = keys::Chord::new(key, mods) else {
         return false;
     };
-    if bridge.paused.load(Ordering::Acquire)
+    if DOWN.get().is_some()
+        || bridge.paused.load(Ordering::Acquire)
         || bridge.off.get().is_some()
         || popup::is_open()
         || crate::ui::modal::shared()
@@ -193,9 +239,12 @@ fn handle(m: &MSG) -> bool {
     let Some(bridge) = BRIDGE.get() else {
         return false;
     };
-    if matches!(m.message, WM_KILLFOCUS | WM_CANCELMODE | WM_SIZE) {
+    if matches!(
+        m.message,
+        WM_KILLFOCUS | WM_CANCELMODE | WM_SIZE | WM_CAPTURECHANGED
+    ) {
         keys::cancel();
-        DOWN.take();
+        cancel_drag(bridge);
         popup::dismiss(bridge);
         return false;
     }
@@ -209,7 +258,7 @@ fn handle(m: &MSG) -> bool {
         .try_lock()
         .map_or(true, |m| m.is_open())
     {
-        DOWN.take();
+        cancel_drag(bridge);
         popup::dismiss(bridge);
         return false;
     }
@@ -230,6 +279,7 @@ fn handle(m: &MSG) -> bool {
         return false;
     };
     let Some((width, scale)) = size(m.hwnd) else {
+        cancel_drag(bridge);
         return false;
     };
     if width != frame.panel.viewport
@@ -237,6 +287,7 @@ fn handle(m: &MSG) -> bool {
         || bridge.paused.load(Ordering::Acquire)
         || bridge.off.get().is_some()
     {
+        cancel_drag(bridge);
         return false;
     }
     let mut pt = windows_sys::Win32::Foundation::POINT {
@@ -250,6 +301,43 @@ fn handle(m: &MSG) -> bool {
         }
     }
     let (x, y) = (pt.x as f32 / scale, pt.y as f32 / scale);
+    let target = hit(&frame, x, y);
+    let member = popup::member_at(x, y);
+    if let Some((WM_LBUTTONDOWN, rev, source, sx, sy)) = DOWN.get() {
+        if rev != frame.revision || down || (kind == WM_MOUSEMOVE && m.wParam & 1 == 0) {
+            cancel_drag(bridge);
+        } else if drag::movable(source)
+            && matches!(kind, WM_MOUSEMOVE | WM_LBUTTONUP)
+            && (drag::active() || (sx - x).abs() > 20. || (sy - y).abs() > 20.)
+        {
+            if kind == WM_MOUSEMOVE && !drag::active() {
+                use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, SetCapture};
+                // SAFETY: the focused window belongs to this UI thread. Never
+                // take capture away from a native control. Capture only after
+                // crossing the drag threshold to observe releases outside.
+                unsafe {
+                    if GetCapture().is_null() {
+                        SetCapture(m.hwnd);
+                        CAPTURED.set(GetCapture() == m.hwnd);
+                    }
+                }
+            }
+            let dest = member.or_else(|| target.and_then(|c| drag::side(&frame, c, x)));
+            let (changed, input) = drag::preview(&frame, source, dest);
+            if changed {
+                bridge.dirty.store(true, Ordering::Release);
+            }
+            if kind == WM_LBUTTONUP {
+                cancel_drag(bridge);
+                if let Some(input) = input {
+                    popup::dismiss(bridge);
+                    let _ = bridge.tx.try_send(Message::Action(rev, input));
+                    bridge.trace("channel tabs: drop submitted");
+                }
+            }
+            return true;
+        }
+    }
     let mouse = match kind {
         WM_MOUSEMOVE => popup::Mouse::Move,
         WM_RBUTTONDOWN => popup::Mouse::Right,
@@ -261,10 +349,15 @@ fn handle(m: &MSG) -> bool {
         if HOVER.take().is_some() {
             bridge.dirty.store(true, Ordering::Release);
         }
-        DOWN.take();
+        if kind == WM_LBUTTONDOWN
+            && let Some((source, _)) = member
+        {
+            DOWN.set(Some((kind, frame.revision, source, x, y)));
+        } else if kind != WM_MOUSEMOVE {
+            DOWN.take();
+        }
         return kind != WM_MOUSEMOVE;
     }
-    let target = hit(&frame, x, y);
     if kind == WM_MOUSEMOVE {
         if HOVER.replace(target) != target {
             bridge.dirty.store(true, Ordering::Release);
@@ -294,7 +387,7 @@ fn handle(m: &MSG) -> bool {
         bridge.trace("channel tabs: mouse down on strip");
         return true;
     }
-    let Some((button, rev, source, sx, sy)) = start else {
+    let Some((button, rev, source, ..)) = start else {
         return false;
     };
     if button + 1 != kind || rev != frame.revision {
@@ -305,29 +398,6 @@ fn handle(m: &MSG) -> bool {
     use Action::Select;
     use Control::{Edit, OpenFavorite};
     let input = match (button, source, dest) {
-        (WM_LBUTTONDOWN, Edit(Select(a)), Edit(Select(b)))
-            if a != b && ((sx - x).abs() > 20. || (sy - y).abs() > 20.) =>
-        {
-            Input::Gesture(a, Gesture::Move(b))
-        }
-        (WM_LBUTTONDOWN, Edit(Select(slot)), Control::Folder(g))
-            if (sx - x).abs() > 20. || (sy - y).abs() > 20. =>
-        {
-            Input::Library(Library::SaveTab(slot, g))
-        }
-        (WM_LBUTTONDOWN, OpenFavorite(a), OpenFavorite(b))
-            if a != b && ((sx - x).abs() > 20. || (sy - y).abs() > 20.) =>
-        {
-            Input::Library(Library::MoveFavorite(a, b))
-        }
-        (WM_LBUTTONDOWN, OpenFavorite(i), Control::Folder(g)) => {
-            Input::Library(Library::Assign(i, Some(g)))
-        }
-        (WM_LBUTTONDOWN, Control::Folder(a), Control::Folder(b))
-            if a != b && ((sx - x).abs() > 20. || (sy - y).abs() > 20.) =>
-        {
-            Input::Library(Library::MoveGroup(a, b))
-        }
         _ if source != dest => return true,
         (WM_LBUTTONDOWN, Control::Folder(_), _) | (WM_RBUTTONDOWN, _, _) => {
             popup::open(

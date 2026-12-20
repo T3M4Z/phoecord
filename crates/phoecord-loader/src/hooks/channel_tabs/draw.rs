@@ -110,6 +110,27 @@ pub(super) unsafe fn content(
     minimized: bool,
 ) -> Option<Vec<Child>> {
     let mut children = Vec::new();
+    if matches!(b.control, Control::Divider(_)) {
+        let line = Block {
+            style: Style {
+                width: Some(Length::Px(1.)),
+                height: Some(Length::Px(16.)),
+                background: Some(Hsla::rgb(0x838895, 0.75)),
+                ..Style::default()
+            },
+            ..Block::default()
+        };
+        // SAFETY: fresh line owned by this control.
+        return Some(vec![unsafe { make(builders, line) }?]);
+    }
+    let (color, icon) = panel.decoration(b.control);
+    if let Some((path, symbol)) = icon {
+        // SAFETY: fixed bundled asset names, no user-supplied paths.
+        children.push(
+            unsafe { builders.icon(path, 14., color.unwrap_or(0xdbdee1)) }
+                .unwrap_or(Child::Text(symbol)),
+        );
+    }
     if let Some(url) = panel.icons.get(&b.control.key())
         && let Some(images) = super::IMAGES.get()
     {
@@ -143,7 +164,15 @@ pub(super) unsafe fn content(
     }
     if !minimized {
         let label = if channel {
-            let space = width - 12. - if children.is_empty() { 0. } else { 26. };
+            let space = width
+                - 12.
+                - if children.is_empty() {
+                    0.
+                } else if icon.is_some() {
+                    20.
+                } else {
+                    26.
+                };
             clipped(&b.label, space, font)
         } else {
             b.label.clone()
@@ -155,6 +184,54 @@ pub(super) unsafe fn content(
         )?));
     }
     Some(children)
+}
+
+// Preview overlays never change flex measurements or hit rectangles.
+pub(super) unsafe fn feedback(
+    builders: &Builders,
+    c: Control,
+    vertical: bool,
+    children: &mut Vec<Child>,
+    style: &mut Style,
+) {
+    #[cfg(not(any(windows, test)))]
+    let _ = (builders, c, vertical, children, style);
+    #[cfg(any(windows, test))]
+    {
+        use super::drag::{Cue, cue};
+        match cue(c) {
+            Some(Cue::Source) => style.background = Some(Hsla::rgb(0x4752c4, 0.72)),
+            Some(Cue::Inside) => style.background = Some(Hsla::rgb(0x237f63, 0.93)),
+            Some(Cue::Edge(after)) => {
+                let mut edges = [Some(2.); 4];
+                let side = if vertical {
+                    if after { 2 } else { 0 }
+                } else if after {
+                    1
+                } else {
+                    3
+                };
+                edges[side] = Some(0.);
+                edges[(side + 2) % 4] = None;
+                let line = Block {
+                    style: Style {
+                        inset: Some(edges),
+                        width: (!vertical).then_some(Length::Px(3.)),
+                        height: vertical.then_some(Length::Px(3.)),
+                        radius: Some(1.),
+                        background: Some(Hsla::rgb(0x9dacf9, 1.)),
+                        ..Style::default()
+                    },
+                    ..Block::default()
+                };
+                // SAFETY: newly built absolute marker in the same render as its parent.
+                if let Some(marker) = unsafe { make(builders, line) } {
+                    children.push(marker);
+                }
+            }
+            None => {}
+        }
+    }
 }
 
 unsafe fn button(
@@ -179,7 +256,7 @@ unsafe fn button(
     let expanded = false;
     let font = panel.fav_font(b);
     // SAFETY: fresh children of the current render.
-    let children = unsafe {
+    let mut children = unsafe {
         content(
             builders,
             panel,
@@ -194,7 +271,7 @@ unsafe fn button(
     let hovered = panel.viewport > 0 && super::pointer::hovered(b.control);
     #[cfg(not(windows))]
     let hovered = false;
-    let style = Style {
+    let mut style = Style {
         flex: Some(Direction::Row),
         align: Some(Align::Center),
         justify: Some(if select || favorite {
@@ -207,7 +284,7 @@ unsafe fn button(
             16.
         } else if compact {
             22.
-        } else if favorite {
+        } else if favorite || matches!(b.control, Control::Divider(_)) {
             28.
         } else {
             32.
@@ -235,7 +312,9 @@ unsafe fn button(
             hovered.then_some(Hsla::rgb(0x303238, 1.))
         },
         text_color: Some(Hsla::rgb(
-            if b.active || hovered || expanded {
+            if let Some(color) = panel.decoration(b.control).0 {
+                color
+            } else if b.active || hovered || expanded {
                 0xffffff
             } else {
                 0xdbdee1
@@ -250,6 +329,10 @@ unsafe fn button(
         }),
         ..Style::default()
     };
+    if favorite || matches!(b.control, Control::Divider(_)) {
+        // SAFETY: current control owns the children and the optional overlay.
+        unsafe { feedback(builders, b.control, false, &mut children, &mut style) };
+    }
     let block = Block {
         style,
         click: Some(Click {
@@ -309,20 +392,24 @@ pub(super) unsafe fn mount(
                     super::pointer::hovered(b.control) || super::pointer::hovered(end.control);
                 #[cfg(not(windows))]
                 let over = false;
-                let group = Block {
-                    style: Style {
-                        width: Some(Length::Px(width + space)),
-                        shrink: Some(if panel.viewport == 0 { 1. } else { 0. }),
-                        radius: Some(4.),
-                        blocks_hits: true,
-                        background: if b.active {
-                            Some(Hsla::rgb(0x393c41, 1.))
-                        } else {
-                            over.then_some(Hsla::rgb(0x303238, 1.))
-                        },
-                        ..row_style()
+                let mut parts = vec![body, close];
+                let mut style = Style {
+                    width: Some(Length::Px(width + space)),
+                    shrink: Some(if panel.viewport == 0 { 1. } else { 0. }),
+                    radius: Some(4.),
+                    blocks_hits: true,
+                    background: if b.active {
+                        Some(Hsla::rgb(0x393c41, 1.))
+                    } else {
+                        over.then_some(Hsla::rgb(0x303238, 1.))
                     },
-                    children: &[body, close],
+                    ..row_style()
+                };
+                // SAFETY: the tab and its preview share this render.
+                unsafe { feedback(builders, b.control, false, &mut parts, &mut style) };
+                let group = Block {
+                    style,
+                    children: &parts,
                     ..Block::default()
                 };
                 // SAFETY: both controls have a single parent and the parent clips its children.

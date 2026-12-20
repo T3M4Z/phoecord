@@ -2,6 +2,8 @@
 //! copied ids. One worker owns the session, storage, cache and navigation.
 //! The paired pane identifies the channel. Prefer the app content slot for drawing.
 
+#[cfg(any(windows, test))]
+mod drag;
 mod draw;
 mod driver;
 #[cfg(windows)]
@@ -541,6 +543,8 @@ pub(crate) unsafe fn add(
     }
     let redraw = bridge.clone();
     frames::add_task(move |app, _| {
+        #[cfg(windows)]
+        pointer::check_focus(&redraw);
         #[cfg(any(windows, test))]
         if redraw.form_pending.swap(false, Ordering::AcqRel) {
             super::modal::redraw_if_wanted(app);

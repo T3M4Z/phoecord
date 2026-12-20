@@ -45,12 +45,21 @@ pub struct Tab {
 /// Positions are addressed only within a checked book revision.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Group {
+    #[serde(default)]
+    pub color: u8,
+    #[serde(default)]
+    pub icon: u8,
     pub name: String,
     pub members: Vec<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Library {
+    Color(u8, u8),
+    Icon(u8, u8),
+    Divider(Option<u8>, u8),
+    DeleteDivider(u8),
+    DropFavorite(u8, u8),
     SaveTab(u8, u8),
     Assign(u8, Option<u8>),
     MoveGroup(u8, u8),
@@ -74,6 +83,9 @@ fn valid_name(s: &str) -> bool {
 /// or unconfirmed destinations are needed to resume a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Book {
+    /// Boundaries in the groups + ungrouped channels sequence, independent of pagination.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dividers: Vec<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub favorites: Vec<Route>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -82,7 +94,38 @@ pub struct Book {
     pub selected: Option<u8>,
 }
 
+pub const DIVIDERS: usize = 16;
+pub const COLORS: [u32; 6] = [0x9fa8ff, 0x65c9ff, 0x66dfae, 0xffcd70, 0xff939d, 0xdba2ff];
+pub const SYMBOLS: [(&str, &str); 6] = [
+    ("icons/Folder.svg", "▸"),
+    ("icons/Star.svg", "★"),
+    ("icons/GameController.svg", "✦"),
+    ("icons/Pin.svg", "◆"),
+    ("icons/Clock.svg", "◷"),
+    ("icons/Tag.svg", "◇"),
+];
+
 impl Book {
+    pub fn boundary(&self, c: bar::Control) -> Option<u8> {
+        match c {
+            bar::Control::Folder(i) if (i as usize) < self.groups.len() => Some(i),
+            bar::Control::OpenFavorite(i) => {
+                let route = self.favorites.get(i as usize)?;
+                if self.group_of(route.channel).is_some() {
+                    return None;
+                }
+                Some(
+                    (self.groups.len()
+                        + self.favorites[..i as usize]
+                            .iter()
+                            .filter(|r| self.group_of(r.channel).is_none())
+                            .count()) as u8,
+                )
+            }
+            _ => None,
+        }
+    }
+
     pub fn name_group(&mut self, at: Option<u8>, name: &str) {
         let name = name.trim();
         if !valid_name(name) {
@@ -97,6 +140,8 @@ impl Book {
             None if self.groups.len() < LIMIT as usize => self.groups.push(Group {
                 name: name.to_owned(),
                 members: vec![],
+                color: 0,
+                icon: 0,
             }),
             _ => {}
         }
@@ -144,9 +189,13 @@ impl Book {
 
     pub fn valid(&self) -> bool {
         let mut used = std::collections::HashSet::new();
-        self.groups.len() <= LIMIT as usize
+        self.dividers.len() <= DIVIDERS
+            && self.dividers.iter().all(|v| *v <= LIMIT * 2)
+            && self.groups.len() <= LIMIT as usize
             && self.groups.iter().all(|g| {
-                valid_name(&g.name)
+                g.color as usize <= COLORS.len()
+                    && g.icon as usize <= SYMBOLS.len()
+                    && valid_name(&g.name)
                     && g.members
                         .iter()
                         .all(|c| used.insert(*c) && self.favorites.iter().any(|r| r.channel == *c))
@@ -239,6 +288,33 @@ impl Tabs {
         use Library::*;
         let book = &mut self.book;
         match op {
+            Color(g, c) if (c as usize) <= COLORS.len() => {
+                if let Some(group) = book.groups.get_mut(g as usize) {
+                    group.color = c;
+                }
+            }
+            Icon(g, i) if (i as usize) <= SYMBOLS.len() => {
+                if let Some(group) = book.groups.get_mut(g as usize) {
+                    group.icon = i;
+                }
+            }
+            Divider(index, pos) if pos <= LIMIT * 2 && !book.dividers.contains(&pos) => match index
+            {
+                Some(i) => {
+                    if let Some(d) = book.dividers.get_mut(i as usize) {
+                        *d = pos;
+                    }
+                }
+                None if book.dividers.len() < DIVIDERS => book.dividers.push(pos),
+                _ => {}
+            },
+            DeleteDivider(i) if (i as usize) < book.dividers.len() => {
+                book.dividers.remove(i as usize);
+            }
+            DropFavorite(a, b) if usize::from(a.max(b)) < book.favorites.len() => {
+                self.library(Assign(a, None));
+                self.library(MoveFavorite(a, b));
+            }
             SaveTab(slot, g) => self.save_tab(slot, Destination::Existing(g)),
             Assign(i, to) => {
                 let Some(route) = book.favorites.get(i as usize) else {

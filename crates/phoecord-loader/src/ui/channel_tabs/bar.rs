@@ -81,6 +81,7 @@ impl Labels {
 pub enum Control {
     CloseCurrent,
     Folder(u8),
+    Divider(u8),
     CycleFavorites,
     Favorite,
     OpenFavorite(u8),
@@ -100,6 +101,7 @@ impl Control {
         let base = 3 * usize::from(LIMIT);
         match self {
             Self::CloseCurrent => base + 63,
+            Self::Divider(i) => base + 46 + usize::from(i),
             Self::Folder(i) => base + 64 + usize::from(i),
             Self::CycleFavorites => base + 13 + usize::from(LIMIT),
             Self::Favorite => base + 12,
@@ -144,6 +146,7 @@ impl Button {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Panel {
+    pub styles: Vec<(u8, u8)>,
     pub bindings: super::keys::Bindings,
     pub viewport: usize,
     pub minimized: Vec<u8>,
@@ -173,6 +176,27 @@ pub fn advance(c: char, font: f32) -> f32 {
 }
 
 impl Panel {
+    pub fn decoration(
+        &self,
+        control: Control,
+    ) -> (Option<u32>, Option<(&'static str, &'static str)>) {
+        let Control::Folder(index) = control else {
+            return (None, None);
+        };
+        let Some(&(color, icon)) = self.styles.get(index as usize) else {
+            return (None, None);
+        };
+        (
+            color
+                .checked_sub(1)
+                .and_then(|i| super::COLORS.get(i as usize))
+                .copied(),
+            icon.checked_sub(1)
+                .and_then(|i| super::SYMBOLS.get(i as usize))
+                .copied(),
+        )
+    }
+
     pub fn fav_font(&self, b: &Button) -> f32 {
         if self.compact || matches!(b.control, Control::Folder(_)) {
             12.
@@ -192,9 +216,14 @@ impl Panel {
         let widths: Vec<_> = entries
             .iter()
             .map(|b| {
+                if matches!(b.control, Control::Divider(_)) {
+                    return 14;
+                }
                 let text: f32 = b.label.chars().map(|c| advance(c, self.fav_font(b))).sum();
                 let image = if self.icons.contains_key(&b.control.key()) {
                     26
+                } else if self.decoration(b.control).1.is_some() {
+                    20
                 } else {
                     0
                 };
@@ -372,7 +401,7 @@ impl Bar {
             Control::CloseCurrent => {
                 return self.press(Control::Edit(Action::Close(tabs.active()?)), tabs, options);
             }
-            Control::Folder(_) => return None,
+            Control::Folder(_) | Control::Divider(_) => return None,
             Control::CycleFavorites => {
                 self.favorite_page = self.favorite_page.wrapping_add(1);
             }
@@ -484,6 +513,23 @@ impl Bar {
                 "new-fav-group",
                 "more-items",
                 "add-group",
+                "color",
+                "icon",
+                "standard",
+                "divider",
+                "remove-divider",
+                "blue",
+                "sky",
+                "green",
+                "gold",
+                "red",
+                "purple",
+                "folder",
+                "star",
+                "game",
+                "pin",
+                "clock",
+                "tag",
             ]
             .iter()
             .map(|k| labels.get(&format!("channel-tabs-{k}")))
@@ -495,6 +541,11 @@ impl Bar {
         let mut entries = Vec::new();
         if options.viewport > 0 {
             for (i, g) in tabs.book.groups.iter().enumerate() {
+                panel.styles.push(if options.privacy {
+                    (0, 0)
+                } else {
+                    (g.color, g.icon)
+                });
                 let name = if options.privacy {
                     "••••".into()
                 } else {
@@ -550,6 +601,16 @@ impl Bar {
             panel.all_favs.push(button.clone());
             if options.viewport == 0 || tabs.book.group_of(route.channel).is_none() {
                 entries.push(button);
+            }
+        }
+        if options.viewport > 0 && !entries.is_empty() {
+            let mut dividers: Vec<_> = tabs.book.dividers.iter().copied().enumerate().collect();
+            dividers.sort_by_key(|&(_, at)| std::cmp::Reverse(at));
+            for (i, at) in dividers {
+                entries.insert(
+                    usize::from(at).min(entries.len()),
+                    Button::new(Divider(i as u8), ""),
+                );
             }
         }
         if options.hide_fav {
