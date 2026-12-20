@@ -6,6 +6,8 @@ ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.co
 
 ## RC6 handoff
 
+[RC6 Windows x86_64 pre-release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.4.0-rc.6) at `7c90d77d` passed [Windows tests and packaging](https://github.com/T3M4Z/phoecord/actions/runs/50596779331). Downloaded ZIP SHA-256 `bfe2bf3493dcc6dc1edc00fb52c692c160308340e7c41cb46de76f12f2a2d5d1`. CRC and both checksums passed. The bundled checker and guide matched the source. Local verification covered 44 focused Rust tests, six diagnostic tests, formatting and workspace Clippy.
+
 Right-click any tab and use **Add to group** to save directly or create a group with that channel. Dragging a tab onto a folder also saves it. The worker validates the menu revision, account, pane and book before using the slot. A saved route has one group at most. Reassignment keeps all tab copies. Invalid names, stale slots and full collections leave the book unchanged. The local form carries only revision and slot in its ID.
 
 Compare BetterDiscord 2.8.10 source lines 2529 and 4109–4218. Group names have no permanent arrow. Favourite widths use estimated glyph advances, 6 px side padding, a 20 px image with 6 px gap when available and a 220 px cap. Windows uses at most two rows per page to preserve chat space. Rendering, hit testing and folder anchoring use the same row boundaries. The 4 px dropdown inset, 3 px gap and 22/28 px rows are separate from action menu metrics. Menu icons use the optional Phoenix SVG builder for known resources and glyphs otherwise.
