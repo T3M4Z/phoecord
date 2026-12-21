@@ -853,7 +853,7 @@ fn channel_tabs_offers_record_reset_and_disable_for_every_chord() {
         let nodes = plugins(&state, &source, true, &ui);
         let modal = modal_of(&nodes).unwrap();
         assert_unique(&modal.children);
-        for i in 0..4 {
+        for i in 0..SHORTCUTS.len() {
             for op in [Change::Record, Change::Reset, Change::Disable] {
                 assert!(has(&modal.children, &Press::TabKey(i, op)));
             }

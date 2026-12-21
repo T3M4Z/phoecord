@@ -8,6 +8,8 @@ mod draw;
 mod driver;
 #[cfg(any(windows, test))]
 mod editor;
+#[cfg(any(windows, test))]
+mod hub;
 #[cfg(windows)]
 mod pointer;
 #[cfg(any(windows, test))]
@@ -76,6 +78,14 @@ static CREATE: Mutex<Option<(u64, Target)>> = Mutex::new(None);
 
 #[derive(Clone, Debug)]
 enum Input {
+    #[cfg(any(windows, test))]
+    Work(session::Work),
+    #[cfg(any(windows, test))]
+    Personal(
+        session::Target,
+        crate::ui::channel_tabs::Group,
+        Vec<Vec<u32>>,
+    ),
     Button(usize),
     #[cfg(windows)]
     Shortcut(crate::ui::channel_tabs::keys::Chord),
@@ -506,6 +516,7 @@ impl<M: Memory> Surface<M> {
                     unsafe {
                         popup::paint(&self.bridge, &self.builders, &self.memory, out, snapshot);
                         editor::paint(&self.bridge, &self.builders, &self.memory, out, snapshot);
+                        hub::paint(&self.bridge, &self.builders, &self.memory, out, snapshot);
                         let _ = drag::ghost(&self.builders, &self.memory, out, snapshot);
                     }
                     pointer::publish(snapshot);

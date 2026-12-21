@@ -192,7 +192,7 @@ impl Memory for Words {
         true
     }
 }
-fn fixture(w: usize, lang: &str) -> Snapshot {
+pub(super) fn fixture(w: usize, lang: &str) -> Snapshot {
     let mut t = Tabs::default();
     let mut data = std::collections::HashMap::new();
     for (i, name) in ["разработка", "дизайн-интерфейса", "релизы", "объявления"]
@@ -227,10 +227,28 @@ fn fixture(w: usize, lang: &str) -> Snapshot {
     t.book.save_copies(&r[2..], None, 2);
     t.library(Library::Divider(1));
     t.library(Library::Rail(2));
+    t.book.desk.name = "Разработка".into();
+    t.book.desk.rgb = Some(0x87baff);
+    t.book.create_space("Личное", false, r[1]);
+    t.book.rotate(0);
+    t.book.create_space("Игры", false, r[0]);
+    t.book.rotate(0);
+    t.book.recent = vec![(0, t.book.tabs[1]), (2, t.book.tabs[2])];
+    let mut look = crate::ui::channel_tabs::Group {
+        name: "Релизы".into(),
+        icon: 2,
+        rgb: Some(0xa6c9ff),
+        ..Default::default()
+    };
+    t.book.decorate(r[2], look.clone());
+    look.name = "Планирование задач команды разработки и дизайна".into();
+    t.book.decorate(r[0], look);
     let panel = Bar::default().panel(
         &t,
         Options {
             viewport: w,
+            hub: true,
+            fit: true,
             drag_list: true,
             unread: true,
             ..Default::default()
@@ -242,7 +260,7 @@ fn fixture(w: usize, lang: &str) -> Snapshot {
     Snapshot {
         revision: 3,
         account: 1,
-        channel: 2,
+        channel: r[3].channel,
         book: t.book,
         panel,
         awaiting_mount: false,
@@ -262,11 +280,43 @@ fn export_channel_tabs() {
         (820, 560, "pl"),
     ] {
         for kind in [
-            "order", "rail", "gallery", "design", "preview", "tab", "folder", "list", "art",
-            "drag", "edge", "multi", "kind1", "kind2", "kind3", "kind4", "kind5", "kind6",
+            "spaces",
+            "search",
+            "commands",
+            "recent",
+            "empty",
+            "import",
+            "personal",
+            "channel",
+            "workspace",
+            "order",
+            "rail",
+            "gallery",
+            "design",
+            "preview",
+            "tab",
+            "folder",
+            "list",
+            "art",
+            "drag",
+            "edge",
+            "multi",
+            "kind1",
+            "kind2",
+            "kind3",
+            "kind4",
+            "kind5",
+            "kind6",
         ] {
             SCENE.with_borrow_mut(|v| *v = Some(Scene::default()));
-            let f = fixture(w, lang);
+            if std::env::var("CHANNEL_TABS_SCENES").is_ok_and(|s| !s.split(',').any(|k| k == kind))
+            {
+                continue;
+            }
+            let mut f = fixture(w, lang);
+            if kind == "import" {
+                f.panel.import = Some((3, 14, 24, 5));
+            }
             let h = h as f32;
             let tab = Edit(Action::Select(1));
             if kind == "drag" || kind == "multi" {
@@ -279,6 +329,11 @@ fn export_channel_tabs() {
             // SAFETY: all blocks and final placements intercepted by capture.
             unsafe { draw::mount(&BUILDERS, &Words, 128, &f.panel) }.unwrap();
             match kind {
+                "spaces" | "search" | "commands" | "recent" | "empty" | "import" => {
+                    super::hub::sample(&b, &f, kind, h)
+                }
+                "personal" | "channel" => editor::sample(&b, &f, kind, h),
+                "workspace" => {}
                 s if s.starts_with("kind")
                     || matches!(
                         s,

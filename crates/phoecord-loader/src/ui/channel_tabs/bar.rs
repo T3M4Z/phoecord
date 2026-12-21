@@ -9,6 +9,8 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options {
+    pub hub: bool,
+    pub fit: bool,
     pub bindings: super::keys::Bindings,
     pub viewport: usize,
     pub hide_nav: bool,
@@ -36,6 +38,8 @@ impl Options {
         };
         Self {
             viewport: 0,
+            hub: read(plugin::HUB),
+            fit: read(plugin::FIT),
             bindings: super::keys::Bindings::load(config),
             hide_nav: !read(plugin::NAV),
             hide_fav: !read(plugin::FAV_BAR),
@@ -53,7 +57,11 @@ impl Options {
 
     fn width(self, rails: usize) -> usize {
         if self.viewport > 0 {
-            (self.viewport.saturating_sub(349 + rails * 10) / 100).clamp(1, 32)
+            (self
+                .viewport
+                .saturating_sub(349 + rails * 10 + usize::from(self.hub) * 32)
+                / 100)
+                .clamp(1, 32)
         } else if self.compact {
             5
         } else {
@@ -85,6 +93,7 @@ impl Labels {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
+    Hub,
     CloseCurrent,
     Folder(u8),
     Divider(u8),
@@ -106,6 +115,7 @@ impl Control {
         use Action::*;
         let base = 3 * usize::from(LIMIT);
         match self {
+            Self::Hub => base + 46,
             Self::CloseCurrent => base + 63,
             Self::Divider(i) => base + 96 + usize::from(i),
             Self::Folder(i) => base + 64 + usize::from(i),
@@ -152,6 +162,12 @@ impl Button {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Panel {
+    pub names: HashMap<Route, (String, String)>,
+    pub looks: HashMap<usize, super::Group>,
+    pub badges: HashMap<u64, (u32, bool)>,
+    pub can_undo: bool,
+    pub import: Option<(usize, usize, usize, usize)>,
+    pub fit: bool,
     pub hide_fav: bool,
     pub drag_list: bool,
     pub quick_save: bool,
@@ -191,6 +207,9 @@ pub fn advance(c: char, font: f32) -> f32 {
 
 impl Panel {
     pub fn artwork(&self, c: Control) -> Option<&[u32]> {
+        if let Some(g) = self.looks.get(&c.key()) {
+            return (g.pixels.len() == 100).then_some(g.pixels.as_slice());
+        }
         let Control::Folder(i) = c else { return None };
         self.pixels
             .get(i as usize)
@@ -201,6 +220,15 @@ impl Panel {
         &self,
         control: Control,
     ) -> (Option<u32>, Option<(&'static str, &'static str)>) {
+        if let Some(g) = self.looks.get(&control.key()) {
+            return (
+                g.tint(),
+                g.icon
+                    .checked_sub(1)
+                    .and_then(|i| super::SYMBOLS.get(i as usize))
+                    .copied(),
+            );
+        }
         let Control::Folder(index) = control else {
             return (None, None);
         };
@@ -446,6 +474,7 @@ impl Bar {
             Control::Next => {
                 self.first = (self.first + width).min(tabs.book.tabs.len().saturating_sub(width))
             }
+            Control::Hub => {}
             Control::More => self.expanded = !self.expanded,
             Control::Edit(action) => {
                 let background_edit = matches!(
@@ -483,6 +512,7 @@ impl Bar {
         let active = tabs.active();
         let width = options.width(tabs.book.rails.len());
         let mut panel = Panel {
+            fit: options.fit,
             bindings: options.bindings,
             viewport: options.viewport,
             private: options.privacy,
@@ -614,6 +644,37 @@ impl Bar {
                 "built-in",
                 "shown",
                 "selected-action",
+                "hub",
+                "personal",
+                "transfer",
+                "search",
+                "all",
+                "spaces",
+                "workspace",
+                "tools",
+                "history",
+                "nothing",
+                "create-space",
+                "clone-space",
+                "edit-space",
+                "remove-space",
+                "move-tab",
+                "copy-tab",
+                "reset-chat",
+                "sort-tabs",
+                "undo-loss",
+                "export",
+                "inspect",
+                "previous-file",
+                "replace",
+                "cancel-import",
+                "confirm-action",
+                "hint-hub",
+                "current",
+                "shared",
+                "cache",
+                "data",
+                "name-item",
             ]
             .iter()
             .map(|k| labels.get(&format!("channel-tabs-{k}")))
@@ -685,6 +746,7 @@ impl Bar {
                 minimized: false,
             };
             let name = title(
+                &tabs.book,
                 &tab,
                 data.get(&route),
                 labels,
@@ -729,6 +791,14 @@ impl Bar {
                 Button::new(CloseCurrent, "×"),
             ];
         }
+        if options.hub && !options.privacy && options.viewport > 0 {
+            panel.nav.insert(0, Button::new(Hub, "⌕"));
+            let mut emblem = tabs.book.desk.clone();
+            if emblem.icon == 0 && emblem.pixels.is_empty() {
+                emblem.icon = 15;
+            }
+            panel.looks.insert(Hub.key(), emblem);
+        }
         if self.first > 0 {
             panel.strip.push(Button::new(Previous, "«"));
         }
@@ -743,6 +813,7 @@ impl Bar {
             let selected = active == Some(tab.slot);
             let detail = distinguish(tab, tabs, data, options);
             let name = title(
+                &tabs.book,
                 tab,
                 data.get(&tab.route),
                 labels,
@@ -848,6 +919,18 @@ impl Bar {
             panel.layout(&entries, self.favorite_page);
             return panel;
         }
+        for (&r, c) in data {
+            panel.names.insert(
+                r,
+                (
+                    c.name.clone().unwrap_or_default(),
+                    c.guild_name.clone().unwrap_or_default(),
+                ),
+            );
+            if options.unread {
+                panel.badges.insert(r.channel, (c.mentions, c.unread));
+            }
+        }
         for button in panel
             .strip
             .iter()
@@ -859,6 +942,12 @@ impl Bar {
                 OpenFavorite(i) => tabs.book.favorites.get(usize::from(i)).copied(),
                 _ => None,
             };
+            if let Some(g) = route.and_then(|r| tabs.book.look(r)) {
+                panel.looks.insert(button.control.key(), g.clone());
+                if !g.pixels.is_empty() || g.icon != 0 {
+                    continue;
+                }
+            }
             if let Some(icon) = route
                 .and_then(|r| data.get(&r))
                 .and_then(|c| c.icon.as_ref())
@@ -916,6 +1005,7 @@ fn distinguish(
 }
 
 fn title(
+    book: &super::Book,
     tab: &Tab,
     data: Option<&Channel>,
     labels: &Labels,
@@ -928,7 +1018,11 @@ fn title(
     } else {
         ("@", "channel-tabs-dm")
     };
-    let name = data.and_then(|d| d.name.as_deref());
+    let name = book
+        .look(tab.route)
+        .map(|g| g.name.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| data.and_then(|d| d.name.as_deref()));
     let limit = if options.viewport > 0 {
         48
     } else if options.compact {
@@ -1135,14 +1229,41 @@ mod tests {
             ..Channel::default()
         };
         assert_eq!(
-            title(&tab, None, &labels, options, false, None),
+            title(
+                &Default::default(),
+                &tab,
+                None,
+                &labels,
+                options,
+                false,
+                None
+            ),
             "@Direct message · 0021"
         );
         assert_eq!(
-            title(&tab, Some(&data), &labels, options, false, None),
+            title(
+                &Default::default(),
+                &tab,
+                Some(&data),
+                &labels,
+                options,
+                false,
+                None
+            ),
             format!("99+ @{}…", "🎵".repeat(18))
         );
-        assert!(!title(&tab, Some(&data), &labels, options, true, None).contains("99+"));
+        assert!(
+            !title(
+                &Default::default(),
+                &tab,
+                Some(&data),
+                &labels,
+                options,
+                true,
+                None
+            )
+            .contains("99+")
+        );
     }
 }
 

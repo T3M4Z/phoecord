@@ -77,9 +77,18 @@ pub(super) fn cells(panel: &Panel) -> Vec<(&Button, f32)> {
     let width = ((available - fixed) / n.max(1) as f32)
         .floor()
         .clamp(78., 198.);
-    for (_, w) in &mut row {
+    for (b, w) in &mut row {
         if *w == 0. {
-            *w = width;
+            *w = if panel.fit {
+                (b.label
+                    .chars()
+                    .map(|c| advance(c, panel.fav_font(b)))
+                    .sum::<f32>()
+                    + 40.)
+                    .clamp(70., width)
+            } else {
+                width
+            };
         }
     }
     row
@@ -170,6 +179,9 @@ pub(super) unsafe fn content(
             // SAFETY: the picture is consumed once on this render.
             children.push(unsafe { make(builders, circle) }?);
         }
+    }
+    if b.control == Control::Hub && !children.is_empty() {
+        return Some(children);
     }
     if !minimized {
         let label = if channel {

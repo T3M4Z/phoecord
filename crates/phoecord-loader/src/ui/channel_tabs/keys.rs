@@ -105,7 +105,7 @@ impl Chord {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Bindings(pub [Option<Chord>; 4]);
+pub struct Bindings(pub [Option<Chord>; SHORTCUTS.len()]);
 impl Bindings {
     pub fn load(c: &Config) -> Self {
         let explicit = SHORTCUTS.map(|(key, _, _)| c.plugins.get(ID).and_then(|t| t.get(key)));

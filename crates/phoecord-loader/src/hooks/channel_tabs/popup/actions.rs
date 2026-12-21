@@ -5,12 +5,12 @@ use crate::ui::channel_tabs::{Entry, LIMIT, MenuLayout, MenuRow};
 pub(in super::super) const KINDS: [usize; 7] = [85, 86, 40, 87, 88, 89, 105];
 // Stable label slots in Panel::menu. Append new labels, never renumber shipped slots.
 const CATALOG: [&[u8]; 7] = [
-    &[0, 62, 28, 60, 3, 5, 10, 80, 24, 83],
-    &[23, 15, 61, 32, 81, 14, 83],
+    &[0, 62, 28, 60, 3, 5, 10, 80, 24, 83, 121, 122],
+    &[23, 15, 61, 32, 81, 14, 83, 121],
     &[17, 47, 82, 15, 32, 81, 57, 83],
     &[15, 16, 32, 81, 33, 83],
     &[79, 15, 102, 97, 83],
-    &[12, 32, 80, 84],
+    &[12, 32, 80, 84, 120],
     &[106, 5, 108, 83],
 ];
 pub(in super::super) fn defaults(kind: u8) -> MenuLayout {
@@ -21,7 +21,7 @@ pub(in super::super) fn defaults(kind: u8) -> MenuLayout {
             .map(|&id| MenuRow {
                 id,
                 line: matches!(id, 3 | 15 | 24 | 14 | 57 | 33 | 97 | 83 | 84),
-                nested: false,
+                nested: matches!(id, 121 | 122),
                 ..Default::default()
             })
             .collect(),
@@ -209,12 +209,55 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
         };
         (kind, available(f, c, true))
     };
+    if !f.panel.private {
+        let route = match c {
+            Edit(Action::Select(slot) | Action::Close(slot) | Action::Unpin(slot)) if kind == 0 => {
+                if let Some(tab) = b.tab(slot) {
+                    let mut dests = vec![];
+                    for i in 0..=b.others.len() {
+                        if i == b.current || b.space(i).1.len() >= LIMIT as usize {
+                            continue;
+                        }
+                        let mut choices = vec![];
+                        for moving in [false, true] {
+                            if moving && tab.pinned {
+                                continue;
+                            }
+                            choices.push(Item::action(
+                                t,
+                                if moving { 134 } else { 135 },
+                                if moving { "→" } else { "⧉" },
+                                Command::Send(Input::Work(super::super::session::Work::Transfer(
+                                    slot, i, moving,
+                                ))),
+                            ));
+                        }
+                        dests.push(Item::new(
+                            &super::super::hub::space(f, i),
+                            "›",
+                            Command::Choices(choices),
+                        ));
+                    }
+                    if !dests.is_empty() {
+                        rows.push(Item::action(t, 122, "›", Command::Choices(dests)));
+                    }
+                }
+                b.tab(slot).map(|v| v.route)
+            }
+            OpenFavorite(i) if kind == 1 => b.favorites.get(i as usize).copied(),
+            _ => None,
+        };
+        if let Some(r) = route {
+            rows.push(Item::action(t, 121, "✎", Command::Personal(r)));
+        }
+    }
     let mut tools = if kind == 5 {
         vec![]
     } else {
         available(f, More, true)
     };
     if !f.panel.private {
+        tools.push(Item::action(t, 120, "⌕", Command::Hub));
         tools.push(Item::action(t, 84, "✎", Command::Design));
     }
     // Prefer contextual insertion over adding a second divider at the end.

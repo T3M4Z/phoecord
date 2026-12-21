@@ -12,7 +12,34 @@ use std::path::Path;
 
 pub(super) type Lookup<'a> = dyn Fn(u64, Option<u64>) -> Option<Channel> + 'a;
 
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Work {
+    Act(Action),
+    Switch(usize, Option<u8>),
+    Recent(usize),
+    Remove(usize),
+    Transfer(u8, usize, bool),
+    Undo,
+    Reset(Route),
+    Sort,
+    Export,
+    Inspect(bool),
+    Replace,
+    CancelImport,
+}
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Space,
+    New(bool),
+    Chat(Route),
+}
+
 pub(super) struct Session {
+    pub switching: Option<(usize, u8, Route)>,
+    pub undo: Option<Book>,
+    pub staged: Option<Book>,
     pub account: u64,
     pub tabs: Tabs,
     bar: Bar,
@@ -28,6 +55,9 @@ impl Session {
         // An unreadable or newer file must not be overwritten on first render.
         let saved = store::load(root, account).ok();
         Self {
+            switching: None,
+            undo: None,
+            staged: None,
             account,
             tabs: Tabs::start(saved.clone().unwrap_or_default()),
             bar: Bar::default(),
@@ -97,6 +127,14 @@ impl Session {
     /// The only exception to passive synchronization is an explicit startup
     /// preference, consumed on the first *resolved* pane of this session.
     pub fn observe(&mut self, route: Route, lookup: &Lookup<'_>) -> Option<Route> {
+        if let Some((i, slot, target)) = self.switching.take()
+            && route == target
+        {
+            self.tabs.book.rotate(i);
+            self.tabs.pending = Some(slot);
+            self.tabs.failed = None;
+            self.bar = Bar::default();
+        }
         let first = self.tabs.shown.is_none();
         let resume = self
             .tabs
@@ -227,6 +265,14 @@ impl Session {
 
     pub fn refresh(&mut self, lookup: &Lookup<'_>) {
         self.data.clear();
+        let hidden: std::collections::HashSet<_> = self
+            .tabs
+            .book
+            .others
+            .iter()
+            .flat_map(|s| s.tabs.iter().map(|t| t.route))
+            .chain(self.tabs.book.recent.iter().map(|r| r.1.route))
+            .collect();
         // Duplicates share their label and read state.
         for i in 0..self.tabs.book.favorites.len() {
             let route = self.tabs.book.favorites[i];
@@ -236,6 +282,11 @@ impl Session {
         }
         for i in 0..self.tabs.book.tabs.len() {
             let route = self.tabs.book.tabs[i].route;
+            if !self.data.contains_key(&route) {
+                self.refresh_one(route, lookup);
+            }
+        }
+        for route in hidden {
             if !self.data.contains_key(&route) {
                 self.refresh_one(route, lookup);
             }
@@ -253,13 +304,188 @@ impl Session {
                     && self.tabs.book.tabs.len() == usize::from(LIMIT))
                 .then_some("channel-tabs-full")
             });
-        self.bar.panel(
+        let mut panel = self.bar.panel(
             &self.tabs,
             self.options,
             labels,
             &self.data,
             notice.map(|k| labels.get(k)),
-        )
+        );
+        panel.can_undo = self.undo.is_some();
+        if !self.options.privacy
+            && let Some(b) = &self.staged
+        {
+            panel.import = Some((
+                b.others.len() + 1,
+                b.tabs.len() + b.others.iter().map(|s| s.tabs.len()).sum::<usize>(),
+                b.favorites.len(),
+                b.groups.len(),
+            ));
+        }
+        panel
+    }
+}
+
+impl Session {
+    pub fn notice_clear(&mut self) {
+        self.notice = None;
+        if self.options.privacy {
+            self.staged = None;
+        }
+    }
+    pub fn navigation_failed(&mut self) {
+        if self.switching.take().is_some() {
+            self.notice = Some("channel-tabs-failed");
+        }
+        self.tabs.fail();
+    }
+    #[cfg(any(windows, test))]
+    pub fn personal(
+        &mut self,
+        target: Target,
+        style: crate::ui::channel_tabs::Group,
+        gallery: Vec<Vec<u32>>,
+    ) {
+        if self.options.privacy {
+            return;
+        }
+        let mut b = self.tabs.book.clone();
+        match target {
+            Target::Space => b.desk = style,
+            Target::New(duplicate) => {
+                let Some(shown) = self.tabs.shown else { return };
+                if !b.create_space(&style.name, duplicate, shown) {
+                    self.notice = Some("channel-tabs-capacity");
+                    return;
+                }
+                b.desk = style;
+                self.tabs.pending = None;
+                self.tabs.failed = None;
+                self.bar = Bar::default();
+            }
+            Target::Chat(r) => {
+                if b.look(r).is_none() && b.looks.len() >= crate::ui::channel_tabs::spaces::STYLES {
+                    self.notice = Some("channel-tabs-capacity");
+                    return;
+                }
+                b.decorate(r, style)
+            }
+        }
+        b.gallery = gallery;
+        if b.valid() {
+            self.tabs.book = b;
+            self.bar
+                .reveal(&self.tabs, self.tabs.active(), self.options);
+        }
+    }
+    #[cfg(any(windows, test))]
+    pub fn work(&mut self, action: Work, root: &Path) -> Option<Route> {
+        use Work::*;
+        if self.options.privacy {
+            return None;
+        }
+        self.notice = None;
+        let b = &mut self.tabs.book;
+        match action {
+            Act(a) => return self.press(Control::Edit(a)),
+            Switch(i, slot) if i <= b.others.len() && i != b.current => {
+                let dst = &b.others[i - usize::from(i > b.current)];
+                self.tabs.failed = None;
+                self.tabs.pending = None;
+                if let Some(t) = slot
+                    .or(dst.selected)
+                    .and_then(|s| dst.tabs.iter().find(|t| t.slot == s))
+                    .or(dst.tabs.first())
+                {
+                    let (s, r) = (t.slot, t.route);
+                    if self.tabs.shown != Some(r) {
+                        self.switching = Some((i, s, r));
+                        return Some(r);
+                    }
+                    b.rotate(i);
+                    b.selected = Some(s);
+                } else if let Some(shown) = self.tabs.shown {
+                    b.rotate(i);
+                    b.selected = b.insert(shown, 0, false);
+                }
+                self.bar = Bar::default();
+                self.bar
+                    .reveal(&self.tabs, self.tabs.active(), self.options);
+            }
+            Remove(i) => b.remove_space(i),
+            Transfer(slot, i, moving) => {
+                if moving && b.tab(slot).is_none_or(|t| t.pinned) || !b.copy_to_space(slot, i) {
+                    self.notice = Some("channel-tabs-capacity");
+                    return None;
+                }
+                if moving {
+                    return self.press(Control::Edit(Action::Close(slot)));
+                }
+            }
+            Recent(i) if i < b.recent.len() && b.tabs.len() < LIMIT as usize => {
+                b.recent[..=i].rotate_right(1);
+                return self.press(Control::Edit(Action::Reopen));
+            }
+            Reset(r) => b.looks.retain(|l| l.route != r),
+            Sort => {
+                b.tabs.sort_by_cached_key(|t| {
+                    let d = self.data.get(&t.route);
+                    (
+                        d.and_then(|v| v.guild_name.as_deref())
+                            .unwrap_or_default()
+                            .to_lowercase(),
+                        d.and_then(|v| v.name.as_deref())
+                            .unwrap_or_default()
+                            .to_lowercase(),
+                    )
+                });
+                self.bar
+                    .reveal(&self.tabs, self.tabs.active(), self.options);
+            }
+            Export => {
+                self.notice = Some(if store::export(root, self.account, b).is_ok() {
+                    "channel-tabs-exported"
+                } else {
+                    "channel-tabs-save-error"
+                })
+            }
+            Inspect(previous) => {
+                self.staged = store::candidate(root, self.account, previous).ok();
+                self.notice = Some(if self.staged.is_some() {
+                    "channel-tabs-reviewed"
+                } else {
+                    "channel-tabs-bad-import"
+                });
+            }
+            CancelImport => self.staged = None,
+            Replace | Undo => {
+                let mut next = if action == Undo {
+                    self.undo.take()?
+                } else {
+                    self.staged.take()?
+                };
+                if self.saved.is_none() || self.save_failed || !next.valid() {
+                    self.notice = Some("channel-tabs-save-error");
+                    return None;
+                }
+                if let Some(shown) = self.tabs.shown {
+                    next.selected = next.tabs.iter().find(|t| t.route == shown).map(|t| t.slot);
+                }
+                if store::save(root, self.account, &next).is_err() {
+                    self.notice = Some("channel-tabs-save-error");
+                    return None;
+                }
+                self.saved = Some(next.clone());
+                self.tabs.book = next;
+                self.tabs.pending = None;
+                self.tabs.failed = None;
+                self.bar = Bar::default();
+                self.bar
+                    .reveal(&self.tabs, self.tabs.active(), self.options);
+            }
+            _ => {}
+        }
+        None
     }
 }
 
@@ -280,4 +506,58 @@ fn close_selection_preserves_pins_and_only_requests_the_final_neighbor() {
     assert_eq!(session.tabs.book.tabs.len(), 2);
     assert_eq!(session.tabs.book.rails, [(0, 2)]);
     assert!(session.tabs.book.valid());
+}
+
+#[test]
+fn workspace_switch_is_confirmed_and_preserves_the_original_on_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut s = Session::load(root, 42, Options::default());
+    let r = |n| Route {
+        channel: 1_000_000_000_000_000_000u64 + n,
+        guild: None,
+    };
+    let lookup = |_, _| None;
+    s.observe(r(1), &lookup);
+    s.personal(
+        Target::New(false),
+        crate::ui::channel_tabs::Group {
+            name: "B".into(),
+            ..Default::default()
+        },
+        vec![],
+    );
+    s.observe(r(2), &lookup);
+    let old = s.tabs.book.clone();
+    assert_eq!(s.work(Work::Switch(0, None), root), Some(r(1)));
+    assert_eq!(s.tabs.book, old);
+    s.navigation_failed();
+    assert_eq!(s.tabs.book, old);
+    assert_eq!(s.work(Work::Switch(0, None), root), Some(r(1)));
+    s.observe(r(1), &lookup);
+    assert_eq!(s.tabs.book.current, 0);
+    assert_eq!(s.tabs.active(), Some(0));
+    assert!(s.persist(root));
+    s.work(Work::Transfer(0, 1, false), root);
+    assert_eq!(s.tabs.book.others[0].tabs.len(), 2);
+    assert!(s.persist(root));
+    assert_eq!(
+        store::candidate(root, 42, true).unwrap().others[0]
+            .tabs
+            .len(),
+        1
+    );
+    s.work(Work::Export, root);
+    std::fs::copy(root.join("42.export.json"), root.join("42.import.json")).unwrap();
+    let exported = s.tabs.book.clone();
+    s.work(Work::Remove(1), root);
+    assert!(s.persist(root));
+    s.work(Work::Inspect(false), root);
+    assert!(s.tabs.book.others.is_empty());
+    assert_eq!(s.staged, Some(exported.clone()));
+    s.work(Work::Replace, root);
+    assert_eq!(s.tabs.book, exported);
+    assert_eq!(store::load(root, 42).unwrap(), exported);
+    std::fs::copy(root.join("42.export.json"), root.join("43.import.json")).unwrap();
+    assert!(store::candidate(root, 43, false).is_err());
 }

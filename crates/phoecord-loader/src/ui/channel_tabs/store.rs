@@ -7,7 +7,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-const MAX_BYTES: u64 = 160 * 1024;
+const MAX_BYTES: u64 = 768 * 1024;
 
 #[derive(Deserialize, Serialize)]
 struct SessionFile {
@@ -52,7 +52,7 @@ fn decode(bytes: &[u8], account: u64) -> io::Result<Book> {
             }
             book
         }
-        Some(2..=6) => {
+        Some(2..=7) => {
             // RC8 displayed members by favourite order, independently of assignment order.
             if value["version"].as_u64() < Some(4) {
                 let ids: Vec<_> = value["favorites"]
@@ -169,7 +169,7 @@ pub fn save(root: &Path, account: u64, book: &Book) -> io::Result<()> {
         return Err(invalid());
     }
     let bytes = serde_json::to_vec(&SessionFile {
-        version: 6,
+        version: 7,
         account,
         book: book.clone(),
     })?;
@@ -177,6 +177,24 @@ pub fn save(root: &Path, account: u64, book: &Book) -> io::Result<()> {
         return Err(invalid());
     }
     fs::create_dir_all(root)?;
+    // Only rotate a validated previous generation, never a foreign or unreadable file.
+    if path(root, account).exists() {
+        let old = load(root, account)?;
+        let backup = serde_json::to_vec(&SessionFile {
+            version: 7,
+            account,
+            book: old,
+        })?;
+        atomic(
+            root,
+            account,
+            root.join(format!("{account}.previous.json")),
+            &backup,
+        )?;
+    }
+    atomic(root, account, path(root, account), &bytes)
+}
+fn atomic(root: &Path, account: u64, target: PathBuf, bytes: &[u8]) -> io::Result<()> {
     let tmp = root.join(format!(".{account}.{}.tmp", std::process::id()));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -186,15 +204,51 @@ pub fn save(root: &Path, account: u64, book: &Book) -> io::Result<()> {
         options.mode(0o600);
     }
     let mut file = options.open(&tmp)?;
-    let written = file.write_all(&bytes).and_then(|_| file.sync_all());
+    let written = file.write_all(bytes).and_then(|_| file.sync_all());
     drop(file);
     written
-        .and_then(|_| fs::rename(&tmp, path(root, account)))
+        .and_then(|_| fs::rename(&tmp, target))
         .inspect_err(|_| {
             let _ = fs::remove_file(&tmp);
         })
 }
 
+#[cfg(any(windows, test))]
+pub fn export(root: &Path, account: u64, book: &Book) -> io::Result<()> {
+    if !book.valid() {
+        return Err(invalid());
+    }
+    let bytes = serde_json::to_vec(&SessionFile {
+        version: 7,
+        account,
+        book: book.clone(),
+    })?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(invalid());
+    }
+    atomic(
+        root,
+        account,
+        root.join(format!("{account}.export.json")),
+        &bytes,
+    )
+}
+#[cfg(any(windows, test))]
+pub fn candidate(root: &Path, account: u64, previous: bool) -> io::Result<Book> {
+    let label = if previous { "previous" } else { "import" };
+    let file = root.join(format!("{account}.{label}.json"));
+    if !file.symlink_metadata()?.is_file() {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::new();
+    File::open(file)?
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(invalid());
+    }
+    decode(&bytes, account)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,7 +277,7 @@ mod tests {
         let bytes = fs::read(path(root, A)).unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["version"],
-            6
+            7
         );
         #[cfg(unix)]
         {
@@ -263,7 +317,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = path(dir.path(), A);
         for bad in [
-            json!({"version":7,"account":A,"tabs":[]}),
+            json!({"version":8,"account":A,"tabs":[]}),
             json!({"version":2,"account":A,"tabs":[{"slot":1,"route":{"channel":A}}]}),
             json!({"version":2,"account":A,"tabs":[{"slot":32,"route":{"channel":A,"guild":null}}]}),
             json!({"version":1,"account":A,"channels":[{"channel":2,"guild":null}]}),

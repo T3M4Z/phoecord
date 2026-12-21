@@ -204,6 +204,46 @@ fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
         }
         return false;
     }
+    if super::hub::active() {
+        if bridge.paused.load(Ordering::Acquire) || bridge.off.get().is_some() {
+            super::hub::cancel(bridge);
+            return false;
+        }
+        let Some(f) = FRAME.with(|v| v.borrow().clone()) else {
+            super::hub::cancel(bridge);
+            return false;
+        };
+        if f.revision != bridge.drawn.load(Ordering::Acquire) || f.panel.private {
+            super::hub::cancel(bridge);
+            return false;
+        }
+        let mut text = String::new();
+        if key >= 32 && mods & 5 == 0 {
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, ToUnicode};
+            let mut state = [0u8; 256];
+            let mut buf = [0u16; 8];
+            // SAFETY: own focused window only. Sized local buffers. Flag 4 leaves keyboard dead-key state alone.
+            unsafe {
+                if GetKeyboardState(state.as_mut_ptr()) != 0 {
+                    let n = ToUnicode(
+                        key as u32,
+                        ((m.lParam >> 16) & 255) as u32,
+                        state.as_ptr(),
+                        buf.as_mut_ptr(),
+                        8,
+                        4,
+                    );
+                    if (1..=8).contains(&n) {
+                        text = String::from_utf16_lossy(&buf[..n as usize]);
+                    }
+                }
+            }
+        }
+        if !repeated || !matches!(key, 13 | 27 | 9) {
+            super::hub::key(bridge, &f, key, &text);
+        }
+        return true;
+    }
     if super::editor::active() {
         if bridge.paused.load(Ordering::Acquire)
             || bridge.off.get().is_some()
@@ -266,6 +306,15 @@ fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
         {
             return false;
         }
+        if f.panel.bindings.action(chord) == Some(4) {
+            if f.panel.private {
+                return false;
+            }
+            if !repeated {
+                super::hub::open(bridge, f, 0);
+            }
+            return true;
+        }
         repeated
             || bridge
                 .tx
@@ -287,6 +336,9 @@ fn handle(m: &MSG) -> bool {
     ) {
         keys::cancel();
         cancel_drag(bridge);
+        if m.message != WM_CAPTURECHANGED {
+            super::hub::cancel(bridge);
+        }
         if m.message == WM_CAPTURECHANGED || super::editor::active() {
             popup::finish_edit(bridge);
         } else {
@@ -347,6 +399,15 @@ fn handle(m: &MSG) -> bool {
         }
     }
     let (x, y) = (pt.x as f32 / scale, pt.y as f32 / scale);
+    if super::hub::active() {
+        let mouse = match kind {
+            WM_LBUTTONDOWN => popup::Mouse::Down,
+            WM_LBUTTONUP => popup::Mouse::Up,
+            WM_MOUSEMOVE => popup::Mouse::Move,
+            _ => popup::Mouse::Right,
+        };
+        return super::hub::mouse(bridge, &frame, x, y, mouse);
+    }
     let target = hit(&frame, x, y);
     let member = popup::drop_at(x, y);
     let modifiers = if kind != m.message && kind == WM_LBUTTONDOWN {
@@ -508,6 +569,10 @@ fn handle(m: &MSG) -> bool {
     use Control::{Edit, OpenFavorite};
     let input = match (button, source, dest) {
         _ if source != dest => return true,
+        (WM_LBUTTONDOWN, Control::Hub, _) => {
+            super::hub::open(bridge, &frame, 0);
+            return true;
+        }
         (WM_LBUTTONDOWN, Control::Folder(_), _) | (WM_RBUTTONDOWN, _, _) => {
             popup::open(
                 bridge,

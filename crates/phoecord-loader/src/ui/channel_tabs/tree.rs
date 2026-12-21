@@ -61,6 +61,7 @@ impl Book {
         if !self
             .rails
             .iter()
+            .chain(self.others.iter().flat_map(|s| &s.rails))
             .all(|&(id, _)| (id as usize) < DIVIDERS && seen.insert(Entry::Divider(id)))
         {
             return false;
@@ -105,7 +106,9 @@ impl Book {
     }
     pub fn next_divider(&self) -> Option<u8> {
         (0..DIVIDERS as u8).find(|&i| {
-            self.entry(Control::Divider(i)).is_none() && self.rail(Control::Divider(i)).is_none()
+            self.entry(Control::Divider(i)).is_none()
+                && self.rail(Control::Divider(i)).is_none()
+                && !self.others.iter().any(|s| s.rails.iter().any(|a| a.0 == i))
         })
     }
     pub fn boundary(&self, c: Control) -> Option<u8> {

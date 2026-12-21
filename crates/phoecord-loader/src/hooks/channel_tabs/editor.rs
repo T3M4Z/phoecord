@@ -22,6 +22,7 @@ static DRAFT: Mutex<Option<Draft>> = Mutex::new(None);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone)]
 struct Draft {
+    personal: Option<super::session::Target>,
     design: Option<Design>,
     search: String,
     token: u64,
@@ -75,12 +76,34 @@ pub(super) fn open(bridge: &Bridge, f: &Snapshot, index: u8) {
         begin(bridge, f, index, g.clone(), None);
     }
 }
+pub(super) fn personal(bridge: &Bridge, f: &Snapshot, target: super::session::Target) {
+    use super::session::Target;
+    if f.panel.private {
+        return;
+    }
+    let mut g = match target {
+        Target::Chat(r) => f.book.look(r).cloned().unwrap_or_default(),
+        Target::Space | Target::New(true) => f.book.desk.clone(),
+        Target::New(false) => Group::default(),
+    };
+    match target {
+        Target::Space if g.name.is_empty() => g.name = super::hub::space(f, f.book.current),
+        Target::New(_) => g.name = format!("{} {}", f.panel.menu[126], f.book.others.len() + 2),
+        _ => {}
+    }
+    begin(bridge, f, 0, g, None);
+    if let Some(d) = state().as_mut() {
+        d.personal = Some(target);
+        d.layout();
+    }
+}
 pub(super) fn design(bridge: &Bridge, f: &Snapshot) {
     begin(bridge, f, 0, Group::default(), Some(Design::new(f)));
 }
 fn begin(bridge: &Bridge, f: &Snapshot, index: u8, group: Group, design: Option<Design>) {
     if !f.panel.private {
         let mut draft = Draft {
+            personal: None,
             design,
             search: String::new(),
             token: NEXT.fetch_add(1, Ordering::Relaxed),
@@ -168,7 +191,9 @@ fn form(bridge: &Bridge, f: &Snapshot, key: u8) {
     use phoecord_core::{Modal, ModalButton};
     use phoecord_transport::modal::ModalSink;
     let t = &f.panel.menu;
+    let personal = state().as_ref().is_some_and(|d| d.personal.is_some());
     let label = match key {
+        0 if personal => &t[150],
         0 => &t[20],
         1 => "#RRGGBB / R, G, B",
         3 => &t[103],
@@ -177,7 +202,14 @@ fn form(bridge: &Bridge, f: &Snapshot, key: u8) {
     };
     let m = Modal::new(
         format!("style_{}_{key}", f.revision),
-        t[if key > 2 { 84 } else { 47 }].clone(),
+        t[if key > 2 {
+            84
+        } else if personal {
+            150
+        } else {
+            47
+        }]
+        .clone(),
     )
     .field("name", label.to_owned())
     .button(ModalButton::new("save", t[21].clone()))
@@ -430,7 +462,7 @@ impl Draft {
             m.refresh();
         }
         // Text does not affect geometry. Cache hit rectangles for mouse moves.
-        let empty = vec![String::new(); 120];
+        let empty = vec![String::new(); 151];
         self.hits = self
             .tiles(&empty)
             .into_iter()
@@ -460,7 +492,18 @@ impl Draft {
         push(
             [14., 12., 370., 32.],
             Field(0),
-            &format!("{}   ✎", draw::clipped(&self.group.name, 286., 14.)),
+            &format!(
+                "{}   ✎",
+                draw::clipped(
+                    if self.group.name.is_empty() {
+                        &t[150]
+                    } else {
+                        &self.group.name
+                    },
+                    286.,
+                    14.
+                )
+            ),
             TILE,
         );
         for (i, c) in COLORS.iter().copied().enumerate() {
@@ -561,16 +604,18 @@ impl Draft {
                     },
                 );
             }
-            push(
-                [93., 306., 137., 30.],
-                SaveLibrary,
-                if self.confirm == Some(SaveLibrary) {
-                    &t[66]
-                } else {
-                    &t[76]
-                },
-                TILE,
-            );
+            if self.personal.is_none() {
+                push(
+                    [93., 306., 137., 30.],
+                    SaveLibrary,
+                    if self.confirm == Some(SaveLibrary) {
+                        &t[66]
+                    } else {
+                        &t[76]
+                    },
+                    TILE,
+                );
+            }
         } else {
             for (pos, (i, _)) in SYMBOLS
                 .iter()
@@ -798,6 +843,20 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
                     .is_ok()
             {
                 *guard = None;
+            }
+        }
+        Save if d.personal.is_some() => {
+            if bridge
+                .tx
+                .try_send(Message::Action(
+                    f.revision,
+                    Input::Personal(d.personal.unwrap(), d.group.clone(), d.gallery.clone()),
+                ))
+                .is_ok()
+            {
+                *guard = None;
+            } else {
+                d.error = true;
             }
         }
         Save | SaveLibrary if !d.busy => {
@@ -1074,7 +1133,11 @@ pub(super) unsafe fn paint(
 
 #[cfg(test)]
 pub(super) fn sample(b: &Bridge, f: &Snapshot, kind: &str, height: f32) {
-    if matches!(kind, "art" | "gallery") {
+    if kind == "personal" {
+        personal(b, f, super::session::Target::Space);
+    } else if kind == "channel" {
+        personal(b, f, super::session::Target::Chat(f.book.tabs[2].route));
+    } else if matches!(kind, "art" | "gallery") {
         open(b, f, 0);
     } else {
         design(b, f);

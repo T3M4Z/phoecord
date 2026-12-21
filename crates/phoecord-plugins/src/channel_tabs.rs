@@ -20,7 +20,11 @@ pub const FAV_BAR: Toggle = ("showFavBar", true, "channel-tabs-fav-bar");
 pub const PRIVACY: Toggle = ("privacyMode", false, "channel-tabs-privacy");
 pub const DRAG_LIST: Toggle = ("dragList", true, "channel-tabs-drag-list");
 pub const QUICK_SAVE: Toggle = ("showSaveCurrent", false, "channel-tabs-quick-save");
+pub const HUB: Toggle = ("showWorkspaceButton", true, "channel-tabs-show-hub");
+pub const FIT: Toggle = ("fitTabWidths", false, "channel-tabs-fit");
 pub const OPTIONS: &[Toggle] = &[
+    HUB,
+    FIT,
     OPEN_NEW,
     RESTORE,
     UNREAD,
@@ -34,11 +38,23 @@ pub const OPTIONS: &[Toggle] = &[
     TRACE,
 ];
 
-pub const SHORTCUTS: [(&str, &str, &str); 4] = [
+pub const SHORTCUTS: [(&str, &str, &str); 8] = [
     ("closeShortcut", "Ctrl+W", "channel-tabs-key-close"),
     ("nextShortcut", "Ctrl+E", "channel-tabs-key-next"),
     ("previousShortcut", "Ctrl+Q", "channel-tabs-key-prev"),
     ("newShortcut", "Ctrl+T", "channel-tabs-key-new"),
+    ("searchShortcut", "Ctrl+Shift+P", "channel-tabs-key-hub"),
+    (
+        "nextSpaceShortcut",
+        "Ctrl+Shift+PageDown",
+        "channel-tabs-key-next-space",
+    ),
+    (
+        "previousSpaceShortcut",
+        "Ctrl+Shift+PageUp",
+        "channel-tabs-key-prev-space",
+    ),
+    ("reopenShortcut", "Ctrl+Shift+T", "channel-tabs-key-reopen"),
 ];
 
 pub struct ChannelTabs(Manifest);

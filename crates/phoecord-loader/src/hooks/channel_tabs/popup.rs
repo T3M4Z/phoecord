@@ -20,6 +20,8 @@ const SEP: f32 = 9.;
 #[derive(Clone)]
 enum Command {
     Design,
+    Hub,
+    Personal(crate::ui::channel_tabs::Route),
     Send(Input),
     Name(Option<u8>),
     SaveNew(u8),
@@ -951,7 +953,9 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             }
             if matches!(
                 action,
-                Command::Design
+                Command::Hub
+                    | Command::Personal(_)
+                    | Command::Design
                     | Command::Sub(_)
                     | Command::Editor(_)
                     | Command::Name(_)
@@ -987,6 +991,10 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
         bridge.trace("channel tabs: menu action");
         super::drag::reset();
         match action {
+            Command::Hub => super::hub::open(bridge, frame, 1),
+            Command::Personal(r) => {
+                super::editor::personal(bridge, frame, super::session::Target::Chat(r))
+            }
             Command::Design => super::editor::design(bridge, frame),
             Command::Editor(i) => super::editor::open(bridge, frame, i),
             Command::Send(input) => {

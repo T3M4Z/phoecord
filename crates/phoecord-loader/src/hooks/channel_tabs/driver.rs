@@ -232,7 +232,7 @@ impl Driver {
                     session.tabs.pending = None;
                 }
                 let before = session.tabs.shown;
-                let pending = session.tabs.pending;
+                let pending = session.switching.map(|v| v.1).or(session.tabs.pending);
                 self.resume = session
                     .observe(route, lookup)
                     .map(|target| (target, now + REFRESH));
@@ -273,11 +273,26 @@ impl Driver {
             if self.resume.take().is_some() {
                 session.tabs.pending = None;
             }
+            session.switching = None;
+            session.notice_clear();
             match input {
+                #[cfg(any(windows, test))]
+                Input::Work(action) => request = session.work(action, &self.root),
+                #[cfg(any(windows, test))]
+                Input::Personal(target, style, gallery) => session.personal(target, style, gallery),
                 #[cfg(windows)]
                 Input::Shortcut(chord) => {
                     use crate::ui::channel_tabs::{Action, bar::Control};
-                    if let Some(control) = options.bindings.action(chord).and_then(|i| {
+                    let action = options.bindings.action(chord);
+                    if let Some(i @ (5 | 6)) = action {
+                        let b = &session.tabs.book;
+                        let n = b.others.len() + 1;
+                        let next = (b.current + if i == 5 { 1 } else { n - 1 }) % n;
+                        request =
+                            session.work(super::session::Work::Switch(next, None), &self.root);
+                    } else if action == Some(7) {
+                        request = session.press(Control::Edit(Action::Reopen));
+                    } else if let Some(control) = action.and_then(|i| {
                         [
                             Control::CloseCurrent,
                             Control::Forward,
@@ -368,6 +383,16 @@ impl Driver {
             }
         }
 
+        // Keep one account-local checkpoint for destructive collection edits.
+        if let Some(v) = previous.as_ref()
+            && v.account == user
+            && v.channel == pane.channel
+            && (v.book.favorites.len() > session.tabs.book.favorites.len()
+                || v.book.groups.len() > session.tabs.book.groups.len()
+                || v.book.others.len() > session.tabs.book.others.len())
+        {
+            session.undo = Some(v.book.clone());
+        }
         // The first observation can precede the first successful mount.
         // Never navigate at startup if the UI is absent or incompatible.
         if let Some((target, expires)) = self.resume {
@@ -393,7 +418,7 @@ impl Driver {
                 (bridge.log)("channel tabs: navigation requested");
             }
         }
-        if session.tabs.pending.is_none() {
+        if session.tabs.pending.is_none() && session.switching.is_none() {
             self.navigator.cancel();
         }
         // A newer render may have arrived while reading a busy database.
@@ -413,7 +438,7 @@ impl Driver {
             }
             Step::HandedOff | Step::Waiting => {}
             Step::Failed => {
-                session.tabs.fail();
+                session.navigation_failed();
                 (bridge.log)("channel tabs: navigation failed or timed out");
             }
         }
@@ -430,7 +455,9 @@ impl Driver {
             && view.channel == pane.channel
             && view.book == session.tabs.book
         {
-            if view.panel == panel {
+            if view.panel.import != panel.import || view.panel.can_undo != panel.can_undo {
+                self.revision += 1;
+            } else if view.panel == panel {
                 return;
             }
         } else {

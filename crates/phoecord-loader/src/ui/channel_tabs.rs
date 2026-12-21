@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub mod bar;
 pub mod keys;
 pub mod navigation;
+pub mod spaces;
 pub mod store;
 mod tree;
 
@@ -105,6 +106,16 @@ pub enum Entry {
 /// or unconfirmed destinations are needed to resume a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Book {
+    #[serde(default)]
+    pub desk: Group,
+    #[serde(default)]
+    pub current: usize,
+    #[serde(default)]
+    pub others: Vec<spaces::Space>,
+    #[serde(default)]
+    pub looks: Vec<spaces::Look>,
+    #[serde(default)]
+    pub recent: Vec<(usize, Tab)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gallery: Vec<Vec<u32>>,
     /// Divider id and number of real tabs to the left. Equal boundaries keep vector order.
@@ -334,7 +345,8 @@ impl Book {
         true
     }
     pub fn valid(&self) -> bool {
-        valid_menus(&self.menus)
+        self.spaces_valid()
+            && valid_menus(&self.menus)
             && self.rails.len() <= RAIL_LIMIT
             && self
                 .rails
@@ -395,7 +407,6 @@ pub struct Tabs {
     pub shown: Option<Route>,
     pub pending: Option<u8>,
     pub failed: Option<u8>,
-    closed: Option<(usize, Tab)>,
 }
 
 pub enum Destination<'a> {
@@ -523,7 +534,7 @@ impl Tabs {
     }
 
     pub fn can_reopen(&self) -> bool {
-        self.closed.is_some() && self.book.tabs.len() < usize::from(LIMIT)
+        !self.book.recent.is_empty() && self.book.tabs.len() < usize::from(LIMIT)
     }
 
     /// The pane, sidebar, history and deep-link paths all converge here.
@@ -618,7 +629,8 @@ impl Tabs {
             }
         }
         let tab = self.book.tabs.remove(at);
-        self.closed = Some((at, tab));
+        self.book.recent.insert(0, (at, tab));
+        self.book.recent.truncate(spaces::HISTORY);
         for state in [&mut self.pending, &mut self.failed, &mut self.book.selected] {
             if *state == Some(tab.slot) {
                 *state = None;
@@ -679,7 +691,7 @@ impl Tabs {
                 }
             }
             Action::Reopen => {
-                let (at, tab) = self.closed?;
+                let &(at, tab) = self.book.recent.first()?;
                 let route = self
                     .book
                     .tabs
@@ -687,7 +699,10 @@ impl Tabs {
                     .find(|t| t.route.channel == tab.route.channel)
                     .map_or(tab.route, |t| t.route);
                 let slot = self.book.insert(route, at, tab.pinned)?;
-                self.closed = None;
+                self.book.recent.remove(0);
+                if let Some(i) = self.book.index(slot) {
+                    self.book.tabs[i].minimized = tab.minimized;
+                }
                 return self.select(slot);
             }
         }
@@ -845,7 +860,9 @@ mod tests {
         assert!(tabs.book.tabs.is_empty());
         assert_eq!(tabs.apply(Reopen), None);
         assert_eq!(tabs.active(), Some(0));
-        assert!(!tabs.can_reopen());
+        assert!(tabs.can_reopen());
+        assert_eq!(tabs.apply(Reopen), Some(C));
+        assert_eq!(tabs.book.recent.len(), 2);
     }
 
     #[test]

@@ -46,6 +46,11 @@ impl Preview {
             More,
             Edit(Action::Select(0)),
         ];
+        if let Some(&route) = routes.first() {
+            tabs.book
+                .create_space(&format!("{} 2", t[126]), false, route);
+            tabs.book.rotate(0);
+        }
         tabs.book.menus = menus.to_vec();
         let f = Snapshot {
             revision: 0,
@@ -162,7 +167,7 @@ impl Preview {
 mod tests {
     use super::*;
     fn labels() -> Vec<String> {
-        (0..115).map(|i| format!("Label {i}")).collect()
+        (0..151).map(|i| format!("Label {i}")).collect()
     }
     #[test]
     fn examples_cover_all_contexts_without_repeated_separator_actions() {
@@ -181,7 +186,7 @@ mod tests {
                     );
                 }
             }
-            assert!(!ids.contains(&27));
+            assert_eq!(ids.contains(&27), kind <= 1);
         }
     }
     #[test]
