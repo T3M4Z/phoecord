@@ -21,7 +21,7 @@ pub(in super::super) fn defaults(kind: u8) -> MenuLayout {
             .map(|&id| MenuRow {
                 id,
                 line: matches!(id, 3 | 15 | 24 | 14 | 57 | 33 | 97 | 83 | 84),
-                nested: matches!(id, 81 | 80) && kind != 5,
+                nested: false,
                 ..Default::default()
             })
             .collect(),
@@ -91,12 +91,16 @@ pub(super) fn layout(f: &Snapshot, kind: u8, mut rows: Vec<Item>) -> Vec<Item> {
 }
 pub(super) fn commands(f: &Snapshot, c: Control) -> (u8, Vec<Item>) {
     use Control::*;
-    let t = &f.panel.menu;
-    let b = &f.book;
     let picked = drag::collection(match c {
         Edit(Action::Close(i) | Action::Unpin(i)) => Edit(Action::Select(i)),
         _ => c,
     });
+    for_selection(f, c, picked)
+}
+pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (u8, Vec<Item>) {
+    use Control::*;
+    let t = &f.panel.menu;
+    let b = &f.book;
     let (kind, mut rows) = if picked.len() > 1 {
         let entries = drag::roots(b, &picked);
         let slots: Vec<_> = picked
@@ -213,15 +217,17 @@ pub(super) fn commands(f: &Snapshot, c: Control) -> (u8, Vec<Item>) {
     if !f.panel.private {
         tools.push(Item::action(t, 84, "✎", Command::Design));
     }
+    // Prefer contextual insertion over adding a second divider at the end.
+    tools.retain(|tool| tool.id.is_none() || !rows.iter().any(|row| row.id == tool.id));
     if kind == 5 {
         rows.extend(tools);
-    } else if !tools.is_empty() {
-        rows.push(Item::action(
-            t,
-            83,
-            "›",
-            Command::Choices(layout(f, 5, tools)),
-        ));
+    } else {
+        let tools = layout(f, 5, tools);
+        if tools.is_empty() {
+            return (kind, rows);
+        }
+
+        rows.push(Item::action(t, 83, "›", Command::Choices(tools)));
     }
     (kind, rows)
 }

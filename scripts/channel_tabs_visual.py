@@ -36,8 +36,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--reuse", action="store_true", help="render existing HTML captures")
-    parser.add_argument("--strict", action="store_true", help="fail on clipping or offscreen roots")
+    parser.add_argument("--strict", action="store_true", help="fail on clipping, offscreen roots or changed references")
+    parser.add_argument("--compare", type=Path, help="compare rendered frames with reference PNGs")
     args = parser.parse_args()
+    if args.compare and args.compare.resolve() == args.output.resolve():
+        parser.error("reference directory must differ from output")
     folder = args.output.resolve()
     folder.mkdir(parents=True, exist_ok=True)
     if not args.reuse:
@@ -59,9 +62,27 @@ def main():
                 page.screenshot(path=str(folder / f"{name}.png"))
             page.close()
         browser.close()
+    if args.compare:
+        from PIL import Image, ImageChops
+        refs = list(args.compare.glob("*.png"))
+        if not refs:
+            parser.error("no reference PNGs found")
+        for ref in refs:
+            if ref.stem not in report:
+                report[ref.stem] = [["missing", ref.name]]
+                continue
+            with Image.open(ref) as a, Image.open(folder / ref.name) as b:
+                if a.size != b.size:
+                    report[ref.stem].append(["resized", ref.name])
+                    continue
+                delta = ImageChops.difference(a.convert("RGB"), b.convert("RGB"))
+                if delta.getbbox():
+                    report[ref.stem].append(["changed", delta.getbbox()])
+                    (folder / "diff").mkdir(exist_ok=True)
+                    delta.save(folder / "diff" / ref.name)
     (folder / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
     errors = sum(k != "ellipsis" for issues in report.values() for k, _ in issues)
-    print(f"{len(report)} frames, {errors} geometry warnings")
+    print(f"{len(report)} frames, {errors} geometry or reference warnings")
     if not report or (args.strict and errors):
         raise SystemExit(1)
 

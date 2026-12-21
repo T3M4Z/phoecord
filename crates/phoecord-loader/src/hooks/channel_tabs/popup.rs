@@ -431,6 +431,8 @@ fn available(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
     rows
 }
 
+pub(super) mod preview;
+#[derive(Clone)]
 struct List {
     owner: Option<u64>,
     pad: f32,
@@ -473,7 +475,7 @@ impl List {
             )
             .fold(min, f32::max)
             .ceil()
-            .min(if members { 232. } else { 288. })
+            .min(if members { 232. } else { 316. })
             .min(w);
         let mut list = Self {
             owner: None,
@@ -1145,7 +1147,7 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
             continue;
         }
         let label = draw::clipped(&item.label, list.width - 58., 13.);
-        let icon = if !item.icon.is_empty() && matches!(item.command, Command::Choices(_)) {
+        let icon = if matches!(item.command, Command::Choices(_)) {
             "›"
         } else {
             item.icon
@@ -1343,6 +1345,43 @@ pub(super) unsafe fn paint(
         }
         true
     })
+}
+
+#[cfg(test)]
+pub(super) fn sample(
+    f: &Snapshot,
+    c: Control,
+    context: bool,
+    x: f32,
+    y: f32,
+    height: f32,
+    branch: Option<u8>,
+) {
+    let w = f.panel.viewport as f32;
+    let mut list = List::new(x, y, items(f, c, context), w, height);
+    let mut child = None;
+    if let Some(id) = branch {
+        let mut top = list.y + list.pad;
+        for (i, r) in list.rows.iter().enumerate() {
+            if r.line {
+                top += SEP;
+            }
+            if r.id == Some(id) {
+                list.hover = Some(i);
+                if let Command::Choices(rows) = &r.command {
+                    child = Some(list.child(rows.clone(), top, w, height));
+                }
+                break;
+            }
+            top += r.height + list.gap;
+        }
+    }
+    for l in [Some(list), child].into_iter().flatten() {
+        // SAFETY: only synthetic data, no client pointers.
+        let el =
+            unsafe { layer(&crate::hooks::element::stand_in::BUILDERS, &l, &f.panel) }.unwrap();
+        super::visual::place(el, l.x, l.y);
+    }
 }
 
 #[cfg(test)]
@@ -1759,7 +1798,7 @@ mod tests {
         unsafe { editor::paint(&bridge, &stand_in::BUILDERS, &Words(at), at, &frame) };
         assert!(editor::active());
         let x = ((frame.panel.viewport as f32 - 398.) / 2.).max(0.).floor();
-        let y = (super::super::editor::origin(&frame)).1;
+        let y = (super::super::editor::origin(&frame, super::super::editor::window_height())).1;
         for (dx, dy, mouse) in [
             (243., 195., Mouse::Down),
             (379., 195., Mouse::Move),
@@ -1796,21 +1835,20 @@ mod tests {
         editor::shortcut(&bridge, &frame, 27, 0);
         assert!(!editor::active());
         editor::design(&bridge, &frame);
-        for (dx, dy, m) in [
-            (34., 83., Mouse::Down),
-            (35., 110., Mouse::Move),
-            (35., 110., Mouse::Up),
-            (245., 81., Mouse::Down),
-            (245., 81., Mouse::Up),
-            (300., 399., Mouse::Down),
-            (300., 399., Mouse::Up),
+        let [a, b, c, save] = editor::points(&frame);
+        for ((px, py), m) in [
+            (a, Mouse::Down),
+            (b, Mouse::Move),
+            (b, Mouse::Up),
+            (c, Mouse::Down),
+            (c, Mouse::Up),
         ] {
-            assert!(editor::event(&bridge, &frame, x + dx, y + dy, m));
+            assert!(editor::event(&bridge, &frame, px, py, m));
         }
         // SAFETY: same synthetic root as the personal artwork test.
         unsafe { editor::paint(&bridge, &stand_in::BUILDERS, &Words(at), at, &frame) };
         for mouse in [Mouse::Down, Mouse::Up] {
-            assert!(editor::event(&bridge, &frame, x + 55., y + 400., mouse));
+            assert!(editor::event(&bridge, &frame, save.0, save.1, mouse));
         }
         assert!(
             matches!(rx.try_recv(),Ok(Message::Action(2,Input::Menus(m))) if m[0].rows[1].id==0&&m[0].rows[1].hidden)
@@ -1832,42 +1870,5 @@ mod tests {
         assert!(!event(&bridge, &frame, 22., 24., Mouse::Down));
         assert!(!dismiss(&bridge));
         assert!(rx.try_recv().is_err());
-    }
-}
-
-#[cfg(test)]
-pub(super) fn sample(
-    f: &Snapshot,
-    c: Control,
-    context: bool,
-    x: f32,
-    y: f32,
-    height: f32,
-    branch: Option<u8>,
-) {
-    let w = f.panel.viewport as f32;
-    let mut list = List::new(x, y, items(f, c, context), w, height);
-    let mut child = None;
-    if let Some(id) = branch {
-        let mut top = list.y + list.pad;
-        for (i, r) in list.rows.iter().enumerate() {
-            if r.line {
-                top += SEP;
-            }
-            if r.id == Some(id) {
-                list.hover = Some(i);
-                if let Command::Choices(rows) = &r.command {
-                    child = Some(list.child(rows.clone(), top, w, height));
-                }
-                break;
-            }
-            top += r.height + list.gap;
-        }
-    }
-    for l in [Some(list), child].into_iter().flatten() {
-        // SAFETY: only synthetic data, no client pointers.
-        let el =
-            unsafe { layer(&crate::hooks::element::stand_in::BUILDERS, &l, &f.panel) }.unwrap();
-        super::visual::place(el, l.x, l.y);
     }
 }

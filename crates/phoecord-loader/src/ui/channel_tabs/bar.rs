@@ -172,6 +172,8 @@ pub struct Panel {
     pub private: bool,
     pub nav: Vec<Button>,
     pub strip: Vec<Button>,
+    /// Non-interactive labels for a drag selection spanning pages.
+    pub off_page: Vec<Button>,
     pub tools: Vec<Button>,
     pub notice: Option<String>,
 }
@@ -601,6 +603,15 @@ impl Bar {
                 "save-set",
                 "full-set",
                 "close-selected",
+                "reset-menu",
+                "commands",
+                "sample-menu",
+                "reset-item",
+                "submenu",
+                "pick-context",
+                "auto-color",
+                "find-icon",
+                "built-in",
             ]
             .iter()
             .map(|k| labels.get(&format!("channel-tabs-{k}")))
@@ -726,15 +737,7 @@ impl Bar {
                 }
             }
         };
-        for (i, tab) in tabs
-            .book
-            .tabs
-            .iter()
-            .enumerate()
-            .skip(self.first)
-            .take(width)
-        {
-            rails(&mut panel, i);
+        for (i, tab) in tabs.book.tabs.iter().enumerate() {
             let selected = active == Some(tab.slot);
             let detail = distinguish(tab, tabs, data, options);
             let name = title(
@@ -750,11 +753,17 @@ impl Bar {
             } else {
                 ""
             };
-            panel.strip.push(Button {
+            let button = Button {
                 label: format!("{status}{name}"),
                 active: selected,
                 control: Edit(Select(tab.slot)),
-            });
+            };
+            if !(self.first..self.first + width).contains(&i) {
+                panel.off_page.push(button);
+                continue;
+            }
+            rails(&mut panel, i);
+            panel.strip.push(button);
             panel.strip.push(if tab.pinned {
                 Button::new(Edit(Unpin(tab.slot)), "★")
             } else {
@@ -824,7 +833,12 @@ impl Bar {
             }
         }
         if options.privacy {
-            for b in panel.strip.iter_mut().chain(&mut panel.favorites) {
+            for b in panel
+                .strip
+                .iter_mut()
+                .chain(&mut panel.off_page)
+                .chain(&mut panel.favorites)
+            {
                 if matches!(b.control, Edit(Select(_)) | OpenFavorite(_)) {
                     b.label = "••••".into();
                 }
@@ -832,7 +846,12 @@ impl Bar {
             panel.layout(&entries, self.favorite_page);
             return panel;
         }
-        for button in panel.strip.iter().chain(&panel.all_favs) {
+        for button in panel
+            .strip
+            .iter()
+            .chain(&panel.off_page)
+            .chain(&panel.all_favs)
+        {
             let route = match button.control {
                 Edit(Select(slot)) => tabs.book.tab(slot).map(|t| t.route),
                 OpenFavorite(i) => tabs.book.favorites.get(usize::from(i)).copied(),
@@ -991,6 +1010,24 @@ mod tests {
         bar.press(Previous, &mut tabs, options);
         let page = bar.panel(&tabs, options, &labels, &data, None);
         assert!(page.strip.iter().all(|b| !b.active));
+        assert!(page.off_page.iter().any(|b| b.active));
+        assert!(
+            page.off_page
+                .iter()
+                .all(|b| page.control(b.control.key()).is_none())
+        );
+        let private = bar.panel(
+            &tabs,
+            Options {
+                privacy: true,
+                ..options
+            },
+            &labels,
+            &data,
+            None,
+        );
+        assert!(private.off_page.iter().all(|b| b.label == "••••"));
+        assert!(private.icons.is_empty());
         assert_eq!(page.control(Next.key()), Some(Next));
         assert_eq!(
             bar.press(Edit(Action::Select(5)), &mut tabs, options),

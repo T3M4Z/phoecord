@@ -509,6 +509,7 @@ pub(super) unsafe fn ghost(
         let text = panel
             .strip
             .iter()
+            .chain(&panel.off_page)
             .chain(&panel.folders)
             .chain(&panel.all_favs)
             .find(|b| b.control == preview.source)
@@ -556,6 +557,7 @@ pub(super) unsafe fn ghost(
                 let b = panel
                     .strip
                     .iter()
+                    .chain(&panel.off_page)
                     .chain(&panel.folders)
                     .chain(&panel.all_favs)
                     .find(|b| b.control == c)?;

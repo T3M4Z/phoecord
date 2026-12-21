@@ -1610,5 +1610,5 @@ phoenix-tabs-conflict = Сочетание уже назначено друго�
 phoenix-tabs-invalid = Сочетание занято или недоступно. Используйте Ctrl или Alt с клавишей либо функциональную клавишу.
 phoenix-tabs-unavailable = Перед записью откройте чат Phoenix в Windows
 
-phoenix-tabs-design = Конструктор меню ChannelTabs
+phoenix-tabs-design = Редактор меню ChannelTabs
 phoenix-tabs-design-next = Закройте настройки и нажмите ПКМ на панели вкладок в течение двух минут. Режим приватности должен быть выключен.

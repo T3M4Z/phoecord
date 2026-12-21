@@ -1,19 +1,25 @@
-//! Presentation rules are per account. The draft never stores commands or user routes.
-use super::super::popup::actions::{KINDS, defaults, merge};
-use super::{ACCENT, Draft, Op, Snapshot, TILE, Tile, draw};
+//! A draft edits presentation IDs only. The adjacent example uses the popup renderer.
+use super::super::popup::{
+    actions::{KINDS, defaults, merge},
+    preview::Preview,
+};
+use super::*;
+use crate::hooks::style::Edges;
 use crate::ui::channel_tabs::{MenuLayout, MenuRow};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tool {
+    Category(usize),
     Row(usize),
-    Prev,
-    Next,
-    Show,
+    Show(usize),
     Icon,
     Line,
     More,
     Note,
     Reset,
-    Preview,
+    Restore,
+    Switch,
+    Example(u8),
+    Heading,
     Info,
 }
 #[derive(Clone)]
@@ -21,8 +27,12 @@ pub(super) struct Design {
     menus: Vec<MenuLayout>,
     kind: usize,
     selected: usize,
-    preview: bool,
     pub(super) dirty: bool,
+    pub(super) w: f32,
+    pub(super) h: f32,
+    single_preview: bool,
+    labels: std::sync::Arc<[String]>,
+    preview: Preview,
 }
 impl Design {
     pub(super) fn new(f: &Snapshot) -> Self {
@@ -32,8 +42,12 @@ impl Design {
                 .collect(),
             kind: 0,
             selected: 0,
-            preview: false,
             dirty: false,
+            w: 0.,
+            h: 0.,
+            single_preview: false,
+            labels: f.panel.menu.clone().into(),
+            preview: Preview::default(),
         }
     }
     pub(super) fn saved(&self) -> Vec<MenuLayout> {
@@ -52,8 +66,8 @@ impl Design {
             return;
         }
         if a != b {
-            let entry = rows.remove(a);
-            rows.insert(b, entry);
+            let row = rows.remove(a);
+            rows.insert(b, row);
             self.dirty = true;
         }
         self.selected = b;
@@ -61,23 +75,38 @@ impl Design {
     pub(super) fn change(&mut self, action: Tool) {
         use Tool::*;
         match action {
-            Prev | Next => {
-                self.kind =
-                    (self.kind + if action == Next { 1 } else { KINDS.len() - 1 }) % KINDS.len();
+            Category(i) => {
+                self.kind = i;
                 self.selected = 0;
-                self.preview = false;
                 return;
             }
-            Preview => {
-                self.preview = !self.preview;
+            Switch => {
+                self.single_preview = !self.single_preview;
+                return;
+            }
+            Example(id) => {
+                if let Some(i) = self.menus[self.kind].rows.iter().position(|r| r.id == id) {
+                    self.selected = i;
+                    self.single_preview = false;
+                }
                 return;
             }
             Reset => {
                 self.menus[self.kind] = defaults(self.kind as u8);
                 self.selected = 0;
-                self.preview = false;
             }
-            Show => self.current().hidden = !self.current().hidden,
+            Restore => {
+                let id = self.current().id;
+                *self.current() = defaults(self.kind as u8)
+                    .rows
+                    .into_iter()
+                    .find(|r| r.id == id)
+                    .unwrap();
+            }
+            Show(i) => {
+                self.selected = i;
+                self.current().hidden = !self.current().hidden;
+            }
             Icon => self.current().plain = !self.current().plain,
             Line => self.current().line = !self.current().line,
             More => self.current().nested = !self.current().nested,
@@ -93,6 +122,43 @@ impl Design {
         }
         self.dirty = true;
     }
+    fn wide(&self) -> bool {
+        self.w >= 780.
+    }
+    fn single(&self) -> bool {
+        self.w < 592.
+    }
+    fn example(&self) -> bool {
+        !self.single() || self.single_preview
+    }
+    fn top(&self) -> f32 {
+        if self.wide() { 78. } else { 128. }
+    }
+    fn left(&self) -> f32 {
+        if self.single() {
+            12.
+        } else {
+            self.w - 12. - (self.w * 0.47).min(316.)
+        }
+    }
+    pub(super) fn refresh(&mut self) {
+        self.preview = Preview::build(
+            &self.labels,
+            &self.menus,
+            self.kind,
+            self.w - self.left() - 12.,
+            self.h - self.top() - 10.,
+        );
+    }
+    pub(super) fn focus(&mut self, x: f32, y: f32) -> (bool, Option<u8>) {
+        if !self.example() {
+            return (false, None);
+        }
+        let left = self.left();
+        let top = self.top();
+        self.preview
+            .focus(x - left, y - top, left, self.h - top - 10.)
+    }
     pub(super) fn tiles(&self, t: &[String], d: &Draft) -> Vec<Tile> {
         use Tool::*;
         let mut out = vec![];
@@ -100,195 +166,36 @@ impl Design {
             out.push(Tile {
                 rect: [x, y, w, h],
                 op,
-                text: draw::clipped(text, w - 8., 12.),
+                text: text.to_string(),
                 bg,
             })
         };
-        tile(12., 10., 34., 30., Op::Tool(Prev), "‹", TILE);
+        let w = self.w;
+        let h = self.h;
+        let side = if self.wide() { 172. } else { 12. };
+        let left = self.left();
+        let end = if self.single() { w - 12. } else { left - 12. };
+        let area = end - side;
+        let top = self.top();
+        let compact = self.single();
+        let active = 0x35395a;
+        let button = 0x32343b;
+        let muted = 0x272931;
+        let info = Op::Tool(Info);
+        let small = if compact { 74. } else { 100. };
         tile(
-            50.,
-            10.,
-            298.,
-            30.,
-            Op::Tool(Info),
-            &format!(
-                "{} · {} / {}",
-                t[KINDS[self.kind]],
-                self.kind + 1,
-                KINDS.len()
-            ),
-            0x25272d,
+            14.,
+            9.,
+            w - 2. * small - 36.,
+            32.,
+            Op::Tool(Heading),
+            &t[84],
+            0,
         );
-        tile(352., 10., 34., 30., Op::Tool(Next), "›", TILE);
-        let rows = &self.menus[self.kind].rows;
-        let row = &rows[self.selected];
-        let label = |r: &MenuRow| {
-            if r.title.is_empty() {
-                t[r.id as usize].clone()
-            } else {
-                r.title.clone()
-            }
-        };
-        if self.preview {
-            let mut y = 49.;
-            let step = if rows.len() > 8 { 17. } else { 22. };
-            for r in rows.iter().filter(|r| !r.hidden && !r.nested) {
-                let op = Op::Tool(Info);
-                if r.line && y > 49. {
-                    tile(23., y, 352., 1., op, "", 0x50535c);
-                    y += 2.;
-                }
-                let glyph = if r.plain {
-                    ""
-                } else {
-                    match r.id {
-                        0 | 61 | 102 => "⧉",
-                        62 => "★",
-                        5 => "◆",
-                        24 | 97 | 14 | 57 | 33 => "×",
-                        23 | 79 | 17 => "↗",
-                        47 | 84 => "✎",
-                        80 | 32 => "│",
-                        10 => "↶",
-                        12 => "＋",
-                        3 => "−",
-                        _ => "›",
-                    }
-                };
-                tile(
-                    12.,
-                    y,
-                    374.,
-                    step,
-                    op,
-                    &format!("{}   {}", label(r), glyph),
-                    if matches!(r.id, 97 | 14 | 57 | 33 | 60) {
-                        0x783842
-                    } else {
-                        TILE
-                    },
-                );
-                y += step + 1.;
-                let note = r
-                    .note
-                    .as_deref()
-                    .unwrap_or(if r.id == 5 { &t[46] } else { "" });
-                if !note.is_empty() {
-                    tile(12., y, 374., 14., op, note, 0x24272e);
-                    y += 14.;
-                }
-            }
-            let nested = rows
-                .iter()
-                .filter(|r| !r.hidden && r.nested)
-                .map(label)
-                .collect::<Vec<_>>();
-            if !nested.is_empty() {
-                tile(
-                    12.,
-                    y,
-                    374.,
-                    22.,
-                    Op::Tool(Info),
-                    &format!("{} › {}", t[27], nested.join(" · ")),
-                    TILE,
-                );
-            }
-        } else {
-            tile(12., 48., 215., 24., Op::Tool(Info), &t[96], 0x25272d);
-            for (i, r) in rows.iter().enumerate() {
-                let op = Op::Tool(Row(i));
-                let bg = if d.pressed == Some(op) {
-                    0x345f91
-                } else if d.hover == Some(op) && matches!(d.pressed, Some(Op::Tool(Row(_)))) {
-                    0x247958
-                } else if self.selected == i {
-                    ACCENT
-                } else if r.hidden {
-                    0x222327
-                } else {
-                    TILE
-                };
-                let y = 76. + i as f32 * 29.;
-                if r.line {
-                    tile(16., y - 2., 207., 1., Op::Tool(Info), "", 0x777d88);
-                }
-                tile(
-                    12.,
-                    y,
-                    215.,
-                    26.,
-                    op,
-                    &format!(
-                        "{}  {}",
-                        if r.hidden {
-                            "×"
-                        } else if r.nested {
-                            "›"
-                        } else {
-                            "≡"
-                        },
-                        label(r)
-                    ),
-                    bg,
-                );
-            }
-            tile(
-                233.,
-                48.,
-                153.,
-                24.,
-                Op::Tool(Info),
-                &t[row.id as usize],
-                0x25272d,
-            );
-            for (i, (op, k, on)) in [
-                (Show, 91, !row.hidden),
-                (Icon, 92, !row.plain),
-                (Line, 93, row.line),
-                (More, 94, row.nested),
-                (Note, 100, row.note.as_deref() == Some("")),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                tile(
-                    233.,
-                    76. + 29. * i as f32,
-                    153.,
-                    26.,
-                    Op::Tool(op),
-                    &format!("{} {}", if on { "✓" } else { "○" }, t[k]),
-                    if on { 0x374763 } else { TILE },
-                );
-            }
-            if !matches!(row.id, 3 | 5 | 62) {
-                tile(
-                    233.,
-                    226.,
-                    153.,
-                    28.,
-                    Op::Field(3),
-                    &format!("✎ {}", t[103]),
-                    TILE,
-                );
-            }
-            tile(
-                233.,
-                258.,
-                153.,
-                28.,
-                Op::Field(4),
-                &format!("✎ {}", t[90]),
-                TILE,
-            );
-            tile(233., 306., 153., 30., Op::Tool(Reset), &t[31], TILE);
-        }
-        tile(12., 386., 120., 30., Op::Save, &t[21], ACCENT);
         tile(
-            137.,
-            386.,
-            110.,
+            w - 2. * small - 18.,
+            10.,
+            small,
             30.,
             Op::Cancel,
             &t[if d.confirm == Some(Op::Cancel) {
@@ -296,17 +203,254 @@ impl Design {
             } else {
                 22
             }],
-            TILE,
+            if d.confirm.is_some() { 0xa13a49 } else { 0 },
+        );
+        tile(w - small - 12., 10., small, 30., Op::Save, &t[21], ACCENT);
+        tile(12., 48., w - 24., 1., info, "", 0x393b42);
+        if self.wide() {
+            tile(12., 51., 144., 24., info, &t[114], 0);
+        }
+        for (i, k) in KINDS.iter().enumerate() {
+            let (x, y, cw, ch) = if self.wide() {
+                (12., top + i as f32 * 36., 148., 33.)
+            } else {
+                let cols = if i < 4 || compact { 4. } else { 3. };
+                let cw = (w - 24.) / cols;
+                (
+                    12. + (i % 4) as f32 * cw,
+                    53. + (i / 4) as f32 * 25.,
+                    cw - 2.,
+                    24.,
+                )
+            };
+            tile(
+                x,
+                y,
+                cw,
+                ch,
+                Op::Tool(Category(i)),
+                &t[*k],
+                if i == self.kind { ACCENT } else { 0 },
+            );
+        }
+        if compact {
+            tile(
+                w - 12. - (w - 24.) / 4.,
+                78.,
+                (w - 24.) / 4.,
+                24.,
+                Op::Tool(Switch),
+                &t[if self.single_preview { 110 } else { 95 }],
+                button,
+            );
+        }
+        if self.example() {
+            tile(left, top - 25., w - left - 12., 24., info, &t[111], 0);
+            tile(
+                left - 3.,
+                top - 2.,
+                w - left - 6.,
+                h - top - 6.,
+                info,
+                "",
+                0x151619,
+            );
+        }
+        if compact && self.single_preview {
+            return out;
+        }
+        tile(side, top - 25., area, 24., info, &t[96], 0);
+        let rows = &self.menus[self.kind].rows;
+        let props = h - 97.;
+        let pitch = ((props - top - 6.) / 10.).clamp(19., 33.);
+        for (i, r) in rows.iter().enumerate() {
+            let y = top + i as f32 * pitch;
+            let title = if r.title.is_empty() {
+                &t[r.id as usize]
+            } else {
+                &r.title
+            };
+            let text = format!("≡   {}{}", if r.nested { "›  " } else { "" }, title);
+            let selected = self.selected == i;
+            let bg = if selected { active } else { 0 };
+            let dropping =
+                matches!(d.pressed, Some(Op::Tool(Row(_)))) && d.hover == Some(Op::Tool(Row(i)));
+            tile(side, y, area - 31., pitch - 2., Op::Tool(Row(i)), &text, bg);
+            tile(
+                end - 30.,
+                y,
+                30.,
+                pitch - 2.,
+                Op::Tool(Show(i)),
+                if r.hidden { "○" } else { "✓" },
+                bg,
+            );
+            if dropping || r.line && i > 0 {
+                let below = matches!(d.pressed,Some(Op::Tool(Row(a))) if a<i);
+                tile(
+                    side,
+                    y + if dropping && below { pitch - 2. } else { -2. },
+                    area,
+                    if dropping { 2. } else { 1. },
+                    info,
+                    "",
+                    if dropping { 0xa1adff } else { 0x434550 },
+                );
+            }
+        }
+        let r = &rows[self.selected];
+        let col = area / 3.;
+        tile(side, props - 5., area, 1., info, "", 0x44464e);
+        for (n, (op, id, on)) in [
+            (Icon, 92, !r.plain),
+            (Line, 93, r.line),
+            (More, 94, r.nested),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if op == Icon
+                && matches!(
+                    r.id,
+                    28 | 60 | 15 | 61 | 81 | 82 | 83 | 97 | 102 | 106 | 108
+                )
+            {
+                tile(
+                    side,
+                    props,
+                    col - 3.,
+                    26.,
+                    info,
+                    &format!("› {}", t[113]),
+                    0,
+                );
+                continue;
+            }
+            tile(
+                side + col * n as f32,
+                props,
+                col - 3.,
+                26.,
+                Op::Tool(op),
+                &format!("{} {}", if on { "✓" } else { "○" }, t[id]),
+                if on { active } else { muted },
+            );
+        }
+        let fixed = matches!(r.id, 3 | 5 | 62);
+        // Only offer hiding an existing note. Editing always replaces a hidden note.
+        let has_note = r.note.is_some() || matches!(r.id, 5 | 23 | 79);
+        let field = (area / (1 + usize::from(!fixed) + usize::from(has_note)) as f32).floor();
+        let mut x = side;
+        if !fixed {
+            tile(
+                x,
+                props + 29.,
+                field - 3.,
+                26.,
+                Op::Field(3),
+                &t[103],
+                button,
+            );
+            x += field;
+        }
+        tile(
+            x,
+            props + 29.,
+            field - 3.,
+            26.,
+            Op::Field(4),
+            &t[90],
+            button,
+        );
+        if has_note {
+            let hidden = r.note.as_deref() == Some("");
+            tile(
+                x + field,
+                props + 29.,
+                field - 3.,
+                26.,
+                Op::Tool(Note),
+                &t[if hidden { 91 } else { 100 }],
+                if hidden { active } else { button },
+            );
+        }
+        tile(
+            side,
+            props + 59.,
+            area * 0.5 - 2.,
+            28.,
+            Op::Tool(Restore),
+            &t[112],
+            0,
         );
         tile(
-            252.,
-            386.,
-            134.,
-            30.,
-            Op::Tool(Preview),
-            &t[if self.preview { 71 } else { 95 }],
-            TILE,
+            side + area * 0.5,
+            props + 59.,
+            area * 0.5 - 2.,
+            28.,
+            Op::Tool(Reset),
+            &t[109],
+            0,
         );
         out
+    }
+    pub(super) fn style(&self, d: &Draft, v: &Tile) -> (Style, String) {
+        use Tool::*;
+        let [x, y, w, h] = v.rect;
+        let heading = v.op == Op::Tool(Heading);
+        let info = v.op == Op::Tool(Info);
+        let row = matches!(v.op, Op::Tool(Row(_)));
+        let left = heading || row || info || self.wide() && matches!(v.op, Op::Tool(Category(_)));
+        let muted =
+            info || matches!(v.op,Op::Tool(Row(i)|Show(i)) if self.menus[self.kind].rows[i].hidden);
+        let hover = d.hover == Some(v.op) && !info && !heading;
+        let size = if heading {
+            17.
+        } else if row || v.op == Op::Save {
+            13.
+        } else if w < 112. || info {
+            11.
+        } else {
+            12.
+        };
+        let bg = if hover { 0x454958 } else { v.bg };
+        let fg = if muted {
+            0xa9afbf
+        } else if bg == 0x35395a || matches!(v.op, Op::Tool(Show(_) | Restore | Reset)) {
+            0xc2caff
+        } else {
+            0xf3f4f8
+        };
+        let pad = if left { 6. } else { 1. };
+        (
+            Style {
+                inset: Some([Some(y), None, None, Some(x)]),
+                width: Some(Length::Px(w)),
+                height: Some(Length::Px(h)),
+                align: Some(Align::Center),
+                justify: Some(if left {
+                    Justify::Start
+                } else {
+                    Justify::Center
+                }),
+                padding: Some(Edges::xy(pad, 0.)),
+                flex: Some(Direction::Row),
+                text_size: Some(size),
+                text_color: Some(Hsla::rgb(fg, 1.)),
+                background: (bg != 0).then_some(Hsla::rgb(bg, 1.)),
+                radius: Some(if h < 3. { 0. } else { 5. }),
+                clip: true,
+                pointer: !info && !heading,
+                ..Style::default()
+            },
+            draw::clipped(&v.text, w - 2. * pad, size),
+        )
+    }
+    pub(super) unsafe fn overlay(&self, b: &Builders, children: &mut Vec<Child>) -> Option<()> {
+        if self.example() {
+            // SAFETY: same frame, only inert example blocks.
+            unsafe { self.preview.paint(b, self.left(), self.top(), children) }?;
+        }
+        Some(())
     }
 }

@@ -100,7 +100,11 @@ fn begin(bridge: &Bridge, f: &Snapshot, index: u8, group: Group, design: Option<
             pressed: None,
             hover: None,
         };
-        draft.layout();
+        if draft.design.is_some() {
+            draft.resize(f, window_height());
+        } else {
+            draft.layout();
+        }
         *state() = Some(draft);
         bridge.trace(if state().as_ref().is_some_and(|d| d.design.is_some()) {
             "channel tabs: menu editor opened"
@@ -289,11 +293,14 @@ struct Tile {
     text: String,
     bg: u32,
 }
-pub(super) fn origin(f: &Snapshot) -> (f32, f32) {
+pub(super) fn window_height() -> f32 {
     #[cfg(windows)]
     let height = super::pointer::height();
     #[cfg(not(windows))]
     let height = 540.;
+    height
+}
+pub(super) fn origin(f: &Snapshot, height: f32) -> (f32, f32) {
     (
         ((f.panel.viewport as f32 - W) * 0.5).max(0.).floor(),
         ((height - H) * 0.5).max(0.).floor(),
@@ -398,12 +405,35 @@ impl Draft {
         }
     }
 
+    fn resize(&mut self, f: &Snapshot, height: f32) -> (f32, f32) {
+        let Some(m) = self.design.as_mut() else {
+            return origin(f, height);
+        };
+        let width = f.panel.viewport as f32;
+        let w = (width - 16.).clamp(348., 940.);
+        let h = (height - 16.).clamp(432., 550.);
+        if m.w != w || m.h != h {
+            m.w = w;
+            m.h = h;
+            self.hover = None;
+            self.pressed = None;
+            self.layout();
+        }
+        (
+            ((width - w) * 0.5).max(0.).floor(),
+            ((height - h) * 0.5).max(0.).floor(),
+        )
+    }
     fn layout(&mut self) {
+        if let Some(m) = &mut self.design {
+            m.refresh();
+        }
         // Text does not affect geometry. Cache hit rectangles for mouse moves.
-        let empty = vec![String::new(); 109];
+        let empty = vec![String::new(); 118];
         self.hits = self
             .tiles(&empty)
             .into_iter()
+            .filter(|v| !matches!(v.op, Op::Tool(Tool::Info | Tool::Heading)))
             .map(|v| (v.rect, v.op))
             .collect();
     }
@@ -427,31 +457,21 @@ impl Draft {
         };
         let color = self.group.tint().unwrap_or(0xdbdee1);
         push(
-            [14., 12., 278., 32.],
+            [14., 12., 370., 32.],
             Field(0),
-            &draw::clipped(&self.group.name, 225., 14.),
-            TILE,
-        );
-        push(
-            [298., 12., 86., 32.],
-            Cancel,
-            if self.confirm == Some(Cancel) {
-                &t[66]
-            } else {
-                "×"
-            },
+            &format!("{}   ✎", draw::clipped(&self.group.name, 286., 14.)),
             TILE,
         );
         for (i, c) in COLORS.iter().copied().enumerate() {
             push([14. + i as f32 * 28., 54., 24., 24.], Color(Some(c)), "", c);
         }
         push(
-            [186., 54., 120., 24.],
+            [186., 54., 96., 24.],
             Field(1),
             &format!("#{color:06X}"),
             TILE,
         );
-        push([312., 54., 72., 24.], Color(None), "↺", TILE);
+        push([288., 54., 96., 24.], Color(None), &t[115], TILE);
         // Hue columns, lightness rows and a neutral column.
         for row in 0..5 {
             for col in 0..19 {
@@ -488,7 +508,7 @@ impl Draft {
             [14., 162., 94., 24.],
             Field(2),
             if self.search.is_empty() {
-                "⌕ SVG"
+                &t[116]
             } else {
                 &query
             },
@@ -497,7 +517,7 @@ impl Draft {
         push(
             [112., 162., 118., 24.],
             Library,
-            if self.library { "‹ SVG" } else { &t[67] },
+            if self.library { &t[117] } else { &t[67] },
             if self.library { ACCENT } else { TILE },
         );
         push(
@@ -533,7 +553,11 @@ impl Draft {
                     } else {
                         &t[75]
                     },
-                    0x913540,
+                    if self.confirm == Some(Delete) {
+                        0x913540
+                    } else {
+                        TILE
+                    },
                 );
             }
             push(
@@ -613,7 +637,11 @@ impl Draft {
             } else {
                 &t[65]
             },
-            0x873840,
+            if self.confirm == Some(Clear) {
+                0x873840
+            } else {
+                TILE
+            },
         );
         push([14., 386., 105., 30.], Save, &t[21], ACCENT);
         push(
@@ -650,12 +678,16 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
         *guard = None;
         return false;
     }
-    let (left, top) = origin(f);
+    let (left, top) = d.resize(f, window_height());
     let (x, y) = (x - left, y - top);
-    let hit = d
-        .hits
-        .iter()
-        .find_map(|&([a, b, w, h], op)| (x >= a && x < a + w && y >= b && y < b + h).then_some(op));
+    let (over, id) = d.design.as_mut().map(|m| m.focus(x, y)).unwrap_or_default();
+    let hit = if over {
+        Some(Op::Tool(designer::Tool::Example(id.unwrap_or(255))))
+    } else {
+        d.hits.iter().find_map(|&([a, b, w, h], op)| {
+            (x >= a && x < a + w && y >= b && y < b + h).then_some(op)
+        })
+    };
     // Include the visual gutters in the grid hit test.
     let cell = if d.design.is_none() && (240.0..384.0).contains(&x) && (192.0..336.0).contains(&y) {
         Some((((y - 192.) / 14.4) as usize).min(9) * 10 + (((x - 240.) / 14.4) as usize).min(9))
@@ -707,7 +739,7 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
         return true;
     }
     if mouse == Mouse::Move {
-        if d.hover != hit {
+        if d.hover != hit || over {
             d.hover = hit;
             bridge.dirty.store(true, Ordering::Release);
         }
@@ -715,6 +747,9 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
     }
     if mouse == Mouse::Down {
         d.pressed = hit;
+        if d.design.is_some() {
+            bridge.dirty.store(true, Ordering::Release);
+        }
         return true;
     }
     if mouse == Mouse::Up
@@ -856,6 +891,25 @@ unsafe fn layer(builders: &Builders, d: &Draft, t: &[String]) -> Option<Child> {
     let mut children = vec![];
     for tile in d.tiles(t) {
         let [x, y, w, h] = tile.rect;
+        if let Some(m) = &d.design {
+            let (style, text) = m.style(d, &tile);
+            let mut parts = vec![];
+            if !text.is_empty() {
+                parts.push(Child::Text(intern(&text)?));
+            }
+            // SAFETY: one fresh block per draft tile.
+            children.push(unsafe {
+                draw::make(
+                    builders,
+                    Block {
+                        style,
+                        children: &parts,
+                        ..Default::default()
+                    },
+                )
+            }?);
+            continue;
+        }
         let mut content = vec![];
         let preview = tile.op == Op::Field(0);
         let fg = if preview {
@@ -917,6 +971,7 @@ unsafe fn layer(builders: &Builders, d: &Draft, t: &[String]) -> Option<Child> {
                     || (tile.op == Op::Undo && d.undo.is_empty())
                     || (tile.op == Op::Redo && d.redo.is_empty())
                     || (tile.op == Op::Keep && d.group.pixels.is_empty())
+                    || (tile.op == Op::Clear && d.group.pixels.is_empty() && d.group.icon == 0)
                 {
                     0x93969e
                 } else {
@@ -945,9 +1000,16 @@ unsafe fn layer(builders: &Builders, d: &Draft, t: &[String]) -> Option<Child> {
             )
         }?);
     }
+    let (w, h) = if let Some(m) = &d.design {
+        // SAFETY: render with current frame's builders only.
+        unsafe { m.overlay(builders, &mut children) }?;
+        (m.w, m.h)
+    } else {
+        (W, H)
+    };
     let style = Style {
-        width: Some(Length::Px(W)),
-        height: Some(Length::Px(H)),
+        width: Some(Length::Px(w)),
+        height: Some(Length::Px(h)),
         background: Some(Hsla::rgb(0x1e1f22, 1.)),
         clip: true,
         radius: Some(10.),
@@ -974,7 +1036,13 @@ pub(super) unsafe fn paint(
     out: usize,
     f: &Snapshot,
 ) {
-    let Some(d) = state().clone() else { return };
+    let mut guard = state();
+    let Some(current) = guard.as_mut() else {
+        return;
+    };
+    let (right, top) = current.resize(f, window_height());
+    let d = current.clone();
+    drop(guard);
     if d.rev != f.revision || f.panel.private {
         cancel(bridge);
         return;
@@ -985,7 +1053,7 @@ pub(super) unsafe fn paint(
     {
         return;
     }
-    let (right, top) = origin(f);
+
     let at = Placement {
         top,
         right,
@@ -1000,6 +1068,73 @@ pub(super) unsafe fn paint(
         cancel(bridge);
         bridge.trace("channel tabs: editor paint refused");
     }
+}
+
+#[cfg(test)]
+pub(super) fn sample(b: &Bridge, f: &Snapshot, kind: &str, height: f32) {
+    if matches!(kind, "art" | "gallery") {
+        open(b, f, 0);
+    } else {
+        design(b, f);
+    }
+    let mut d = state().take().unwrap();
+    if kind == "gallery" {
+        d.library = true;
+        for i in 0..16 {
+            d.gallery.push(
+                (0..100)
+                    .map(|n| if (n + i) % 7 < 3 { 0x93afffff } else { 0 })
+                    .collect(),
+            );
+        }
+        d.group.pixels = d.gallery[2].clone();
+        d.group.icon = 0;
+    }
+    let (x, y) = d.resize(f, height);
+    if let Some(m) = d.design.as_mut() {
+        if kind == "preview" {
+            if m.w < 592. {
+                m.change(Tool::Switch);
+            }
+            m.change(Tool::More);
+            m.refresh();
+            m.focus(
+                if m.w < 592. { m.w / 2. } else { m.w - 146. },
+                if m.w >= 780. { 126. } else { 176. },
+            );
+        }
+        if let Some(i) = kind.strip_prefix("kind") {
+            m.change(Tool::Category(i.parse().unwrap()));
+            m.refresh();
+        }
+    }
+    // SAFETY: rendering synthetic data into an isolated capture.
+    let el = unsafe {
+        layer(
+            &crate::hooks::element::stand_in::BUILDERS,
+            &d,
+            &f.panel.menu,
+        )
+    }
+    .unwrap();
+    super::visual::place(el, x, y);
+}
+
+#[cfg(test)]
+pub(super) fn points(f: &Snapshot) -> [(f32, f32); 4] {
+    let mut g = state();
+    let d = g.as_mut().unwrap();
+    let (x, y) = d.resize(f, window_height());
+    [
+        Op::Tool(Tool::Row(0)),
+        Op::Tool(Tool::Row(1)),
+        Op::Tool(Tool::Show(1)),
+        Op::Save,
+    ]
+    .map(|op| {
+        let [a, b, w, h] = d.hits.iter().find(|v| v.1 == op).unwrap().0;
+        (x + a + w / 2., y + b + h / 2.)
+    })
 }
 
 #[cfg(test)]
@@ -1041,27 +1176,4 @@ mod tests {
         assert_eq!(v[0], 0);
         assert_eq!(v[55], 0x010203ff);
     }
-}
-
-#[cfg(test)]
-pub(super) fn sample(b: &Bridge, f: &Snapshot, kind: &str, height: f32) {
-    if kind == "art" {
-        open(b, f, 0);
-    } else {
-        design(b, f);
-    }
-    let mut d = state().take().unwrap();
-    if kind == "preview" {
-        d.design.as_mut().unwrap().change(Tool::Preview);
-    }
-    // SAFETY: rendering synthetic data into an isolated capture.
-    let el = unsafe {
-        layer(
-            &crate::hooks::element::stand_in::BUILDERS,
-            &d,
-            &f.panel.menu,
-        )
-    }
-    .unwrap();
-    super::visual::place(el, (f.panel.viewport as f32 - W) / 2., (height - H) / 2.);
 }

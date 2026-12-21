@@ -257,11 +257,13 @@ fn export_channel_tabs() {
     for (w, h, lang) in [
         (1024, 640, "ru"),
         (640, 480, "ru"),
+        (460, 480, "ru"),
         (820, 560, "en"),
         (820, 560, "pl"),
     ] {
         for kind in [
-            "design", "preview", "tab", "folder", "list", "art", "drag", "edge", "multi",
+            "gallery", "design", "preview", "tab", "folder", "list", "art", "drag", "edge",
+            "multi", "kind1", "kind2", "kind3", "kind4", "kind5", "kind6",
         ] {
             SCENE.with_borrow_mut(|v| *v = Some(Scene::default()));
             let f = fixture(w, lang);
@@ -277,7 +279,11 @@ fn export_channel_tabs() {
             // SAFETY: all blocks and final placements intercepted by capture.
             unsafe { draw::mount(&BUILDERS, &Words, 128, &f.panel) }.unwrap();
             match kind {
-                "design" | "art" | "preview" => editor::sample(&b, &f, kind, h),
+                s if s.starts_with("kind")
+                    || matches!(s, "gallery" | "design" | "art" | "preview") =>
+                {
+                    editor::sample(&b, &f, kind, h)
+                }
                 "tab" | "multi" => popup::sample(&f, tab, true, 125., 42., h, Some(5)),
                 "edge" => popup::sample(&f, tab, true, w as f32 - 20., h - 20., h, Some(28)),
                 "folder" => popup::sample(&f, Folder(0), true, 12., 72., h, Some(82)),

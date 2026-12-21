@@ -338,6 +338,8 @@ unsafe fn button(
         radius: Some(4.),
         text_size: Some(if select || favorite || tool {
             font
+        } else if close {
+            13.
         } else {
             18.
         }),
