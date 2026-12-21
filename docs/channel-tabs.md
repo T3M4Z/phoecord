@@ -2,7 +2,44 @@
 
 [Static check on Windows Stable 2.0.101989](https://github.com/T3M4Z/phoecord/actions/runs/50518964171), 2026-12-19. RC1 found three short dispatchers beside the view name. RC2 follows their direct calls and requires the native `chat-pane` ID with its length, unchanged view, window and context arguments, and a final conversion into the caller's result slot. One pair passed, including both entry checks. The element, style, text, click and frame targets resolved. This check reads the official image without running the client.
 
-ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs-rc11). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. The user confirmed RC2 in a signed-in Windows Stable 2.0.101989 client. RC3 was confirmed on that build with `mounted on app content`, but selection failed. The user confirmed the global strip, icons and Windows popup in RC4. The user confirmed global placement, the GPUI menu, integrated close targets and group creation in RC5. The user confirmed RC6 in Phoenix. The user confirmed dragging, insertion cues, group styling and configurable shortcuts in RC7. The user confirmed RC8 on Phoenix, especially the drag preview. The user confirmed RC9 in Phoenix, including multi-selection and continuous strokes. The user confirmed nested folders, independent bookmarks, selection, drag and the art editor in RC10. RC11 needs a signed-in Windows test.
+ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs-rc12). It uses one native chat pane for up to 32 tabs per account. The plugin is off by default. The user confirmed RC2 in a signed-in Windows Stable 2.0.101989 client. RC3 was confirmed on that build with `mounted on app content`, but selection failed. The user confirmed the global strip, icons and Windows popup in RC4. The user confirmed global placement, the GPUI menu, integrated close targets and group creation in RC5. The user confirmed RC6 in Phoenix. The user confirmed dragging, insertion cues, group styling and configurable shortcuts in RC7. The user confirmed RC8 on Phoenix, especially the drag preview. The user confirmed RC9 in Phoenix, including multi-selection and continuous strokes. The user confirmed nested folders, independent bookmarks, selection, drag and the art editor in RC10. Seventeen user-supplied screenshots show RC11 menus and the editor on Windows. The RC12 build needs signed-in verification.
+
+## RC12 interface review
+
+RC12 starts at `0431a360`. Account data remains at v6. No new Phoenix addresses, input hooks, updater changes or privileged operations. See the [Russian live checklist](../scripts/package/channel-tabs.ru.md) and [offline examples](channel-tabs-rc12/README.md).
+
+### Findings from all 17 RC11 captures
+
+The original images stayed outside Git. Their order is useful for repeating this review.
+
+| Frame | Finding and RC12 response |
+| --- | --- |
+| 01 | Pin text was terse. Explain that another chat opens in a new tab. |
+| 02 | Two divider labels in Manage bars did not identify both destinations. Name the tab and bookmark strips. |
+| 03 | More duplicated the tab divider. Prefer insertion beside the target, omit its duplicate in Manage bars, keep the end insertion on +. |
+| 04 | The category title and drag hint looked clickable. Use typography and a separate category selector. |
+| 05 | The active bookmark action was truncated in a second label. Use the actual command row and avoid a narrow duplicate title. |
+| 06 | The folder menu hid arrangement under a single-purpose More. Offer placement directly by default. |
+| 07 | A line before the first item had no visible result. Suppress leading rules in the menu and show rules between rows. |
+| 08 | A multi-selection operation lost its qualifier in the inspector. Use the available list width and distinguish the two selection contexts. |
+| 09 | Four commands occupied a corner of a fixed seven-page editor. Keep controls immediately below short lists. |
+| 10 | Batch tab pinning and closing depended on selection. Give this context its own representative selection. |
+| 11 | Centered preview buttons, separate help and a diamond disagreed with the rendered pin. Use the same popup layout, icon lookup and secondary text. |
+| 12 | Preview omitted background-open information and flattened submenus. Populate it from actual commands. |
+| 13 | A solid red row exaggerated folder dissolution. Use production danger styling and preserve children. |
+| 14 | A tab-strip-only transfer appeared alongside shelf-only options. Selecting that command now switches to the rail fixture. |
+| 15 | The preview lacked counts and actual confirmation choices. Reuse the selection builder. |
+| 16 | A short preview filled only a fraction of the window and the exit was labelled Forward. Show it alongside editing or switch explicitly between Commands and Preview. |
+| 17 | Multi-tab help was copied from a single tab. The example uses its own batch actions and filters unavailable operations. |
+
+Interaction references included [Firefox toolbar customization](https://github.com/mozilla-firefox/firefox/blob/main/browser/components/customizableui/CustomizeMode.sys.mjs) and [VS Code keyboard shortcuts editor](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/preferences/browser/keybindingsEditor.ts). The important patterns here are direct manipulation, a stable list selection, a local reset and visible results. Seven short lists need no search index.
+
+### Implementation and follow-up
+
+- `editor/designer.rs` keeps stable command IDs. Category display order is independent of stored order. At 780 logical pixels of editor width the category grid becomes a sidebar. Below 592 the example gets its own view. Dragging gives an insertion line, hovering links the two views and clicking an example command selects its settings. The example never sends a bridge message. A reset of a customized category requires a second click.
+- `popup/preview.rs` creates a synthetic book, passes explicit selections through the production action and layout functions, and calls the popup renderer. No account data is required for its tabs. Actual permissions, selection and capacity still determine live availability. Mandatory chevrons distinguish submenus. Previously saved custom ordering and More placements remain valid.
+- `bar.rs` retains passive off-page labels for cross-page drag previews, masks private labels and does not add click targets. This fixes a missing drag overlay discovered at 460 pixels. The artwork editor uses a wider rename field, named controls and a single Cancel action.
+- Real Windows verification still needs GPUI font metrics, bundled icons, high-DPI conversion, resize and mouse capture, keyboard/modal focus, navigation and restart with an existing user profile. The settings host is a separate PhoeCord surface outside this screenshot adapter.
 
 ## RC11 audit and handoff
 
