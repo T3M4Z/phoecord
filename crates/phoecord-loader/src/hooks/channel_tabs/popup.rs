@@ -36,6 +36,7 @@ enum Command {
 }
 #[derive(Clone)]
 struct Item {
+    workspace: Option<crate::ui::channel_tabs::Group>,
     id: Option<u8>,
     label: String,
     note: Option<String>,
@@ -68,6 +69,7 @@ impl Item {
     }
     fn new(label: &str, icon: &'static str, command: Command) -> Self {
         Self {
+            workspace: None,
             id: None,
             label: label.to_owned(),
             note: None,
@@ -77,6 +79,10 @@ impl Item {
             danger: false,
             line: false,
         }
+    }
+    fn workspace(mut self, f: &Snapshot, i: usize) -> Self {
+        self.workspace = Some(f.book.space(i).0.clone());
+        self
     }
     fn member(mut self, compact: bool) -> Self {
         self.height = if compact { 22. } else { 28. };
@@ -99,12 +105,16 @@ fn destinations(frame: &Snapshot) -> Vec<(u8, String)> {
     let book = &frame.book;
     book.walk(None)
         .into_iter()
+        .filter(|e| book.visible_entry(*e))
         .filter_map(|e| {
             let Entry::Group(i) = e else { return None };
             if frame.panel.private {
                 return Some((i, "••••".into()));
             }
             let mut label = book.groups[i as usize].name.clone();
+            if book.shelf == crate::ui::channel_tabs::Shelf::Combined && book.owner(e).is_some() {
+                label.insert_str(0, "· ");
+            }
             let mut parent = book.parent(e);
             while let Some(p) = parent {
                 label.push_str(" ‹ ");
@@ -170,7 +180,15 @@ fn available(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
                 return rows;
             };
             let saved = book.saved_at(tab.route, None).is_some();
-            let total = book.favorites.iter().filter(|r| **r == tab.route).count();
+            let total = book
+                .favorites
+                .iter()
+                .enumerate()
+                .filter(|(i, r)| {
+                    **r == tab.route
+                        && book.visible_entry(crate::ui::channel_tabs::Entry::Bookmark(*i as u8))
+                })
+                .count();
             let act = |i: usize, icon, op| Item::action(t, i, icon, Send(Input::Gesture(slot, op)));
             if book.tabs.len() < crate::ui::channel_tabs::LIMIT as usize {
                 rows.push(act(0, "⧉", Gesture::Duplicate));
@@ -377,11 +395,15 @@ fn available(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
 
         match control {
             Folder(i) => {
-                let mut keep=lib(57,"↗",Library::RemoveGroup(i));
-                keep.note=Some(t[181].clone());
+                let mut keep = lib(57, "↗", Library::RemoveGroup(i));
+                keep.note = Some(t[181].clone());
                 rows.push(keep);
-                rows.push(actions::removal(frame,179,vec![crate::ui::channel_tabs::Entry::Group(i)]));
-            },
+                rows.push(actions::removal(
+                    frame,
+                    179,
+                    vec![crate::ui::channel_tabs::Entry::Group(i)],
+                ));
+            }
             Divider(i) => rows.push(lib(33, "×", Library::DeleteDivider(i)).danger()),
             OpenFavorite(i) => rows.push(lib(14, "×", Library::RemoveFavorite(i)).danger()),
             _ => {}
@@ -1092,7 +1114,7 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
                 _ => &divider,
             };
             let font = panel.fav_font(b);
-            let fg=panel.decoration(control).0.unwrap_or(fg);
+            let fg = panel.decoration(control).0.unwrap_or(fg);
             // SAFETY: create distinct children from the same validated snapshot as the strip.
             let mut content = if matches!(control, Control::Divider(_)) {
                 let style = Style {
@@ -1166,7 +1188,16 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
         } else {
             (9., 8.)
         };
-        let room = list.width - 2. * (list.pad + inset) - 18. - gap - 2.;
+        let room = list.width
+            - 2. * (list.pad + inset)
+            - 18.
+            - gap
+            - 2.
+            - if item.workspace.is_some() {
+                20. + gap
+            } else {
+                0.
+            };
         let label = draw::clipped(&item.label, room, 13.);
         let icon = if matches!(item.command, Command::Choices(_)) {
             "›"
@@ -1175,7 +1206,7 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
         };
         // Reuse only bundled paths used elsewhere in PhoeCord. Preserve the
         // original glyph when this build lacks the optional SVG constructors.
-        let mut custom=None;
+        let mut custom = None;
         let mut tint = fg;
         let mut fallback = icon;
         let path = match &item.command {
@@ -1185,11 +1216,13 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
                 | Library::Put(_, Some(g), _)
                 | Library::SaveTab(_, g),
             ))
+            | Command::Send(Input::Native(_, super::Native::Group(g)))
             | Command::Send(Input::Batch(
                 super::drag::Batch::Shelf(_, Some(g), _) | super::drag::Batch::Save(_, Some(g), _),
             )) if icon == "▸" => {
                 // SAFETY: same frame as the folder rows, no retained child.
-                custom=unsafe{draw::Face::control(panel,Control::Folder(*g)).render(builders,fg)};
+                custom =
+                    unsafe { draw::Face::control(panel, Control::Folder(*g)).render(builders, fg) };
                 let (color, icon) = panel.decoration(Control::Folder(*g));
                 tint = color.unwrap_or(fg);
                 let (path, symbol) = icon.unwrap_or(("icons/Folder.svg", "▸"));
@@ -1223,7 +1256,8 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
             other => other,
         };
         // SAFETY: static bundled paths and active frame builders.
-        let glyph = custom.or_else(||path.and_then(|path| unsafe { builders.icon(path, 16., tint) }))
+        let glyph = custom
+            .or_else(|| path.and_then(|path| unsafe { builders.icon(path, 16., tint) }))
             .unwrap_or(Child::Text(fallback));
         let slot = Block {
             style: Style {
@@ -1272,6 +1306,14 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
         };
         // SAFETY: the label is an interned single-line string.
         let text = unsafe { draw::make(builders, text) }?;
+        let mut cells = vec![];
+        if let Some(g) = &item.workspace {
+            let face = draw::Face::styled(g, Some(("icons/MagnifyingGlass.svg", "⌕")));
+            // SAFETY: this menu owns the style and the new child.
+            cells.push(unsafe { face.render(builders, fg) }?);
+            tint = face.color.unwrap_or(fg);
+        }
+        cells.extend([text, slot]);
         let row = Block {
             style: Style {
                 flex: Some(Direction::Row),
@@ -1283,7 +1325,7 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
                 radius: Some(4.),
                 pointer: true,
                 text_size: Some(13.),
-                text_color: Some(Hsla::rgb(fg, 1.)),
+                text_color: Some(Hsla::rgb(if selected { fg } else { tint }, 1.)),
                 background: selected
                     .then_some(Hsla::rgb(if item.danger { 0xda373c } else { 0x4752c4 }, 1.))
                     .or_else(|| {
@@ -1293,7 +1335,7 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
                     }),
                 ..Style::default()
             },
-            children: &[text, slot],
+            children: &cells,
             ..Block::default()
         };
         // SAFETY: no child is shared with a sibling.

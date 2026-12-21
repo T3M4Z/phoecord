@@ -81,6 +81,7 @@ pub(super) fn choose(f: &Snapshot, c: Control, range: bool, add: bool) {
     let order: Vec<_> = if book.entry(c).is_some() {
         book.walk(None)
             .into_iter()
+            .filter(|e| book.visible_entry(*e))
             .filter_map(|x| book.control(x))
             .collect()
     } else {
@@ -194,7 +195,9 @@ impl Batch {
             Self::Dissolve(ids) => {
                 // Descending indices remain valid even for nested selections.
                 for i in (0..book.groups.len()).rev() {
-                    if ids.contains(&(i as u8)) {book.dissolve(i as u8);}
+                    if ids.contains(&(i as u8)) {
+                        book.dissolve(i as u8);
+                    }
                 }
             }
             Self::Remove(entries) => {
@@ -318,7 +321,7 @@ fn plan(
             _ => {
                 let (cue, parent, at) = match dest {
                     Folder(g) if inside => (Cue::Inside, Some(g), u8::MAX),
-                    More => (Cue::Edge(true), None, book.sequence().len() as u8),
+                    More => (Cue::Edge(true), None, book.list(None).len() as u8),
                     _ => {
                         let e = book.entry(dest)?;
                         (edge, book.parent(e), book.boundary(dest)? + u8::from(after))

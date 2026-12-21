@@ -113,81 +113,149 @@ pub(super) fn clipped(text: &str, room: f32, font: f32) -> String {
     result
 }
 
-type Symbol=(&'static str,&'static str);
+type Symbol = (&'static str, &'static str);
 /// Resolve late from the current snapshot. Never retain a GPUI element or a
 /// transient CDN URL in a palette row, workspace or saved book.
-#[derive(Default,Debug)]
-pub(super) struct Face<'a>{
-    pub color:Option<u32>,
-    pub pixels:Option<&'a[u32]>,
-    icon:Option<Symbol>,
-    pub url:Option<&'a str>,
-    fallback:Option<Symbol>,
+#[derive(Default, Debug)]
+pub(super) struct Face<'a> {
+    pub color: Option<u32>,
+    pub pixels: Option<&'a [u32]>,
+    icon: Option<Symbol>,
+    pub url: Option<&'a str>,
+    fallback: Option<Symbol>,
 }
-impl<'a> Face<'a>{
-    pub fn styled(style:&'a crate::ui::channel_tabs::Group, fallback:Option<Symbol>)->Self{
-        Self{color:style.tint(),pixels:(style.pixels.len()==100).then_some(&style.pixels),
-        icon:style.icon.checked_sub(1).and_then(|i|crate::ui::channel_tabs::SYMBOLS.get(i as usize)).copied(),fallback,url:None}
+impl<'a> Face<'a> {
+    pub fn styled(style: &'a crate::ui::channel_tabs::Group, fallback: Option<Symbol>) -> Self {
+        Self {
+            color: style.tint(),
+            pixels: (style.pixels.len() == 100).then_some(&style.pixels),
+            icon: style
+                .icon
+                .checked_sub(1)
+                .and_then(|i| crate::ui::channel_tabs::SYMBOLS.get(i as usize))
+                .copied(),
+            fallback,
+            url: None,
+        }
     }
-    pub fn control(panel:&'a Panel,c:Control)->Self {
-        if panel.private{return Self::default()}
-        let (color,icon)=panel.decoration(c);
-        let mut face=Self{color,icon,pixels:panel.artwork(c),..Self::default()};
-        if matches!(c,Control::Folder(_)){face.fallback=Some(("icons/Folder.svg","▸"));}
-        if let Some(&route)=panel.routes.get(&c.key()){face=face.channel(panel,route);}
+    pub fn control(panel: &'a Panel, c: Control) -> Self {
+        if panel.private {
+            return Self::default();
+        }
+        let (color, icon) = panel.decoration(c);
+        let mut face = Self {
+            color,
+            icon,
+            pixels: panel.artwork(c),
+            ..Self::default()
+        };
+        if matches!(c, Control::Folder(_)) {
+            face.fallback = Some(("icons/Folder.svg", "▸"));
+        }
+        if let Some(&route) = panel.routes.get(&c.key()) {
+            face = face.channel(panel, route);
+        }
         face
     }
-    pub fn channel(mut self,panel:&'a Panel,r:crate::ui::channel_tabs::Route)->Self{
-        if panel.private{return Self::default()}
-        if self.icon.is_none() && self.pixels.is_none(){self.url=panel.icons.get(&r).map(String::as_str);}
-        self.fallback=Some(if r.guild.is_some(){("","#")}else if panel.group_dms.contains(&r){("icons/UserSquare.svg","▤")}else{("icons/UserCircle.svg","◎")});
+    pub fn channel(mut self, panel: &'a Panel, r: crate::ui::channel_tabs::Route) -> Self {
+        if panel.private {
+            return Self::default();
+        }
+        if self.icon.is_none() && self.pixels.is_none() {
+            self.url = panel.icons.get(&r).map(String::as_str);
+        }
+        self.fallback = Some(if r.guild.is_some() {
+            ("icons/Embed.svg", "◆")
+        } else if panel.group_dms.contains(&r) {
+            ("icons/UserSquare.svg", "▤")
+        } else {
+            ("icons/UserCircle.svg", "◎")
+        });
         self
     }
-    fn space(&self)->f32{if self.url.is_some(){26.}else if self.icon.is_some()||self.pixels.is_some()||self.fallback.is_some(){20.}else{0.}}
-    pub unsafe fn render(&self,builders:&Builders,fg:u32)->Option<Child>{
-        if let Some(pixels)=self.pixels {
-            // SAFETY: fixed dimensions and frame-local builders.
-            return unsafe {artwork(builders,pixels)};
-        }
-        #[cfg(test)]
-        if self.url==Some("fixture:avatar"){
-            // SAFETY: synthetic image through the same offline block exporter.
-            return unsafe {artwork(builders,&[0x59dcaaff;100])};
-        }
-        if let Some(url)=self.url && let Some(images)=super::IMAGES.get(){
-        // SAFETY: the optional Phoenix constructor was validated for this image.
-        if let Some(pic) = unsafe {
-            images.image(
-                url,
-                crate::hooks::image::Size::Pixels {
-                    width: 20.,
-                    height: 20.,
-                },
-            )
-        }
-        .filter(|p| p.sized)
-        {
-            let circle = Block {
-                style: Style {
-                    width: Some(Length::Px(20.)),
-                    height: Some(Length::Px(20.)),
-                    shrink: Some(0.),
-                    clip: true,
-                    radius: Some(10.),
-                    ..Style::default()
-                },
-                children: &[pic.element],
-                ..Block::default()
-            };
-            // SAFETY: the picture is consumed once on this render.
-            return unsafe { make(builders, circle) };
+    fn space(&self) -> f32 {
+        if self.url.is_some() {
+            26.
+        } else if self.icon.is_some() || self.pixels.is_some() || self.fallback.is_some() {
+            20.
+        } else {
+            0.
         }
     }
+    pub unsafe fn render(&self, builders: &Builders, fg: u32) -> Option<Child> {
+        if let Some(pixels) = self.pixels {
+            // SAFETY: fixed dimensions and frame-local builders.
+            return unsafe { artwork(builders, pixels) };
+        }
+        #[cfg(test)]
+        if let Some(url @ ("fixture:avatar" | "fixture:server")) = self.url {
+            let avatar = url == "fixture:avatar";
+            let style = Style {
+                width: Some(Length::Px(20.)),
+                height: Some(Length::Px(20.)),
+                radius: Some(10.),
+                shrink: Some(0.),
+                flex: Some(Direction::Row),
+                align: Some(Align::Center),
+                justify: Some(Justify::Center),
+                text_color: Some(Hsla::rgb(0x191c24, 1.)),
+                text_size: Some(11.),
+                background: Some(Hsla::rgb(if avatar { 0xffb193 } else { 0x59dca9 }, 1.)),
+                ..Default::default()
+            };
+            // SAFETY: synthetic image geometry, no network or native handles.
+            return unsafe {
+                make(
+                    builders,
+                    Block {
+                        style,
+                        children: &[Child::Text(if avatar { "A" } else { "S" })],
+                        ..Default::default()
+                    },
+                )
+            };
+        }
+        if let Some(url) = self.url
+            && let Some(images) = super::IMAGES.get()
+        {
+            // SAFETY: the optional Phoenix constructor was validated for this image.
+            if let Some(pic) = unsafe {
+                images.image(
+                    url,
+                    crate::hooks::image::Size::Pixels {
+                        width: 20.,
+                        height: 20.,
+                    },
+                )
+            }
+            .filter(|p| p.sized)
+            {
+                let circle = Block {
+                    style: Style {
+                        width: Some(Length::Px(20.)),
+                        height: Some(Length::Px(20.)),
+                        shrink: Some(0.),
+                        clip: true,
+                        radius: Some(10.),
+                        ..Style::default()
+                    },
+                    children: &[pic.element],
+                    ..Block::default()
+                };
+                // SAFETY: the picture is consumed once on this render.
+                return unsafe { make(builders, circle) };
+            }
+        }
 
-        let (path,symbol)=self.icon.or(self.fallback)?;
-        if path.is_empty(){return Some(Child::Text(symbol))}
+        let (path, symbol) = self.icon.or(self.fallback)?;
+        if path.is_empty() {
+            return Some(Child::Text(symbol));
+        }
         // SAFETY: only static bundled paths from the symbol table.
-        Some(unsafe {builders.icon(path,14.,self.color.unwrap_or(fg))}.unwrap_or(Child::Text(symbol)))
+        Some(
+            unsafe { builders.icon(path, 14., self.color.unwrap_or(fg)) }
+                .unwrap_or(Child::Text(symbol)),
+        )
     }
 }
 
@@ -215,16 +283,18 @@ pub(super) unsafe fn content(
         // SAFETY: fresh line owned by this control.
         return Some(vec![unsafe { make(builders, line) }?]);
     }
-    let face=Face::control(panel,b.control);
-    let reserved=face.space();
+    let face = Face::control(panel, b.control);
+    let reserved = face.space();
     // SAFETY: fresh frame, only validated artwork and Phoenix metadata.
-    if let Some(icon)=unsafe{face.render(builders,0xdbdee1)} {children.push(icon);}
+    if let Some(icon) = unsafe { face.render(builders, 0xdbdee1) } {
+        children.push(icon);
+    }
     if b.control == Control::Hub && !children.is_empty() {
         return Some(children);
     }
     if !minimized {
         let label = if channel {
-            let space=width-12.-reserved;
+            let space = width - 12. - reserved;
             clipped(&b.label, space, font)
         } else {
             b.label.clone()

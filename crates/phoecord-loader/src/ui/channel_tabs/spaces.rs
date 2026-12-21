@@ -125,12 +125,26 @@ impl Book {
             });
             next.selected = Some(0);
         }
+        let roots = self.local_roots(self.current);
         self.others.push(next);
+        if duplicate
+            && !roots.is_empty()
+            && !self.transfer_entries(&roots, Some(self.others.len()), true)
+        {
+            self.others.pop();
+            return false;
+        }
         self.rotate(self.others.len())
     }
     pub fn remove_space(&mut self, i: usize) {
         if i == self.current || i > self.others.len() {
             return;
+        }
+        self.local.retain(|x| x.1 != i);
+        for (_, owner) in &mut self.local {
+            if *owner > i {
+                *owner -= 1;
+            }
         }
         self.others.remove(i - usize::from(i > self.current));
         if i < self.current {
@@ -234,6 +248,7 @@ impl Book {
                 .push(Entry::Bookmark(self.favorites.len() as u8));
             self.favorites.push(r);
         }
+        self.new_root(Entry::Group(self.groups.len() as u8));
         self.groups.push(appearance);
         true
     }

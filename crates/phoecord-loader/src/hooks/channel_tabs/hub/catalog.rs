@@ -7,12 +7,10 @@ pub(super) enum Go {
     Edit(Target),
     Tab(u8),
     Bookmark(u8),
+    Manage(Entry),
     Folder(u8),
     Menus,
     OpenAll(u8),
-    StyleFolder(u8),
-    Delete(u8),
-    Dissolve(u8),
     Duplicate,
     Pin,
     Close,
@@ -30,7 +28,7 @@ impl Row {
         let section = match self.go {
             Go::Work(Work::Switch(_, None)) | Go::Edit(Target::New(_)) => 1,
             Go::Tab(_) | Go::Work(Work::Switch(_, Some(_))) => 0,
-            Go::Bookmark(_) | Go::Folder(_) => 4,
+            Go::Bookmark(_) | Go::Folder(_) | Go::Manage(_) => 4,
             Go::Work(Work::Recent(_)) => 3,
             _ => 2,
         };
@@ -41,12 +39,15 @@ impl Row {
         }
     }
     pub(super) fn expandable(&self) -> bool {
-        matches!(self.go, Go::Work(Work::Switch(_, None)) | Go::Folder(_))
+        matches!(
+            self.go,
+            Go::Work(Work::Switch(_, None)) | Go::Folder(_) | Go::Bookmark(_)
+        )
     }
     pub(super) fn confirm(&self) -> bool {
         matches!(
             self.go,
-            Go::Delete(_) | Go::Work(Work::Remove(_) | Work::Replace | Work::Undo | Work::Reset(_))
+            Go::Work(Work::Remove(_) | Work::Replace | Work::Undo | Work::Reset(_))
         )
     }
 }
@@ -73,7 +74,7 @@ fn name(f: &Snapshot, r: Route) -> (String, String) {
         } else if r.guild.is_some() {
             format!("#{label}")
         } else {
-            label
+            format!("@{label}")
         },
         detail,
     )
@@ -108,6 +109,13 @@ pub(super) fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
             go,
         })
     };
+    if let Some(Go::Bookmark(i)) = scope {
+        let e = Entry::Bookmark(i);
+        let (title, context) = name(f, b.favorites[i as usize]);
+        add(title, context, "★", Go::Bookmark(i));
+        add(t[191].clone(), t[186].clone(), "›", Go::Manage(e));
+        return rows;
+    }
     if let Some(Go::Folder(i)) = scope {
         let routes = b.folder_routes(i);
         add(t[175].clone(), String::new(), "▸", Go::Folder(i));
@@ -127,10 +135,13 @@ pub(super) fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
                 );
             }
         }
-        add(t[47].clone(), String::new(), "✎", Go::StyleFolder(i));
-        let total=1+b.walk(Some(i)).len();
-        add(t[57].clone(),t[181].clone(),"↗",Go::Dissolve(i));
-        add(t[179].clone(),format!("({total}) {}",t[104]),"×",Go::Delete(i));
+
+        add(
+            t[191].clone(),
+            t[47].clone(),
+            "›",
+            Go::Manage(Entry::Group(i)),
+        );
         for e in b.walk(Some(i)) {
             if let Entry::Bookmark(id) = e {
                 let (title, context) = name(f, b.favorites[id as usize]);
@@ -201,7 +212,11 @@ pub(super) fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
                     }
                     add(
                         t[133].clone(),
-                        String::new(),
+                        if b.local_roots(i).is_empty() {
+                            String::new()
+                        } else {
+                            t[190].clone()
+                        },
                         "×",
                         Go::Work(Work::Remove(i)),
                     );
@@ -248,12 +263,8 @@ pub(super) fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
                     let here = i == b.current;
                     add(
                         title,
-                        if scoped.is_some()
-                            && here
-                            && b.selected == Some(tab.slot)
-                            && f.channel == tab.route.channel
-                        {
-                            format!("{}   {context}", t[177])
+                        if here && b.selected == Some(tab.slot) && f.channel == tab.route.channel {
+                            format!("{} · {label}   {context}", t[177])
                         } else {
                             format!("{label}   {context}")
                         },
@@ -272,12 +283,27 @@ pub(super) fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
             }
         }
     }
-    if scoped.is_some() {
-        return rows;
-    }
     {
         for e in b.walk(None) {
-            let trail = path(f, e);
+            let owner = b.owner(e);
+            if scoped.is_some() && scoped != owner {
+                continue;
+            }
+            let mut trail = path(f, e);
+            if let Some(i) = owner {
+                trail = format!("{}   {trail}", space(f, i));
+            } else if !b.local.is_empty() {
+                trail = format!("{}   {trail}", t[187]);
+            }
+            if scoped.is_some() {
+                let (title, icon) = match e {
+                    Entry::Bookmark(id) => (name(f, b.favorites[id as usize]).0, "★"),
+                    Entry::Group(id) => (b.groups[id as usize].name.clone(), "▸"),
+                    Entry::Divider(_) => (t[32].clone(), "│"),
+                };
+                add(title, format!("{} · {trail}", t[191]), icon, Go::Manage(e));
+                continue;
+            }
             match e {
                 Entry::Group(i) => add(
                     b.groups[i as usize].name.clone(),
@@ -294,9 +320,18 @@ pub(super) fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
                         Go::Bookmark(i),
                     )
                 }
+                Entry::Divider(_) if owner.is_some() => add(
+                    t[32].clone(),
+                    format!("{} · {trail}", t[191]),
+                    "│",
+                    Go::Manage(e),
+                ),
                 _ => {}
             }
         }
+    }
+    if scoped.is_some() {
+        return rows;
     }
     {
         for (i, (_, tab)) in b.recent.iter().enumerate() {
@@ -313,7 +348,12 @@ pub(super) fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
         if b.others.len() + 1 < SPACES {
             add(
                 t[130].clone(),
-                t[147].clone(),
+                t[match b.shelf {
+                    crate::ui::channel_tabs::Shelf::Shared => 183,
+                    crate::ui::channel_tabs::Shelf::Local => 184,
+                    crate::ui::channel_tabs::Shelf::Combined => 185,
+                }]
+                .clone(),
                 "+",
                 Go::Edit(Target::New(false)),
             );
@@ -344,7 +384,16 @@ pub(super) fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
             );
         }
         if f.panel.can_undo {
-            add(t[138].clone(), t[149].clone(), "↶", Go::Work(Work::Undo));
+            add(t[194].clone(), t[138].clone(), "↶", Go::Work(Work::Undo));
+        }
+        use crate::ui::channel_tabs::Shelf::*;
+        for (i, m) in [Shared, Local, Combined].into_iter().enumerate() {
+            add(
+                t[183 + i].clone(),
+                format!("{} · {}", t[182], t[if m == Shared { 193 } else { 192 }]),
+                if b.shelf == m { "✓" } else { "★" },
+                Go::Work(Work::Mode(m)),
+            );
         }
         if let Some(tab) = b
             .selected

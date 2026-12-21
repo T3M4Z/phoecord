@@ -12,7 +12,11 @@ impl Book {
     }
     pub fn list(&self, parent: Option<u8>) -> Vec<Entry> {
         match parent {
-            None => self.sequence(),
+            None => self
+                .sequence()
+                .into_iter()
+                .filter(|e| self.visible_entry(*e))
+                .collect(),
             Some(i) => self
                 .groups
                 .get(i as usize)
@@ -41,7 +45,11 @@ impl Book {
     }
     pub fn walk(&self, parent: Option<u8>) -> Vec<Entry> {
         let mut out = vec![];
-        let mut pending = self.list(parent);
+        let mut pending = if parent.is_none() {
+            self.sequence()
+        } else {
+            self.list(parent)
+        };
         pending.reverse();
         while let Some(e) = pending.pop() {
             if out.contains(&e) {
@@ -122,6 +130,7 @@ impl Book {
         std::iter::once(&mut self.order).chain(self.groups.iter_mut().map(|g| &mut g.members))
     }
     pub(crate) fn detach(&mut self, e: Entry) {
+        self.local.retain(|x| x.0 != e);
         self.rails.retain(|r| Entry::Divider(r.0) != e);
         for v in self.lists() {
             v.retain(|&x| x != e);
@@ -146,6 +155,35 @@ impl Book {
                 return;
             }
         }
+        // The drop boundary counts visible roots only. A nested item
+        // leaving its parent keeps the inherited scope. A drop into a
+        // folder always adopts the destination scope.
+        let anchor = if parent.is_none() {
+            self.list(None)
+                .into_iter()
+                .filter(|e| !items.contains(e))
+                .nth(pos as usize)
+        } else {
+            None
+        };
+        let owners: Vec<_> = items
+            .iter()
+            .map(|&e| {
+                if self.control(e).is_some_and(|c| self.rail(c).is_some()) {
+                    (self.shelf != super::Shelf::Shared).then_some(self.current)
+                } else {
+                    self.owner(e)
+                }
+            })
+            .collect();
+        self.local.retain(|x| !items.contains(&x.0));
+        if parent.is_none() {
+            for (&e, owner) in items.iter().zip(owners) {
+                if let Some(i) = owner {
+                    self.local.push((e, i));
+                }
+            }
+        }
         self.order = self.sequence();
         self.rails.retain(|r| !items.contains(&Entry::Divider(r.0)));
         for v in self.lists() {
@@ -155,12 +193,22 @@ impl Book {
             None => &mut self.order,
             Some(i) => &mut self.groups[i as usize].members,
         };
-        let at = (pos as usize).min(v.len());
+        let at = if parent.is_none() {
+            anchor
+                .and_then(|a| v.iter().position(|e| *e == a))
+                .unwrap_or(v.len())
+        } else {
+            (pos as usize).min(v.len())
+        };
         v.splice(at..at, items.iter().copied());
     }
     pub(crate) fn dissolve(&mut self, i: u8) {
         self.order = self.sequence();
         let group = self.groups.remove(i as usize);
+        if let Some((_, owner)) = self.local.iter().find(|x| x.0 == Entry::Group(i)).copied() {
+            self.local.extend(group.members.iter().map(|&e| (e, owner)));
+        }
+        self.forget_root(Entry::Group(i));
         for v in self.lists() {
             if let Some(at) = v.iter().position(|e| *e == Entry::Group(i)) {
                 v.splice(at..=at, group.members.iter().copied());
@@ -189,7 +237,10 @@ impl Book {
 impl Book {
     pub fn saved_at(&self, r: super::Route, parent: Option<u8>) -> Option<u8> {
         self.favorites.iter().enumerate().find_map(|(i, &route)| {
-            (route == r && self.parent(Entry::Bookmark(i as u8)) == parent).then_some(i as u8)
+            (route == r
+                && self.parent(Entry::Bookmark(i as u8)) == parent
+                && (parent.is_some() || self.visible_entry(Entry::Bookmark(i as u8))))
+            .then_some(i as u8)
         })
     }
     pub fn can_save(&self, routes: &[super::Route], parent: Option<u8>) -> bool {
@@ -230,6 +281,9 @@ impl Book {
             } else {
                 let id = self.favorites.len() as u8;
                 self.favorites.push(r);
+                if parent.is_none() {
+                    self.new_root(Entry::Bookmark(id));
+                }
                 id
             };
             let entry = Entry::Bookmark(id);
@@ -249,6 +303,7 @@ impl Book {
             return;
         }
         self.favorites.remove(i);
+        self.forget_root(Entry::Bookmark(i as u8));
         self.detach(Entry::Bookmark(i as u8));
         for list in self.lists() {
             for e in list {
@@ -262,7 +317,7 @@ impl Book {
     }
     pub fn remove_all(&mut self, route: super::Route) {
         for i in (0..self.favorites.len()).rev() {
-            if self.favorites[i] == route {
+            if self.favorites[i] == route && self.visible_entry(Entry::Bookmark(i as u8)) {
                 self.remove_favorite(i);
             }
         }

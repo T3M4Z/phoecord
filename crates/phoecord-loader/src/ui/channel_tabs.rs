@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 pub mod bar;
 pub mod keys;
 pub mod navigation;
+mod shelf;
 pub mod spaces;
+pub use shelf::Shelf;
 pub mod store;
 mod tree;
 
@@ -106,6 +108,10 @@ pub enum Entry {
 /// or unconfirmed destinations are needed to resume a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Book {
+    #[serde(default)]
+    pub shelf: Shelf,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local: Vec<(Entry, usize)>,
     #[serde(default)]
     pub desk: Group,
     #[serde(default)]
@@ -242,21 +248,24 @@ impl Book {
                     g.name = name.to_owned()
                 }
             }
-            None if self.groups.len() < LIMIT as usize => self.groups.push(Group {
-                uid: self
-                    .groups
-                    .iter()
-                    .map(|g| g.uid)
-                    .max()
-                    .unwrap_or(0)
-                    .saturating_add(1),
-                name: name.to_owned(),
-                members: vec![],
-                color: 0,
-                icon: 0,
-                rgb: None,
-                pixels: vec![],
-            }),
+            None if self.groups.len() < LIMIT as usize => {
+                self.new_root(Entry::Group(self.groups.len() as u8));
+                self.groups.push(Group {
+                    uid: self
+                        .groups
+                        .iter()
+                        .map(|g| g.uid)
+                        .max()
+                        .unwrap_or(0)
+                        .saturating_add(1),
+                    name: name.to_owned(),
+                    members: vec![],
+                    color: 0,
+                    icon: 0,
+                    rgb: None,
+                    pixels: vec![],
+                })
+            }
             _ => {}
         }
     }
@@ -350,6 +359,7 @@ impl Book {
     }
     pub fn valid(&self) -> bool {
         self.spaces_valid()
+            && self.owners_valid()
             && valid_menus(&self.menus)
             && self.rails.len() <= RAIL_LIMIT
             && self
@@ -476,6 +486,9 @@ impl Tabs {
             Divider(pos) => self.library(Insert(None, pos)),
             Insert(parent, pos) => {
                 if let Some(i) = book.next_divider() {
+                    if parent.is_none() {
+                        book.new_root(Entry::Divider(i));
+                    }
                     book.relocate(&[Entry::Divider(i)], parent, pos)
                 }
             }

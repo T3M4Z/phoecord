@@ -193,6 +193,9 @@ impl Memory for Words {
     }
 }
 pub(super) fn fixture(w: usize, lang: &str) -> Snapshot {
+    build_fixture(w, lang, false)
+}
+fn build_fixture(w: usize, lang: &str, scoped: bool) -> Snapshot {
     let mut t = Tabs::default();
     let mut data = std::collections::HashMap::new();
     for (i, name) in ["разработка", "дизайн-интерфейса", "релизы", "объявления"]
@@ -201,17 +204,32 @@ pub(super) fn fixture(w: usize, lang: &str) -> Snapshot {
     {
         let r = Route {
             channel: 1000000000000000001 + i as u64,
-            guild: Some(1000000000000000000),
+            guild: if scoped && i == 3 {
+                None
+            } else {
+                Some(1000000000000000000)
+            },
         };
         t.observe(r, true);
         data.insert(
             r,
             Channel {
-                group_dm:false,
+                group_dm: false,
                 guild: r.guild,
-                name: Some(name.to_string()),
+                name: Some(if scoped && i == 3 {
+                    "Алиса".into()
+                } else {
+                    name.to_string()
+                }),
                 guild_name: None,
-                icon: None,
+                icon: Some(
+                    if i == 3 {
+                        "fixture:avatar"
+                    } else {
+                        "fixture:server"
+                    }
+                    .into(),
+                ),
                 mentions: if i == 1 { 3 } else { 0 },
                 unread: i == 1,
             },
@@ -244,6 +262,26 @@ pub(super) fn fixture(w: usize, lang: &str) -> Snapshot {
     t.book.decorate(r[2], look.clone());
     look.name = "Планирование задач команды разработки и дизайна".into();
     t.book.decorate(r[0], look);
+    t.book.desk.icon = 3;
+    t.book.others[0].style.pixels = (0..100)
+        .map(|p| {
+            if (p % 10 == p / 10) || (p % 10 + p / 10 == 9) {
+                0xffcc88ff
+            } else {
+                0
+            }
+        })
+        .collect();
+    t.book.others[0].style.rgb = Some(0xffcc88);
+    if scoped {
+        use crate::ui::channel_tabs::{Entry, Shelf};
+        t.book.shelf = Shelf::Combined;
+        assert!(t.book.transfer_entries(&[Entry::Group(0)], Some(0), false));
+        assert!(
+            t.book
+                .transfer_entries(&[Entry::Bookmark(2)], Some(1), false)
+        );
+    }
     let panel = Bar::default().panel(
         &t,
         Options {
@@ -281,6 +319,10 @@ fn export_channel_tabs() {
         (820, 560, "pl"),
     ] {
         for kind in [
+            "mixed",
+            "locations",
+            "remove",
+            "modes",
             "spaces",
             "manage",
             "inside",
@@ -321,7 +363,11 @@ fn export_channel_tabs() {
             {
                 continue;
             }
-            let mut f = fixture(w, lang);
+            let mut f = build_fixture(
+                w,
+                lang,
+                matches!(kind, "mixed" | "locations" | "remove" | "modes"),
+            );
             if kind == "none" {
                 f.book.favorites.clear();
                 f.book.order.clear();
@@ -363,6 +409,10 @@ fn export_channel_tabs() {
                 }
                 "tab" | "multi" => popup::sample(&f, tab, true, 125., 42., h, Some(5)),
                 "edge" => popup::sample(&f, tab, true, w as f32 - 20., h - 20., h, Some(28)),
+                "mixed" => super::hub::sample(&b, &f, "saved", h),
+                "locations" => popup::sample(&f, Folder(0), true, 12., 72., h, Some(186)),
+                "remove" => popup::sample(&f, Folder(0), true, 12., 72., h, Some(179)),
+                "modes" => popup::sample(&f, More, true, 12., 72., h, Some(182)),
                 "folder" => popup::sample(&f, Folder(0), true, 12., 72., h, Some(82)),
                 "list" => popup::sample(&f, Folder(0), false, 6., 68., h, None),
                 // SAFETY: same isolated scene as the strip.

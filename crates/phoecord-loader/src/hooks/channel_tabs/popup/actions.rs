@@ -6,11 +6,11 @@ pub(in super::super) const KINDS: [usize; 7] = [85, 86, 40, 87, 88, 89, 105];
 // Stable label slots in Panel::menu. Append new labels, never renumber shipped slots.
 const CATALOG: [&[u8]; 7] = [
     &[0, 62, 28, 60, 3, 5, 10, 80, 24, 83, 121, 122],
-    &[23, 15, 61, 32, 81, 14, 83, 121],
-    &[17, 157, 47, 82, 15, 32, 81, 57, 179, 83],
-    &[15, 16, 32, 81, 33, 83],
-    &[79, 15, 102, 180, 97, 83],
-    &[12, 32, 80, 84, 120],
+    &[23, 15, 186, 61, 32, 81, 14, 83, 121],
+    &[17, 157, 47, 82, 15, 186, 32, 81, 57, 179, 83],
+    &[15, 186, 16, 32, 81, 33, 83],
+    &[79, 15, 186, 102, 180, 97, 83],
+    &[12, 32, 80, 182, 194, 84, 120],
     &[106, 5, 108, 83],
 ];
 pub(in super::super) fn defaults(kind: u8) -> MenuLayout {
@@ -108,14 +108,23 @@ pub(super) fn layout(f: &Snapshot, kind: u8, mut rows: Vec<Item>) -> Vec<Item> {
     }
     main
 }
-pub(super) fn removal(f:&Snapshot,id:usize,entries:Vec<Entry>)->Item {
-    let t=&f.panel.menu;
-    let count=drag::flatten(&f.book,&entries).len();
-    let folders=entries.iter().any(|e|matches!(e,Entry::Group(_)));
-    let mut confirm=Item::action(t,66,"×",Command::Send(Input::Batch(Batch::Remove(entries)))).danger();
-    confirm.label=format!("({count}) {}",t[66]);
-    if folders {confirm.note=Some(t[104].clone());confirm.height=46.;}
-    Item::action(t,id,"×",Command::Choices(vec![confirm])).danger()
+pub(super) fn removal(f: &Snapshot, id: usize, entries: Vec<Entry>) -> Item {
+    let t = &f.panel.menu;
+    let count = drag::flatten(&f.book, &entries).len();
+    let folders = entries.iter().any(|e| matches!(e, Entry::Group(_)));
+    let mut confirm = Item::action(
+        t,
+        66,
+        "×",
+        Command::Send(Input::Batch(Batch::Remove(entries))),
+    )
+    .danger();
+    confirm.label = format!("{} · {count}", t[196]);
+    if folders {
+        confirm.note = Some(t[104].clone());
+        confirm.height = 46.;
+    }
+    Item::action(t, id, "×", Command::Choices(vec![confirm])).danger()
 }
 pub(super) fn commands(f: &Snapshot, c: Control) -> (u8, Vec<Item>) {
     use Control::*;
@@ -216,11 +225,14 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
                 rows.push(Item::action(t, 108, "×", Command::Choices(vec![confirm])).danger());
             }
         } else if !entries.is_empty() {
-            if picked.iter().all(|c|matches!(c,Folder(_))) {
-                let ids=picked.iter().filter_map(|c|if let Folder(i)=c {Some(*i)}else{None}).collect();
-                rows.push(batch(180,"↗",Batch::Dissolve(ids)));
+            if picked.iter().all(|c| matches!(c, Folder(_))) {
+                let ids = picked
+                    .iter()
+                    .filter_map(|c| if let Folder(i) = c { Some(*i) } else { None })
+                    .collect();
+                rows.push(batch(180, "↗", Batch::Dissolve(ids)));
             }
-            rows.push(removal(f,97,entries));
+            rows.push(removal(f, 97, entries));
         }
         (if tabs { 6 } else { 4 }, rows)
     } else {
@@ -234,6 +246,42 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
         (kind, available(f, c, true))
     };
     if !f.panel.private {
+        if matches!(kind, 1..=4) {
+            let entries = drag::roots(b, &picked);
+            if !entries.is_empty() {
+                let mut destinations = vec![];
+                for to in std::iter::once(None).chain((0..=b.others.len()).map(Some)) {
+                    let mut children = vec![];
+                    for copy in [false, true] {
+                        if entries
+                            .iter()
+                            .all(|&e| b.owner(e) == to && b.parent(e).is_none())
+                        {
+                            continue;
+                        }
+                        children.push(Item::action(
+                            t,
+                            if copy { 189 } else { 188 },
+                            if copy { "⧉" } else { "→" },
+                            Command::Send(Input::TransferEntries(entries.clone(), to, copy)),
+                        ));
+                    }
+                    if children.is_empty() {
+                        continue;
+                    }
+                    let choices = Command::Choices(children);
+                    destinations.push(match to {
+                        Some(i) => {
+                            Item::new(&super::super::hub::space(f, i), "›", choices).workspace(f, i)
+                        }
+                        None => Item::new(&t[187], "›", choices),
+                    });
+                }
+                if !destinations.is_empty() {
+                    rows.push(Item::action(t, 186, "›", Command::Choices(destinations)));
+                }
+            }
+        }
         if let Folder(i) = c
             && kind == 2
             && b.others.len() + 1 < crate::ui::channel_tabs::spaces::SPACES
@@ -268,11 +316,14 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
                                 ))),
                             ));
                         }
-                        dests.push(Item::new(
-                            &super::super::hub::space(f, i),
-                            "›",
-                            Command::Choices(choices),
-                        ));
+                        dests.push(
+                            Item::new(
+                                &super::super::hub::space(f, i),
+                                "›",
+                                Command::Choices(choices),
+                            )
+                            .workspace(f, i),
+                        );
                     }
                     if !dests.is_empty() {
                         rows.push(Item::action(t, 122, "›", Command::Choices(dests)));
@@ -298,6 +349,32 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
         available(f, More, true)
     };
     if !f.panel.private {
+        use super::super::session::Work;
+        use crate::ui::channel_tabs::Shelf::*;
+        let modes = [Shared, Local, Combined]
+            .into_iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let mut row = Item::action(
+                    t,
+                    183 + i,
+                    if b.shelf == m { "✓" } else { " " },
+                    Command::Send(Input::Work(Work::Mode(m))),
+                );
+                row.note = Some(t[if m == Shared { 193 } else { 192 }].clone());
+                row.height = 46.;
+                row
+            })
+            .collect();
+        tools.push(Item::action(t, 182, "›", Command::Choices(modes)));
+        if f.panel.can_undo {
+            tools.push(Item::action(
+                t,
+                194,
+                "↶",
+                Command::Send(Input::Work(Work::Undo)),
+            ));
+        }
         tools.push(Item::action(t, 120, "⌕", Command::Hub));
         tools.push(Item::action(t, 84, "✎", Command::Design));
     }
@@ -314,4 +391,35 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
         rows.push(Item::action(t, 83, "›", Command::Choices(tools)));
     }
     (kind, rows)
+}
+
+#[test]
+fn deletion_counts_once_and_obeys_saved_layout() {
+    use Control::*;
+    let mut f = super::super::visual::fixture(640, "ru");
+    let (kind, rows) = for_selection(&f, Folder(0), vec![Folder(0), Folder(2), OpenFavorite(1)]);
+    assert_eq!(kind, 4);
+    let r = rows.iter().find(|r| r.id == Some(97)).unwrap();
+    let Command::Choices(children) = &r.command else {
+        panic!()
+    };
+    assert!(children[0].label.ends_with("· 4"));
+    assert!(children[0].danger && children[0].note.is_some());
+    let mut old = defaults(2);
+    old.rows.retain(|r| r.id != 179);
+    f.book.menus = vec![old];
+    let (kind, rows) = for_selection(&f, Folder(0), vec![Folder(0)]);
+    let visible = layout(&f, kind, rows.clone());
+    for id in [57, 179, 186] {
+        assert!(visible.iter().any(|r| r.id == Some(id)));
+    }
+    let mut customized = merge(kind, &f.book.menus);
+    customized
+        .rows
+        .iter_mut()
+        .find(|r| r.id == 179)
+        .unwrap()
+        .hidden = true;
+    f.book.menus = vec![customized];
+    assert!(!layout(&f, kind, rows).iter().any(|r| r.id == Some(179)));
 }

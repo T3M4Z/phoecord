@@ -346,6 +346,10 @@ impl Driver {
                     }
                 }
                 #[cfg(any(windows, test))]
+                Input::TransferEntries(entries, to, copy) => {
+                    session.transfer_entries(&entries, to, copy)
+                }
+                #[cfg(any(windows, test))]
                 Input::Batch(batch) => {
                     batch.apply(&mut session.tabs.book);
                     if options.diagnostics {
@@ -405,7 +409,8 @@ impl Driver {
                 && v.channel == pane.channel
                 && (v.book.favorites.len() > session.tabs.book.favorites.len()
                     || v.book.groups.len() > session.tabs.book.groups.len()
-                    || v.book.others.len() > session.tabs.book.others.len()))
+                    || v.book.others.len() > session.tabs.book.others.len()
+                    || v.book.divider_count() > session.tabs.book.divider_count()))
             .then(|| v.book.clone());
         }
         // The first observation can precede the first successful mount.

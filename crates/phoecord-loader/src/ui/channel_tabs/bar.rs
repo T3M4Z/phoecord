@@ -254,6 +254,21 @@ pub const MENU_KEYS: &[&str] = &[
     "delete-folder",
     "dissolve-many",
     "keep-contents",
+    "shelf-mode",
+    "shared-only",
+    "local-only",
+    "combined",
+    "shelf-transfer",
+    "shared-root",
+    "shelf-move",
+    "shelf-copy",
+    "shelf-keep",
+    "manage-item",
+    "local-new",
+    "shared-new",
+    "undo-library",
+    "shelf-done",
+    "delete-count",
 ];
 pub struct Labels {
     menu: std::sync::Arc<[String]>,
@@ -373,8 +388,8 @@ pub struct Panel {
     pub minimized: Vec<u8>,
     pub menu: std::sync::Arc<[String]>,
     pub icons: HashMap<Route, String>,
-    pub routes:HashMap<usize,Route>,
-    pub group_dms:std::collections::HashSet<Route>,
+    pub routes: HashMap<usize, Route>,
+    pub group_dms: std::collections::HashSet<Route>,
     pub compact: bool,
     pub favorites: Vec<Button>,
     pub favorite_widths: Vec<usize>,
@@ -462,9 +477,17 @@ impl Panel {
                     return 14;
                 }
                 let text: f32 = b.label.chars().map(|c| advance(c, self.fav_font(b))).sum();
-                let image = if self.routes.get(&b.control.key()).is_some_and(|r|self.icons.contains_key(r)) && self.decoration(b.control).1.is_none() && self.artwork(b.control).is_none() {
+                let image = if self
+                    .routes
+                    .get(&b.control.key())
+                    .is_some_and(|r| self.icons.contains_key(r))
+                    && self.decoration(b.control).1.is_none()
+                    && self.artwork(b.control).is_none()
+                {
                     26
-                } else if self.routes.contains_key(&b.control.key()) || matches!(b.control,Control::Folder(_)) || self.decoration(b.control).1.is_some()
+                } else if self.routes.contains_key(&b.control.key())
+                    || matches!(b.control, Control::Folder(_))
+                    || self.decoration(b.control).1.is_some()
                     || self.artwork(b.control).is_some()
                 {
                     20
@@ -566,7 +589,7 @@ pub enum Gesture {
 #[derive(Debug, Default)]
 pub struct Bar {
     first: usize,
-    favorite_page: usize,
+    pub(crate) favorite_page: usize,
     expanded: bool,
 }
 
@@ -809,8 +832,13 @@ impl Bar {
                 entries.push(button);
             }
         }
+        entries.retain(|b| {
+            tabs.book
+                .entry(b.control)
+                .is_some_and(|e| tabs.book.visible_entry(e))
+        });
         if options.viewport > 0 {
-            let seq = tabs.book.sequence();
+            let seq = tabs.book.list(None);
             for e in &seq {
                 if let super::Entry::Divider(i) = e {
                     entries.push(Button::new(Divider(*i), ""));
@@ -821,6 +849,19 @@ impl Bar {
                     .entry(b.control)
                     .and_then(|e| seq.iter().position(|v| *v == e))
             });
+        }
+        if !options.privacy && tabs.book.shelf == super::Shelf::Combined {
+            for b in &mut entries {
+                if !matches!(b.control, Divider(_))
+                    && tabs
+                        .book
+                        .entry(b.control)
+                        .and_then(|e| tabs.book.owner(e))
+                        .is_some()
+                {
+                    b.label.insert_str(0, "· ");
+                }
+            }
         }
         if options.hide_fav {
             entries.clear();
@@ -961,8 +1002,12 @@ impl Bar {
             return panel;
         }
         for (&r, c) in data {
-            if let Some(url)=&c.icon {panel.icons.insert(r,url.clone());}
-            if c.group_dm {panel.group_dms.insert(r);}
+            if let Some(url) = &c.icon {
+                panel.icons.insert(r, url.clone());
+            }
+            if c.group_dm {
+                panel.group_dms.insert(r);
+            }
             panel.names.insert(
                 r,
                 (
@@ -985,9 +1030,11 @@ impl Bar {
                 OpenFavorite(i) => tabs.book.favorites.get(usize::from(i)).copied(),
                 _ => None,
             };
-            if let Some(r)=route {
-                panel.routes.insert(button.control.key(),r);
-                if let Some(g)=tabs.book.look(r){panel.looks.insert(button.control.key(),g.clone());}
+            if let Some(r) = route {
+                panel.routes.insert(button.control.key(), r);
+                if let Some(g) = tabs.book.look(r) {
+                    panel.looks.insert(button.control.key(), g.clone());
+                }
             }
         }
         panel.layout(&entries, self.favorite_page);
@@ -1413,7 +1460,8 @@ fn grouped_and_visible_routes_share_identity_and_private_mode() {
     let p = build(false);
     assert_eq!(p.favorites.len(), 1);
     assert_eq!(p.favorites[0].label, "A");
-    assert!(p.favorite_widths[0] < 36);
+    // Includes the shared 14 px folder glyph and 6 px gap.
+    assert!((36..46).contains(&p.favorite_widths[0]));
     assert_eq!(p.all_favs[0].label, p.strip[0].label);
     assert_eq!(p.icons[&p.routes[&Control::OpenFavorite(0).key()]], "pic");
     assert_eq!(p.icons[&p.routes[&p.strip[0].control.key()]], "pic");

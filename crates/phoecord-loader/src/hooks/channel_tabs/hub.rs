@@ -304,11 +304,14 @@ fn execute(b: &Bridge, f: &Snapshot, go: Go) {
         Go::Work(w) => Input::Work(w),
         Go::Tab(s) => Input::Work(Work::Act(Action::Select(s))),
         Go::Bookmark(i) => Input::OpenMember(i),
+        Go::Manage(e) => {
+            if let Some(c) = f.book.control(e) {
+                popup::open(b, f, c, true, (32., 72.), editor::window_height());
+            }
+            return;
+        }
         Go::Edit(target) => return editor::personal(b, f, target),
-        Go::Delete(i)=>Input::Batch(drag::Batch::Remove(vec![crate::ui::channel_tabs::Entry::Group(i)])),
-        Go::Dissolve(i)=>Input::Library(crate::ui::channel_tabs::Library::RemoveGroup(i)),
         Go::OpenAll(i) => Input::Library(crate::ui::channel_tabs::Library::OpenAll(i)),
-        Go::StyleFolder(i) => return editor::open(b, f, i),
         Go::Menus => return editor::design(b, f),
         Go::Folder(i) => {
             return popup::open(
@@ -414,30 +417,54 @@ pub(super) fn mouse(b: &Bridge, f: &Snapshot, x: f32, y: f32, m: popup::Mouse) -
     HUB.set(Some(hub));
     true
 }
-fn portrait(f:&Snapshot,go:Go)->draw::Face<'_>{
+fn portrait(f: &Snapshot, go: Go) -> draw::Face<'_> {
     use draw::Face;
-    let b=&f.book;
-    if f.panel.private{return Face::default()}
-    let route=match go {
-        Go::Tab(s)=>b.tab(s).map(|t|t.route),
-        Go::Bookmark(i)=>b.favorites.get(i as usize).copied(),
-        Go::Folder(i)=>return Face::control(&f.panel,Control::Folder(i)),
-        Go::Work(Work::Recent(i))=>b.recent.get(i).map(|(_,t)|t.route),
-        Go::Work(Work::Switch(k,slot)) if k<=b.others.len()=>{
-            let (g,tabs)=b.space(k);
-            let Some(s)=slot else{return Face::styled(g,Some(("icons/MagnifyingGlass.svg","⌕")))};
-            tabs.iter().find(|t|t.slot==s).map(|t|t.route)
+    let b = &f.book;
+    if f.panel.private {
+        return Face::default();
+    }
+    let route = match go {
+        Go::Tab(s) => b.tab(s).map(|t| t.route),
+        Go::Manage(crate::ui::channel_tabs::Entry::Bookmark(i)) | Go::Bookmark(i) => {
+            b.favorites.get(i as usize).copied()
         }
-        _=>None,
+        Go::Manage(crate::ui::channel_tabs::Entry::Group(i)) | Go::Folder(i) => {
+            return Face::control(&f.panel, Control::Folder(i));
+        }
+        Go::Work(Work::Recent(i)) => b.recent.get(i).map(|(_, t)| t.route),
+        Go::Work(Work::Switch(k, slot)) if k <= b.others.len() => {
+            let (g, tabs) = b.space(k);
+            let Some(s) = slot else {
+                return Face::styled(g, Some(("icons/MagnifyingGlass.svg", "⌕")));
+            };
+            tabs.iter().find(|t| t.slot == s).map(|t| t.route)
+        }
+        _ => None,
     };
-    route.map(|r|b.look(r).map(|g|Face::styled(g,None)).unwrap_or_default().channel(&f.panel,r)).unwrap_or_default()
+    route
+        .map(|r| {
+            b.look(r)
+                .map(|g| Face::styled(g, None))
+                .unwrap_or_default()
+                .channel(&f.panel, r)
+        })
+        .unwrap_or_default()
 }
 unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Option<Child> {
     let t = &f.panel.menu;
     let mut children = vec![];
-    let mut cell = |image:Option<Child>,[x, y, w, height]: [f32; 4], text: &str, size, fg, bg, center| -> Option<()> {
+    let mut cell = |image: Option<Child>,
+                    [x, y, w, height]: [f32; 4],
+                    text: &str,
+                    size,
+                    fg,
+                    bg,
+                    center|
+     -> Option<()> {
         let mut content = vec![];
-        if let Some(pic)=image {content.push(pic);}else if !h.q.is_empty() && std::ptr::eq(text, h.q.as_str()) {
+        if let Some(pic) = image {
+            content.push(pic);
+        } else if !h.q.is_empty() && std::ptr::eq(text, h.q.as_str()) {
             // The host string pool is permanent. Reuse glyphs for incremental
             // Latin/Cyrillic typing rather than retaining every input prefix.
             let mut used = 0.;
@@ -504,9 +531,18 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
         Some(())
     };
     let (w, white, muted, active) = (l.w, 0xf4f5f8, 0xb0b6c4, 0x414993);
-    cell(None,[12., 8., w - 56., 34.], "", 12., white, 0x131519, false)?;
-    cell(None,[16., 8., 30., 34.], "⌕", 20., 0xb8c3ff, 0, true)?;
-    cell(None,
+    cell(
+        None,
+        [12., 8., w - 56., 34.],
+        "",
+        12.,
+        white,
+        0x131519,
+        false,
+    )?;
+    cell(None, [16., 8., 30., 34.], "⌕", 20., 0xb8c3ff, 0, true)?;
+    cell(
+        None,
         [48., 8., w - if h.q.is_empty() { 98. } else { 140. }, 34.],
         if h.q.is_empty() {
             &t[if h.parent.is_some() {
@@ -522,7 +558,8 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
         0,
         false,
     )?;
-    cell(None,
+    cell(
+        None,
         [w - 40., 9., 30., 30.],
         "×",
         17.,
@@ -535,7 +572,8 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
         true,
     )?;
     if !h.q.is_empty() {
-        cell(None,
+        cell(
+            None,
             [w - 82., 11., 32., 28.],
             "⌫",
             15.,
@@ -549,7 +587,8 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
         )?;
     }
     if let Some(parent) = &h.parent {
-        cell(None,
+        cell(
+            None,
             [10., 49., 90., 26.],
             &format!("‹  {}", t[165]),
             12.,
@@ -561,7 +600,8 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
             },
             true,
         )?;
-        cell(None,
+        cell(
+            None,
             [112., 49., w - 128., 26.],
             &parent.row(parent.focus)?.title,
             14.,
@@ -573,7 +613,8 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
         for (pos, (i, key)) in SECTIONS.into_iter().enumerate() {
             let (x, col) = l.section(pos);
             let selected = h.page == i;
-            cell(None,
+            cell(
+                None,
                 [x, 49., col - 3., 26.],
                 &t[key],
                 if w < 495. { 11. } else { 12. },
@@ -595,7 +636,15 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
             (true, 4) => 172,
             _ => 129,
         };
-        cell(None,[16., 110., w - 32., 38.], &t[label], 15., muted, 0, true)?;
+        cell(
+            None,
+            [16., 110., w - 32., 38.],
+            &t[label],
+            15.,
+            muted,
+            0,
+            true,
+        )?;
     }
     for (i, &id) in h.rows.iter().skip(h.first).take(l.n).enumerate() {
         let row = &h.catalog[id];
@@ -611,12 +660,13 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
         } else {
             0
         };
-        cell(None,[10., y, w - 20., 42.], "", 12., white, bg, false)?;
-        let face=portrait(f,row.go);
-        let tint=face.color.unwrap_or(0xb7c2ff);
+        cell(None, [10., y, w - 20., 42.], "", 12., white, bg, false)?;
+        let face = portrait(f, row.go);
+        let tint = face.color.unwrap_or(0xb7c2ff);
         // SAFETY: only visible rows construct elements in this frame.
-        let image=unsafe {face.render(builders,tint)};
-        cell(image,
+        let image = unsafe { face.render(builders, tint) };
+        cell(
+            image,
             [14., y + 5., 34., 32.],
             row.icon,
             16.,
@@ -624,7 +674,8 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
             0,
             true,
         )?;
-        cell(None,
+        cell(
+            None,
             [
                 50.,
                 y + if row.detail.trim().is_empty() {
@@ -642,7 +693,8 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
             false,
         )?;
         if !row.detail.trim().is_empty() {
-            cell(None,
+            cell(
+                None,
                 [
                     50.,
                     y + 22.,
@@ -657,7 +709,8 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
             )?;
         }
         if h.expandable(i + h.first) {
-            cell(None,
+            cell(
+                None,
                 [w - 48., y + 5., 32., 32.],
                 "›",
                 20.,
@@ -672,10 +725,19 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
                 true,
             )?;
         } else if selected {
-            cell(None,[w - 40., y + 3., 25., 20.], "↵", 14., 0xc3ceff, 0, true)?;
+            cell(
+                None,
+                [w - 40., y + 3., 25., 20.],
+                "↵",
+                14.,
+                0xc3ceff,
+                0,
+                true,
+            )?;
         }
     }
-    cell(None,
+    cell(
+        None,
         [
             12.,
             l.h - 34.,
@@ -695,7 +757,8 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
         false,
     )?;
     if !h.rows.is_empty() {
-        cell(None,
+        cell(
+            None,
             [
                 w - if h.rows.len() > l.n { 135. } else { 76. },
                 l.h - 34.,
@@ -715,7 +778,8 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
     }
     if h.rows.len() > l.n {
         for (x, g, action) in [(w - 68., "‹", Hit::Up), (w - 36., "›", Hit::Down)] {
-            cell(None,
+            cell(
+                None,
                 [x, l.h - 33., 27., 25.],
                 g,
                 17.,
@@ -952,5 +1016,36 @@ mod tests {
         h.step(1, 5);
         assert_eq!(h.choose(), None);
         assert!(matches!(h.choose(), Some(Go::Work(Work::Remove(2)))));
+    }
+}
+
+#[test]
+fn visible_palette_rows_use_current_metadata_across_scopes() {
+    let mut f = super::visual::fixture(640, "ru");
+    let r = f.book.tabs[1].route;
+    let slot = f.book.space(1).1[0].slot;
+    let sources = [
+        Go::Tab(f.book.tabs[1].slot),
+        Go::Bookmark(1),
+        Go::Work(Work::Recent(0)),
+        Go::Work(Work::Switch(1, Some(slot))),
+    ];
+    for go in sources {
+        assert_eq!(portrait(&f, go).url, Some("fixture:server"));
+    }
+    f.panel.icons.insert(r, "updated".into());
+    for go in sources {
+        assert_eq!(portrait(&f, go).url, Some("updated"));
+    }
+    assert!(
+        portrait(&f, Go::Work(Work::Switch(1, None)))
+            .pixels
+            .is_some()
+    );
+    assert_eq!(portrait(&f, Go::Folder(0)).color, f.book.groups[0].tint());
+    assert!(portrait(&f, Go::Bookmark(0)).url.is_none());
+    f.panel.private = true;
+    for go in sources {
+        assert!(portrait(&f, go).url.is_none());
     }
 }

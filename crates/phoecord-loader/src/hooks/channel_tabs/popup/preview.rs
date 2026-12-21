@@ -67,7 +67,7 @@ impl Preview {
         let picked = match kind {
             4 => vec![Folder(0), Folder(1)],
             6 => vec![Edit(Action::Select(0)), Edit(Action::Select(1))],
-            _ => vec![],
+            _ => vec![controls[kind]],
         };
         let (k, rows) = actions::for_selection(&f, controls[kind], picked);
         let rows = actions::layout(&f, k, rows);

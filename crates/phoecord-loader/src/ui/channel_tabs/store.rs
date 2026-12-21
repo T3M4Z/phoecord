@@ -52,7 +52,7 @@ fn decode(bytes: &[u8], account: u64) -> io::Result<Book> {
             }
             book
         }
-        Some(2..=7) => {
+        Some(2..=8) => {
             // RC8 displayed members by favourite order, independently of assignment order.
             if value["version"].as_u64() < Some(4) {
                 let ids: Vec<_> = value["favorites"]
@@ -129,6 +129,10 @@ fn decode(bytes: &[u8], account: u64) -> io::Result<Book> {
                 return Err(invalid());
             }
             let mut book = saved.book;
+            if saved.version < 8 {
+                book.local.clear();
+                book.shelf = super::Shelf::Shared;
+            }
             if let Some(dividers) = value.get("dividers") {
                 let legacy: Vec<u8> = serde_json::from_value(dividers.clone())?;
                 if saved.version != 2
@@ -169,7 +173,7 @@ pub fn save(root: &Path, account: u64, book: &Book) -> io::Result<()> {
         return Err(invalid());
     }
     let bytes = serde_json::to_vec(&SessionFile {
-        version: 7,
+        version: 8,
         account,
         book: book.clone(),
     })?;
@@ -181,7 +185,7 @@ pub fn save(root: &Path, account: u64, book: &Book) -> io::Result<()> {
     if path(root, account).exists() {
         let old = load(root, account)?;
         let backup = serde_json::to_vec(&SessionFile {
-            version: 7,
+            version: 8,
             account,
             book: old,
         })?;
@@ -219,7 +223,7 @@ pub fn export(root: &Path, account: u64, book: &Book) -> io::Result<()> {
         return Err(invalid());
     }
     let bytes = serde_json::to_vec(&SessionFile {
-        version: 7,
+        version: 8,
         account,
         book: book.clone(),
     })?;
@@ -277,7 +281,7 @@ mod tests {
         let bytes = fs::read(path(root, A)).unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["version"],
-            7
+            8
         );
         #[cfg(unix)]
         {
@@ -317,7 +321,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = path(dir.path(), A);
         for bad in [
-            json!({"version":8,"account":A,"tabs":[]}),
+            json!({"version":9,"account":A,"tabs":[]}),
             json!({"version":2,"account":A,"tabs":[{"slot":1,"route":{"channel":A}}]}),
             json!({"version":2,"account":A,"tabs":[{"slot":32,"route":{"channel":A,"guild":null}}]}),
             json!({"version":1,"account":A,"channels":[{"channel":2,"guild":null}]}),
@@ -618,4 +622,13 @@ fn legacy_rc12_menu_and_rails_survive_upgrade_and_first_backup() {
     assert_eq!(next.rails, [(0, 0)]);
     next.menus[0].rows[0].nested = false;
     assert!(!next.valid());
+}
+
+#[test]
+fn rc14_profile_loads_as_shared_without_losing_order() {
+    let bytes=br#"{"version":7,"account":42,"favorites":[{"channel":1000000000000000001,"guild":null}],"order":[{"Divider":1},{"Bookmark":0}],"tabs":[]}"#;
+    let b = decode(bytes, 42).unwrap();
+    assert_eq!(b.shelf, super::Shelf::Shared);
+    assert_eq!(b.list(None), b.order);
+    assert!(b.local.is_empty());
 }

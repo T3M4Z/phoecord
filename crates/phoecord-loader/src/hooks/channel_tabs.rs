@@ -96,6 +96,8 @@ enum Input {
     #[cfg(any(windows, test))]
     Batch(drag::Batch),
     #[cfg(any(windows, test))]
+    TransferEntries(Vec<crate::ui::channel_tabs::Entry>, Option<usize>, bool),
+    #[cfg(any(windows, test))]
     Menus(Vec<crate::ui::channel_tabs::MenuLayout>),
     #[cfg(any(windows, test))]
     CloseSelected(Vec<u8>),

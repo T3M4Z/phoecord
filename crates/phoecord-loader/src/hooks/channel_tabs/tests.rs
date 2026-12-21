@@ -778,3 +778,29 @@ fn native_menu_saves_without_navigating_and_foreground_waits_for_pane() {
     assert_eq!(c.session().tabs.pending, Some(1));
     assert_eq!(c.paint(C).book.selected, Some(1));
 }
+
+#[test]
+fn remove_folder_and_undo_preserve_open_channel_and_checkpoint() {
+    use super::super::{drag, session::Work};
+    use crate::ui::channel_tabs::{Entry, Library, Shelf};
+    let mut c = Client::new();
+    c.paint(A);
+    c.click(Input::Work(Work::Mode(Shelf::Combined)));
+    c.paint(A);
+    c.click(Input::SaveNew(0, "Team".into()));
+    c.paint(A);
+    c.click(Input::Subgroup(0, "Docs".into()));
+    c.paint(A);
+    c.click(Input::Library(Library::Insert(Some(1), 0)));
+    let before = c.paint(A);
+    assert_eq!(before.book.walk(None).len(), 4);
+    c.click(Input::Batch(drag::Batch::Remove(vec![Entry::Group(0)])));
+    let removed = c.paint(A);
+    assert_eq!(removed.book.tabs, before.book.tabs);
+    assert!(removed.book.walk(None).is_empty() && removed.panel.can_undo);
+    c.click(Input::Work(Work::Undo));
+    let after = c.paint(A);
+    assert_eq!(after.book, before.book);
+    assert!(!after.panel.can_undo);
+    assert!(c.session().tabs.pending.is_none());
+}

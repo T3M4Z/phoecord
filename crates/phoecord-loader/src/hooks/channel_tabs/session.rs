@@ -16,6 +16,7 @@ pub(super) type Lookup<'a> = dyn Fn(u64, Option<u64>) -> Option<Channel> + 'a;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Work {
     Act(Action),
+    Mode(crate::ui::channel_tabs::Shelf),
     Switch(usize, Option<u8>),
     Recent(usize),
     Remove(usize),
@@ -280,13 +281,22 @@ impl Session {
             .tabs
             .iter()
             .map(|t| t.route)
-            .chain(book.favorites.iter().copied())
+            .chain(
+                book.favorites
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| {
+                        book.visible_entry(crate::ui::channel_tabs::Entry::Bookmark(*i as u8))
+                    })
+                    .map(|(_, r)| *r),
+            )
             .filter(|r| seen.insert(*r))
             .collect();
         let hidden: Vec<_> = book
             .recent
             .iter()
             .map(|r| r.1.route)
+            .chain(book.favorites.iter().copied())
             .chain(
                 book.others
                     .iter()
@@ -343,6 +353,28 @@ impl Session {
 }
 
 impl Session {
+    #[cfg(any(windows, test))]
+    pub fn transfer_entries(
+        &mut self,
+        entries: &[crate::ui::channel_tabs::Entry],
+        to: Option<usize>,
+        copy: bool,
+    ) {
+        if self.options.privacy {
+            return;
+        }
+        let b = &mut self.tabs.book;
+        self.notice = if !b.transfer_entries(entries, to, copy) {
+            Some("channel-tabs-capacity")
+        } else if to
+            .is_some_and(|i| i != b.current || b.shelf == crate::ui::channel_tabs::Shelf::Shared)
+            || to.is_none() && b.shelf == crate::ui::channel_tabs::Shelf::Local
+        {
+            Some("channel-tabs-shelf-done")
+        } else {
+            None
+        };
+    }
     pub fn notice_clear(&mut self) {
         self.notice = None;
         if self.options.privacy {
@@ -446,6 +478,10 @@ impl Session {
                 self.bar
                     .reveal(&self.tabs, self.tabs.active(), self.options);
             }
+            Mode(mode) => {
+                b.shelf = mode;
+                self.bar.favorite_page = 0;
+            }
             Remove(i) => b.remove_space(i),
             Transfer(slot, i, moving) => {
                 if moving && b.tab(slot).is_none_or(|t| t.pinned) || !b.copy_to_space(slot, i) {
@@ -510,7 +546,7 @@ impl Session {
                     self.notice = Some("channel-tabs-save-error");
                     return None;
                 }
-                self.undo=None;
+                self.undo = None;
                 self.saved = Some(next.clone());
                 self.tabs.book = next;
                 self.tabs.pending = None;
