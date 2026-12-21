@@ -376,7 +376,12 @@ fn available(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
         }
 
         match control {
-            Folder(i) => rows.push(lib(57, "×", Library::RemoveGroup(i)).danger()),
+            Folder(i) => {
+                let mut keep=lib(57,"↗",Library::RemoveGroup(i));
+                keep.note=Some(t[181].clone());
+                rows.push(keep);
+                rows.push(actions::removal(frame,179,vec![crate::ui::channel_tabs::Entry::Group(i)]));
+            },
             Divider(i) => rows.push(lib(33, "×", Library::DeleteDivider(i)).danger()),
             OpenFavorite(i) => rows.push(lib(14, "×", Library::RemoveFavorite(i)).danger()),
             _ => {}
@@ -1087,6 +1092,7 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
                 _ => &divider,
             };
             let font = panel.fav_font(b);
+            let fg=panel.decoration(control).0.unwrap_or(fg);
             // SAFETY: create distinct children from the same validated snapshot as the strip.
             let mut content = if matches!(control, Control::Divider(_)) {
                 let style = Style {
@@ -1169,6 +1175,7 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
         };
         // Reuse only bundled paths used elsewhere in PhoeCord. Preserve the
         // original glyph when this build lacks the optional SVG constructors.
+        let mut custom=None;
         let mut tint = fg;
         let mut fallback = icon;
         let path = match &item.command {
@@ -1181,6 +1188,8 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
             | Command::Send(Input::Batch(
                 super::drag::Batch::Shelf(_, Some(g), _) | super::drag::Batch::Save(_, Some(g), _),
             )) if icon == "▸" => {
+                // SAFETY: same frame as the folder rows, no retained child.
+                custom=unsafe{draw::Face::control(panel,Control::Folder(*g)).render(builders,fg)};
                 let (color, icon) = panel.decoration(Control::Folder(*g));
                 tint = color.unwrap_or(fg);
                 let (path, symbol) = icon.unwrap_or(("icons/Folder.svg", "▸"));
@@ -1213,8 +1222,8 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
             "↗" => "→",
             other => other,
         };
-        let glyph = path
-            .and_then(|path| unsafe { builders.icon(path, 16., tint) })
+        // SAFETY: static bundled paths and active frame builders.
+        let glyph = custom.or_else(||path.and_then(|path| unsafe { builders.icon(path, 16., tint) }))
             .unwrap_or(Child::Text(fallback));
         let slot = Block {
             style: Style {

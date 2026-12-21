@@ -65,7 +65,7 @@ impl Preview {
             awaiting_mount: false,
         };
         let picked = match kind {
-            4 => vec![OpenFavorite(0), OpenFavorite(1)],
+            4 => vec![Folder(0), Folder(1)],
             6 => vec![Edit(Action::Select(0)), Edit(Action::Select(1))],
             _ => vec![],
         };

@@ -208,3 +208,6 @@ channel-tabs-folder-detail = Open folder
 channel-tabs-switch-here = Switch workspace
 channel-tabs-active-tab = Current chat
 channel-tabs-no-room = Tab limit reached
+channel-tabs-delete-folder = Delete folder
+channel-tabs-dissolve-many = Ungroup folders
+channel-tabs-keep-contents = Keep contents

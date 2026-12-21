@@ -208,3 +208,6 @@ channel-tabs-folder-detail = Otwórz folder
 channel-tabs-switch-here = Przełącz przestrzeń
 channel-tabs-active-tab = Bieżący czat
 channel-tabs-no-room = Osiągnięto limit kart
+channel-tabs-delete-folder = Usuń folder
+channel-tabs-dissolve-many = Rozgrupuj foldery
+channel-tabs-keep-contents = Zachowaj zawartość

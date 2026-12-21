@@ -495,7 +495,7 @@ impl Session {
             CancelImport => self.staged = None,
             Replace | Undo => {
                 let mut next = if action == Undo {
-                    self.undo.take()?
+                    self.undo.clone()?
                 } else {
                     self.staged.take()?
                 };
@@ -510,6 +510,7 @@ impl Session {
                     self.notice = Some("channel-tabs-save-error");
                     return None;
                 }
+                self.undo=None;
                 self.saved = Some(next.clone());
                 self.tabs.book = next;
                 self.tabs.pending = None;

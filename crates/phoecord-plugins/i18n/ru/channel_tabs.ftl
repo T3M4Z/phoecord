@@ -208,3 +208,6 @@ channel-tabs-folder-detail = Открыть папку
 channel-tabs-switch-here = Перейти в пространство
 channel-tabs-active-tab = Текущий чат
 channel-tabs-no-room = Нет места для новой вкладки
+channel-tabs-delete-folder = Удалить папку
+channel-tabs-dissolve-many = Расформировать папки
+channel-tabs-keep-contents = Сохранить содержимое

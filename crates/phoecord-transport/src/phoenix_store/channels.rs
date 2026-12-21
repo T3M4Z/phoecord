@@ -11,6 +11,7 @@ use std::time::Duration;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Channel {
     pub guild: Option<u64>,
+    pub group_dm: bool,
     pub icon: Option<String>,
     pub guild_name: Option<String>,
     pub name: Option<String>,
@@ -219,8 +220,9 @@ impl Channels {
                 names.push(display);
             }
             if !group {
-                icon = cdn("avatars", user, &peer["avatar"])
-                    .or_else(|| cdn("avatars", user, &cached["avatar"]))
+                // Embedded recipients may predate the current user record.
+                let avatar=cached.get("avatar").unwrap_or(&peer["avatar"]);
+                icon = cdn("avatars", user, avatar)
                     .or_else(|| {
                         Some(format!(
                             "https://cdn.discordapp.com/embed/avatars/{}.png",
@@ -297,6 +299,7 @@ impl Channels {
             None => dm_icon,
         };
         Some(Channel {
+            group_dm:data["type"].as_u64()==Some(3),
             icon,
             guild,
             guild_name: server
@@ -400,6 +403,7 @@ mod tests {
             json!({"id":"7","properties":{"name":"PhoeCord"}}),
         );
         let general = Channel {
+            group_dm:false,
             guild: Some(7),
             icon: None,
             guild_name: Some("PhoeCord".into()),
@@ -430,6 +434,11 @@ mod tests {
         let peer = cache.get(11, None).unwrap();
         assert_eq!(peer.name.as_deref(), Some("Ира"));
         assert!(peer.icon.unwrap().contains("/avatars/19/"));
+        write("users", format!("{:020}",19),json!({"id":19,"avatar":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}));
+        assert!(cache.get(11,None).unwrap().icon.unwrap().contains("/aaaaaaaa"));
+        write("users", format!("{:020}",19),json!({"id":19,"avatar":null}));
+        assert!(cache.get(11,None).unwrap().icon.unwrap().contains("/embed/avatars/"));
+        assert!(cache.get(6,None).unwrap().group_dm);
         insert(
             0,
             12,

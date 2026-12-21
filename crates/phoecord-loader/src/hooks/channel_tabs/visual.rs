@@ -207,6 +207,7 @@ pub(super) fn fixture(w: usize, lang: &str) -> Snapshot {
         data.insert(
             r,
             Channel {
+                group_dm:false,
                 guild: r.guild,
                 name: Some(name.to_string()),
                 guild_name: None,

@@ -251,6 +251,9 @@ pub const MENU_KEYS: &[&str] = &[
     "switch-here",
     "active-tab",
     "no-room",
+    "delete-folder",
+    "dissolve-many",
+    "keep-contents",
 ];
 pub struct Labels {
     menu: std::sync::Arc<[String]>,
@@ -369,7 +372,9 @@ pub struct Panel {
     pub viewport: usize,
     pub minimized: Vec<u8>,
     pub menu: std::sync::Arc<[String]>,
-    pub icons: HashMap<usize, String>,
+    pub icons: HashMap<Route, String>,
+    pub routes:HashMap<usize,Route>,
+    pub group_dms:std::collections::HashSet<Route>,
     pub compact: bool,
     pub favorites: Vec<Button>,
     pub favorite_widths: Vec<usize>,
@@ -457,9 +462,9 @@ impl Panel {
                     return 14;
                 }
                 let text: f32 = b.label.chars().map(|c| advance(c, self.fav_font(b))).sum();
-                let image = if self.icons.contains_key(&b.control.key()) {
+                let image = if self.routes.get(&b.control.key()).is_some_and(|r|self.icons.contains_key(r)) && self.decoration(b.control).1.is_none() && self.artwork(b.control).is_none() {
                     26
-                } else if self.decoration(b.control).1.is_some()
+                } else if self.routes.contains_key(&b.control.key()) || matches!(b.control,Control::Folder(_)) || self.decoration(b.control).1.is_some()
                     || self.artwork(b.control).is_some()
                 {
                     20
@@ -956,6 +961,8 @@ impl Bar {
             return panel;
         }
         for (&r, c) in data {
+            if let Some(url)=&c.icon {panel.icons.insert(r,url.clone());}
+            if c.group_dm {panel.group_dms.insert(r);}
             panel.names.insert(
                 r,
                 (
@@ -978,17 +985,9 @@ impl Bar {
                 OpenFavorite(i) => tabs.book.favorites.get(usize::from(i)).copied(),
                 _ => None,
             };
-            if let Some(g) = route.and_then(|r| tabs.book.look(r)) {
-                panel.looks.insert(button.control.key(), g.clone());
-                if !g.pixels.is_empty() || g.icon != 0 {
-                    continue;
-                }
-            }
-            if let Some(icon) = route
-                .and_then(|r| data.get(&r))
-                .and_then(|c| c.icon.as_ref())
-            {
-                panel.icons.insert(button.control.key(), icon.clone());
+            if let Some(r)=route {
+                panel.routes.insert(button.control.key(),r);
+                if let Some(g)=tabs.book.look(r){panel.looks.insert(button.control.key(),g.clone());}
             }
         }
         panel.layout(&entries, self.favorite_page);
@@ -1416,8 +1415,8 @@ fn grouped_and_visible_routes_share_identity_and_private_mode() {
     assert_eq!(p.favorites[0].label, "A");
     assert!(p.favorite_widths[0] < 36);
     assert_eq!(p.all_favs[0].label, p.strip[0].label);
-    assert_eq!(p.icons[&Control::OpenFavorite(0).key()], "pic");
-    assert_eq!(p.icons[&p.strip[0].control.key()], "pic");
+    assert_eq!(p.icons[&p.routes[&Control::OpenFavorite(0).key()]], "pic");
+    assert_eq!(p.icons[&p.routes[&p.strip[0].control.key()]], "pic");
     let masked = build(true);
     assert!(masked.icons.is_empty());
     assert_eq!(masked.all_favs[0].label, "••••");

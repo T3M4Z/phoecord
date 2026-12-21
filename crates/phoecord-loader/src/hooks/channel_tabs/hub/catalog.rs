@@ -11,6 +11,8 @@ pub(super) enum Go {
     Menus,
     OpenAll(u8),
     StyleFolder(u8),
+    Delete(u8),
+    Dissolve(u8),
     Duplicate,
     Pin,
     Close,
@@ -44,7 +46,7 @@ impl Row {
     pub(super) fn confirm(&self) -> bool {
         matches!(
             self.go,
-            Go::Work(Work::Remove(_) | Work::Replace | Work::Undo | Work::Reset(_))
+            Go::Delete(_) | Go::Work(Work::Remove(_) | Work::Replace | Work::Undo | Work::Reset(_))
         )
     }
 }
@@ -126,6 +128,9 @@ pub(super) fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
             }
         }
         add(t[47].clone(), String::new(), "✎", Go::StyleFolder(i));
+        let total=1+b.walk(Some(i)).len();
+        add(t[57].clone(),t[181].clone(),"↗",Go::Dissolve(i));
+        add(t[179].clone(),format!("({total}) {}",t[104]),"×",Go::Delete(i));
         for e in b.walk(Some(i)) {
             if let Entry::Bookmark(id) = e {
                 let (title, context) = name(f, b.favorites[id as usize]);

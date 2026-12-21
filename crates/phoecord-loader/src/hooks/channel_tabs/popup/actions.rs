@@ -7,9 +7,9 @@ pub(in super::super) const KINDS: [usize; 7] = [85, 86, 40, 87, 88, 89, 105];
 const CATALOG: [&[u8]; 7] = [
     &[0, 62, 28, 60, 3, 5, 10, 80, 24, 83, 121, 122],
     &[23, 15, 61, 32, 81, 14, 83, 121],
-    &[17, 157, 47, 82, 15, 32, 81, 57, 83],
+    &[17, 157, 47, 82, 15, 32, 81, 57, 179, 83],
     &[15, 16, 32, 81, 33, 83],
-    &[79, 15, 102, 97, 83],
+    &[79, 15, 102, 180, 97, 83],
     &[12, 32, 80, 84, 120],
     &[106, 5, 108, 83],
 ];
@@ -107,6 +107,15 @@ pub(super) fn layout(f: &Snapshot, kind: u8, mut rows: Vec<Item>) -> Vec<Item> {
         first.line = false;
     }
     main
+}
+pub(super) fn removal(f:&Snapshot,id:usize,entries:Vec<Entry>)->Item {
+    let t=&f.panel.menu;
+    let count=drag::flatten(&f.book,&entries).len();
+    let folders=entries.iter().any(|e|matches!(e,Entry::Group(_)));
+    let mut confirm=Item::action(t,66,"×",Command::Send(Input::Batch(Batch::Remove(entries)))).danger();
+    confirm.label=format!("({count}) {}",t[66]);
+    if folders {confirm.note=Some(t[104].clone());confirm.height=46.;}
+    Item::action(t,id,"×",Command::Choices(vec![confirm])).danger()
 }
 pub(super) fn commands(f: &Snapshot, c: Control) -> (u8, Vec<Item>) {
     use Control::*;
@@ -207,15 +216,11 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
                 rows.push(Item::action(t, 108, "×", Command::Choices(vec![confirm])).danger());
             }
         } else if !entries.is_empty() {
-            let mut confirm = batch(66, "×", Batch::Remove(entries.clone())).danger();
-            confirm
-                .label
-                .push_str(&format!(" ({})", drag::flatten(b, &entries).len()));
-            if entries.iter().any(|e| matches!(e, Entry::Group(_))) {
-                confirm.note = Some(t[104].clone());
-                confirm.height = 46.;
+            if picked.iter().all(|c|matches!(c,Folder(_))) {
+                let ids=picked.iter().filter_map(|c|if let Folder(i)=c {Some(*i)}else{None}).collect();
+                rows.push(batch(180,"↗",Batch::Dissolve(ids)));
             }
-            rows.push(Item::action(t, 97, "×", Command::Choices(vec![confirm])).danger());
+            rows.push(removal(f,97,entries));
         }
         (if tabs { 6 } else { 4 }, rows)
     } else {

@@ -170,6 +170,7 @@ pub(super) fn routes(book: &Book, items: &[Entry]) -> Vec<Route> {
 pub(super) enum Batch {
     Open(Vec<Route>, usize, bool),
     Remove(Vec<Entry>),
+    Dissolve(Vec<u8>),
     Rail(u8, u8, Option<(u8, bool)>),
     Pin(Vec<u8>, bool),
     Shelf(Vec<Entry>, Option<u8>, u8),
@@ -190,6 +191,12 @@ impl Batch {
                 }
             }
             Self::Rail(id, at, anchor) => book.to_rail(id, at, anchor),
+            Self::Dissolve(ids) => {
+                // Descending indices remain valid even for nested selections.
+                for i in (0..book.groups.len()).rev() {
+                    if ids.contains(&(i as u8)) {book.dissolve(i as u8);}
+                }
+            }
             Self::Remove(entries) => {
                 let all = flatten(book, &entries);
                 for i in (0..book.favorites.len()).rev() {

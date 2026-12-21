@@ -113,45 +113,48 @@ pub(super) fn clipped(text: &str, room: f32, font: f32) -> String {
     result
 }
 
-/// Shared tab, favourite, and dropdown content. Width includes 6px on each side.
-pub(super) unsafe fn content(
-    builders: &Builders,
-    panel: &Panel,
-    b: &Button,
-    width: f32,
-    font: f32,
-    channel: bool,
-    minimized: bool,
-) -> Option<Vec<Child>> {
-    let mut children = Vec::new();
-    if matches!(b.control, Control::Divider(_)) {
-        let line = Block {
-            style: Style {
-                width: Some(Length::Px(1.)),
-                height: Some(Length::Px(16.)),
-                background: Some(Hsla::rgb(0x838895, 0.75)),
-                ..Style::default()
-            },
-            ..Block::default()
-        };
-        // SAFETY: fresh line owned by this control.
-        return Some(vec![unsafe { make(builders, line) }?]);
+type Symbol=(&'static str,&'static str);
+/// Resolve late from the current snapshot. Never retain a GPUI element or a
+/// transient CDN URL in a palette row, workspace or saved book.
+#[derive(Default,Debug)]
+pub(super) struct Face<'a>{
+    pub color:Option<u32>,
+    pub pixels:Option<&'a[u32]>,
+    icon:Option<Symbol>,
+    pub url:Option<&'a str>,
+    fallback:Option<Symbol>,
+}
+impl<'a> Face<'a>{
+    pub fn styled(style:&'a crate::ui::channel_tabs::Group, fallback:Option<Symbol>)->Self{
+        Self{color:style.tint(),pixels:(style.pixels.len()==100).then_some(&style.pixels),
+        icon:style.icon.checked_sub(1).and_then(|i|crate::ui::channel_tabs::SYMBOLS.get(i as usize)).copied(),fallback,url:None}
     }
-    let (color, icon) = panel.decoration(b.control);
-    let art = panel.artwork(b.control);
-    if let Some(pixels) = art {
-        // SAFETY: fixed dimensions, validated pixels, current builders.
-        children.push(unsafe { artwork(builders, pixels) }?);
-    } else if let Some((path, symbol)) = icon {
-        // SAFETY: fixed bundled asset names, no user-supplied paths.
-        children.push(
-            unsafe { builders.icon(path, 14., color.unwrap_or(0xdbdee1)) }
-                .unwrap_or(Child::Text(symbol)),
-        );
+    pub fn control(panel:&'a Panel,c:Control)->Self {
+        if panel.private{return Self::default()}
+        let (color,icon)=panel.decoration(c);
+        let mut face=Self{color,icon,pixels:panel.artwork(c),..Self::default()};
+        if matches!(c,Control::Folder(_)){face.fallback=Some(("icons/Folder.svg","▸"));}
+        if let Some(&route)=panel.routes.get(&c.key()){face=face.channel(panel,route);}
+        face
     }
-    if let Some(url) = panel.icons.get(&b.control.key())
-        && let Some(images) = super::IMAGES.get()
-    {
+    pub fn channel(mut self,panel:&'a Panel,r:crate::ui::channel_tabs::Route)->Self{
+        if panel.private{return Self::default()}
+        if self.icon.is_none() && self.pixels.is_none(){self.url=panel.icons.get(&r).map(String::as_str);}
+        self.fallback=Some(if r.guild.is_some(){("","#")}else if panel.group_dms.contains(&r){("icons/UserSquare.svg","▤")}else{("icons/UserCircle.svg","◎")});
+        self
+    }
+    fn space(&self)->f32{if self.url.is_some(){26.}else if self.icon.is_some()||self.pixels.is_some()||self.fallback.is_some(){20.}else{0.}}
+    pub unsafe fn render(&self,builders:&Builders,fg:u32)->Option<Child>{
+        if let Some(pixels)=self.pixels {
+            // SAFETY: fixed dimensions and frame-local builders.
+            return unsafe {artwork(builders,pixels)};
+        }
+        #[cfg(test)]
+        if self.url==Some("fixture:avatar"){
+            // SAFETY: synthetic image through the same offline block exporter.
+            return unsafe {artwork(builders,&[0x59dcaaff;100])};
+        }
+        if let Some(url)=self.url && let Some(images)=super::IMAGES.get(){
         // SAFETY: the optional Phoenix constructor was validated for this image.
         if let Some(pic) = unsafe {
             images.image(
@@ -177,23 +180,51 @@ pub(super) unsafe fn content(
                 ..Block::default()
             };
             // SAFETY: the picture is consumed once on this render.
-            children.push(unsafe { make(builders, circle) }?);
+            return unsafe { make(builders, circle) };
         }
     }
+
+        let (path,symbol)=self.icon.or(self.fallback)?;
+        if path.is_empty(){return Some(Child::Text(symbol))}
+        // SAFETY: only static bundled paths from the symbol table.
+        Some(unsafe {builders.icon(path,14.,self.color.unwrap_or(fg))}.unwrap_or(Child::Text(symbol)))
+    }
+}
+
+/// Shared tab, favourite, and dropdown content. Width includes 6px on each side.
+pub(super) unsafe fn content(
+    builders: &Builders,
+    panel: &Panel,
+    b: &Button,
+    width: f32,
+    font: f32,
+    channel: bool,
+    minimized: bool,
+) -> Option<Vec<Child>> {
+    let mut children = Vec::new();
+    if matches!(b.control, Control::Divider(_)) {
+        let line = Block {
+            style: Style {
+                width: Some(Length::Px(1.)),
+                height: Some(Length::Px(16.)),
+                background: Some(Hsla::rgb(0x838895, 0.75)),
+                ..Style::default()
+            },
+            ..Block::default()
+        };
+        // SAFETY: fresh line owned by this control.
+        return Some(vec![unsafe { make(builders, line) }?]);
+    }
+    let face=Face::control(panel,b.control);
+    let reserved=face.space();
+    // SAFETY: fresh frame, only validated artwork and Phoenix metadata.
+    if let Some(icon)=unsafe{face.render(builders,0xdbdee1)} {children.push(icon);}
     if b.control == Control::Hub && !children.is_empty() {
         return Some(children);
     }
     if !minimized {
         let label = if channel {
-            let space = width
-                - 12.
-                - if children.is_empty() {
-                    0.
-                } else if icon.is_some() || art.is_some() {
-                    20.
-                } else {
-                    26.
-                };
+            let space=width-12.-reserved;
             clipped(&b.label, space, font)
         } else {
             b.label.clone()
