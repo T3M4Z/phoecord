@@ -612,6 +612,8 @@ impl Bar {
                 "auto-color",
                 "find-icon",
                 "built-in",
+                "shown",
+                "selected-action",
             ]
             .iter()
             .map(|k| labels.get(&format!("channel-tabs-{k}")))

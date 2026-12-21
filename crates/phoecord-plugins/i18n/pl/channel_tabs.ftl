@@ -137,3 +137,5 @@ channel-tabs-pick-context = Kontekst
 channel-tabs-auto-color = Auto kolor
 channel-tabs-find-icon = Szukaj ikony
 channel-tabs-built-in = Wbudowane
+channel-tabs-shown = Pokaż
+channel-tabs-selected-action = Edycja

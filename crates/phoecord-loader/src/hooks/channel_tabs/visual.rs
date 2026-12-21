@@ -262,8 +262,8 @@ fn export_channel_tabs() {
         (820, 560, "pl"),
     ] {
         for kind in [
-            "gallery", "design", "preview", "tab", "folder", "list", "art", "drag", "edge",
-            "multi", "kind1", "kind2", "kind3", "kind4", "kind5", "kind6",
+            "order", "rail", "gallery", "design", "preview", "tab", "folder", "list", "art",
+            "drag", "edge", "multi", "kind1", "kind2", "kind3", "kind4", "kind5", "kind6",
         ] {
             SCENE.with_borrow_mut(|v| *v = Some(Scene::default()));
             let f = fixture(w, lang);
@@ -280,7 +280,10 @@ fn export_channel_tabs() {
             unsafe { draw::mount(&BUILDERS, &Words, 128, &f.panel) }.unwrap();
             match kind {
                 s if s.starts_with("kind")
-                    || matches!(s, "gallery" | "design" | "art" | "preview") =>
+                    || matches!(
+                        s,
+                        "order" | "rail" | "gallery" | "design" | "art" | "preview"
+                    ) =>
                 {
                     editor::sample(&b, &f, kind, h)
                 }

@@ -2,12 +2,16 @@
 use super::*;
 use crate::ui::channel_tabs::{MenuLayout, Route, Tabs};
 #[derive(Clone, Default)]
-pub(in super::super) struct Preview(Vec<List>);
+pub(in super::super) struct Preview {
+    lists: Vec<List>,
+    width: f32,
+}
 impl Preview {
     pub(in super::super) fn build(
         t: &[String],
         menus: &[MenuLayout],
         kind: usize,
+        rail: bool,
         w: f32,
         h: f32,
     ) -> Self {
@@ -28,7 +32,11 @@ impl Preview {
         let routes: Vec<_> = tabs.book.tabs.iter().map(|v| v.route).collect();
         tabs.book
             .save_copies(&routes[..routes.len().min(2)], Some(0), 0);
-        tabs.library(Library::Divider(1));
+        tabs.library(if rail {
+            Library::Rail(1)
+        } else {
+            Library::Divider(1)
+        });
         let controls = [
             Edit(Action::Select(1)),
             OpenFavorite(0),
@@ -59,8 +67,12 @@ impl Preview {
         let (k, rows) = actions::for_selection(&f, controls[kind], picked);
         let rows = actions::layout(&f, k, rows);
         let mut root = List::new(0., 0., rows, w, h);
-        root.x = (w - root.width) * 0.5;
-        Self(vec![root])
+        // Single-column layouts reserve the left side for the open child.
+        root.x = (w - root.width) * if w > 316. { 1. } else { 0.5 };
+        Self {
+            lists: vec![root],
+            width: w,
+        }
     }
     pub(in super::super) fn focus(
         &mut self,
@@ -69,19 +81,19 @@ impl Preview {
         left: f32,
         h: f32,
     ) -> (bool, Option<u8>) {
-        let Some(level) = self.0.iter().rposition(|v| v.contains(x, y)) else {
-            self.0.truncate(1);
-            if let Some(root) = self.0.first_mut() {
+        let Some(level) = self.lists.iter().rposition(|v| v.contains(x, y)) else {
+            self.lists.truncate(1);
+            if let Some(root) = self.lists.first_mut() {
                 root.hover = None;
             }
             return (false, None);
         };
-        let list = &self.0[level];
+        let list = &self.lists[level];
         let Some((i, top)) = list.hit(x, y) else {
             return (true, None);
         };
         let id = if level == 0
-            || self.0[..level].iter().all(|l| {
+            || self.lists[..level].iter().all(|l| {
                 l.hover
                     .is_some_and(|i| matches!(l.rows[i].id, None | Some(27)))
             }) {
@@ -89,17 +101,21 @@ impl Preview {
         } else {
             None
         };
-        let width = left + self.0[0].x * 2. + self.0[0].width;
+        let width = left + self.width;
         if list.hover != Some(i) {
-            self.0.truncate(level + 1);
-            let list = &mut self.0[level];
+            self.lists.truncate(level + 1);
+            let list = &mut self.lists[level];
             list.hover = Some(i);
             if let Command::Choices(rows) = &list.rows[i].command {
                 let mut parent = list.clone();
                 parent.x += left;
                 let mut child = parent.child(rows.clone(), top, width, h);
+                if parent.x >= 154. && child.x + child.width > parent.x && child.x < parent.x {
+                    child.width = child.width.min(parent.x - 6.);
+                    child.x = parent.x - child.width;
+                }
                 child.x -= left;
-                self.0.push(child);
+                self.lists.push(child);
             }
         }
         (true, id)
@@ -109,9 +125,20 @@ impl Preview {
         b: &Builders,
         x: f32,
         y: f32,
+        highlight: Option<u8>,
         children: &mut Vec<Child>,
     ) -> Option<()> {
-        for list in &self.0 {
+        for list in &self.lists {
+            let mut styled;
+            let list = if let Some(id) = highlight
+                && let Some(i) = list.rows.iter().position(|r| r.id == Some(id))
+            {
+                styled = list.clone();
+                styled.hover = Some(i);
+                &styled
+            } else {
+                list
+            };
             // SAFETY: use ordinary popup blocks without mounting listeners or executing actions.
             let child = unsafe { layer(b, list, &Panel::default()) }?;
             let wrapper = Block {
@@ -140,8 +167,8 @@ mod tests {
     #[test]
     fn examples_cover_all_contexts_without_repeated_separator_actions() {
         for kind in 0..7 {
-            let p = Preview::build(&labels(), &[], kind, 340., 900.);
-            let root = &p.0[0];
+            let p = Preview::build(&labels(), &[], kind, false, 340., 900.);
+            let root = &p.lists[0];
             assert!(root.rows.len() >= 3, "empty example for {kind}");
             let ids: Vec<_> = root.rows.iter().filter_map(|r| r.id).collect();
             for row in &root.rows {
@@ -158,23 +185,43 @@ mod tests {
         }
     }
     #[test]
+    fn narrow_examples_keep_the_parent_label_visible() {
+        let mut p = Preview::build(&labels(), &[], 0, false, 420., 340.);
+        let x = p.lists[0].x;
+        assert_eq!(
+            p.focus(x + 20., PAD + ROW * 2. + 10., 12., 340.),
+            (true, Some(28))
+        );
+        let child = &p.lists[1];
+        assert!(child.x >= -12. && child.x + child.width <= x);
+    }
+    #[test]
+    fn divider_examples_do_not_mix_shelf_and_strip_actions() {
+        for rail in [true, false] {
+            let p = Preview::build(&labels(), &[], 3, rail, 320., 500.);
+            let has = |id| p.lists[0].rows.iter().any(|r| r.id == Some(id));
+            assert_eq!(has(16), rail);
+            assert_eq!(has(15), !rail);
+        }
+    }
+    #[test]
     fn edited_submenu_drills_down_and_returns_the_original_command_id() {
         let mut m = actions::defaults(0);
         m.rows[0].nested = true;
         m.rows[0].title = "My copy".into();
         m.rows[1].hidden = true;
-        let mut p = Preview::build(&labels(), &[m], 0, 320., 500.);
-        let r = &p.0[0];
+        let mut p = Preview::build(&labels(), &[m], 0, false, 320., 500.);
+        let r = &p.lists[0];
         assert!(!r.rows.iter().any(|row| row.id == Some(62)));
         let y = r.height() - PAD - 10.;
         assert_eq!(p.focus(160., y, 320., 500.), (true, Some(27)));
-        let child = &p.0[1];
+        let child = &p.lists[1];
         assert_eq!(child.rows[0].label, "My copy");
         assert_eq!(
             p.focus(child.x + 12., child.y + 12., 320., 500.),
             (true, Some(0))
         );
         assert!(!p.focus(-310., -1., 320., 500.).0);
-        assert_eq!(p.0.len(), 1);
+        assert_eq!(p.lists.len(), 1);
     }
 }

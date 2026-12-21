@@ -58,7 +58,14 @@ def main():
                 page.set_content(path.read_text(encoding="utf-8"))
                 page.evaluate("document.fonts.ready")
                 name = f"{path.stem}-{int(scale*100)}"
-                report[name] = page.evaluate(CHECK)
+                issues = page.evaluate(CHECK)
+                # Full command names are expected in these fixtures. Channel
+                # labels carry a # and the overflow row is a single ellipsis.
+                report[name] = [
+                    ["shortened command" if kind == "ellipsis" and value != "…"
+                     and "#" not in value else kind, value]
+                    for kind, value in issues
+                ]
                 page.screenshot(path=str(folder / f"{name}.png"))
             page.close()
         browser.close()

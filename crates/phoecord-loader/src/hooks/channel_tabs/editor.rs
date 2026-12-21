@@ -391,6 +391,7 @@ impl Draft {
             |m| m.dirty,
         );
         let required = match op {
+            Op::Tool(Tool::Reset) => self.design.as_ref().is_some_and(|m| m.customized()),
             Op::Cancel => dirty || self.gallery != f.book.gallery,
             Op::SaveLibrary => dirty,
             Op::Delete => true,
@@ -429,7 +430,7 @@ impl Draft {
             m.refresh();
         }
         // Text does not affect geometry. Cache hit rectangles for mouse moves.
-        let empty = vec![String::new(); 118];
+        let empty = vec![String::new(); 120];
         self.hits = self
             .tiles(&empty)
             .into_iter()
@@ -784,6 +785,7 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
         Cancel => *guard = None,
         Tool(action) => {
             if let Some(m) = &mut d.design {
+                d.hover = None;
                 m.change(action);
                 d.layout();
             }
@@ -1002,7 +1004,7 @@ unsafe fn layer(builders: &Builders, d: &Draft, t: &[String]) -> Option<Child> {
     }
     let (w, h) = if let Some(m) = &d.design {
         // SAFETY: render with current frame's builders only.
-        unsafe { m.overlay(builders, &mut children) }?;
+        unsafe { m.overlay(builders, d.hover, &mut children) }?;
         (m.w, m.h)
     } else {
         (W, H)
@@ -1092,16 +1094,25 @@ pub(super) fn sample(b: &Bridge, f: &Snapshot, kind: &str, height: f32) {
     }
     let (x, y) = d.resize(f, height);
     if let Some(m) = d.design.as_mut() {
+        if kind == "rail" {
+            m.change(Tool::Category(3));
+            m.change(Tool::Example(16));
+            if m.w < 592. {
+                m.change(Tool::Switch);
+            }
+            m.refresh();
+        }
+        if kind == "order" {
+            d.pressed = Some(Op::Tool(Tool::Row(2)));
+            d.hover = Some(Op::Tool(Tool::Row(5)));
+        }
         if kind == "preview" {
             if m.w < 592. {
                 m.change(Tool::Switch);
             }
             m.change(Tool::More);
             m.refresh();
-            m.focus(
-                if m.w < 592. { m.w / 2. } else { m.w - 146. },
-                if m.w >= 780. { 126. } else { 176. },
-            );
+            m.focus(m.w - 146., if m.w >= 780. { 126. } else { 176. });
         }
         if let Some(i) = kind.strip_prefix("kind") {
             m.change(Tool::Category(i.parse().unwrap()));

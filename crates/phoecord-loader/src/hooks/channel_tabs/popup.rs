@@ -1146,7 +1146,14 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
             children.push(unsafe { draw::make(builders, row) }?);
             continue;
         }
-        let label = draw::clipped(&item.label, list.width - 58., 13.);
+        // Below normal menu width, spend less of the child on empty gutters.
+        let (inset, gap) = if list.width < 180. {
+            (4., 4.)
+        } else {
+            (9., 8.)
+        };
+        let room = list.width - 2. * (list.pad + inset) - 18. - gap - 2.;
+        let label = draw::clipped(&item.label, room, 13.);
         let icon = if matches!(item.command, Command::Choices(_)) {
             "›"
         } else {
@@ -1225,11 +1232,7 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
                     builders,
                     Block {
                         style,
-                        children: &[Child::Text(intern(&draw::clipped(
-                            note,
-                            list.width - 58.,
-                            11.,
-                        ))?)],
+                        children: &[Child::Text(intern(&draw::clipped(note, room, 11.))?)],
                         ..Block::default()
                     },
                 )
@@ -1254,8 +1257,8 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
                 align: Some(Align::Center),
                 width: Some(Length::Fraction(1.)),
                 height: Some(Length::Px(item.height)),
-                padding: Some(Edges::xy(9., 0.)),
-                gap: Some(8.),
+                padding: Some(Edges::xy(inset, 0.)),
+                gap: Some(gap),
                 radius: Some(4.),
                 pointer: true,
                 text_size: Some(13.),
@@ -1275,7 +1278,11 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
             flex: Some(Direction::Column),
             width: Some(Length::Px(list.width)),
             height: Some(Length::Px(list.height())),
-            padding: Some(Edges::xy(list.pad, list.pad)),
+            border: Some(crate::hooks::style::Border {
+                width: 1.,
+                color: Hsla::rgb(0x383a40, 1.),
+            }),
+            padding: Some(Edges::xy(list.pad - 1., list.pad - 1.)),
             gap: Some(list.gap),
             background: Some(Hsla::rgb(0x18191c, 1.)),
             radius: Some(if list.gap > 0. { 4. } else { 8. }),

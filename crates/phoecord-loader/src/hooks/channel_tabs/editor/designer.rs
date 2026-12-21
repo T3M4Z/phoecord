@@ -33,6 +33,7 @@ pub(super) struct Design {
     single_preview: bool,
     labels: std::sync::Arc<[String]>,
     preview: Preview,
+    notes: std::collections::BTreeMap<(usize, u8), String>,
 }
 impl Design {
     pub(super) fn new(f: &Snapshot) -> Self {
@@ -48,7 +49,11 @@ impl Design {
             single_preview: false,
             labels: f.panel.menu.clone().into(),
             preview: Preview::default(),
+            notes: Default::default(),
         }
+    }
+    pub(super) fn customized(&self) -> bool {
+        self.menus[self.kind] != defaults(self.kind as u8)
     }
     pub(super) fn saved(&self) -> Vec<MenuLayout> {
         self.menus
@@ -92,11 +97,13 @@ impl Design {
                 return;
             }
             Reset => {
+                self.notes.retain(|(kind, _), _| *kind != self.kind);
                 self.menus[self.kind] = defaults(self.kind as u8);
                 self.selected = 0;
             }
             Restore => {
                 let id = self.current().id;
+                self.notes.remove(&(self.kind, id));
                 *self.current() = defaults(self.kind as u8)
                     .rows
                     .into_iter()
@@ -111,12 +118,12 @@ impl Design {
             Line => self.current().line = !self.current().line,
             More => self.current().nested = !self.current().nested,
             Note => {
-                let r = self.current();
-                r.note = if r.note.as_deref() == Some("") {
-                    None
-                } else {
-                    Some(String::new())
-                };
+                let key = (self.kind, self.current().id);
+                if self.current().note.as_deref() == Some("") {
+                    self.current().note = self.notes.remove(&key);
+                } else if let Some(old) = self.current().note.replace(String::new()) {
+                    self.notes.insert(key, old);
+                }
             }
             _ => return,
         }
@@ -141,11 +148,15 @@ impl Design {
             self.w - 12. - (self.w * 0.47).min(316.)
         }
     }
+    fn rail(&self) -> bool {
+        self.kind == 3 && self.menus[3].rows[self.selected].id == 16
+    }
     pub(super) fn refresh(&mut self) {
         self.preview = Preview::build(
             &self.labels,
             &self.menus,
             self.kind,
+            self.rail(),
             self.w - self.left() - 12.,
             self.h - self.top() - 10.,
         );
@@ -203,14 +214,18 @@ impl Design {
             } else {
                 22
             }],
-            if d.confirm.is_some() { 0xa13a49 } else { 0 },
+            if d.confirm == Some(Op::Cancel) {
+                0xa13a49
+            } else {
+                0
+            },
         );
         tile(w - small - 12., 10., small, 30., Op::Save, &t[21], ACCENT);
         tile(12., 48., w - 24., 1., info, "", 0x393b42);
         if self.wide() {
             tile(12., 51., 144., 24., info, &t[114], 0);
         }
-        for (i, k) in KINDS.iter().enumerate() {
+        for (i, kind) in [0, 1, 2, 3, 6, 4, 5].into_iter().enumerate() {
             let (x, y, cw, ch) = if self.wide() {
                 (12., top + i as f32 * 36., 148., 33.)
             } else {
@@ -228,9 +243,9 @@ impl Design {
                 y,
                 cw,
                 ch,
-                Op::Tool(Category(i)),
-                &t[*k],
-                if i == self.kind { ACCENT } else { 0 },
+                Op::Tool(Category(kind)),
+                &t[KINDS[kind]],
+                if kind == self.kind { ACCENT } else { 0 },
             );
         }
         if compact {
@@ -245,7 +260,12 @@ impl Design {
             );
         }
         if self.example() {
-            tile(left, top - 25., w - left - 12., 24., info, &t[111], 0);
+            let sample = if self.kind == 3 {
+                &t[if self.rail() { 80 } else { 32 }]
+            } else {
+                &t[111]
+            };
+            tile(left, top - 25., w - left - 12., 24., info, sample, 0);
             tile(
                 left - 3.,
                 top - 2.,
@@ -259,10 +279,14 @@ impl Design {
         if compact && self.single_preview {
             return out;
         }
-        tile(side, top - 25., area, 24., info, &t[96], 0);
+        tile(side, top - 25., area - 56., 24., info, &t[96], 0);
+        tile(end - 43., top - 25., 45., 24., info, &t[118], 0);
         let rows = &self.menus[self.kind].rows;
-        let props = h - 97.;
-        let pitch = ((props - top - 6.) / 10.).clamp(19., 33.);
+        let count = rows.len() as f32;
+        let pitch = ((h - 103. - top) / count).clamp(19., 34.);
+        let bottom = top + count * pitch;
+        let caption = h - bottom >= 134.;
+        let props = (bottom + if caption { 34. } else { 9. }).min(h - 97.);
         for (i, r) in rows.iter().enumerate() {
             let y = top + i as f32 * pitch;
             let title = if r.title.is_empty() {
@@ -272,7 +296,16 @@ impl Design {
             };
             let text = format!("≡   {}{}", if r.nested { "›  " } else { "" }, title);
             let selected = self.selected == i;
-            let bg = if selected { active } else { 0 };
+            let linked = d.hover == Some(Op::Tool(Example(r.id)));
+            let bg = if d.pressed == Some(Op::Tool(Row(i))) {
+                ACCENT
+            } else if linked {
+                0x444969
+            } else if selected {
+                active
+            } else {
+                0
+            };
             let dropping =
                 matches!(d.pressed, Some(Op::Tool(Row(_)))) && d.hover == Some(Op::Tool(Row(i)));
             tile(side, y, area - 31., pitch - 2., Op::Tool(Row(i)), &text, bg);
@@ -299,6 +332,22 @@ impl Design {
             }
         }
         let r = &rows[self.selected];
+        if caption {
+            let name = if r.title.is_empty() {
+                &t[r.id as usize]
+            } else {
+                &r.title
+            };
+            tile(
+                side,
+                props - 32.,
+                area,
+                24.,
+                info,
+                &format!("{}  ·  {}", t[119], name),
+                0,
+            );
+        }
         let col = area / 3.;
         tile(side, props - 5., area, 1., info, "", 0x44464e);
         for (n, (op, id, on)) in [
@@ -389,8 +438,16 @@ impl Design {
             area * 0.5 - 2.,
             28.,
             Op::Tool(Reset),
-            &t[109],
-            0,
+            &t[if d.confirm == Some(Op::Tool(Reset)) {
+                66
+            } else {
+                109
+            }],
+            if d.confirm == Some(Op::Tool(Reset)) {
+                0x983644
+            } else {
+                0
+            },
         );
         out
     }
@@ -400,7 +457,10 @@ impl Design {
         let heading = v.op == Op::Tool(Heading);
         let info = v.op == Op::Tool(Info);
         let row = matches!(v.op, Op::Tool(Row(_)));
-        let left = heading || row || info || self.wide() && matches!(v.op, Op::Tool(Category(_)));
+        let left = heading
+            || row
+            || (info && w > 50.)
+            || self.wide() && matches!(v.op, Op::Tool(Category(_)));
         let muted =
             info || matches!(v.op,Op::Tool(Row(i)|Show(i)) if self.menus[self.kind].rows[i].hidden);
         let hover = d.hover == Some(v.op) && !info && !heading;
@@ -446,10 +506,24 @@ impl Design {
             draw::clipped(&v.text, w - 2. * pad, size),
         )
     }
-    pub(super) unsafe fn overlay(&self, b: &Builders, children: &mut Vec<Child>) -> Option<()> {
+    pub(super) unsafe fn overlay(
+        &self,
+        b: &Builders,
+        hover: Option<Op>,
+        children: &mut Vec<Child>,
+    ) -> Option<()> {
         if self.example() {
+            let highlight = match hover {
+                Some(Op::Tool(Tool::Row(i) | Tool::Show(i))) => {
+                    self.menus[self.kind].rows.get(i).map(|row| row.id)
+                }
+                _ => None,
+            };
             // SAFETY: same frame, only inert example blocks.
-            unsafe { self.preview.paint(b, self.left(), self.top(), children) }?;
+            unsafe {
+                self.preview
+                    .paint(b, self.left(), self.top(), highlight, children)
+            }?;
         }
         Some(())
     }

@@ -5,7 +5,7 @@ use crate::ui::channel_tabs::{Entry, LIMIT, MenuLayout, MenuRow};
 pub(in super::super) const KINDS: [usize; 7] = [85, 86, 40, 87, 88, 89, 105];
 // Stable label slots in Panel::menu. Append new labels, never renumber shipped slots.
 const CATALOG: [&[u8]; 7] = [
-    &[0, 62, 28, 60, 3, 5, 10, 24, 80, 83],
+    &[0, 62, 28, 60, 3, 5, 10, 80, 24, 83],
     &[23, 15, 61, 32, 81, 14, 83],
     &[17, 47, 82, 15, 32, 81, 57, 83],
     &[15, 16, 32, 81, 33, 83],
