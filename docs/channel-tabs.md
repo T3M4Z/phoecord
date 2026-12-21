@@ -8,6 +8,10 @@ ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.co
 
 Branched from RC13 handoff `6ea84d68`. [Russian usage notes and offline gallery](channel-tabs-rc14/README.md) · [Windows installation and acceptance](../scripts/package/channel-tabs.ru.md). Profile version 7, previous shortcuts and the existing mount contract remain unchanged.
 
+[Published Windows pre-release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.0.0-rc.14) at `1774b8867cab`. [Packaging](https://github.com/T3M4Z/phoecord/actions/runs/50839034861), [Windows coexistence tests](https://github.com/T3M4Z/phoecord/actions/runs/50839034815) and [offline review](https://github.com/T3M4Z/phoecord/actions/runs/50839034828) passed. Downloaded all four assets from the draft and verified digests, SHA256SUMS, ZIP integrity, checker, instructions, BUILD.txt and three AMD64 binaries with the embedded version. Verified published tag and pre-release state. ZIP SHA-256 `4380f07d7227de9ccdb8187d0b19f741fcc80d908c3debebae96e004ab63c097`.
+
+Local results include 74 ChannelTabs loader tests, separate capture exporter, related suites, eight Python checks, formatting, generated decisions and workspace Clippy with warnings denied. Localization passes with the existing Polish gui-phase-shortcut-mac warning. The post-build commits only change documentation and synthetic references.
+
 | Finding | RC14 decision |
 |---|---|
 | A project kept in a folder required opening all its chats into the current workspace to reuse them. Saving a different workspace required switching into it. | Copy an entire folder into a new background workspace or snapshot any workspace as a new folder. Both use the same style draft. Validate the complete copy before committing. Traverse subfolders in order, keep the first occurrence of a chat, start with plain tabs and leave the source alone. |
