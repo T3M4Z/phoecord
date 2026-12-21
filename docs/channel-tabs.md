@@ -8,6 +8,10 @@ ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.co
 
 RC12 starts at `0431a360`. Account data remains at v6. No new Phoenix addresses, input hooks, updater changes or privileged operations. See the [Russian live checklist](../scripts/package/channel-tabs.ru.md) and [offline examples](channel-tabs-rc12/README.md).
 
+[Published Windows x86_64 pre-release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.0.0-rc.12) at `fa2a3d4125e0`. Both [Windows packaging](https://github.com/T3M4Z/phoecord/actions/runs/50777365856) and [native menu tests](https://github.com/T3M4Z/phoecord/actions/runs/50777366025) passed. Downloaded ZIP SHA-256 `78ac6331c15a99f51543d3388649350ecd0bb03b026fb250b8dc80a51e8747d7`. Verified the tag, release digests, SHA256SUMS, ZIP integrity, embedded instructions, checker, BUILD.txt and three AMD64 binaries containing `1.0.0-rc.12+gfa2a3d4125e0`.
+
+Local checks passed for 63 loader tests filtered by channel_tabs, the separate visual exporter, eight diagnostic tests, related suites, formatting, localization and workspace Clippy. The existing Polish gui-phase-shortcut-mac localization warning remains. After the narrow submenu padding fix, only the two expected 460×480 preview frames changed. Re-rendering all 180 scenes at the two densities combined gave zero geometry warnings and matched the 16 retained references. Chromium uses fallback glyphs and can show a missing glyph for icons such as the outgoing arrow.
+
 ### Findings from all 17 RC11 captures
 
 The original images stayed outside Git. Their order is useful for repeating this review.
