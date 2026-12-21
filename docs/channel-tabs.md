@@ -8,6 +8,10 @@ ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.co
 
 Based on RC12 handoff `2399bba7`. [Russian usage notes and synthetic gallery](channel-tabs-rc13/README.md) · [Windows installation and acceptance](../scripts/package/channel-tabs.ru.md).
 
+[Published Windows pre-release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.0.0-rc.13) at `139b1c66d93e`. Checked [packaging](https://github.com/T3M4Z/phoecord/actions/runs/50794744931), [Windows menus](https://github.com/T3M4Z/phoecord/actions/runs/50794745029) and [offline visuals](https://github.com/T3M4Z/phoecord/actions/runs/50794745297). Confirmed remote tag, all four downloaded digests, SHA256SUMS, ZIP integrity, checker, guide and the embedded build in three AMD64 binaries. ZIP SHA-256 `f64a91189d639d6086a1bc4338fbe92b9cf941c629025e06bef9c96b52eef397`.
+
+Local verification passed 69 ChannelTabs loader tests plus the separately invoked capture exporter, related suites, eight Python checks, formatting, generated decisions and workspace Clippy with warnings denied. Localization passes with the existing Polish gui-phase-shortcut-mac warning. The post-build commits only document results and synthetic references.
+
 ### Design and technical review
 
 - The [Zen workspace tests](https://github.com/zen-browser/desktop/blob/dev/src/zen/tests/spaces/browser_basic_workspaces.js) illustrate independent tab sets. The [VS Code quick access provider](https://github.com/microsoft/vscode/blob/main/src/vs/platform/quickinput/browser/commandsQuickAccess.ts) matches labels and aliases. Here one compact entry opens an account-local search, workspace switcher, commands and recent tabs. Matching is case-insensitive, token-based and stable within each rank. No external indexing. Keyboard text uses ToUnicode within the existing focused Windows message path. IME composition, dead keys, native keyboard conflicts and actual composer focus still need live checks.
