@@ -44,6 +44,7 @@ pub(super) struct Session {
     pub tabs: Tabs,
     bar: Bar,
     options: Options,
+    background_cursor: usize,
     data: HashMap<Route, Channel>,
     saved: Option<Book>,
     save_failed: bool,
@@ -62,6 +63,7 @@ impl Session {
             tabs: Tabs::start(saved.clone().unwrap_or_default()),
             bar: Bar::default(),
             options,
+            background_cursor: 0,
             data: HashMap::new(),
             save_failed: saved.is_none(),
             saved,
@@ -264,31 +266,40 @@ impl Session {
     }
 
     pub fn refresh(&mut self, lookup: &Lookup<'_>) {
-        self.data.clear();
-        let hidden: std::collections::HashSet<_> = self
+        // A busy cache must not impose hundreds of additional SQLite timeouts
+        // on navigation. Read visible routes first, then rotate the background
+        // scan. Only display counters explicitly marked as cache estimates.
+        let book = &self.tabs.book;
+        let mut seen = std::collections::HashSet::new();
+        let visible: Vec<_> = book
             .tabs
-            .book
-            .others
             .iter()
-            .flat_map(|s| s.tabs.iter().map(|t| t.route))
-            .chain(self.tabs.book.recent.iter().map(|r| r.1.route))
+            .map(|t| t.route)
+            .chain(book.favorites.iter().copied())
+            .filter(|r| seen.insert(*r))
             .collect();
-        // Duplicates share their label and read state.
-        for i in 0..self.tabs.book.favorites.len() {
-            let route = self.tabs.book.favorites[i];
-            if !self.data.contains_key(&route) {
-                self.refresh_one(route, lookup);
-            }
+        let hidden: Vec<_> = book
+            .recent
+            .iter()
+            .map(|r| r.1.route)
+            .chain(
+                book.others
+                    .iter()
+                    .flat_map(|s| s.tabs.iter().map(|t| t.route)),
+            )
+            .filter(|r| seen.insert(*r))
+            .collect();
+        self.data.retain(|route, _| seen.contains(route));
+        for route in visible {
+            self.refresh_one(route, lookup);
         }
-        for i in 0..self.tabs.book.tabs.len() {
-            let route = self.tabs.book.tabs[i].route;
-            if !self.data.contains_key(&route) {
-                self.refresh_one(route, lookup);
-            }
-        }
-        for route in hidden {
-            if !self.data.contains_key(&route) {
-                self.refresh_one(route, lookup);
+        let start = std::time::Instant::now();
+        for _ in 0..hidden.len() {
+            let i = self.background_cursor % hidden.len();
+            self.background_cursor = i + 1;
+            self.refresh_one(hidden[i], lookup);
+            if start.elapsed() >= std::time::Duration::from_millis(40) {
+                break;
             }
         }
     }

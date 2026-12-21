@@ -293,6 +293,7 @@ fn export_channel_tabs() {
             "rail",
             "gallery",
             "design",
+            "branch",
             "preview",
             "tab",
             "folder",
@@ -337,7 +338,7 @@ fn export_channel_tabs() {
                 s if s.starts_with("kind")
                     || matches!(
                         s,
-                        "order" | "rail" | "gallery" | "design" | "art" | "preview"
+                        "order" | "rail" | "gallery" | "design" | "branch" | "art" | "preview"
                     ) =>
                 {
                     editor::sample(&b, &f, kind, h)

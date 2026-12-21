@@ -232,7 +232,11 @@ impl Driver {
                     session.tabs.pending = None;
                 }
                 let before = session.tabs.shown;
-                let pending = session.switching.map(|v| v.1).or(session.tabs.pending);
+                let pending = session
+                    .switching
+                    .filter(|v| v.2 == route)
+                    .map(|v| v.1)
+                    .or(session.tabs.pending);
                 self.resume = session
                     .observe(route, lookup)
                     .map(|target| (target, now + REFRESH));
@@ -262,6 +266,8 @@ impl Driver {
         if matches!(message, Some(Message::Action(..))) && options.diagnostics {
             (bridge.log)("channel tabs: input dequeued");
         }
+        #[allow(unused_mut)]
+        let mut replacing = false;
         if let Some(Message::Action(revision, input)) = message
             && let Some(view) = previous.as_ref()
             && view.revision == revision
@@ -277,7 +283,13 @@ impl Driver {
             session.notice_clear();
             match input {
                 #[cfg(any(windows, test))]
-                Input::Work(action) => request = session.work(action, &self.root),
+                Input::Work(action) => {
+                    replacing = matches!(
+                        action,
+                        super::session::Work::Undo | super::session::Work::Replace
+                    );
+                    request = session.work(action, &self.root);
+                }
                 #[cfg(any(windows, test))]
                 Input::Personal(target, style, gallery) => session.personal(target, style, gallery),
                 #[cfg(windows)]
@@ -386,12 +398,15 @@ impl Driver {
         // Keep one account-local checkpoint for destructive collection edits.
         if let Some(v) = previous.as_ref()
             && v.account == user
-            && v.channel == pane.channel
-            && (v.book.favorites.len() > session.tabs.book.favorites.len()
-                || v.book.groups.len() > session.tabs.book.groups.len()
-                || v.book.others.len() > session.tabs.book.others.len())
+            && v.book != session.tabs.book
         {
-            session.undo = Some(v.book.clone());
+            // A whole-book checkpoint must never silently discard later edits.
+            session.undo = (!replacing
+                && v.channel == pane.channel
+                && (v.book.favorites.len() > session.tabs.book.favorites.len()
+                    || v.book.groups.len() > session.tabs.book.groups.len()
+                    || v.book.others.len() > session.tabs.book.others.len()))
+            .then(|| v.book.clone());
         }
         // The first observation can precede the first successful mount.
         // Never navigate at startup if the UI is absent or incompatible.

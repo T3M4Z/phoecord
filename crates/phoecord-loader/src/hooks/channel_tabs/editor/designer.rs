@@ -15,6 +15,7 @@ pub(super) enum Tool {
     Line,
     More,
     Note,
+    History(bool),
     Reset,
     Restore,
     Switch,
@@ -24,6 +25,8 @@ pub(super) enum Tool {
 }
 #[derive(Clone)]
 pub(super) struct Design {
+    undo: Vec<(MenuLayout, usize)>,
+    redo: Vec<(MenuLayout, usize)>,
     menus: Vec<MenuLayout>,
     kind: usize,
     selected: usize,
@@ -38,6 +41,8 @@ pub(super) struct Design {
 impl Design {
     pub(super) fn new(f: &Snapshot) -> Self {
         Self {
+            undo: vec![],
+            redo: vec![],
             menus: (0..KINDS.len())
                 .map(|i| merge(i as u8, &f.book.menus))
                 .collect(),
@@ -65,7 +70,50 @@ impl Design {
     pub(super) fn current(&mut self) -> &mut MenuRow {
         &mut self.menus[self.kind].rows[self.selected]
     }
+    pub(super) fn checkpoint(&mut self) {
+        if self.undo.len() >= 32 {
+            self.undo.remove(0);
+        }
+        self.undo
+            .push((self.menus[self.kind].clone(), self.selected));
+        self.redo.clear();
+    }
+    pub(super) fn history(&mut self, redo: bool) {
+        let (src, dst) = if redo {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        if let Some((before, selected)) = src.pop() {
+            let kind = before.kind as usize;
+            dst.push((
+                std::mem::replace(&mut self.menus[kind], before),
+                if kind == self.kind { self.selected } else { 0 },
+            ));
+            self.kind = kind;
+            self.selected = selected;
+            self.single_preview = false;
+        }
+    }
+    // A preview row supplies placement only, never its command or availability.
+    pub(super) fn place_by_example(&mut self, from: usize, id: u8) {
+        let rows = &self.menus[self.kind].rows;
+        let Some(at) = rows.iter().position(|r| r.id == id) else {
+            return;
+        };
+        if from >= rows.len() || from == at {
+            return;
+        }
+        let (nested, branch) = (rows[at].nested, rows[at].branch.clone());
+        self.reorder(from, at);
+        let row = self.current();
+        row.nested = nested;
+        row.branch = branch;
+    }
     pub(super) fn reorder(&mut self, a: usize, b: usize) {
+        if a != b {
+            self.checkpoint();
+        }
         let rows = &mut self.menus[self.kind].rows;
         if a >= rows.len() || b >= rows.len() {
             return;
@@ -79,7 +127,17 @@ impl Design {
     }
     pub(super) fn change(&mut self, action: Tool) {
         use Tool::*;
+        if matches!(
+            action,
+            Reset | Restore | Show(_) | Icon | Line | More | Note
+        ) {
+            self.checkpoint();
+        }
         match action {
+            History(redo) => {
+                self.history(redo);
+                return;
+            }
             Category(i) => {
                 self.kind = i;
                 self.selected = 0;
@@ -116,7 +174,11 @@ impl Design {
             }
             Icon => self.current().plain = !self.current().plain,
             Line => self.current().line = !self.current().line,
-            More => self.current().nested = !self.current().nested,
+            More => {
+                let r = self.current();
+                r.nested = !r.nested;
+                r.branch.clear();
+            }
             Note => {
                 let key = (self.kind, self.current().id);
                 if self.current().note.as_deref() == Some("") {
@@ -197,12 +259,32 @@ impl Design {
         tile(
             14.,
             9.,
-            w - 2. * small - 36.,
+            w - 2. * small - 104.,
             32.,
             Op::Tool(Heading),
             &t[84],
             0,
         );
+        for (redo, glyph) in [(false, "↶"), (true, "↷")] {
+            let available = if redo {
+                !self.redo.is_empty()
+            } else {
+                !self.undo.is_empty()
+            };
+            tile(
+                w - 2. * small - if redo { 52. } else { 86. },
+                10.,
+                30.,
+                30.,
+                if available {
+                    Op::Tool(History(redo))
+                } else {
+                    info
+                },
+                glyph,
+                if available { button } else { 0 },
+            );
+        }
         tile(
             w - 2. * small - 18.,
             10.,
@@ -283,7 +365,7 @@ impl Design {
         tile(end - 43., top - 25., 45., 24., info, &t[118], 0);
         let rows = &self.menus[self.kind].rows;
         let count = rows.len() as f32;
-        let pitch = ((h - 103. - top) / count).clamp(19., 34.);
+        let pitch = ((h - 103. - top) / count).clamp(16., 34.);
         let bottom = top + count * pitch;
         let caption = h - bottom >= 134.;
         let props = (bottom + if caption { 34. } else { 9. }).min(h - 97.);
@@ -361,7 +443,7 @@ impl Design {
             if op == Icon
                 && matches!(
                     r.id,
-                    28 | 60 | 15 | 61 | 81 | 82 | 83 | 97 | 102 | 106 | 108
+                    28 | 60 | 15 | 61 | 81 | 82 | 83 | 97 | 102 | 106 | 108 | 122
                 )
             {
                 tile(
@@ -381,7 +463,15 @@ impl Design {
                 col - 3.,
                 26.,
                 Op::Tool(op),
-                &format!("{} {}", if on { "✓" } else { "○" }, t[id]),
+                &format!(
+                    "{} {}",
+                    if on { "✓" } else { "○" },
+                    if op == More && !r.branch.is_empty() {
+                        &r.branch
+                    } else {
+                        &t[id]
+                    }
+                ),
                 if on { active } else { muted },
             );
         }
@@ -423,19 +513,20 @@ impl Design {
                 if hidden { active } else { button },
             );
         }
+        tile(side, props + 59., col - 3., 28., Op::Field(5), &t[151], 0);
         tile(
-            side,
+            side + col,
             props + 59.,
-            area * 0.5 - 2.,
+            col - 3.,
             28.,
             Op::Tool(Restore),
-            &t[112],
+            &t[152],
             0,
         );
         tile(
-            side + area * 0.5,
+            side + col * 2.,
             props + 59.,
-            area * 0.5 - 2.,
+            col - 3.,
             28.,
             Op::Tool(Reset),
             &t[if d.confirm == Some(Op::Tool(Reset)) {
@@ -466,6 +557,8 @@ impl Design {
         let hover = d.hover == Some(v.op) && !info && !heading;
         let size = if heading {
             17.
+        } else if h < 17. {
+            11.
         } else if row || v.op == Op::Save {
             13.
         } else if w < 112. || info {
@@ -521,10 +614,47 @@ impl Design {
             };
             // SAFETY: same frame, only inert example blocks.
             unsafe {
-                self.preview
-                    .paint(b, self.left(), self.top(), highlight, children)
+                self.preview.paint(
+                    b,
+                    self.left(),
+                    self.top(),
+                    highlight,
+                    self.menus[self.kind].rows[self.selected].id,
+                    children,
+                )
             }?;
         }
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn undo_across_categories_preserves_custom_branches_and_forks_history() {
+        let f = super::super::super::visual::fixture(820, "ru");
+        let mut m = Design::new(&f);
+        m.checkpoint();
+        let r = m.current();
+        r.nested = true;
+        r.branch = "Tools".into();
+        m.change(Tool::Category(1));
+        m.change(Tool::Show(0));
+        m.history(false);
+        assert_eq!(m.kind, 1);
+        m.history(false);
+        assert_eq!(m.kind, 0);
+        assert!(m.current().branch.is_empty());
+        m.history(true);
+        assert_eq!(m.current().branch, "Tools");
+        let id = m.current().id;
+        m.place_by_example(1, id);
+        assert_eq!(m.current().branch, "Tools");
+        m.history(false);
+        assert_eq!(m.current().id, id);
+        m.change(Tool::More);
+        assert!(m.current().branch.is_empty());
+        assert!(m.redo.is_empty());
     }
 }

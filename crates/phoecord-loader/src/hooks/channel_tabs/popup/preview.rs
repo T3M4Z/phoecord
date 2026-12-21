@@ -131,19 +131,18 @@ impl Preview {
         x: f32,
         y: f32,
         highlight: Option<u8>,
+        editing: u8,
         children: &mut Vec<Child>,
     ) -> Option<()> {
         for list in &self.lists {
-            let mut styled;
-            let list = if let Some(id) = highlight
+            let mut styled = list.clone();
+            styled.editing = Some(editing);
+            if let Some(id) = highlight
                 && let Some(i) = list.rows.iter().position(|r| r.id == Some(id))
             {
-                styled = list.clone();
                 styled.hover = Some(i);
-                &styled
-            } else {
-                list
-            };
+            }
+            let list = &styled;
             // SAFETY: use ordinary popup blocks without mounting listeners or executing actions.
             let child = unsafe { layer(b, list, &Panel::default()) }?;
             let wrapper = Block {

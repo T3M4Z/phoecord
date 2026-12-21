@@ -22,6 +22,7 @@ static DRAFT: Mutex<Option<Draft>> = Mutex::new(None);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone)]
 struct Draft {
+    initial: Group,
     personal: Option<super::session::Target>,
     design: Option<Design>,
     search: String,
@@ -104,6 +105,7 @@ fn begin(bridge: &Bridge, f: &Snapshot, index: u8, group: Group, design: Option<
     if !f.panel.private {
         let mut draft = Draft {
             personal: None,
+            initial: group.clone(),
             design,
             search: String::new(),
             token: NEXT.fetch_add(1, Ordering::Relaxed),
@@ -154,9 +156,16 @@ pub(super) fn field(bridge: &Bridge, rev: u64, key: u8, value: &str) {
         && d.rev == rev
     {
         if let Some(m) = &mut d.design {
-            if matches!(key, 3 | 4) && valid_name(value.trim()) {
+            if matches!(key, 3..=5)
+                && valid_name(value.trim())
+                && (key != 5 || value.trim().chars().count() <= 24)
+            {
+                m.checkpoint();
                 let row = m.current();
-                if key == 3 {
+                if key == 5 {
+                    row.nested = true;
+                    row.branch = value.trim().into();
+                } else if key == 3 {
                     row.title = value.trim().into();
                 } else {
                     row.note = Some(value.trim().into());
@@ -198,6 +207,7 @@ fn form(bridge: &Bridge, f: &Snapshot, key: u8) {
         1 => "#RRGGBB / R, G, B",
         3 => &t[103],
         4 => &t[90],
+        5 => &t[153],
         _ => "Star, User, Link, Image…",
     };
     let m = Modal::new(
@@ -380,7 +390,14 @@ pub(super) fn shortcut(bridge: &Bridge, f: &Snapshot, key: u8, mods: u8) {
             }
         }
         (b'Z', 1 | 3) | (b'Y', 1) if !d.busy && d.stroke.is_none() => {
-            d.history(bridge, key == b'Y' || mods == 3)
+            if let Some(m) = &mut d.design {
+                m.history(key == b'Y' || mods == 3);
+                d.confirm = None;
+                d.pressed = None;
+                d.layout();
+            } else {
+                d.history(bridge, key == b'Y' || mods == 3)
+            }
         }
         _ => return,
     }
@@ -418,10 +435,10 @@ impl Draft {
         }
     }
     fn warn(&mut self, f: &Snapshot, op: Op) -> bool {
-        let dirty = self.design.as_ref().map_or_else(
-            || f.book.groups.get(self.index as usize) != Some(&self.group),
-            |m| m.dirty,
-        );
+        let dirty = self
+            .design
+            .as_ref()
+            .map_or_else(|| self.initial != self.group, |m| m.dirty);
         let required = match op {
             Op::Tool(Tool::Reset) => self.design.as_ref().is_some_and(|m| m.customized()),
             Op::Cancel => dirty || self.gallery != f.book.gallery,
@@ -462,7 +479,7 @@ impl Draft {
             m.refresh();
         }
         // Text does not affect geometry. Cache hit rectangles for mouse moves.
-        let empty = vec![String::new(); 151];
+        let empty = vec![String::new(); 154];
         self.hits = self
             .tiles(&empty)
             .into_iter()
@@ -807,6 +824,10 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
             design.reorder(a, b);
             d.confirm = None;
             d.layout();
+        } else if let Some(Op::Tool(designer::Tool::Example(id))) = hit {
+            design.place_by_example(a, id);
+            d.confirm = None;
+            d.layout();
         }
         bridge.dirty.store(true, Ordering::Release);
         return true;
@@ -1141,6 +1162,9 @@ pub(super) fn sample(b: &Bridge, f: &Snapshot, kind: &str, height: f32) {
         open(b, f, 0);
     } else {
         design(b, f);
+    }
+    if kind == "branch" {
+        field(b, f.revision, 5, "Организация");
     }
     let mut d = state().take().unwrap();
     if kind == "gallery" {

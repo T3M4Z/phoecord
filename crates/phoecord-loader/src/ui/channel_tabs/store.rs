@@ -601,3 +601,21 @@ fn open_batch_checks_capacity_before_reordering() {
     assert!(b.open_routes(&[r(2), r(32), r(32)], 0, true));
     assert!(b.tabs[0].pinned && b.valid() && b.tabs.len() == 32);
 }
+
+#[test]
+fn legacy_rc12_menu_and_rails_survive_upgrade_and_first_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = br#"{"version":6,"account":42,"tabs":[],"selected":null,
+      "rails":[[0,0]],"menus":[{"kind":0,"rows":[{"id":0,"title":"Copy","hidden":false,
+       "line":false,"plain":false,"nested":true,"note":null}]}]}"#;
+    fs::write(path(dir.path(), 42), raw).unwrap();
+    let old = load(dir.path(), 42).unwrap();
+    let mut next = old.clone();
+    next.menus[0].rows[0].branch = "Tools".into();
+    save(dir.path(), 42, &next).unwrap();
+    assert_eq!(candidate(dir.path(), 42, true).unwrap(), old);
+    assert_eq!(load(dir.path(), 42).unwrap(), next);
+    assert_eq!(next.rails, [(0, 0)]);
+    next.menus[0].rows[0].nested = false;
+    assert!(!next.valid());
+}

@@ -49,6 +49,7 @@ pub(super) fn layout(f: &Snapshot, kind: u8, mut rows: Vec<Item>) -> Vec<Item> {
     let t = &f.panel.menu;
     let mut main = vec![];
     let mut more = vec![];
+    let mut branches: std::collections::HashMap<String, usize> = Default::default();
     for spec in merge(kind, &f.book.menus).rows {
         let Some(j) = rows.iter().position(|row| row.id == Some(spec.id)) else {
             continue;
@@ -70,7 +71,25 @@ pub(super) fn layout(f: &Snapshot, kind: u8, mut rows: Vec<Item>) -> Vec<Item> {
             row.icon = "";
         }
         row.height = if row.note.is_some() { 46. } else { ROW };
-        let target = if spec.nested { &mut more } else { &mut main };
+        // The first visible member anchors a named submenu. No empty branches,
+        // recursive user structures or changes to command capabilities.
+        let target =
+            if spec.nested && !spec.branch.is_empty() && !f.panel.private && spec.branch != t[27] {
+                let at = *branches.entry(spec.branch.clone()).or_insert_with(|| {
+                    let mut branch = Item::new(&spec.branch, "›", Command::Choices(vec![]));
+                    branch.line = spec.line && !main.is_empty();
+                    main.push(branch);
+                    main.len() - 1
+                });
+                let Command::Choices(children) = &mut main[at].command else {
+                    unreachable!()
+                };
+                children
+            } else if spec.nested {
+                &mut more
+            } else {
+                &mut main
+            };
         row.line = spec.line && !target.is_empty();
         target.push(row);
     }

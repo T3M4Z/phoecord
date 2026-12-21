@@ -675,6 +675,12 @@ impl Bar {
                 "cache",
                 "data",
                 "name-item",
+                "set-submenu",
+                "reset-one",
+                "branch-name",
+                "count-tabs",
+                "count-saved",
+                "count-folders",
             ]
             .iter()
             .map(|k| labels.get(&format!("channel-tabs-{k}")))

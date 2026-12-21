@@ -57,6 +57,8 @@ fn name(f: &Snapshot, r: Route) -> (String, String) {
                 if r.guild.is_some() { "#" } else { "@" },
                 r.channel % 10000
             )
+        } else if r.guild.is_some() {
+            format!("#{label}")
         } else {
             label
         },
@@ -142,7 +144,7 @@ fn rows(f: &Snapshot, page: usize, q: &str) -> Vec<Row> {
                         if here && b.selected == Some(tab.slot) {
                             "●"
                         } else {
-                            "#"
+                            "▤"
                         },
                         if here {
                             Go::Tab(tab.slot)
@@ -221,7 +223,7 @@ fn rows(f: &Snapshot, page: usize, q: &str) -> Vec<Row> {
                 t[142].clone(),
                 format!(
                     "{} {n}   {} {tabs}   {} {s}   {} {g}",
-                    t[125], t[85], t[86], t[40]
+                    t[125], t[154], t[155], t[156]
                 ),
                 "↓",
                 Go::Work(Work::Replace),
@@ -291,7 +293,7 @@ fn rows(f: &Snapshot, page: usize, q: &str) -> Vec<Row> {
             q.split_whitespace().all(|v| s.contains(v))
         });
         rows.sort_by_cached_key(|r| {
-            let s = r.title.to_lowercase();
+            let s = r.title.trim_start_matches(['#', '@']).to_lowercase();
             if s == q {
                 0
             } else if s.starts_with(&q) {
@@ -395,6 +397,12 @@ impl Hub {
     fn step(&mut self, by: isize, n: usize) {
         let last = self.rows.len().saturating_sub(1);
         self.focus = self.focus.saturating_add_signed(by).min(last);
+        if by.unsigned_abs() >= n {
+            self.first = self
+                .first
+                .saturating_add_signed(by)
+                .min(self.rows.len().saturating_sub(n));
+        }
         self.first = self
             .first
             .min(self.focus)
@@ -667,7 +675,7 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
         )?;
         cell(
             [50., y + 22., w - 68., 17.],
-            if armed { &t[144] } else { &row.detail },
+            &row.detail,
             11.,
             if selected { 0xd5dcff } else { muted },
             0,
@@ -679,7 +687,7 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
     }
     cell(
         [12., l.h - 34., w - 152., 28.],
-        &t[145],
+        if h.armed.is_some() { &t[144] } else { &t[145] },
         11.,
         muted,
         0,
@@ -787,8 +795,9 @@ mod tests {
         let b = Bridge::new(tx, Arc::new(|_| {}));
         let mut f = super::super::visual::fixture(640, "ru");
         let l = Layout::new(640, editor::window_height());
+        assert_eq!(rows(&f, 0, "диз")[0].title, "#дизайн-интерфейса");
         open(&b, &f, 0);
-        key(&b, &f, 0, "диз про");
+        key(&b, &f, 0, "дизайн-инт про");
         key(&b, &f, 13, "");
         assert!(matches!(
             rx.try_recv(),

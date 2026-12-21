@@ -443,6 +443,7 @@ struct List {
     x: f32,
     y: f32,
     rows: Vec<Item>,
+    editing: Option<u8>,
     hover: Option<usize>,
 }
 impl List {
@@ -487,6 +488,7 @@ impl List {
             x: x.clamp(0., (w - width).max(0.)),
             y,
             rows,
+            editing: None,
             hover: None,
         };
         list.y = y.clamp(0., (h - list.height()).max(0.));
@@ -1272,7 +1274,12 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
                 text_size: Some(13.),
                 text_color: Some(Hsla::rgb(fg, 1.)),
                 background: selected
-                    .then_some(Hsla::rgb(if item.danger { 0xda373c } else { 0x4752c4 }, 1.)),
+                    .then_some(Hsla::rgb(if item.danger { 0xda373c } else { 0x4752c4 }, 1.))
+                    .or_else(|| {
+                        list.editing
+                            .filter(|id| item.id == Some(*id))
+                            .map(|_| Hsla::rgb(0x35395a, 1.))
+                    }),
                 ..Style::default()
             },
             children: &[text, slot],

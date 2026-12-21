@@ -1,0 +1,40 @@
+name: ChannelTabs offline visual review
+on:
+  push:
+    branches: ['feat/channel-tabs-rc*']
+    paths:
+      - .github/workflows/channel-tabs-visual.yml
+      - scripts/channel_tabs_visual.py
+      - crates/phoecord-loader/src/hooks/channel_tabs/**
+      - crates/phoecord-loader/src/ui/channel_tabs*
+      - crates/phoecord-loader/src/ui/channel_tabs/**
+      - crates/phoecord-plugins/i18n/*/channel_tabs.ftl
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  captures:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev fonts-liberation
+          python3 -m pip install playwright pillow
+          python3 -m playwright install chromium
+      - run: python3 scripts/channel_tabs_visual.py captures --strict
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-channel-tabs
+          path: |
+            captures/*.png
+            captures/report.json
+          retention-days: 10

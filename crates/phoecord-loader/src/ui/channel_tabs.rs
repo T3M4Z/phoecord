@@ -140,6 +140,8 @@ pub struct MenuLayout {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MenuRow {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub branch: String,
     /// Append-only command id. Never a dispatch target.
     pub id: u8,
     pub hidden: bool,
@@ -156,6 +158,8 @@ pub fn valid_menus(m: &[MenuLayout]) -> bool {
                 && c.rows.len() <= 24
                 && c.rows.iter().enumerate().all(|(j, r)| {
                     !c.rows[..j].iter().any(|x| x.id == r.id)
+                        && (r.branch.is_empty()
+                            || r.nested && valid_name(&r.branch) && r.branch.chars().count() <= 24)
                         && [r.title.as_str(), r.note.as_deref().unwrap_or("")]
                             .iter()
                             .all(|s| s.is_empty() || valid_name(s))
