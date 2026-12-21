@@ -125,6 +125,7 @@ pub(super) struct Face<'a> {
     fallback: Option<Symbol>,
 }
 impl<'a> Face<'a> {
+    #[cfg(any(windows, test))]
     pub fn styled(style: &'a crate::ui::channel_tabs::Group, fallback: Option<Symbol>) -> Self {
         Self {
             color: style.tint(),
