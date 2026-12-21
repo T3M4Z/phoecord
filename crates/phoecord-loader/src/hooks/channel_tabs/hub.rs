@@ -7,408 +7,12 @@ use crate::hooks::{
     element::{Block, Builders, Child, intern},
     style::{Align, Direction, Edges, Hsla, Length, Style},
 };
-use crate::ui::channel_tabs::{Action, Entry, Route, bar::Control, spaces::SPACES};
+use crate::ui::channel_tabs::{Action, bar::Control};
 use std::{cell::RefCell, sync::atomic::Ordering};
 thread_local! {static HUB:RefCell<Option<Hub>>=const{RefCell::new(None)};}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Go {
-    Work(Work),
-    Edit(Target),
-    Tab(u8),
-    Bookmark(u8),
-    Folder(u8),
-    Menus,
-    OpenAll(u8),
-    StyleFolder(u8),
-    Duplicate,
-    Pin,
-    Close,
-}
-#[derive(Clone)]
-struct Row {
-    searchable: String,
-    title: String,
-    detail: String,
-    icon: &'static str,
-    go: Go,
-}
-impl Row {
-    fn in_section(&self, page: usize, searching: bool) -> bool {
-        let section = match self.go {
-            Go::Work(Work::Switch(_, None)) | Go::Edit(Target::New(_)) => 1,
-            Go::Tab(_) | Go::Work(Work::Switch(_, Some(_))) => 0,
-            Go::Bookmark(_) | Go::Folder(_) => 4,
-            Go::Work(Work::Recent(_)) => 3,
-            _ => 2,
-        };
-        if page == 0 {
-            searching || matches!(section, 0 | 4)
-        } else {
-            section == page
-        }
-    }
-    fn expandable(&self) -> bool {
-        matches!(self.go, Go::Work(Work::Switch(_, None)) | Go::Folder(_))
-    }
-    fn confirm(&self) -> bool {
-        matches!(
-            self.go,
-            Go::Work(Work::Remove(_) | Work::Replace | Work::Undo | Work::Reset(_))
-        )
-    }
-}
-fn name(f: &Snapshot, r: Route) -> (String, String) {
-    let (real, server) = f.panel.names.get(&r).cloned().unwrap_or_default();
-    let label = f
-        .book
-        .look(r)
-        .map(|g| g.name.clone())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| real.clone());
-    let detail = if label != real {
-        format!("{server}  {real}")
-    } else {
-        server
-    };
-    (
-        if label.is_empty() {
-            format!(
-                "{} · {:04}",
-                if r.guild.is_some() { "#" } else { "@" },
-                r.channel % 10000
-            )
-        } else if r.guild.is_some() {
-            format!("#{label}")
-        } else {
-            label
-        },
-        detail,
-    )
-}
-pub(super) fn space(f: &Snapshot, i: usize) -> String {
-    let g = f.book.space(i).0;
-    if g.name.is_empty() {
-        format!("{} {}", f.panel.menu[126], i + 1)
-    } else {
-        g.name.clone()
-    }
-}
-fn path(f: &Snapshot, mut e: Entry) -> String {
-    let mut names = vec![];
-    while let Some(i) = f.book.parent(e) {
-        names.push(f.book.groups[i as usize].name.as_str());
-        e = Entry::Group(i);
-    }
-    names.reverse();
-    names.join(" / ")
-}
-fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
-    let t = &f.panel.menu;
-    let b = &f.book;
-    let mut rows = vec![];
-    let mut add = |title: String, detail: String, icon, go| {
-        rows.push(Row {
-            searchable: format!("{title}\0{detail}").to_lowercase(),
-            title,
-            detail,
-            icon,
-            go,
-        })
-    };
-    if let Some(Go::Folder(i)) = scope {
-        let label = String::new();
-        let routes = b.folder_routes(i);
-        add(t[175].clone(), label.clone(), "▸", Go::Folder(i));
-        if !routes.is_empty() {
-            add(
-                t[17].clone(),
-                format!("{} · {}", t[155], routes.len()),
-                "↗",
-                Go::OpenAll(i),
-            );
-            if b.others.len() + 1 < SPACES {
-                add(
-                    t[157].clone(),
-                    t[163].clone(),
-                    "⧉",
-                    Go::Edit(Target::FromFolder(i)),
-                );
-            }
-        }
-        add(t[47].clone(), label, "✎", Go::StyleFolder(i));
-        for e in b.walk(Some(i)) {
-            if let Entry::Bookmark(id) = e {
-                let (title, context) = name(f, b.favorites[id as usize]);
-                add(
-                    title,
-                    format!("{}   {context}", path(f, e)),
-                    "★",
-                    Go::Bookmark(id),
-                );
-            }
-        }
-        return rows;
-    }
-    let scoped = match scope {
-        Some(Go::Work(Work::Switch(i, None))) => Some(i),
-        _ => None,
-    };
-    {
-        for i in 0..=b.others.len() {
-            if scoped.is_some_and(|s| s != i) {
-                continue;
-            }
-            let (g, tabs) = b.space(i);
-            let label = space(f, i);
-            if scoped.is_some() {
-                let label = String::new();
-                if i != b.current {
-                    add(
-                        t[176].clone(),
-                        label.clone(),
-                        "↗",
-                        Go::Work(Work::Switch(i, None)),
-                    );
-                }
-                add(
-                    t[132].clone(),
-                    label.clone(),
-                    "✎",
-                    Go::Edit(Target::Space(i)),
-                );
-                if !tabs.is_empty() {
-                    add(
-                        t[158].clone(),
-                        t[164].clone(),
-                        "★",
-                        Go::Edit(Target::ToFolder(i)),
-                    );
-                }
-                if i != b.current {
-                    if let Some(tab) = b.selected.and_then(|s| b.tab(s)).filter(|tab| {
-                        tab.route.channel == f.channel
-                            && tabs.len() < crate::ui::channel_tabs::LIMIT as usize
-                    }) {
-                        let ctx = name(f, tab.route).0;
-                        add(
-                            t[135].clone(),
-                            ctx.clone(),
-                            "⧉",
-                            Go::Work(Work::Transfer(tab.slot, i, false)),
-                        );
-                        if !tab.pinned {
-                            add(
-                                t[134].clone(),
-                                ctx,
-                                "→",
-                                Go::Work(Work::Transfer(tab.slot, i, true)),
-                            );
-                        }
-                    }
-                    add(
-                        t[133].clone(),
-                        label.clone(),
-                        "×",
-                        Go::Work(Work::Remove(i)),
-                    );
-                }
-            } else {
-                let mut seen = std::collections::HashSet::new();
-                let mut count = 0u32;
-                let mut unread = false;
-                for tab in tabs {
-                    if seen.insert(tab.route.channel)
-                        && let Some((n, u)) = f.panel.badges.get(&tab.route.channel)
-                    {
-                        count = count.saturating_add(*n);
-                        unread |= *u;
-                    }
-                }
-                let badge = if count > 0 {
-                    format!("   {} · {count}", t[148])
-                } else if unread {
-                    format!("   {} •", t[148])
-                } else {
-                    String::new()
-                };
-                let icon = g
-                    .icon
-                    .checked_sub(1)
-                    .and_then(|i| crate::ui::channel_tabs::SYMBOLS.get(i as usize))
-                    .map_or("◇", |s| s.1);
-                add(
-                    label.clone(),
-                    format!(
-                        "{} · {}{}",
-                        t[if i == b.current { 146 } else { 126 }],
-                        tabs.len(),
-                        badge
-                    ),
-                    icon,
-                    Go::Work(Work::Switch(i, None)),
-                );
-            }
-            {
-                for tab in tabs {
-                    let (title, context) = name(f, tab.route);
-                    let here = i == b.current;
-                    add(
-                        title,
-                        format!("{label}   {context}"),
-                        if here && b.selected == Some(tab.slot) {
-                            "●"
-                        } else {
-                            "▤"
-                        },
-                        if here {
-                            Go::Tab(tab.slot)
-                        } else {
-                            Go::Work(Work::Switch(i, Some(tab.slot)))
-                        },
-                    );
-                }
-            }
-        }
-    }
-    if scoped.is_some() {
-        return rows;
-    }
-    {
-        for e in b.walk(None) {
-            let trail = path(f, e);
-            match e {
-                Entry::Group(i) => add(
-                    b.groups[i as usize].name.clone(),
-                    format!("{}   {trail}", t[40]),
-                    "▸",
-                    Go::Folder(i),
-                ),
-                Entry::Bookmark(i) => {
-                    let (title, server) = name(f, b.favorites[i as usize]);
-                    add(
-                        title,
-                        format!("{}   {trail}   {server}", t[86]),
-                        "★",
-                        Go::Bookmark(i),
-                    )
-                }
-                _ => {}
-            }
-        }
-    }
-    {
-        for (i, (_, tab)) in b.recent.iter().enumerate() {
-            let (title, server) = name(f, tab.route);
-            add(
-                title,
-                format!("{}   {server}", t[128]),
-                "↶",
-                Go::Work(Work::Recent(i)),
-            );
-        }
-    }
-    {
-        if b.others.len() + 1 < SPACES {
-            add(
-                t[130].clone(),
-                t[147].clone(),
-                "+",
-                Go::Edit(Target::New(false)),
-            );
-            add(
-                t[131].clone(),
-                space(f, b.current),
-                "⧉",
-                Go::Edit(Target::New(true)),
-            );
-        }
-        add(
-            t[132].clone(),
-            space(f, b.current),
-            "✎",
-            Go::Edit(Target::Space(b.current)),
-        );
-        if !b.tabs.is_empty() {
-            add(
-                t[158].clone(),
-                space(f, b.current),
-                "★",
-                Go::Edit(Target::ToFolder(b.current)),
-            );
-        }
-    }
-    {
-        if let Some((n, tabs, s, g)) = f.panel.import {
-            add(
-                t[142].clone(),
-                format!(
-                    "{} {n}   {} {tabs}   {} {s}   {} {g}",
-                    t[125], t[154], t[155], t[156]
-                ),
-                "↓",
-                Go::Work(Work::Replace),
-            );
-            add(
-                t[143].clone(),
-                t[149].clone(),
-                "×",
-                Go::Work(Work::CancelImport),
-            );
-        }
-        if f.panel.can_undo {
-            add(t[138].clone(), t[149].clone(), "↶", Go::Work(Work::Undo));
-        }
-        if let Some(tab) = b
-            .selected
-            .and_then(|s| b.tab(s))
-            .filter(|tab| tab.route.channel == f.channel)
-        {
-            let ctx = name(f, tab.route).0;
-            add(
-                t[121].clone(),
-                ctx.clone(),
-                "✎",
-                Go::Edit(Target::Chat(tab.route)),
-            );
-            if b.look(tab.route).is_some() {
-                add(
-                    t[136].clone(),
-                    ctx.clone(),
-                    "↺",
-                    Go::Work(Work::Reset(tab.route)),
-                );
-            }
-            add(
-                t[if tab.pinned { 6 } else { 5 }].clone(),
-                ctx.clone(),
-                "◆",
-                Go::Pin,
-            );
-            if !tab.pinned {
-                add(t[7].clone(), ctx.clone(), "×", Go::Close);
-            }
-            if b.tabs.len() < 32 {
-                add(t[0].clone(), ctx.clone(), "⧉", Go::Duplicate);
-            }
-        }
-        add(t[84].clone(), t[89].clone(), "≡", Go::Menus);
-        add(
-            t[137].clone(),
-            space(f, b.current),
-            "↕",
-            Go::Work(Work::Sort),
-        );
-        for (id, op) in [
-            (139, Work::Export),
-            (140, Work::Inspect(false)),
-            (141, Work::Inspect(true)),
-        ] {
-            add(t[id].clone(), t[149].clone(), "↓", Go::Work(op));
-        }
-    }
-    rows
-}
-
+mod catalog;
+pub(super) use catalog::space;
+use catalog::{Go, Row, catalog};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
     Page(usize),
@@ -1174,7 +778,15 @@ pub(super) fn sample(b: &Bridge, f: &Snapshot, scene: &str, height: f32) {
             key(b, f, 40, "");
         }
         "empty" => key(b, f, 0, "xyz123"),
-        "import" => key(b, f, 13, ""),
+        "import" => {
+            HUB.with_borrow(|h| {
+                assert_eq!(
+                    h.as_ref().and_then(|h| h.row(0)).map(|r| r.go),
+                    Some(Go::Work(Work::Replace))
+                )
+            });
+            key(b, f, 13, "");
+        }
         "commands" => key(b, f, 40, ""),
         "spaces" => key(b, f, 40, ""),
         "manage" => {
@@ -1270,6 +882,44 @@ mod tests {
         assert_eq!(h.focus + 1, h.rows.len());
         h.key(&f, 36, "", 5);
         assert_eq!((h.focus, h.first), (0, 0));
+    }
+    #[test]
+    fn action_button_roundtrip_and_section_filters_keep_the_query() {
+        let (tx, rx) = mpsc::sync_channel(4);
+        let b = Bridge::new(tx, Arc::new(|_| {}));
+        let f = super::super::visual::fixture(640, "ru");
+        open(&b, &f, 4);
+        key(&b, &f, 0, "про");
+        let l = Layout::new(640, editor::window_height());
+        for m in [popup::Mouse::Down, popup::Mouse::Up] {
+            assert!(mouse(&b, &f, l.x + l.w - 27., l.y + 100., m));
+        }
+        HUB.with_borrow(|h| assert!(h.as_ref().unwrap().parent.is_some()));
+        key(&b, &f, 37, "");
+        HUB.with_borrow(|h| assert_eq!(h.as_ref().unwrap().q, "про"));
+        key(&b, &f, 39, "");
+        key(&b, &f, 40, "");
+        key(&b, &f, 13, "");
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Message::Action(
+                3,
+                Input::Library(crate::ui::channel_tabs::Library::OpenAll(0))
+            ))
+        ));
+        assert!(!active());
+    }
+    #[test]
+    fn import_is_reviewed_first_and_cancel_never_dispatches_replace() {
+        let mut f = super::super::visual::fixture(640, "ru");
+        f.panel.import = Some((2, 6, 3, 1));
+        let mut h = Hub::new(&f, 2);
+        assert_eq!(h.key(&f, 13, "", 5), None);
+        assert_eq!(h.armed, Some(Go::Work(Work::Replace)));
+        h.key(&f, 27, "", 5);
+        assert!(h.armed.is_none());
+        h.key(&f, 40, "", 5);
+        assert_eq!(h.key(&f, 13, "", 5), Some(Go::Work(Work::CancelImport)));
     }
     #[test]
     fn confirmation_requires_repeating_one_action() {
