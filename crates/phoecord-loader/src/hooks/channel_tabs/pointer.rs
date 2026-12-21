@@ -240,7 +240,13 @@ fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
             }
         }
         if !repeated || !matches!(key, 13 | 27 | 9) {
-            super::hub::key(bridge, &f, key, &text);
+            let action = match (key, mods) {
+                (9, 2) => super::hub::KEY_REVERSE,
+                (8, 1) => super::hub::KEY_WORD,
+                (b'U', 1) => super::hub::KEY_CLEAR,
+                _ => key,
+            };
+            super::hub::key(bridge, &f, action, &text);
         }
         return true;
     }
@@ -358,6 +364,19 @@ fn handle(m: &MSG) -> bool {
     {
         cancel_drag(bridge);
         popup::finish_edit(bridge);
+        return false;
+    }
+    if m.message == WM_MOUSEWHEEL && super::hub::active() {
+        if let Some(frame) = FRAME.with(|v| v.borrow().clone())
+            && size(m.hwnd).is_some_and(|(w, _)| w == frame.panel.viewport)
+            && frame.revision == bridge.drawn.load(Ordering::Acquire)
+            && !bridge.paused.load(Ordering::Acquire)
+            && bridge.off.get().is_none()
+        {
+            super::hub::wheel(bridge, &frame, (m.wParam >> 16) as i16 as i32);
+            return true;
+        }
+        super::hub::cancel(bridge);
         return false;
     }
     let caption = m.wParam == HTCAPTION as usize;

@@ -58,7 +58,7 @@ impl Preview {
             channel: 0,
             book: tabs.book,
             panel: Panel {
-                menu: t.to_vec(),
+                menu: t.into(),
                 can_reopen: true,
                 ..Default::default()
             },
@@ -166,7 +166,9 @@ impl Preview {
 mod tests {
     use super::*;
     fn labels() -> Vec<String> {
-        (0..151).map(|i| format!("Label {i}")).collect()
+        (0..crate::ui::channel_tabs::bar::MENU_KEYS.len())
+            .map(|i| format!("Label {i}"))
+            .collect()
     }
     #[test]
     fn examples_cover_all_contexts_without_repeated_separator_actions() {

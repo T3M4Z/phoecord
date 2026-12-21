@@ -31,7 +31,9 @@ pub(super) enum Work {
 #[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Target {
-    Space,
+    Space(usize),
+    FromFolder(u8),
+    ToFolder(usize),
     New(bool),
     Chat(Route),
 }
@@ -72,6 +74,9 @@ impl Session {
     }
 
     pub fn set_options(&mut self, options: Options) {
+        if options.privacy {
+            self.staged = None;
+        }
         if self.options.viewport != options.viewport || self.options.compact != options.compact {
             self.bar.reveal(&self.tabs, self.tabs.active(), options);
         }
@@ -362,7 +367,25 @@ impl Session {
         }
         let mut b = self.tabs.book.clone();
         match target {
-            Target::Space => b.desk = style,
+            Target::Space(i) if i == b.current => b.desk = style,
+            Target::Space(i) if i <= b.others.len() => {
+                b.others[i - usize::from(i > b.current)].style = style
+            }
+            Target::Space(_) => return,
+            Target::FromFolder(i) => {
+                if !b.space_from_folder(i, style) {
+                    self.notice = Some("channel-tabs-too-many");
+                    return;
+                }
+                self.notice = Some("channel-tabs-space-ready");
+            }
+            Target::ToFolder(i) => {
+                if !b.folder_from_space(i, style) {
+                    self.notice = Some("channel-tabs-too-many");
+                    return;
+                }
+                self.notice = Some("channel-tabs-folder-ready");
+            }
             Target::New(duplicate) => {
                 let Some(shown) = self.tabs.shown else { return };
                 if !b.create_space(&style.name, duplicate, shown) {
@@ -437,6 +460,7 @@ impl Session {
                 b.recent[..=i].rotate_right(1);
                 return self.press(Control::Edit(Action::Reopen));
             }
+            Recent(_) => self.notice = Some("channel-tabs-no-room"),
             Reset(r) => b.looks.retain(|l| l.route != r),
             Sort => {
                 b.tabs.sort_by_cached_key(|t| {
@@ -571,4 +595,41 @@ fn workspace_switch_is_confirmed_and_preserves_the_original_on_failure() {
     assert_eq!(store::load(root, 42).unwrap(), exported);
     std::fs::copy(root.join("42.export.json"), root.join("43.import.json")).unwrap();
     assert!(store::candidate(root, 43, false).is_err());
+}
+
+#[test]
+fn nested_snapshot_roundtrip_is_independent_and_preserves_focus() {
+    use crate::ui::channel_tabs::Group;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = Session::load(tmp.path(), 42, Options::default());
+    let f = super::visual::fixture(640, "ru");
+    s.tabs.book = f.book;
+    let b = &mut s.tabs.book;
+    let a = b.favorites[0];
+    let c = b.favorites[2];
+    b.save_copies(&[a, c], Some(2), u8::MAX);
+    let routes = b.folder_routes(0);
+    assert_eq!(routes.len(), 3);
+    let original = b.tabs.clone();
+    let selected = b.selected;
+    let style = Group {
+        name: "Studio".into(),
+        icon: 2,
+        ..Default::default()
+    };
+    s.personal(Target::FromFolder(0), style.clone(), vec![]);
+    let b = &s.tabs.book;
+    assert_eq!(b.tabs, original);
+    assert_eq!(b.selected, selected);
+    assert_eq!(
+        b.space(3).1.iter().map(|t| t.route).collect::<Vec<_>>(),
+        routes
+    );
+    s.personal(Target::ToFolder(3), style, vec![]);
+    assert_eq!(s.tabs.book.folder_routes(3), routes);
+    assert!(s.persist(tmp.path()));
+    assert_eq!(store::load(tmp.path(), 42).unwrap(), s.tabs.book);
+    s.work(Work::Remove(3), tmp.path());
+    assert_eq!(s.tabs.book.folder_routes(3), routes);
+    assert_eq!(s.tabs.book.groups[3].icon, 2);
 }

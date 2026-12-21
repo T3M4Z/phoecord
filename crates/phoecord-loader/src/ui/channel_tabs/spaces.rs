@@ -160,6 +160,83 @@ impl Book {
         dst.selected.get_or_insert(free);
         true
     }
+    /// Snapshots never remove or reorder the source. Callers commit a validated draft.
+    pub fn folder_routes(&self, i: u8) -> Vec<Route> {
+        let mut seen = std::collections::HashSet::new();
+        self.walk(Some(i))
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Bookmark(id) => self.favorites.get(id as usize).copied(),
+                _ => None,
+            })
+            .filter(|r| seen.insert(*r))
+            .collect()
+    }
+    pub fn space_from_folder(&mut self, i: u8, appearance: Group) -> bool {
+        if self.others.len() + 1 >= SPACES || !style(&appearance) || appearance.name.is_empty() {
+            return false;
+        }
+        let routes = self.folder_routes(i);
+        if routes.is_empty() || routes.len() > LIMIT as usize {
+            return false;
+        }
+        let tabs = routes
+            .into_iter()
+            .enumerate()
+            .map(|(slot, route)| Tab {
+                slot: slot as u8,
+                route,
+                pinned: false,
+                minimized: false,
+            })
+            .collect();
+        self.others.push(Space {
+            style: appearance,
+            tabs,
+            selected: Some(0),
+            ..Default::default()
+        });
+        true
+    }
+    pub fn folder_from_space(&mut self, i: usize, mut appearance: Group) -> bool {
+        if i > self.others.len()
+            || self.groups.len() >= LIMIT as usize
+            || !style(&appearance)
+            || appearance.name.is_empty()
+        {
+            return false;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let routes: Vec<_> = self
+            .space(i)
+            .1
+            .iter()
+            .map(|t| t.route)
+            .filter(|r| seen.insert(*r))
+            .collect();
+        if routes.is_empty()
+            || routes.len() + self.favorites.len() > BOOKMARKS
+            || routes.iter().any(|r| {
+                self.favorites
+                    .iter()
+                    .any(|s| r.channel == s.channel && r != s)
+            })
+        {
+            return false;
+        }
+        // Allocate a fresh uid even if the largest existing id is near u64::MAX.
+        appearance.uid = (1..=LIMIT as u64)
+            .find(|id| self.groups.iter().all(|g| g.uid != *id))
+            .unwrap();
+        for r in routes {
+            appearance
+                .members
+                .push(Entry::Bookmark(self.favorites.len() as u8));
+            self.favorites.push(r);
+        }
+        self.groups.push(appearance);
+        true
+    }
     pub fn look(&self, r: Route) -> Option<&Group> {
         self.looks.iter().find(|s| s.route == r).map(|s| &s.style)
     }
@@ -203,4 +280,27 @@ mod tests {
         t.apply(Action::Reopen);
         assert_eq!(t.book.recent.len(), HISTORY - 1);
     }
+}
+
+#[test]
+fn snapshot_limits_never_create_partial_sets() {
+    let mut b = Book::default();
+    b.name_group(None, "Many");
+    let routes: Vec<_> = (0..96)
+        .map(|i| Route {
+            channel: 1000000000000000001 + i,
+            guild: None,
+        })
+        .collect();
+    b.save_copies(&routes, Some(0), 0);
+    b.insert(routes[0], 0, false);
+    assert!(b.valid());
+    let before = b.clone();
+    let style = Group {
+        name: "Copy".into(),
+        ..Default::default()
+    };
+    assert!(!b.space_from_folder(0, style.clone()));
+    assert!(!b.folder_from_space(0, style));
+    assert_eq!(b, before);
 }

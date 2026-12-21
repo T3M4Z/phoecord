@@ -506,14 +506,7 @@ impl Tabs {
             }
             RemoveFavorite(i) => book.remove_favorite(i as usize),
             OpenAll(i) => {
-                let routes = book
-                    .walk(Some(i))
-                    .into_iter()
-                    .filter_map(|e| match e {
-                        Entry::Bookmark(i) => book.favorites.get(i as usize).copied(),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
+                let routes = book.folder_routes(i);
                 book.open_routes(&routes, book.tabs.len(), false);
             }
             OpenBackground(i) => {

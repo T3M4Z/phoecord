@@ -84,11 +84,26 @@ pub(super) fn personal(bridge: &Bridge, f: &Snapshot, target: super::session::Ta
     }
     let mut g = match target {
         Target::Chat(r) => f.book.look(r).cloned().unwrap_or_default(),
-        Target::Space | Target::New(true) => f.book.desk.clone(),
+        Target::Space(i) | Target::ToFolder(i) if i <= f.book.others.len() => {
+            f.book.space(i).0.clone()
+        }
+        Target::Space(_) | Target::ToFolder(_) => return,
+        Target::FromFolder(i) => {
+            let Some(folder) = f.book.groups.get(i as usize) else {
+                return;
+            };
+            let mut style = folder.clone();
+            style.members.clear();
+            style.uid = 0;
+            style
+        }
+        Target::New(true) => f.book.desk.clone(),
         Target::New(false) => Group::default(),
     };
     match target {
-        Target::Space if g.name.is_empty() => g.name = super::hub::space(f, f.book.current),
+        Target::Space(i) | Target::ToFolder(i) if g.name.is_empty() => {
+            g.name = super::hub::space(f, i)
+        }
         Target::New(_) => g.name = format!("{} {}", f.panel.menu[126], f.book.others.len() + 2),
         _ => {}
     }
@@ -479,7 +494,7 @@ impl Draft {
             m.refresh();
         }
         // Text does not affect geometry. Cache hit rectangles for mouse moves.
-        let empty = vec![String::new(); 154];
+        let empty = vec![String::new(); crate::ui::channel_tabs::bar::MENU_KEYS.len()];
         self.hits = self
             .tiles(&empty)
             .into_iter()
@@ -706,9 +721,20 @@ impl Draft {
                 TILE
             },
         );
-        push([14., 386., 105., 30.], Save, &t[21], ACCENT);
+        let creation = match self.personal {
+            Some(super::session::Target::FromFolder(_)) => Some(159),
+            Some(super::session::Target::ToFolder(_)) => Some(166),
+            _ => None,
+        };
+        let extra = if creation.is_some() { 36. } else { 0. };
         push(
-            [123., 386., 107., 30.],
+            [14., 386., 105. + extra, 30.],
+            Save,
+            &t[creation.unwrap_or(21)],
+            ACCENT,
+        );
+        push(
+            [123. + extra, 386., 107. - extra * 0.5, 30.],
             Cancel,
             if self.confirm == Some(Cancel) {
                 &t[66]
@@ -718,7 +744,7 @@ impl Draft {
             TILE,
         );
         push(
-            [238., 386., 146., 30.],
+            [238. + extra * 0.5, 386., 146. - extra * 0.5, 30.],
             Keep,
             if self.gallery.contains(&self.group.pixels) {
                 "✓"
@@ -1154,8 +1180,10 @@ pub(super) unsafe fn paint(
 
 #[cfg(test)]
 pub(super) fn sample(b: &Bridge, f: &Snapshot, kind: &str, height: f32) {
-    if kind == "personal" {
-        personal(b, f, super::session::Target::Space);
+    if kind == "copy" {
+        personal(b, f, super::session::Target::FromFolder(0));
+    } else if kind == "personal" {
+        personal(b, f, super::session::Target::Space(f.book.current));
     } else if kind == "channel" {
         personal(b, f, super::session::Target::Chat(f.book.tabs[2].route));
     } else if matches!(kind, "art" | "gallery") {

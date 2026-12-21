@@ -52,7 +52,7 @@ impl Design {
             w: 0.,
             h: 0.,
             single_preview: false,
-            labels: f.panel.menu.clone().into(),
+            labels: f.panel.menu.clone(),
             preview: Preview::default(),
             notes: Default::default(),
         }

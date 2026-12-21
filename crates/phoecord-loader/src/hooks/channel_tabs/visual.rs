@@ -281,6 +281,12 @@ fn export_channel_tabs() {
     ] {
         for kind in [
             "spaces",
+            "manage",
+            "inside",
+            "saved",
+            "none",
+            "crowded",
+            "copy",
             "search",
             "commands",
             "recent",
@@ -315,6 +321,18 @@ fn export_channel_tabs() {
                 continue;
             }
             let mut f = fixture(w, lang);
+            if kind == "none" {
+                f.book.favorites.clear();
+                f.book.order.clear();
+                f.book.groups.clear();
+            }
+            if kind == "crowded" {
+                for i in 4..=12 {
+                    f.book
+                        .create_space(&format!("Studio {i}"), true, f.book.tabs[0].route);
+                }
+                f.book.rotate(0);
+            }
             if kind == "import" {
                 f.panel.import = Some((3, 14, 24, 5));
             }
@@ -330,10 +348,9 @@ fn export_channel_tabs() {
             // SAFETY: all blocks and final placements intercepted by capture.
             unsafe { draw::mount(&BUILDERS, &Words, 128, &f.panel) }.unwrap();
             match kind {
-                "spaces" | "search" | "commands" | "recent" | "empty" | "import" => {
-                    super::hub::sample(&b, &f, kind, h)
-                }
-                "personal" | "channel" => editor::sample(&b, &f, kind, h),
+                "spaces" | "manage" | "inside" | "saved" | "none" | "crowded" | "search"
+                | "commands" | "recent" | "empty" | "import" => super::hub::sample(&b, &f, kind, h),
+                "personal" | "channel" | "copy" => editor::sample(&b, &f, kind, h),
                 "workspace" => {}
                 s if s.starts_with("kind")
                     || matches!(

@@ -21,7 +21,7 @@ const SEP: f32 = 9.;
 enum Command {
     Design,
     Hub,
-    Personal(crate::ui::channel_tabs::Route),
+    Personal(super::session::Target),
     Send(Input),
     Name(Option<u8>),
     SaveNew(u8),
@@ -993,10 +993,8 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
         bridge.trace("channel tabs: menu action");
         super::drag::reset();
         match action {
-            Command::Hub => super::hub::open(bridge, frame, 1),
-            Command::Personal(r) => {
-                super::editor::personal(bridge, frame, super::session::Target::Chat(r))
-            }
+            Command::Hub => super::hub::open(bridge, frame, 0),
+            Command::Personal(r) => super::editor::personal(bridge, frame, r),
             Command::Design => super::editor::design(bridge, frame),
             Command::Editor(i) => super::editor::open(bridge, frame, i),
             Command::Send(input) => {
@@ -1210,7 +1208,11 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
             },
         };
         // SAFETY: located builders from this client and constant bundled paths only.
-        let fallback = if fallback.is_empty() { " " } else { fallback };
+        let fallback = match fallback {
+            "" => " ",
+            "↗" => "→",
+            other => other,
+        };
         let glyph = path
             .and_then(|path| unsafe { builders.icon(path, 16., tint) })
             .unwrap_or(Child::Text(fallback));

@@ -7,7 +7,7 @@ pub(in super::super) const KINDS: [usize; 7] = [85, 86, 40, 87, 88, 89, 105];
 const CATALOG: [&[u8]; 7] = [
     &[0, 62, 28, 60, 3, 5, 10, 80, 24, 83, 121, 122],
     &[23, 15, 61, 32, 81, 14, 83, 121],
-    &[17, 47, 82, 15, 32, 81, 57, 83],
+    &[17, 157, 47, 82, 15, 32, 81, 57, 83],
     &[15, 16, 32, 81, 33, 83],
     &[79, 15, 102, 97, 83],
     &[12, 32, 80, 84, 120],
@@ -229,6 +229,18 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
         (kind, available(f, c, true))
     };
     if !f.panel.private {
+        if let Folder(i) = c
+            && kind == 2
+            && b.others.len() + 1 < crate::ui::channel_tabs::spaces::SPACES
+            && !b.folder_routes(i).is_empty()
+        {
+            rows.push(Item::action(
+                t,
+                157,
+                "⧉",
+                Command::Personal(super::super::session::Target::FromFolder(i)),
+            ));
+        }
         let route = match c {
             Edit(Action::Select(slot) | Action::Close(slot) | Action::Unpin(slot)) if kind == 0 => {
                 if let Some(tab) = b.tab(slot) {
@@ -267,7 +279,12 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
             _ => None,
         };
         if let Some(r) = route {
-            rows.push(Item::action(t, 121, "✎", Command::Personal(r)));
+            rows.push(Item::action(
+                t,
+                121,
+                "✎",
+                Command::Personal(super::super::session::Target::Chat(r)),
+            ));
         }
     }
     let mut tools = if kind == 5 {

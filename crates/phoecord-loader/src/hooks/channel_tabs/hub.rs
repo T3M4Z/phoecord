@@ -18,18 +18,38 @@ enum Go {
     Bookmark(u8),
     Folder(u8),
     Menus,
+    OpenAll(u8),
+    StyleFolder(u8),
     Duplicate,
     Pin,
     Close,
 }
 #[derive(Clone)]
 struct Row {
+    searchable: String,
     title: String,
     detail: String,
     icon: &'static str,
     go: Go,
 }
 impl Row {
+    fn in_section(&self, page: usize, searching: bool) -> bool {
+        let section = match self.go {
+            Go::Work(Work::Switch(_, None)) | Go::Edit(Target::New(_)) => 1,
+            Go::Tab(_) | Go::Work(Work::Switch(_, Some(_))) => 0,
+            Go::Bookmark(_) | Go::Folder(_) => 4,
+            Go::Work(Work::Recent(_)) => 3,
+            _ => 2,
+        };
+        if page == 0 {
+            searching || matches!(section, 0 | 4)
+        } else {
+            section == page
+        }
+    }
+    fn expandable(&self) -> bool {
+        matches!(self.go, Go::Work(Work::Switch(_, None)) | Go::Folder(_))
+    }
     fn confirm(&self) -> bool {
         matches!(
             self.go,
@@ -82,23 +102,117 @@ fn path(f: &Snapshot, mut e: Entry) -> String {
     names.reverse();
     names.join(" / ")
 }
-fn rows(f: &Snapshot, page: usize, q: &str) -> Vec<Row> {
+fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
     let t = &f.panel.menu;
     let b = &f.book;
     let mut rows = vec![];
     let mut add = |title: String, detail: String, icon, go| {
         rows.push(Row {
+            searchable: format!("{title}\0{detail}").to_lowercase(),
             title,
             detail,
             icon,
             go,
         })
     };
-    if page == 0 || page == 1 {
+    if let Some(Go::Folder(i)) = scope {
+        let label = String::new();
+        let routes = b.folder_routes(i);
+        add(t[175].clone(), label.clone(), "▸", Go::Folder(i));
+        if !routes.is_empty() {
+            add(
+                t[17].clone(),
+                format!("{} · {}", t[155], routes.len()),
+                "↗",
+                Go::OpenAll(i),
+            );
+            if b.others.len() + 1 < SPACES {
+                add(
+                    t[157].clone(),
+                    t[163].clone(),
+                    "⧉",
+                    Go::Edit(Target::FromFolder(i)),
+                );
+            }
+        }
+        add(t[47].clone(), label, "✎", Go::StyleFolder(i));
+        for e in b.walk(Some(i)) {
+            if let Entry::Bookmark(id) = e {
+                let (title, context) = name(f, b.favorites[id as usize]);
+                add(
+                    title,
+                    format!("{}   {context}", path(f, e)),
+                    "★",
+                    Go::Bookmark(id),
+                );
+            }
+        }
+        return rows;
+    }
+    let scoped = match scope {
+        Some(Go::Work(Work::Switch(i, None))) => Some(i),
+        _ => None,
+    };
+    {
         for i in 0..=b.others.len() {
+            if scoped.is_some_and(|s| s != i) {
+                continue;
+            }
             let (g, tabs) = b.space(i);
             let label = space(f, i);
-            if page == 1 || !q.is_empty() {
+            if scoped.is_some() {
+                let label = String::new();
+                if i != b.current {
+                    add(
+                        t[176].clone(),
+                        label.clone(),
+                        "↗",
+                        Go::Work(Work::Switch(i, None)),
+                    );
+                }
+                add(
+                    t[132].clone(),
+                    label.clone(),
+                    "✎",
+                    Go::Edit(Target::Space(i)),
+                );
+                if !tabs.is_empty() {
+                    add(
+                        t[158].clone(),
+                        t[164].clone(),
+                        "★",
+                        Go::Edit(Target::ToFolder(i)),
+                    );
+                }
+                if i != b.current {
+                    if let Some(tab) = b.selected.and_then(|s| b.tab(s)).filter(|tab| {
+                        tab.route.channel == f.channel
+                            && tabs.len() < crate::ui::channel_tabs::LIMIT as usize
+                    }) {
+                        let ctx = name(f, tab.route).0;
+                        add(
+                            t[135].clone(),
+                            ctx.clone(),
+                            "⧉",
+                            Go::Work(Work::Transfer(tab.slot, i, false)),
+                        );
+                        if !tab.pinned {
+                            add(
+                                t[134].clone(),
+                                ctx,
+                                "→",
+                                Go::Work(Work::Transfer(tab.slot, i, true)),
+                            );
+                        }
+                    }
+                    add(
+                        t[133].clone(),
+                        label.clone(),
+                        "×",
+                        Go::Work(Work::Remove(i)),
+                    );
+                }
+            } else {
                 let mut seen = std::collections::HashSet::new();
                 let mut count = 0u32;
                 let mut unread = false;
@@ -134,7 +248,7 @@ fn rows(f: &Snapshot, page: usize, q: &str) -> Vec<Row> {
                     Go::Work(Work::Switch(i, None)),
                 );
             }
-            if page == 0 {
+            {
                 for tab in tabs {
                     let (title, context) = name(f, tab.route);
                     let here = i == b.current;
@@ -156,7 +270,10 @@ fn rows(f: &Snapshot, page: usize, q: &str) -> Vec<Row> {
             }
         }
     }
-    if page == 0 {
+    if scoped.is_some() {
+        return rows;
+    }
+    {
         for e in b.walk(None) {
             let trail = path(f, e);
             match e {
@@ -179,7 +296,7 @@ fn rows(f: &Snapshot, page: usize, q: &str) -> Vec<Row> {
             }
         }
     }
-    if page == 3 || page == 0 && !q.is_empty() {
+    {
         for (i, (_, tab)) in b.recent.iter().enumerate() {
             let (title, server) = name(f, tab.route);
             add(
@@ -190,7 +307,7 @@ fn rows(f: &Snapshot, page: usize, q: &str) -> Vec<Row> {
             );
         }
     }
-    if page == 1 || page == 0 && !q.is_empty() {
+    {
         if b.others.len() + 1 < SPACES {
             add(
                 t[130].clone(),
@@ -209,15 +326,18 @@ fn rows(f: &Snapshot, page: usize, q: &str) -> Vec<Row> {
             t[132].clone(),
             space(f, b.current),
             "✎",
-            Go::Edit(Target::Space),
+            Go::Edit(Target::Space(b.current)),
         );
-        for i in 0..=b.others.len() {
-            if i != b.current {
-                add(t[133].clone(), space(f, i), "×", Go::Work(Work::Remove(i)));
-            }
+        if !b.tabs.is_empty() {
+            add(
+                t[158].clone(),
+                space(f, b.current),
+                "★",
+                Go::Edit(Target::ToFolder(b.current)),
+            );
         }
     }
-    if page == 2 || page == 0 && !q.is_empty() {
+    {
         if let Some((n, tabs, s, g)) = f.panel.import {
             add(
                 t[142].clone(),
@@ -286,31 +406,15 @@ fn rows(f: &Snapshot, page: usize, q: &str) -> Vec<Row> {
             add(t[id].clone(), t[149].clone(), "↓", Go::Work(op));
         }
     }
-    let q = q.trim().to_lowercase();
-    if !q.is_empty() {
-        rows.retain(|r| {
-            let s = format!("{} {}", r.title, r.detail).to_lowercase();
-            q.split_whitespace().all(|v| s.contains(v))
-        });
-        rows.sort_by_cached_key(|r| {
-            let s = r.title.trim_start_matches(['#', '@']).to_lowercase();
-            if s == q {
-                0
-            } else if s.starts_with(&q) {
-                1
-            } else if s.contains(&q) {
-                2
-            } else {
-                3
-            }
-        });
-    }
     rows
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
     Page(usize),
+    Actions(usize),
+    Back,
+    Clear,
     Item(usize),
     Up,
     Down,
@@ -321,7 +425,10 @@ struct Hub {
     rev: u64,
     page: usize,
     q: String,
-    rows: Vec<Row>,
+    catalog: Vec<Row>,
+    rows: Vec<usize>,
+    parent: Option<Box<Hub>>,
+    wheel: i32,
     focus: usize,
     first: usize,
     hover: Option<Hit>,
@@ -335,7 +442,13 @@ struct Layout {
     h: f32,
     n: usize,
 }
+const SECTIONS: [(usize, usize); 5] = [(0, 124), (1, 125), (4, 155), (2, 127), (3, 128)];
 impl Layout {
+    fn section(&self, i: usize) -> (f32, f32) {
+        let stops = [0., 0.16, 0.42, 0.62, 0.82, 1.];
+        let x = |n: usize| 10. + ((self.w - 20.) * stops[n] as f32).round();
+        (x(i), x(i + 1) - x(i))
+    }
     fn new(width: usize, height: f32) -> Self {
         let w = (width as f32 - 24.).clamp(360., 586.);
         let n = (((height - 144.) / 44.).floor() as usize).clamp(1, 8);
@@ -360,7 +473,8 @@ impl Layout {
                 Hit::Field
             }
         } else if y < 82. {
-            Hit::Page((((x - 10.) / ((self.w - 20.) / 4.)) as usize).min(3))
+            let i = (0..5).rfind(|&i| x >= self.section(i).0).unwrap_or(0);
+            Hit::Page(SECTIONS[i].0)
         } else if y < self.h - 38. {
             Hit::Item(((y - 82.) / 44.) as usize)
         } else if x < self.w - 68. {
@@ -372,27 +486,113 @@ impl Layout {
         })
     }
 }
+pub(super) const KEY_REVERSE: u8 = 1;
+pub(super) const KEY_WORD: u8 = 2;
+pub(super) const KEY_CLEAR: u8 = 3;
 impl Hub {
     fn new(f: &Snapshot, page: usize) -> Self {
-        Self {
+        Self::build(f, page, None)
+    }
+    fn build(f: &Snapshot, page: usize, scope: Option<Go>) -> Self {
+        let mut h = Self {
             rev: f.revision,
             page,
             q: String::new(),
-            rows: rows(f, page, ""),
+            catalog: catalog(f, scope),
+            rows: vec![],
+            parent: None,
+            wheel: 0,
             focus: 0,
             first: 0,
             hover: None,
             pressed: None,
             armed: None,
+        };
+        if scope.is_none() {
+            h.filter();
+        }
+        h
+    }
+    fn row(&self, i: usize) -> Option<&Row> {
+        self.catalog.get(*self.rows.get(i)?)
+    }
+    fn expandable(&self, i: usize) -> bool {
+        self.parent.is_none() && self.row(i).is_some_and(Row::expandable)
+    }
+    fn expand(&mut self, f: &Snapshot, i: usize) {
+        if !self.expandable(i) {
+            return;
+        }
+        self.focus = i;
+        let mut next = Self::build(f, self.page, Some(self.row(i).unwrap().go));
+        self.pressed = None;
+        self.hover = None;
+        self.armed = None;
+        std::mem::swap(self, &mut next);
+        self.parent = Some(Box::new(next));
+        self.filter();
+    }
+    fn back(&mut self) {
+        if let Some(parent) = self.parent.take() {
+            *self = *parent;
         }
     }
-    fn filter(&mut self, f: &Snapshot) {
-        self.rows = rows(f, self.page, &self.q);
+    fn filter(&mut self) {
+        let query = self.q.trim().to_lowercase();
+        let words: Vec<_> = query.split_whitespace().collect();
+        self.rows.clear();
+        let mut buckets: [Vec<usize>; 4] = Default::default();
+        for (i, r) in self.catalog.iter().enumerate() {
+            if self.parent.is_none() && !r.in_section(self.page, !query.is_empty()) {
+                continue;
+            }
+            if !words.iter().all(|v| r.searchable.contains(v)) {
+                continue;
+            }
+            let title = r
+                .searchable
+                .split('\0')
+                .next()
+                .unwrap_or_default()
+                .trim_start_matches(['#', '@']);
+            let rank = if query.is_empty() || title == query {
+                0
+            } else if title.starts_with(&query) {
+                1
+            } else if title.contains(&query) {
+                2
+            } else {
+                3
+            };
+            buckets[rank].push(i);
+        }
+        self.rows.extend(buckets.into_iter().flatten());
         self.focus = 0;
         self.first = 0;
         self.armed = None;
         self.hover = None;
         self.pressed = None;
+        self.wheel = 0;
+    }
+    fn section(&mut self, page: usize) {
+        self.back();
+        self.page = page;
+        self.filter();
+    }
+    fn scroll(&mut self, delta: i32, n: usize) {
+        self.wheel += delta;
+        let lines = self.wheel / 120;
+        self.wheel %= 120;
+        if lines != 0 {
+            self.first = self
+                .first
+                .saturating_add_signed(-3 * lines as isize)
+                .min(self.rows.len().saturating_sub(n));
+            self.focus = self.focus.clamp(self.first, self.first + n - 1);
+            self.pressed = None;
+            self.hover = None;
+            self.armed = None;
+        }
     }
     fn step(&mut self, by: isize, n: usize) {
         let last = self.rows.len().saturating_sub(1);
@@ -412,7 +612,7 @@ impl Hub {
         self.pressed = None;
     }
     fn choose(&mut self) -> Option<Go> {
-        let row = self.rows.get(self.focus)?;
+        let row = self.row(self.focus)?;
         if row.confirm() && self.armed != Some(row.go) {
             self.armed = Some(row.go);
             return None;
@@ -421,20 +621,45 @@ impl Hub {
     }
     fn key(&mut self, f: &Snapshot, key: u8, text: &str, n: usize) -> Option<Go> {
         match key {
-            13 => return self.choose(),
-            9 => {
-                self.page = (self.page + 1) % 4;
+            13 => {
+                if self.parent.is_none()
+                    && self
+                        .row(self.focus)
+                        .is_some_and(|r| r.go == Go::Work(Work::Switch(f.book.current, None)))
+                {
+                    self.expand(f, self.focus);
+                } else {
+                    return self.choose();
+                }
+            }
+            9 | KEY_REVERSE => {
+                let i = SECTIONS
+                    .iter()
+                    .position(|&(page, _)| page == self.page)
+                    .unwrap_or(0);
+                self.section(SECTIONS[(i + if key == 9 { 1 } else { 4 }) % 5].0);
+            }
+            8 if self.q.is_empty() => self.back(),
+            8 | KEY_WORD => {
+                if key == KEY_WORD {
+                    self.q.truncate(self.q.trim_end().len());
+                    self.q
+                        .truncate(self.q.rfind(char::is_whitespace).unwrap_or(0));
+                } else {
+                    self.q.pop();
+                }
+                self.filter();
+            }
+            27 if self.armed.is_some() => self.armed = None,
+            27 if self.q.is_empty() => self.back(),
+            27 | KEY_CLEAR => {
                 self.q.clear();
-                self.filter(f)
+                self.filter();
             }
-            8 => {
-                self.q.pop();
-                self.filter(f)
-            }
-            27 => {
-                self.q.clear();
-                self.filter(f)
-            }
+            39 => self.expand(f, self.focus),
+            37 => self.back(),
+            36 => self.step(-(self.rows.len() as isize), n),
+            35 => self.step(self.rows.len() as isize, n),
             38 => self.step(-1, n),
             40 => self.step(1, n),
             33 => self.step(-(n as isize), n),
@@ -445,7 +670,7 @@ impl Hub {
                     && !text.chars().any(char::is_control)
                 {
                     self.q.push_str(text);
-                    self.filter(f)
+                    self.filter()
                 }
             }
         }
@@ -476,6 +701,8 @@ fn execute(b: &Bridge, f: &Snapshot, go: Go) {
         Go::Tab(s) => Input::Work(Work::Act(Action::Select(s))),
         Go::Bookmark(i) => Input::OpenMember(i),
         Go::Edit(target) => return editor::personal(b, f, target),
+        Go::OpenAll(i) => Input::Library(crate::ui::channel_tabs::Library::OpenAll(i)),
+        Go::StyleFolder(i) => return editor::open(b, f, i),
         Go::Menus => return editor::design(b, f),
         Go::Folder(i) => {
             return popup::open(
@@ -498,7 +725,7 @@ pub(super) fn key(b: &Bridge, f: &Snapshot, k: u8, text: &str) {
     b.dirty.store(true, Ordering::Release);
     if hub.rev != f.revision
         || f.panel.private
-        || k == 27 && hub.q.is_empty() && hub.armed.is_none()
+        || k == 27 && hub.q.is_empty() && hub.armed.is_none() && hub.parent.is_none()
     {
         return;
     }
@@ -513,6 +740,21 @@ pub(super) fn key(b: &Bridge, f: &Snapshot, k: u8, text: &str) {
         HUB.set(Some(hub))
     }
 }
+#[cfg(windows)]
+pub(super) fn wheel(b: &Bridge, f: &Snapshot, delta: i32) {
+    HUB.with_borrow_mut(|v| {
+        if let Some(h) = v
+            && h.rev == f.revision
+            && !f.panel.private
+        {
+            h.scroll(
+                delta,
+                Layout::new(f.panel.viewport, editor::window_height()).n,
+            );
+            b.dirty.store(true, Ordering::Release);
+        }
+    })
+}
 pub(super) fn mouse(b: &Bridge, f: &Snapshot, x: f32, y: f32, m: popup::Mouse) -> bool {
     let Some(mut hub) = HUB.take() else {
         return false;
@@ -521,7 +763,17 @@ pub(super) fn mouse(b: &Bridge, f: &Snapshot, x: f32, y: f32, m: popup::Mouse) -
         return true;
     }
     let l = Layout::new(f.panel.viewport, editor::window_height());
-    let hit = l.hit(x, y);
+    let hit = match l.hit(x, y) {
+        Some(Hit::Up | Hit::Down) if hub.rows.len() <= l.n => Some(Hit::Field),
+        Some(Hit::Page(_)) if hub.parent.is_some() => Some(Hit::Back),
+        Some(Hit::Field) if !hub.q.is_empty() && x - l.x > l.w - 85. && y - l.y < 46. => {
+            Some(Hit::Clear)
+        }
+        Some(Hit::Item(i)) if hub.expandable(i + hub.first) && x - l.x >= l.w - 50. => {
+            Some(Hit::Actions(i))
+        }
+        other => other,
+    };
     if hit != hub.hover || m != popup::Mouse::Move {
         b.dirty.store(true, Ordering::Release);
     }
@@ -534,16 +786,18 @@ pub(super) fn mouse(b: &Bridge, f: &Snapshot, x: f32, y: f32, m: popup::Mouse) -
     } else if m == popup::Mouse::Up && hub.pressed.take() == hit {
         match hit {
             Some(Hit::Close) => return true,
-            Some(Hit::Page(i)) => {
-                hub.page = i;
+            Some(Hit::Page(i)) => hub.section(i),
+            Some(Hit::Actions(i)) => hub.expand(f, i + hub.first),
+            Some(Hit::Back) => hub.back(),
+            Some(Hit::Clear) => {
                 hub.q.clear();
-                hub.filter(f);
+                hub.filter();
             }
             Some(Hit::Up) => hub.step(-(l.n as isize), l.n),
             Some(Hit::Down) => hub.step(l.n as isize, l.n),
             Some(Hit::Item(i)) if i + hub.first < hub.rows.len() => {
                 hub.focus = hub.first + i;
-                if let Some(go) = hub.choose() {
+                if let Some(go) = hub.key(f, 13, "", l.n) {
                     execute(b, f, go);
                     return true;
                 }
@@ -559,8 +813,39 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
     let mut children = vec![];
     let mut cell = |[x, y, w, height]: [f32; 4], text: &str, size, fg, bg, center| -> Option<()> {
         let mut content = vec![];
-        if !text.is_empty() {
-            content.push(Child::Text(intern(&draw::clipped(text, w - 4., size))?));
+        if !h.q.is_empty() && std::ptr::eq(text, h.q.as_str()) {
+            // The host string pool is permanent. Reuse glyphs for incremental
+            // Latin/Cyrillic typing rather than retaining every input prefix.
+            let mut used = 0.;
+            let mut tail = vec![];
+            for c in text.chars().rev() {
+                used += crate::ui::channel_tabs::bar::advance(c, size);
+                if used > w - 10. {
+                    break;
+                }
+                tail.push(c);
+            }
+            for c in tail.into_iter().rev() {
+                content.push(Child::Text(intern(&c.to_string())?));
+            }
+        } else if !text.is_empty() {
+            // SAFETY: only existing bundled assets, one new child in this frame.
+            let glyph = match text {
+                "⌕" => Some("icons/MagnifyingGlass.svg"),
+                "★" => Some("icons/Star.svg"),
+                "⧉" => Some("icons/Copy.svg"),
+                "▸" => Some("icons/Folder.svg"),
+                "↗" => Some("icons/WindowLaunch.svg"),
+                "◆" => Some("icons/Pin.svg"),
+                _ => None,
+            };
+            // SAFETY: static, bundled paths selected above.
+            if let Some(icon) = glyph.and_then(|path| unsafe { builders.icon(path, 16., fg) }) {
+                content.push(icon);
+            } else {
+                let text = if text == "↗" { "→" } else { text };
+                content.push(Child::Text(intern(&draw::clipped(text, w - 4., size))?));
+            }
         }
         let style = Style {
             inset: Some([Some(y), None, None, Some(x)]),
@@ -598,8 +883,16 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
     cell([12., 8., w - 56., 34.], "", 12., white, 0x131519, false)?;
     cell([16., 8., 30., 34.], "⌕", 20., 0xb8c3ff, 0, true)?;
     cell(
-        [48., 8., w - 98., 34.],
-        if h.q.is_empty() { &t[123] } else { &h.q },
+        [48., 8., w - if h.q.is_empty() { 98. } else { 140. }, 34.],
+        if h.q.is_empty() {
+            &t[if h.parent.is_some() {
+                123
+            } else {
+                [123, 168, 169, 170, 167][h.page]
+            }]
+        } else {
+            &h.q
+        },
         14.,
         if h.q.is_empty() { muted } else { white },
         0,
@@ -617,28 +910,71 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
         },
         true,
     )?;
-    let col = (w - 20.) / 4.;
-    for (i, key) in [124, 125, 127, 128].into_iter().enumerate() {
-        let selected = h.page == i;
+    if !h.q.is_empty() {
         cell(
-            [10. + col * i as f32, 49., col - 3., 26.],
-            &t[key],
-            if w < 495. { 11. } else { 12. },
-            if selected { white } else { muted },
-            if selected {
-                active
-            } else if h.hover == Some(Hit::Page(i)) {
-                0x323640
+            [w - 82., 11., 32., 28.],
+            "⌫",
+            15.,
+            white,
+            if h.hover == Some(Hit::Clear) {
+                0x464952
             } else {
-                0
+                0x282b33
             },
             true,
         )?;
     }
-    if h.rows.is_empty() {
-        cell([16., 110., w - 32., 38.], &t[129], 15., muted, 0, true)?;
+    if let Some(parent) = &h.parent {
+        cell(
+            [10., 49., 90., 26.],
+            &format!("‹  {}", t[165]),
+            12.,
+            white,
+            if h.hover == Some(Hit::Back) {
+                active
+            } else {
+                0x353844
+            },
+            true,
+        )?;
+        cell(
+            [112., 49., w - 128., 26.],
+            &parent.row(parent.focus)?.title,
+            14.,
+            white,
+            0,
+            false,
+        )?;
+    } else {
+        for (pos, (i, key)) in SECTIONS.into_iter().enumerate() {
+            let (x, col) = l.section(pos);
+            let selected = h.page == i;
+            cell(
+                [x, 49., col - 3., 26.],
+                &t[key],
+                if w < 495. { 11. } else { 12. },
+                if selected { white } else { muted },
+                if selected {
+                    active
+                } else if h.hover == Some(Hit::Page(i)) {
+                    0x323640
+                } else {
+                    0
+                },
+                true,
+            )?;
+        }
     }
-    for (i, row) in h.rows.iter().skip(h.first).take(l.n).enumerate() {
+    if h.rows.is_empty() {
+        let label = match (h.q.is_empty(), h.page) {
+            (true, 3) => 171,
+            (true, 4) => 172,
+            _ => 129,
+        };
+        cell([16., 110., w - 32., 38.], &t[label], 15., muted, 0, true)?;
+    }
+    for (i, &id) in h.rows.iter().skip(h.first).take(l.n).enumerate() {
+        let row = &h.catalog[id];
         let y = 82. + i as f32 * 44.;
         let selected = h.focus == i + h.first;
         let armed = h.armed == Some(row.go);
@@ -666,47 +1002,109 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
             true,
         )?;
         cell(
-            [50., y + 3., w - 92., 19.],
+            [
+                50.,
+                y + if row.detail.trim().is_empty() {
+                    11.
+                } else {
+                    3.
+                },
+                w - 104.,
+                19.,
+            ],
             &row.title,
             14.,
             white,
             0,
             false,
         )?;
-        cell(
-            [50., y + 22., w - 68., 17.],
-            &row.detail,
-            11.,
-            if selected { 0xd5dcff } else { muted },
-            0,
-            false,
-        )?;
-        if selected {
+        if !row.detail.trim().is_empty() {
+            cell(
+                [
+                    50.,
+                    y + 22.,
+                    w - if h.expandable(i + h.first) { 104. } else { 68. },
+                    17.,
+                ],
+                &row.detail,
+                11.,
+                if selected { 0xd5dcff } else { muted },
+                0,
+                false,
+            )?;
+        }
+        if h.expandable(i + h.first) {
+            cell(
+                [w - 48., y + 5., 32., 32.],
+                "›",
+                20.,
+                white,
+                if h.hover == Some(Hit::Actions(i)) {
+                    active
+                } else if selected || h.hover == Some(Hit::Item(i)) {
+                    0x444969
+                } else {
+                    0
+                },
+                true,
+            )?;
+        } else if selected {
             cell([w - 40., y + 3., 25., 20.], "↵", 14., 0xc3ceff, 0, true)?;
         }
     }
     cell(
-        [12., l.h - 34., w - 152., 28.],
-        if h.armed.is_some() { &t[144] } else { &t[145] },
+        [
+            12.,
+            l.h - 34.,
+            w - if h.rows.len() > l.n { 152. } else { 90. },
+            28.,
+        ],
+        if h.armed.is_some() {
+            &t[144]
+        } else if h.expandable(h.focus) {
+            &t[174]
+        } else {
+            &t[145]
+        },
         11.,
         muted,
         0,
         false,
     )?;
-    cell(
-        [w - 135., l.h - 34., 66., 28.],
-        &format!(
-            "{}/{}",
-            if h.rows.is_empty() { 0 } else { h.focus + 1 },
-            h.rows.len()
-        ),
-        11.,
-        muted,
-        0,
-        true,
-    )?;
-    for (x, g) in [(w - 68., "‹"), (w - 36., "›")] {
-        cell([x, l.h - 33., 27., 25.], g, 17., white, 0x343741, true)?;
+    if !h.rows.is_empty() {
+        cell(
+            [
+                w - if h.rows.len() > l.n { 135. } else { 76. },
+                l.h - 34.,
+                66.,
+                28.,
+            ],
+            &format!(
+                "{}/{}",
+                if h.rows.is_empty() { 0 } else { h.focus + 1 },
+                h.rows.len()
+            ),
+            11.,
+            muted,
+            0,
+            true,
+        )?;
+    }
+    if h.rows.len() > l.n {
+        for (x, g, action) in [(w - 68., "‹", Hit::Up), (w - 36., "›", Hit::Down)] {
+            cell(
+                [x, l.h - 33., 27., 25.],
+                g,
+                17.,
+                white,
+                if h.hover == Some(action) {
+                    active
+                } else {
+                    0x343741
+                },
+                true,
+            )?;
+        }
     }
     let style = Style {
         width: Some(Length::Px(w)),
@@ -761,7 +1159,8 @@ pub(super) unsafe fn paint(
 #[cfg(test)]
 pub(super) fn sample(b: &Bridge, f: &Snapshot, scene: &str, height: f32) {
     let page = match scene {
-        "spaces" => 1,
+        "spaces" | "manage" | "crowded" => 1,
+        "saved" | "inside" | "none" => 4,
         "commands" | "import" => 2,
         "recent" => 3,
         _ => 0,
@@ -778,6 +1177,13 @@ pub(super) fn sample(b: &Bridge, f: &Snapshot, scene: &str, height: f32) {
         "import" => key(b, f, 13, ""),
         "commands" => key(b, f, 40, ""),
         "spaces" => key(b, f, 40, ""),
+        "manage" => {
+            key(b, f, 40, "");
+            key(b, f, 39, "");
+            key(b, f, 40, "");
+        }
+        "inside" => key(b, f, 39, ""),
+        "crowded" => key(b, f, 34, ""),
         _ => {}
     }
     let h = HUB.take().unwrap();
@@ -795,7 +1201,9 @@ mod tests {
         let b = Bridge::new(tx, Arc::new(|_| {}));
         let mut f = super::super::visual::fixture(640, "ru");
         let l = Layout::new(640, editor::window_height());
-        assert_eq!(rows(&f, 0, "диз")[0].title, "#дизайн-интерфейса");
+        let mut ranked = Hub::new(&f, 0);
+        ranked.key(&f, 0, "диз", 5);
+        assert_eq!(ranked.row(0).unwrap().title, "#дизайн-интерфейса");
         open(&b, &f, 0);
         key(&b, &f, 0, "дизайн-инт про");
         key(&b, &f, 13, "");
@@ -822,9 +1230,54 @@ mod tests {
         assert!(!active());
     }
     #[test]
+    fn large_profile_reuses_index_and_restores_selection_after_drilling_down() {
+        let mut f = super::super::visual::fixture(640, "ru");
+        while f.book.tabs.len() < 32 {
+            let r = f.book.tabs[0].route;
+            f.book.insert(r, 0, false).unwrap();
+        }
+        for i in 4..=12 {
+            assert!(
+                f.book
+                    .create_space(&format!("Studio {i}"), true, f.book.tabs[0].route)
+            );
+        }
+        assert!(f.book.valid());
+        let mut h = Hub::new(&f, 0);
+        let index = h.catalog.as_ptr();
+        assert!(h.rows.len() >= 320);
+        h.key(&f, 0, "studio", 5);
+        h.key(&f, 9, "", 5);
+        assert_eq!(h.rows.len(), 9);
+        h.scroll(-60, 5);
+        assert_eq!(h.first, 0);
+        h.scroll(-60, 5);
+        assert_eq!(h.first, 3);
+        h.key(&f, 40, "", 5);
+        let focus = h.focus;
+        h.key(&f, 39, "", 5);
+        assert!(h.parent.is_some());
+        h.key(&f, 0, "xxx", 5);
+        h.key(&f, 27, "", 5);
+        assert!(h.q.is_empty() && h.parent.is_some());
+        h.key(&f, 27, "", 5);
+        assert_eq!((h.first, h.focus, h.q.as_str()), (3, focus, "studio"));
+        assert_eq!(index, h.catalog.as_ptr());
+        h.key(&f, KEY_REVERSE, "", 5);
+        assert_eq!(h.page, 0);
+        h.key(&f, KEY_CLEAR, "", 5);
+        h.key(&f, 35, "", 5);
+        assert_eq!(h.focus + 1, h.rows.len());
+        h.key(&f, 36, "", 5);
+        assert_eq!((h.focus, h.first), (0, 0));
+    }
+    #[test]
     fn confirmation_requires_repeating_one_action() {
         let f = super::super::visual::fixture(640, "ru");
         let mut h = Hub::new(&f, 1);
+        h.key(&f, 40, "", 5);
+        h.key(&f, 40, "", 5);
+        h.key(&f, 39, "", 5);
         h.key(&f, 0, "удалить", 5);
         assert_eq!(h.choose(), None);
         h.step(1, 5);
