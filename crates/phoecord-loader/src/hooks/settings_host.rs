@@ -206,7 +206,7 @@ impl Host {
             let last = |m: &Msg| !matches!(m, Msg::PluginsList { more: true, .. });
             match crate::pipe::request_until(&pipe, &Msg::PluginsGet { id: 1 }, last) {
                 Ok(lines) => {
-                    let infos = lines
+                    let mut infos = lines
                         .into_iter()
                         .filter_map(|m| match m {
                             Msg::PluginsList { plugins, .. } => Some(plugins),
@@ -214,14 +214,40 @@ impl Host {
                         })
                         .flatten()
                         .collect();
+                    let local = settings::local_channel_tabs(
+                        &mut infos,
+                        &settings::language(&host.config()),
+                    );
                     let mut cache = lock(&host.cache);
+                    if local && cache.infos.is_none() {
+                        (host.log)(
+                            "channel tabs: proxy catalog missing or outdated, using local settings",
+                        );
+                    }
                     cache.infos = Some(Arc::new(infos));
                     cache.items = None;
                     cache.section = None;
                 }
-                Err(e) => (host.log)(&format!(
-                    "settings page: no plugin list from the proxy ({e})"
-                )),
+                Err(e) => {
+                    (host.log)(&format!(
+                        "settings page: no plugin list from the proxy ({e})"
+                    ));
+                    // Preserve a previously complete answer on transient failures.
+                    if lock(&host.cache).infos.is_none() {
+                        let mut local = vec![];
+                        settings::local_channel_tabs(
+                            &mut local,
+                            &settings::language(&host.config()),
+                        );
+                        let mut cache = lock(&host.cache);
+                        if cache.infos.is_none() {
+                            cache.infos = Some(Arc::new(local));
+                            cache.items = None;
+                            cache.section = None;
+                            (host.log)("channel tabs: local settings only, proxy unavailable");
+                        }
+                    }
+                }
             }
             host.working.fetch_sub(1, Ordering::AcqRel);
         });

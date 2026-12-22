@@ -273,6 +273,15 @@ impl Bridge {
     }
 }
 
+pub(super) fn menu_language() -> Option<String> {
+    let bridge = BRIDGE.get()?;
+    if bridge.off.get().is_some() || bridge.paused.load(Ordering::Acquire) {
+        return None;
+    }
+    let latest = bridge.latest.read().unwrap_or_else(|e| e.into_inner());
+    latest.as_ref().map(|frame| frame.panel.language.clone())
+}
+
 pub(super) fn menu_ready() -> bool {
     BRIDGE
         .get()

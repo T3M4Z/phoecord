@@ -70,6 +70,7 @@ impl Default for ChannelTabs {
             "Open channels and direct messages in tabs above the chat",
         );
         m.authors = vec!["PhoeCord contributors".into()];
+        m.layers = vec![phoecord_core::Layer::Ui];
         m.menu = vec![
             MenuEntry::new(DM_MENU, "channel-tabs-dm-native")
                 .with_icon("Copy")

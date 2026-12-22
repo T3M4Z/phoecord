@@ -147,7 +147,7 @@ pub struct Page {
 fn matches(row: &Row, query: &str) -> bool {
     let q = query.trim().to_lowercase();
     q.is_empty()
-        || [&row.name, &row.description]
+        || [&row.name, &row.id, &row.description]
             .iter()
             .any(|s| s.to_lowercase().contains(&q))
 }

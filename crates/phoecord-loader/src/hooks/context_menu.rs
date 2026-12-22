@@ -912,11 +912,57 @@ fn submenu_shape(
     }
 }
 
+/// Clicks on these two entries are handled by this loader, even on a
+/// proxy launch. A reused proxy may have neither entry. Reserve one
+/// slot per kind before the cap and leave all other plugins in order.
+fn local_channel_tabs(items: &mut Vec<Item>, language: &str) -> bool {
+    use phoecord_core::Plugin;
+    let tabs = channel_tabs::ChannelTabs::default();
+    let entries = &tabs.manifest().menu;
+    let missing = entries.iter().any(|e| {
+        !items
+            .iter()
+            .any(|i| i.plugin == channel_tabs::ID && i.entry == e.id && i.menu == e.menu.name())
+    });
+    items.retain(|i| i.plugin != channel_tabs::ID);
+    static STRINGS: OnceLock<phoecord_i18n::PluginStrings> = OnceLock::new();
+    let strings = STRINGS.get_or_init(|| {
+        let strings = phoecord_i18n::PluginStrings::new();
+        for &(plugin, lang, ftl) in phoecord_plugins::I18N {
+            if plugin == channel_tabs::ID {
+                strings.set(plugin, lang, ftl);
+            }
+        }
+        strings
+    });
+    items.splice(
+        ..0,
+        entries.iter().map(|e| Item {
+            plugin: channel_tabs::ID.into(),
+            entry: e.id.clone(),
+            label: strings.t(channel_tabs::ID, language, &e.label, &[]),
+            menu: e.menu.name().into(),
+            icon: e.icon.clone(),
+            when: None,
+        }),
+    );
+    missing
+}
+
 /// Asks the sink for the entries and makes a slot for each new one (labels and handlers are never
 /// freed: a frame of the client may still show an older list).
 fn refresh() {
     let Some(state) = STATE.get() else { return };
-    let items = state.sink.items();
+    let mut items = state.sink.items();
+    if let Some(lang) = super::channel_tabs::menu_language() {
+        let missing = local_channel_tabs(&mut items, &lang);
+        once(state, 1 << 23, || {
+            format!(
+                "channel tabs: native entries registered (source={})",
+                if missing { "local fallback" } else { "catalog" }
+            )
+        });
+    }
     let mut slots = state.slots.lock().unwrap_or_else(|e| e.into_inner());
     let mut shown: Vec<Arc<Slot>> = Vec::new();
     for mut item in items {
@@ -2349,6 +2395,20 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
         .iter()
         .filter(|s| !menu.dispatched && s.menu == menu.kind && offered(s, &click, sub.is_some()))
         .collect();
+    let tabs = entries.iter().any(|s| s.plugin == channel_tabs::ID);
+    if !tabs
+        && shown
+            .iter()
+            .any(|s| s.menu == menu.kind && s.plugin == channel_tabs::ID)
+    {
+        once(state, 1 << 24, || {
+            format!(
+                "channel tabs: {} menu skipped (strip ready={})",
+                menu.kind.name(),
+                super::channel_tabs::menu_ready()
+            )
+        });
+    }
     let rows = if sub.is_some() {
         let labels: Vec<&'static str> = entries.iter().map(|s| s.label).collect();
         layout::rows(&labels)
@@ -2391,6 +2451,16 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
             unsafe { push(vec, record.as_ptr()) };
             n += 1;
         }
+    }
+    if tabs && n > 0 {
+        let bit = if menu.kind == MenuKind::Channel {
+            25
+        } else {
+            26
+        };
+        once(state, 1 << bit, || {
+            format!("channel tabs: {} menu entry appended", menu.kind.name())
+        });
     }
     if menu.appends_said.fetch_add(1, Ordering::Relaxed) < APPENDS_SAID {
         let after = mem.word(vec + 0x10).unwrap_or(0);
@@ -2669,6 +2739,9 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, app: usi
             };
             // Local only. A user menu's last channel is not the clicked DM.
             if slot.plugin == channel_tabs::ID {
+                once(state, 1 << 27, || {
+                    "channel tabs: native entry clicked".into()
+                });
                 match click {
                     MenuClick::Channel {
                         channel_id,
@@ -3067,4 +3140,24 @@ mod tests {
             })
         );
     }
+}
+
+#[test]
+fn channel_tabs_menu_survives_empty_and_stale_catalogs_without_duplicates() {
+    let mut items = vec![];
+    assert!(local_channel_tabs(&mut items, "ru"));
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|i| i.label.starts_with("ChannelTabs")));
+    let mut other = items[0].clone();
+    other.plugin = "other".into();
+    items.push(other.clone());
+    items.push(items[0].clone());
+    assert!(!local_channel_tabs(&mut items, "en"));
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[2], other);
+    items.remove(1);
+    assert!(local_channel_tabs(&mut items, "pl"));
+    assert_eq!(items[0].menu, "user");
+    assert_eq!(items[1].menu, "channel");
+    assert_eq!(items[2], other);
 }

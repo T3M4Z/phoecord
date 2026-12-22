@@ -526,6 +526,54 @@ pub struct FromIpc {
     pub rights: std::collections::HashMap<String, Vec<String>>,
 }
 
+/// The loaded strip owns its controls even if a reused proxy predates it.
+/// Build just this plugin, never a second engine or a second set of plugins.
+pub(crate) fn local_channel_tabs(infos: &mut Vec<crate::ipc::PluginInfo>, lang: &str) -> bool {
+    use crate::ipc::{PluginInfo, SettingInfo};
+    use phoecord_core::Plugin;
+    use phoecord_plugins::channel_tabs::{BUILD, ChannelTabs, ID};
+    if infos
+        .iter()
+        .any(|i| i.id == ID && (i.package || i.crashed || i.version == BUILD))
+    {
+        return false;
+    }
+    let labels = super::channel_tabs::bar::Labels::new(lang.into());
+    let plugin = ChannelTabs::default();
+    let m = plugin.manifest();
+    let settings = phoecord_plugins::settings::specs(ID)
+        .into_iter()
+        .filter(|s| s.problem().is_none())
+        .map(|s| SettingInfo {
+            key: s.key,
+            kind: s.kind.name().into(),
+            default: s.default.to_json(),
+            options: s.options.iter().map(Val::to_json).collect(),
+            label: labels.get(&s.label),
+            option_labels: s
+                .options
+                .iter()
+                .map(|v| option_text(&|k| labels.get(k), &s.label, &input_text(v)))
+                .collect(),
+            min: s.min,
+            max: s.max,
+        })
+        .collect();
+    infos.retain(|i| i.id != ID);
+    infos.push(PluginInfo {
+        id: ID.into(),
+        name: m.name.clone(),
+        version: BUILD.into(),
+        description: m.description.clone(),
+        authors: m.authors.clone(),
+        package: false,
+        crashed: false,
+        rights: vec![],
+        settings,
+    });
+    true
+}
+
 /// The plugins of a `plugins.list` answer as manifests, plus which are packages, which crashed
 /// and their rights. A setting with an unknown kind (a newer proxy) is left out.
 pub fn from_ipc(infos: &[crate::ipc::PluginInfo]) -> FromIpc {
@@ -533,6 +581,9 @@ pub fn from_ipc(infos: &[crate::ipc::PluginInfo]) -> FromIpc {
     for i in infos {
         let mut m = Manifest::new(&i.id, &i.name, &i.version, &i.description);
         m.authors = i.authors.clone();
+        if !i.package && i.id == phoecord_plugins::channel_tabs::ID {
+            m.layers = vec![phoecord_core::Layer::Ui];
+        }
         m.settings = i
             .settings
             .iter()
