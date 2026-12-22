@@ -4,6 +4,10 @@
 
 ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.com/T3M4Z/phoecord/tree/feat/channel-tabs-rc17). It uses one native chat pane for up to 32 tabs per workspace. The plugin is off by default. The user confirmed RC2 in a signed-in Windows Stable 2.0.101989 client. RC3 was confirmed on that build with `mounted on app content`, but selection failed. The user confirmed the global strip, icons and Windows popup in RC4. The user confirmed global placement, the GPUI menu, integrated close targets and group creation in RC5. The user confirmed RC6 in Phoenix. The user confirmed dragging, insertion cues, group styling and configurable shortcuts in RC7. The user confirmed RC8 on Phoenix, especially the drag preview. The user confirmed RC9 in Phoenix, including multi-selection and continuous strokes. The user confirmed nested folders, independent bookmarks, selection, drag and the art editor in RC10. Seventeen user-supplied screenshots show RC11 menus and the editor on Windows. The user confirmed RC12 in Phoenix. The user reports a successful RC13 live test. The user supplied RC14 feedback. RC17 needs signed-in Windows verification.
 
+## RC17 navigation and drop feedback
+
+[QA report and screenshots](channel-tabs-rc17/README.md). Middle-click Back or use Previous chat in the command palette to alternate confirmed chats. Use the tab menu to locate copies and reveal bookmarks. Bookmark modes show their scope before editing. Drag feedback distinguishes copies, ownership changes and capacity limits. RC16 profile format v9 is unchanged.
+
 ## RC16 workspace personalization
 
 [Usage, migration and offline gallery](channel-tabs-rc16/README.md) · [Windows installation and acceptance](../scripts/package/channel-tabs.ru.md) · [RC15 bookmark scopes](channel-tabs-rc15/README.md)

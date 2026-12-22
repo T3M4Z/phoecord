@@ -867,3 +867,5 @@ Planned in 1.1; the table is filled as each item lands.
 | `PHOECORD_BIN` | env | the `phoecord` binary next to the window | `phoecord-installer-gui`: which binary autostart and shortcuts run |
 | `PHOECORD_GUI_SHOT`, `PHOECORD_GUI_SHOT_AT`, `PHOECORD_GUI_SIZE`, `PHOECORD_GUI_TAB`, `PHOECORD_GUI_STEP`, `PHOECORD_GUI_NOONBOARD` | env | unset | `phoecord-installer-gui::devshot`, debug builds only: window screenshots for design checks |
 | `PHOECORD_GUI_SANDBOX` | env | `<temp>/phoecord-gui-dry-run` | `phoecord-installer --dry-run`: the sandbox folder |
+
+[ChannelTabs RC17](channel-tabs-rc17/README.md) records the Windows candidate, offline visual comparisons and test results.

@@ -1,0 +1,241 @@
+31bce7a68cd5422a3e43b0cc18126faf4d6ea790
++ cargo fmt --all --check
++ python3 -I scripts/check_i18n.py
+i18n check passed (116 file(s))
++ python3 scripts/gen_decisions.py --check
++ python3 -B -m unittest discover -s scripts -p test_channel_tabs.py
+Ran 8 tests in 0.007s
+OK
++ cargo test --locked -p phoecord-loader --lib channel_tabs
+test hooks::channel_tabs::drag::tests::divider_round_trip_across_bars_preserves_identity ... ok
+test hooks::channel_tabs::drag::tests::mixed_selection_keeps_visual_order_across_a_nested_move ... ok
+test hooks::channel_tabs::drag::drop_on_another_space_copies_and_never_targets_self ... ok
+test hooks::channel_tabs::drag::tests::preview_does_not_commit_and_uses_edges_and_folder_targets ... ok
+test hooks::channel_tabs::drag::predicted_scope_tracks_target_and_mixed_roots_and_is_cancelled ... ok
+test hooks::channel_tabs::drag::tests::tab_drop_uses_empty_shelf_and_distinguishes_edge_from_inside ... ok
+test hooks::channel_tabs::draw::tests::native_tree_contains_the_pane_once_and_rejects_bad_results_before_building ... ok
+test hooks::channel_tabs::drag::copy_preview_counts_descendants_once_and_blocks_full_destinations ... ok
+test hooks::channel_tabs::driver::tests::a_busy_handoff_retries_without_waiting_inside_a_render ... ok
+test hooks::channel_tabs::driver::tests::app_content_owns_the_strip_and_the_pane_remains_intact ... ok
+test hooks::channel_tabs::driver::tests::paired_hooks_request_the_first_frame_then_mount_once_per_render_until_disabled ... ok
+test hooks::channel_tabs::driver::tests::rejects_broken_layouts_and_unpaired_or_ambiguous_renders ... ok
+test hooks::channel_tabs::driver::tests::native_menu_saves_without_navigating_and_foreground_waits_for_pane ... ok
+test hooks::channel_tabs::driver::tests::guild_to_guild_to_dm_with_manual_history_and_background_open ... ok
+test hooks::channel_tabs::driver::tests::remove_folder_and_undo_preserve_open_channel_and_checkpoint ... ok
+test hooks::channel_tabs::driver::tests::no_startup_handoff_before_mount_or_after_a_manual_navigation ... ok
+test hooks::channel_tabs::driver::tests::unreadable_store_wrong_guild_and_unresolved_panes_fail_closed ... ok
+test hooks::channel_tabs::driver::tests::route_diagnostics_are_opt_in_and_never_treat_an_unsent_request_as_a_handoff ... ok
+test hooks::channel_tabs::driver::tests::stale_clicks_after_close_account_switch_or_disable_are_ignored ... ok
+test hooks::channel_tabs::editor::edit_inline_properties_and_undo_without_mutating_snapshot ... ok
+test hooks::channel_tabs::editor::designer::tests::undo_across_categories_preserves_custom_branches_and_forks_history ... ok
+test hooks::channel_tabs::editor::tests::custom_rgb_and_bounded_local_thumbnail ... ok
+test hooks::channel_tabs::editor::studio::draft_preview_and_workspace_overrides ... ok
+test hooks::channel_tabs::editor::tests::fast_lines_are_contiguous_and_reversible ... ok
+test hooks::channel_tabs::hub::places_use_route_and_resolve_hidden_siblings_without_navigation ... ok
+test hooks::channel_tabs::hub::tests::action_button_roundtrip_and_section_filters_keep_the_query ... ok
+test hooks::channel_tabs::hub::tests::confirmation_requires_repeating_one_action ... ok
+test hooks::channel_tabs::hub::tests::import_is_reviewed_first_and_cancel_never_dispatches_replace ... ok
+test hooks::channel_tabs::driver::tests::worker_rechecks_the_config_and_account_before_reading_real_cache_files_or_clicks ... ok
+test hooks::channel_tabs::hub::tests::search_filters_by_path_tracks_keyboard_and_rejects_stale_clicks ... ok
+test hooks::channel_tabs::popup::actions::deletion_counts_once_and_obeys_saved_layout ... ok
+test hooks::channel_tabs::hub::tests::large_profile_reuses_index_and_restores_selection_after_drilling_down ... ok
+test hooks::channel_tabs::popup::preview::tests::divider_examples_do_not_mix_shelf_and_strip_actions ... ok
+test hooks::channel_tabs::popup::preview::tests::edited_submenu_drills_down_and_returns_the_original_command_id ... ok
+test hooks::channel_tabs::hub::visible_palette_rows_use_current_metadata_across_scopes ... ok
+test hooks::channel_tabs::popup::preview::tests::examples_cover_all_contexts_without_repeated_separator_actions ... ok
+test hooks::channel_tabs::popup::preview::tests::narrow_examples_keep_the_parent_label_visible ... ok
+test hooks::channel_tabs::popup::tests::cross_level_selection_uses_one_order_and_normalizes_descendants ... ok
+test hooks::channel_tabs::driver::tests::restore_is_opt_in_once_and_only_to_a_known_cached_route ... ok
+test hooks::channel_tabs::popup::tests::submenu_aligns_to_parent_and_flips_at_right_edge ... ok
+test hooks::channel_tabs::session::close_selection_preserves_pins_and_only_requests_the_final_neighbor ... ok
+test hooks::channel_tabs::popup::tests::separator_context_stays_in_the_actual_subfolder ... ok
+test hooks::channel_tabs::session::override_only_on_explicit_action_and_restore_profile ... ok
+test hooks::channel_tabs::session::nested_snapshot_roundtrip_is_independent_and_preserves_focus ... ok
+test hooks::channel_tabs::session::previous_in_place_waits_for_observation ... ok
+test hooks::channel_tabs::popup::tests::menu_owns_only_the_opening_revision_and_uses_gpui ... ok
+test hooks::channel_tabs::visual::export_channel_tabs ... ignored, run scripts/channel_tabs_visual.py to export synthetic frames
+test hooks::channel_tabs::session::previous_is_a_confirmed_pair_across_spaces_and_does_not_reopen ... ok
+test ui::channel_tabs::bar::context_commands_keep_background_targets_and_private_labels ... ok
+test ui::channel_tabs::bar::favorite_survives_close_and_uses_confirmed_navigation ... ok
+test hooks::channel_tabs::popup::tests::path_survives_command_reorder_reparent_and_dissolution ... ok
+test hooks::channel_tabs::session::workspace_switch_is_confirmed_and_preserves_the_original_on_failure ... ok
+test ui::channel_tabs::bar::grouped_and_visible_routes_share_identity_and_private_mode ... ok
+test ui::channel_tabs::bar::pending_keeps_title_and_failure_still_marks_the_target ... ok
+test ui::channel_tabs::bar::tests::a_full_page_of_stale_pins_can_be_cleared_without_navigating ... ok
+test ui::channel_tabs::bar::tests::readable_unicode_and_optional_badges_never_reveal_raw_ids ... ok
+test ui::channel_tabs::keys::tests::defaults_roundtrip_and_duplicates_do_not_fire ... ok
+test ui::channel_tabs::bar::variable_width_rows_fit_and_every_group_is_reachable ... ok
+test ui::channel_tabs::keys::tests::recorder_never_binds_plain_text_or_editor_commands ... ok
+test ui::channel_tabs::keys::tests::saved_binding_wins_over_new_default ... ok
+test ui::channel_tabs::navigation::tests::bursts_coalesce_and_cancel_and_failure_do_not_retry ... ok
+test ui::channel_tabs::navigation::tests::only_a_valid_typed_route_to_the_client_is_allowed ... ok
+test ui::channel_tabs::bar::tests::bounded_paging_and_distinct_clicks_keep_selection_visible ... ok
+test ui::channel_tabs::bar::tests::same_named_destinations_show_the_server_or_a_short_discriminator ... ok
+test ui::channel_tabs::shelf::tests::failed_duplicate_rolls_back_and_orphan_owners_are_rejected ... ok
+test ui::channel_tabs::spaces::snapshot_limits_never_create_partial_sets ... ok
+test ui::channel_tabs::spaces::tests::scoped_slots_rails_order_and_history ... ok
+test ui::channel_tabs::navigation::tests::a_real_child_gets_one_link_without_inheriting_the_loader_and_times_out_without_a_render ... ok
+test ui::channel_tabs::store::folder_membership_survives_restart_rename_and_reorder ... ok
+test ui::channel_tabs::store::legacy_order_migrates_and_mixed_neighbours_roundtrip ... ok
+test ui::channel_tabs::store::open_batch_checks_capacity_before_reordering ... ok
+test ui::channel_tabs::store::rc14_profile_loads_as_shared_without_losing_order ... ok
+test ui::channel_tabs::shelf::tests::shelves_keep_hidden_order_and_local_copies_across_rotations ... ok
+test ui::channel_tabs::store::legacy_rc12_menu_and_rails_survive_upgrade_and_first_backup ... ok
+test ui::channel_tabs::store::rc15_scopes_and_rc16_layout_survive_rotation_and_backup ... ok
+test ui::channel_tabs::store::tests::rc6_groups_migrate_without_decoration_and_invalid_styles_are_rejected ... ok
+test ui::channel_tabs::store::rc9_bookmarks_migrate_and_copies_survive_renumbering ... ok
+test ui::channel_tabs::store::tests::migrate_flat_routes_and_round_trip_distinct_copies_per_account ... ok
+test ui::channel_tabs::store::v3_visible_order_nested_rules_and_dissolve ... ok
+test ui::channel_tabs::tests::closing_follows_right_then_left_without_closing_the_client_or_reopening ... ok
+test ui::channel_tabs::store::custom_art_round_trip_and_invalid_payloads ... ok
+test ui::channel_tabs::tests::full_book_has_no_eviction_or_false_selection ... ok
+test ui::channel_tabs::store::v5_upgrade_rails_survive_closes_and_never_enter_navigation ... ok
+test ui::channel_tabs::tests::new_copy_background_open_reorder_pins_and_bulk_close ... ok
+test ui::channel_tabs::tests::only_a_render_switches_channels_even_after_a_click_or_restart ... ok
+test ui::channel_tabs::tests::rapid_switching_tracks_actual_order_and_stops_on_a_miss ... ok
+test ui::channel_tabs::tests::reselecting_the_visible_channel_cancels_a_queued_jump ... ok
+test ui::channel_tabs::tests::save_background_tab_is_atomic_and_does_not_navigate ... ok
+test ui::section::tests::channel_tabs_offers_record_reset_and_disable_for_every_chord ... ok
+test ui::channel_tabs::store::tests::reject_unknown_versions_malformed_routes_invalid_slots_and_large_files ... ok
+test ui::channel_tabs::tests::invalid_or_mixed_actions_cannot_invalidate_the_book ... ok
+test result: ok. 90 passed; 0 failed; 1 ignored; 0 measured; 1507 filtered out; finished in 0.34s
++ python3 scripts/channel_tabs_visual.py /tmp/final17 --strict
+test hooks::channel_tabs::visual::export_channel_tabs ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1597 filtered out; finished in 2.96s
+560 frames, 0 geometry or reference warnings
++ cargo test --locked -p phoecord-loader --lib the_surfaces_key_bases_differ
+test hooks::click::tests::the_surfaces_key_bases_differ ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1597 filtered out; finished in 0.00s
++ cargo test --locked -p phoecord-sigs --lib chat_pane
+test locate::views::tests::chat_pane_requires_a_unique_pair_even_if_the_inner_call_is_shared ... ok
+test locate::views::tests::chat_pane_dispatch_requires_forwarding_and_one_final_conversion ... ok
+test locate::views::tests::chat_pane_matches_a_named_entity_and_the_same_return_slot_on_both_abis ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 138 filtered out; finished in 0.02s
++ cargo test --locked -p phoecord-transport --lib phoenix_store::channels
+test phoenix_store::channels::icon_paths_accept_only_discord_asset_hashes ... ok
+test phoenix_store::channels::tests::roaming_switcher_wins_over_stale_device_prefs_only_for_its_own_install ... ok
+test phoenix_store::channels::tests::exact_account_and_validated_routes_with_optional_names_and_badges ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 77 filtered out; finished in 0.07s
++ cargo test --locked -p phoecord-plugins --lib channel_tabs
+test channel_tabs::tests::native_only_and_no_unsolicited_navigation_by_default ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1086 filtered out; finished in 0.00s
++ cargo test --locked -p phoecord-loader --lib hooks::context_menu
+test hooks::context_menu::grow::tests::each_caller_is_new_once_and_the_list_stops_when_full ... ok
+test hooks::context_menu::grow::tests::a_full_vec_is_grown_by_the_client_first_then_the_record_copied_and_counted ... ok
+test hooks::context_menu::grow::tests::the_anchor_is_the_first_listed_id_present_or_the_record_with_the_vtable ... ok
+test hooks::context_menu::grow::tests::appended_records_move_right_after_the_anchor_and_the_rest_keeps_its_order ... ok
+test hooks::context_menu::tests::the_record_pass_names_its_record_size ... ok
+test hooks::context_menu::tests::an_anchor_call_through_a_slot_gives_the_function_in_the_slot ... FAILED
+test hooks::context_menu::tests::the_user_menu_takes_its_ids_from_the_builder_arguments ... ok
+test hooks::context_menu::tests::the_permissions_entry_of_a_user_menu_needs_a_server ... ok
+test hooks::context_menu::tests::the_anchor_call_gives_the_function_to_watch ... FAILED
+test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 1589 filtered out; finished in 0.01s
+test ui::section::tests::a_notice_is_on_top_until_dismissed ... ok
+test ui::section::tests::a_long_description_is_cut_to_two_lines_on_the_card_and_whole_in_the_modal ... ok
+test ui::section::tests::a_picked_option_and_typed_text_become_checked_edits ... ok
+test ui::section::tests::a_cog_opens_the_plugins_modal_every_time_and_x_or_escape_close_it ... ok
+test ui::section::tests::a_plugin_read_at_start_shows_the_restart_card_and_no_modal ... ok
+test ui::section::tests::a_windows_list_lines_and_side_pane_are_on_its_page ... ok
+test ui::section::tests::a_restore_shows_its_report_and_writes_only_after_yes ... ok
+test ui::section::tests::channel_tabs_offers_record_reset_and_disable_for_every_chord ... ok
+test ui::section::tests::a_plugins_site_page_is_named_as_the_site_names_it ... ok
+test ui::section::tests::a_windows_rows_and_dropdown_press_their_actions ... ok
+test ui::section::tests::a_plugin_without_settings_opens_an_info_modal ... ok
+test ui::section::tests::leaving_a_page_drops_what_waited_there ... ok
+test ui::section::tests::manage_ui_elements_opens_a_switch_for_each_button ... ok
+test ui::section::tests::switches_become_edits_with_the_state_they_show ... ok
+test ui::section::tests::restart_asks_first_and_yes_restarts ... ok
+test ui::section::tests::removing_a_package_asks_from_its_modal_and_no_goes_back_to_it ... ok
+test ui::section::tests::the_phoecord_page_has_actions_choices_the_switch_and_the_proxy_as_text ... ok
+test ui::section::tests::the_tags_filter_picks_several_and_stays_open_while_picking ... ok
+test ui::section::tests::the_themes_page_marks_the_active_one_and_a_card_applies_another ... ok
+test ui::section::tests::while_the_proxy_has_not_answered_the_list_says_it_is_loading ... ok
+test ui::section::tests::the_search_text_filters_once_something_can_type_it ... ok
+test ui::section::tests::the_plugin_list_is_one_list_of_equal_cards_two_to_a_row_and_filtered ... ok
+test ui::section::tests::every_string_of_the_drawing_is_in_english_and_russian ... ok
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 1575 filtered out; finished in 0.02s
+test fake_deafen::tests::its_own_catalogs_have_every_menu_label ... ok
+test copy_user_urls::tests::the_entry_is_in_the_user_menu ... ok
+test follow_user::tests::the_entry_is_in_the_user_menu ... ok
+test follow_user::tests::the_menu_follows_a_user_and_joins_them_at_once ... ok
+test follow_user::tests::following_from_the_menu_waits_with_execute_on_follow_off ... ok
+test follow_user::tests::the_menu_speaks_russian ... ok
+test follow_user::tests::the_menu_on_the_followed_user_unfollows ... ok
+test jump_to_top::tests::the_channel_menu_falls_back_to_the_channel_id_and_no_channel_is_said ... ok
+test menu_gate::tests::a_condition_is_decided_from_the_message_facts ... ok
+test menu_gate::tests::a_message_with_nothing_kept_has_no_history_entries ... ok
+test menu_gate::tests::each_condition_has_a_set_a_code_and_a_flag ... ok
+test ignore_calls::tests::the_menu_toggles_a_user ... ok
+test menu_gate::tests::kinds_round_trip_their_numbers ... ok
+test menu_gate::tests::the_entries_that_fit_some_messages_declare_it ... ok
+test menu_gate::tests::the_sets_decide_as_the_plugins_do ... ok
+test menu_gate::tests::each_gated_entry_has_a_code ... ok
+test menu_gate::tests::unknown_entries_are_always_drawn ... ok
+test pause_invites_forever::tests::the_entry_is_in_the_server_menu ... ok
+test permissions_viewer::tests::a_channel_without_overwrites_says_so_and_an_unknown_one_is_titled_by_the_menu ... ok
+test message_logger::tests::the_menu_gate_tells_deleted_from_logged ... ok
+test full_search_context::tests::the_window_lists_the_results_and_the_picked_ones_menu ... ok
+test menu_gate::tests::a_change_wakes_the_waiter ... ok
+test pin_dms::tests::the_menu_is_vencords_submenu ... ok
+test pin_dms::tests::a_menu_outside_a_dm_or_of_another_plugin_changes_nothing ... ok
+test pin_dms::tests::a_user_menu_without_a_channel_pins_the_users_dm ... ok
+test silent_delete::tests::menu_entries_start_a_silent_delete ... ok
+test rmcord::tests::the_menu_entry_asks_before_deleting ... ok
+test translate::tests::the_channel_menu_entry_flips_auto_translate_and_the_model_shows_it ... ok
+test translate::tests::the_menu_entry_translates_one_message_and_answers_in_chat_without_rows ... ok
+test unsuppress_embeds::tests::the_menu_entry_toggles_the_clicked_message ... ok
+test view_icons::tests::a_menu_entry_opens_the_picture_at_full_size ... ok
+test tests::every_context_menu_entry_has_a_client_icon ... ok
+test pin_dms::tests::an_empty_category_is_reached_from_every_menu_and_can_be_deleted ... ok
+test pin_dms::tests::the_menu_pins_into_a_category_and_unpins ... ok
+test view_icons::tests::where_modals_are_drawn_a_menu_entry_opens_the_image_window ... ok
+test view_icons::tests::the_menu_entries_go_in_the_user_and_server_menus ... ok
+test view_raw::tests::the_user_and_channel_menus_show_the_raw_object ... ok
+test view_raw::tests::the_menu_entry_shows_the_clicked_message ... ok
+test voice_chat_utilities::tests::the_menu_entry_opens_the_tools_and_its_buttons_act ... ok
+test result: ok. 39 passed; 0 failed; 0 ignored; 0 measured; 1048 filtered out; finished in 0.16s
+cargo test --workspace --locked --no-fail-fast (Linux), exit 101
+test hook::tests::hooking_under_busy_threads ... FAILED
+test hook::tests::install_uninstall_100_times ... FAILED
+test hook::tests::roll_back_takes_out_only_the_hooks_added_after ... FAILED
+test hooks::avatar::tests::a_link_held_one_pointer_down_is_found_and_the_words_are_summed_up ... FAILED
+test hooks::context_menu::tests::an_anchor_call_through_a_slot_gives_the_function_in_the_slot ... FAILED
+test hooks::context_menu::tests::the_anchor_call_gives_the_function_to_watch ... FAILED
+test hooks::element_ids::tests::the_detour_passes_every_argument_place_on ... FAILED
+test hooks::frames::tests::a_delayed_request_waits_frame_by_frame_and_notifies_once_the_time_has_come ... FAILED
+test hooks::frames::tests::the_watch_runs_after_every_frame_and_a_new_chain_ends_the_old_one ... FAILED
+test hooks::mention_avatars::highlight::tests::only_a_unique_adjacent_avatar_in_this_inline_box_is_used_once ... FAILED
+test hooks::mention_avatars::highlight::wrapper::tests::only_move_the_single_live_child_of_the_expected_wrapper ... FAILED
+test hooks::mention_avatars::round::tests::a_deferred_source_must_be_the_emoji_closure_for_a_shown_user ... FAILED
+test hooks::mention_avatars::round::tests::only_a_fresh_square_is_styled ... FAILED
+test hooks::mention_avatars::round::tests::only_the_mentions_avatar_or_default_is_rounded ... FAILED
+test hooks::reaction_nodes::tests::nested_draws_can_only_append_once_to_their_own_contents ... FAILED
+test hooks::settings_page::tests::a_selected_page_is_drawn_in_place_of_the_clients ... FAILED
+test hooks::settings_page::tests::an_open_modal_is_shown_in_the_pages_place_and_closed_by_its_x ... FAILED
+test hooks::settings_sidebar::tests::a_click_sets_the_selection_and_then_runs_the_clients_click ... FAILED
+test hooks::settings_sidebar::tests::a_divider_a_heading_and_eight_rows_follow_the_clients_items ... FAILED
+test hooks::settings_sidebar::tests::a_push_that_only_grows_the_list_still_adds_the_section ... FAILED
+test hooks::settings_sidebar::tests::a_row_vtable_of_the_other_builds_closure_size_is_refused ... FAILED
+test hooks::settings_sidebar::tests::a_selected_page_is_highlighted_and_no_client_row_is ... FAILED
+test hooks::settings_sidebar::tests::a_vtable_of_another_shape_is_refused ... FAILED
+test hooks::settings_sidebar::tests::an_item_of_kind_5_without_a_page_row_in_its_box_is_left_alone ... FAILED
+test hooks::settings_sidebar::tests::captures_that_do_not_look_like_a_page_rows_are_not_copied ... FAILED
+test hooks::settings_sidebar::tests::every_page_row_gets_a_wrapper_with_the_clients_drop_size_and_align ... FAILED
+test hooks::settings_sidebar::tests::the_click_closure_is_told_by_each_checked_builds_layout ... FAILED
+test hooks::settings_sidebar::tests::the_open_row_boxed_with_its_sub_pages_is_a_page_row_too ... FAILED
+test hooks::settings_sidebar::tests::the_open_rows_click_can_be_the_one_copied ... FAILED
+test hooks::settings_sidebar::tests::what_is_not_a_list_is_left_alone ... FAILED
+test hooks::settings_sidebar::tests::with_nothing_selected_the_clients_highlight_stays ... FAILED
+test hooks::settings_sidebar::tests::without_a_client_page_row_to_copy_nothing_is_added ... FAILED
+test hooks::view_wrap::detour_tests::a_builder_of_thirteen_arguments_gets_every_one_on_an_aligned_stack ... FAILED
+test hooks::view_wrap::detour_tests::a_miss_or_a_refused_target_turns_off_only_its_view ... FAILED
+test hooks::view_wrap::detour_tests::a_panic_turns_off_only_its_view_and_the_render_still_runs ... FAILED
+test hooks::view_wrap::detour_tests::a_render_with_eleven_arguments_gets_them_all_and_names_its_window_and_app ... FAILED
+test hooks::view_wrap::detour_tests::callbacks_run_around_the_render_in_the_order_added ... FAILED
+test hooks::view_wrap::detour_tests::every_one_of_sixteen_arguments_reaches_the_original_on_an_aligned_stack ... FAILED
+test linux::detour::tests::a_slot_call_is_redirected_and_reports_its_old_target ... FAILED
+test linux::memory::tests::a_read_only_page_is_written_and_protected_again ... FAILED
+test linux::memory::tests::reads_succeed_on_mapped_memory_and_fail_elsewhere ... FAILED
+test linux::memory::tests::this_test_binary_s_own_image_is_found ... FAILED
+test linux::running::tests::a_pointer_to_a_function_is_found_in_the_relocated_data ... FAILED
+test linux::running::tests::the_test_binary_reads_as_a_running_image ... FAILED
