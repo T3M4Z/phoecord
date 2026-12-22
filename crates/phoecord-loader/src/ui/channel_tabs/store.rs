@@ -639,3 +639,41 @@ fn rc14_profile_loads_as_shared_without_losing_order() {
     assert_eq!(b.list(None), b.order);
     assert!(b.local.is_empty());
 }
+
+#[test]
+fn rc15_scopes_and_rc16_layout_survive_rotation_and_backup() {
+    use super::{Shelf, personal::*};
+    let raw=br#"{"version":8,"account":42,"shelf":"Combined","tabs":[],"favorites":[{"channel":1000000000000000001,"guild":null}],"order":[{"Bookmark":0}]}"#;
+    let mut b = decode(raw, 42).unwrap();
+    assert_eq!(b.mode(), Shelf::Combined);
+    assert_eq!(b.prefs, Prefs::default());
+    let route = b.favorites[0];
+    b.insert(route, 0, true).unwrap();
+    b.defaults.width = Some(160);
+    b.prefs.mode = Some(Shelf::Local);
+    b.prefs.width = Some(240);
+    b.prefs.separate = true;
+    b.prefs.menus = Some(vec![]);
+    assert!(b.create_space("B", false, route));
+    assert_eq!(b.tab_width(), 160);
+    assert_eq!(b.mode(), Shelf::Combined);
+    assert!(b.rotate(0));
+    assert!(b.create_space("C", true, route));
+    assert_eq!(b.mode(), Shelf::Local);
+    assert!(b.prefs.separate);
+    b.prefs.width = None;
+    b.defaults.width = Some(128);
+    assert_eq!(b.tab_width(), 128);
+    assert!(b.rotate(0));
+    assert_eq!(b.tab_width(), 240);
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(path(dir.path(), 42), raw).unwrap();
+    save(dir.path(), 42, &b).unwrap();
+    assert_eq!(load(dir.path(), 42).unwrap(), b);
+    assert_eq!(
+        candidate(dir.path(), 42, true).unwrap(),
+        decode(raw, 42).unwrap()
+    );
+    b.prefs.layout.get_or_insert_default().order[1] = Part::Search;
+    assert!(!b.valid());
+}

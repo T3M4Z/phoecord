@@ -50,7 +50,7 @@ pub(super) fn cells(panel: &Panel) -> Vec<(&Button, f32)> {
         let size = match b.control {
             Control::Gap => 0.,
             Control::Rule => 10.,
-            Control::Space(_) if panel.named_spaces => 96.,
+            Control::Space(_) if panel.named_spaces => 116.,
             Control::Back | Control::Forward => 35.,
             Control::Edit(Action::Select(slot)) if panel.minimized.contains(&slot) => 32.,
             Control::Edit(Action::Select(_)) => {
@@ -468,7 +468,9 @@ unsafe fn button(
             1.,
         )),
         radius: Some(4.),
-        text_size: Some(if select || favorite || tool {
+        text_size: Some(if matches!(b.control, Control::Space(_)) {
+            12.
+        } else if select || favorite || tool {
             font
         } else if close {
             13.
@@ -567,6 +569,28 @@ pub(super) unsafe fn header(builders: &Builders, panel: &Panel) -> Result<Child,
     unsafe { make(builders, block) }.ok_or("row layout unavailable")
 }
 /// # Safety
+/// Builders must belong to this draw. Use a start returned by favorite_rows.
+pub(super) unsafe fn bookmark_row(
+    builders: &Builders,
+    panel: &Panel,
+    start: usize,
+) -> Result<Child, &'static str> {
+    let mut children = Vec::new();
+    for (b, width) in panel.cells(start) {
+        // SAFETY: the worker assigns disjoint bounded keys to favorites.
+        children.push(
+            unsafe { button(builders, b, false, panel, width) }.ok_or("favorite unavailable")?,
+        );
+    }
+    let row = Block {
+        style: row_style(),
+        children: &children,
+        ..Block::default()
+    };
+    // SAFETY: every child is consumed exactly once by this row.
+    unsafe { make(builders, row) }.ok_or("favorites layout unavailable")
+}
+/// # Safety
 /// `out` is the writable result of the matched GPUI render closure. Builders
 /// are the client's own, on the UI thread before returning the element.
 pub(super) unsafe fn mount(
@@ -616,21 +640,8 @@ pub(super) unsafe fn mount(
         );
     }
     for start in panel.favorite_rows() {
-        let mut children = Vec::new();
-        for (b, width) in panel.cells(start) {
-            // SAFETY: the worker assigns disjoint bounded keys to favorites.
-            children.push(
-                unsafe { button(builders, b, false, panel, width) }
-                    .ok_or("favorite unavailable")?,
-            );
-        }
-        let row = Block {
-            style: row_style(),
-            children: &children,
-            ..Block::default()
-        };
-        // SAFETY: every child is consumed exactly once by this row.
-        rows.push(unsafe { make(builders, row) }.ok_or("favorites layout unavailable")?);
+        // SAFETY: active builders, validated page.
+        rows.push(unsafe { bookmark_row(builders, panel, start) }?);
     }
     if let Some(notice) = &panel.notice {
         let block = Block {

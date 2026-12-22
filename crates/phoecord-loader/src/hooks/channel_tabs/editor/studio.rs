@@ -113,11 +113,28 @@ impl Studio {
         p.passive = true;
         self.preview = Arc::new(p);
     }
+    fn layout(&self) -> Layout {
+        self.prefs()
+            .layout
+            .as_ref()
+            .or(self.settings.global.layout.as_ref())
+            .cloned()
+            .unwrap_or_else(|| {
+                let mut l = Layout::default();
+                if !self.panel.base.hub {
+                    l.hidden.push(Part::Search);
+                }
+                if self.panel.base.hide_nav {
+                    l.hidden.push(Part::Navigation);
+                }
+                l
+            })
+    }
     pub fn reorder(&mut self, from: usize, to: usize) {
         if from == to {
             return;
         }
-        let mut layout = self.effective().arrangement();
+        let mut layout = self.layout();
         if from < to {
             layout.order[from..=to].rotate_left(1);
         } else {
@@ -134,8 +151,16 @@ impl Studio {
             Edit::Scope(v) => self.local = v,
             Edit::Reset => self.prefs_mut().layout = None,
             Edit::Toggle(i) => {
-                let mut l = b.arrangement();
+                let mut l = self.layout();
                 let p = l.order[i];
+                if p == Part::Spaces {
+                    self.prefs_mut().switcher = Some(if b.switcher() == Switcher::Hidden {
+                        Switcher::Icons
+                    } else {
+                        Switcher::Hidden
+                    });
+                    return;
+                }
                 if p == Part::Tabs {
                     return;
                 }
@@ -227,13 +252,13 @@ impl Studio {
                 if self.local == (i == 1) { active } else { TILE },
             );
         }
-        tile(12., 84., w - 24., 38., info, "", 0x131519);
+        tile(12., 84., w - 24., 69., info, "", 0x131519);
         let both = w >= 690.;
         if !both {
             for i in 0..2 {
                 tile(
                     12. + i as f32 * (half + 6.),
-                    129.,
+                    160.,
                     half,
                     28.,
                     Op::Panel(Edit::Page(i == 1)),
@@ -247,13 +272,15 @@ impl Studio {
             }
         }
         let area = if both { half - 6. } else { w - 24. };
-        let top = if both { 163. } else { 166. };
-        let pitch = ((h - top - 10.) / 9.).min(40.).floor();
+        let top = if both { 194. } else { 197. };
+        let pitch = ((h - top - 10.) / if !both && self.arrangement { 10. } else { 9. })
+            .min(40.)
+            .floor();
         let p = self.prefs();
         let b = &self.preview;
         if both || !self.arrangement {
             if both {
-                tile(12., 129., area, 27., info, &t[224], 0);
+                tile(12., 160., area, 27., info, &t[224], 0);
             }
             let mode = if self.local {
                 p.mode.unwrap_or(self.settings.shelf)
@@ -324,27 +351,27 @@ impl Studio {
         if both || self.arrangement {
             let x = if both { w - 12. - area } else { 12. };
             if both {
-                tile(x, 129., area - 98., 27., info, &t[226], 0);
+                tile(x, 160., area - 98., 27., info, &t[226], 0);
             }
-            let mut l = self.settings.global.layout.clone().unwrap_or_default();
-            if self.local
-                && let Some(local) = &p.layout
-            {
-                l = local.clone();
-            }
+            let l = self.layout();
             for (i, part) in l.order.iter().enumerate() {
                 let y = top + i as f32 * pitch;
+                let enabled = match part {
+                    Part::Spaces => {
+                        p.switcher
+                            .or(self.settings.global.switcher)
+                            .unwrap_or_default()
+                            != Switcher::Hidden
+                    }
+                    _ => l.shows(*part),
+                };
                 let op = Op::Panel(Edit::Row(i));
                 let dropping =
                     matches!(d.pressed, Some(Op::Panel(Edit::Row(_)))) && d.hover == Some(op);
                 tile(
                     x,
                     y,
-                    if !both && *part == Part::Tabs {
-                        area - 116.
-                    } else {
-                        area - 39.
-                    },
+                    area - 39.,
                     pitch - 3.,
                     op,
                     &format!("≡    {}", t[214 + *part as usize]),
@@ -365,15 +392,15 @@ impl Studio {
                         36.,
                         pitch - 3.,
                         Op::Panel(Edit::Toggle(i)),
-                        if l.shows(*part) { "✓" } else { "○" },
-                        if l.shows(*part) { active } else { TILE },
+                        if enabled { "✓" } else { "○" },
+                        if enabled { active } else { TILE },
                     );
                 }
             }
             if both {
                 tile(
                     w - 108.,
-                    129.,
+                    160.,
                     96.,
                     27.,
                     Op::Panel(Edit::Reset),
@@ -383,11 +410,11 @@ impl Studio {
             } else {
                 tile(
                     x + area - 110.,
-                    top + pitch * l.order.iter().position(|v| *v == Part::Tabs).unwrap() as f32,
+                    top + pitch * 9.,
                     98.,
                     pitch - 3.,
                     Op::Panel(Edit::Reset),
-                    &t[225],
+                    &t[if self.local { 200 } else { 225 }],
                     TILE,
                 );
             }
@@ -397,10 +424,16 @@ impl Studio {
     pub unsafe fn paint(&self, b: &Builders, children: &mut Vec<Child>) -> Option<()> {
         // SAFETY: preview controls are passive. Consume one header for this render.
         let row = unsafe { draw::header(b, &self.preview) }.ok()?;
+        let mut rows = vec![row];
+        if let Some(start) = self.preview.favorite_rows().next() {
+            // SAFETY: only the first passive row, measured within this preview.
+            rows.push(unsafe { draw::bookmark_row(b, &self.preview, start) }.ok()?);
+        }
         let style = Style {
+            flex: Some(Direction::Column),
             inset: Some([Some(86.), None, None, Some(14.)]),
             width: Some(Length::Px(self.preview.viewport as f32 - 144.)),
-            height: Some(Length::Px(34.)),
+            height: Some(Length::Px(65.)),
             clip: true,
             ..Default::default()
         };
@@ -410,11 +443,36 @@ impl Studio {
                 b,
                 Block {
                     style,
-                    children: &[row],
+                    children: &rows,
                     ..Default::default()
                 },
             )
         }?);
         Some(())
     }
+}
+
+#[test]
+fn draft_preview_and_workspace_overrides() {
+    let f = super::super::visual::fixture(1024, "ru");
+    let mut s = Studio::new(&f);
+    s.change(Edit::Scope(false));
+    s.change(Edit::Value(2));
+    s.change(Edit::Scope(true));
+    s.change(Edit::Value(2));
+    s.refresh(920.);
+    assert_eq!(s.preview.tab_width, 128);
+    s.change(Edit::Clear(2));
+    s.change(Edit::Toggle(1));
+    s.change(Edit::Value(7));
+    s.reorder(1, 0);
+    s.refresh(920.);
+    assert!(s.preview.passive);
+    assert_eq!(s.preview.tab_width, 240);
+    assert!(s.effective().prefs.separate);
+    assert_eq!(s.effective().arrangement().order[0], Part::Spaces);
+    assert_eq!(s.effective().switcher(), Switcher::Icons);
+    s.change(Edit::Reset);
+    assert_eq!(s.effective().arrangement(), Layout::default());
+    assert_eq!(f.book.tab_width(), 198);
 }

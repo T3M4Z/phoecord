@@ -511,7 +511,7 @@ impl Draft {
         };
         let width = f.panel.viewport as f32;
         let w = (width - 16.).clamp(348., 940.);
-        let h = (height - 16.).clamp(432., 550.);
+        let h = (height - 16.).clamp(432., if m.studio.is_some() { 582. } else { 550. });
         if m.w != w || m.h != h {
             m.w = w;
             m.h = h;
@@ -1282,8 +1282,26 @@ pub(super) fn sample(b: &Bridge, f: &Snapshot, kind: &str, height: f32) {
     } else {
         design(b, f);
     }
+    if kind == "typing" {
+        state()
+            .as_mut()
+            .unwrap()
+            .design
+            .as_mut()
+            .unwrap()
+            .begin_text(3);
+        input(b, f, 65, 0, "Создать копию");
+    }
     if kind == "branch" {
-        field(b, f.revision, 5, "Организация");
+        state()
+            .as_mut()
+            .unwrap()
+            .design
+            .as_mut()
+            .unwrap()
+            .begin_text(5);
+        input(b, f, 65, 0, "Организация");
+        input(b, f, 13, 0, "");
     }
     let mut d = state().take().unwrap();
     if kind == "gallery" {
@@ -1308,6 +1326,7 @@ pub(super) fn sample(b: &Bridge, f: &Snapshot, kind: &str, height: f32) {
             s.change(studio::Edit::Value(0));
             s.change(studio::Edit::Value(2));
             if kind == "arrange" {
+                s.change(studio::Edit::Value(0));
                 s.change(studio::Edit::Page(true));
                 s.change(studio::Edit::Toggle(5));
                 s.reorder(5, 2);
@@ -1418,4 +1437,34 @@ mod tests {
         assert_eq!(v[0], 0);
         assert_eq!(v[55], 0x010203ff);
     }
+}
+
+#[test]
+fn edit_inline_properties_and_undo_without_mutating_snapshot() {
+    let f = super::visual::fixture(1024, "ru");
+    let mut m = Design::new(&f);
+    let initial = m.saved();
+    m.begin_text(3);
+    m.input(65, 0, "Действие");
+    m.input(27, 0, "");
+    assert_eq!(m.saved(), initial);
+    m.begin_text(3);
+    m.input(65, 0, "Копия");
+    m.input(13, 0, "");
+    assert_eq!(m.current().title, "Копия");
+    m.change(Tool::History(false));
+    assert_eq!(m.saved(), initial);
+    m.change(Tool::History(true));
+    m.change(Tool::Symbol(2));
+    m.change(Tool::Tint(4));
+    assert_eq!(m.current().title, "Копия");
+    assert_eq!(m.current().tint, 4);
+    assert_eq!(m.current().symbol, 2);
+    m.begin_text(5);
+    m.input(65, 0, "Работа");
+    m.input(13, 0, "");
+    m.reorder(1, 1);
+    m.change(Tool::Location(2));
+    assert_eq!(m.current().branch, "Работа");
+    assert!(crate::ui::channel_tabs::valid_menus(&m.saved()));
 }

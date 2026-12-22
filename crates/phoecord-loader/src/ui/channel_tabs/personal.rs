@@ -53,6 +53,7 @@ impl Layout {
     pub fn valid(&self) -> bool {
         PARTS.iter().all(|p| self.order.contains(p))
             && !self.hidden.contains(&Part::Tabs)
+            && !self.hidden.contains(&Part::Spaces)
             && self
                 .hidden
                 .iter()
@@ -113,6 +114,10 @@ impl Book {
             o.hide_fav = !p.favorites.unwrap_or(!o.hide_fav);
             o.unread = p.activity.unwrap_or(o.unread);
             o.fit = p.fit.unwrap_or(o.fit);
+            if let Some(l) = &p.layout {
+                o.hub = l.shows(Part::Search);
+                o.hide_nav = !l.shows(Part::Navigation);
+            }
         }
         o
     }

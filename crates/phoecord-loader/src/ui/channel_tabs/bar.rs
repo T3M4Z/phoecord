@@ -503,7 +503,7 @@ fn extras(b: &super::Book, o: Options) -> (Switcher, usize) {
     };
     let (actual, cost) = match style {
         Switcher::Hidden => (Switcher::Hidden, 0),
-        Switcher::Names if budget >= n * 96 => (Switcher::Names, n * 96),
+        Switcher::Names if budget >= n * 116 => (Switcher::Names, n * 116),
         Switcher::Names | Switcher::Icons if budget >= n * 32 => (Switcher::Icons, n * 32),
         _ => (Switcher::List, 32),
     };
@@ -544,7 +544,7 @@ impl Panel {
                                 .is_some_and(|c| c.unread || c.mentions > 0)
                         });
                     let name = if self.named_spaces && !g.name.is_empty() {
-                        shorten(&g.name, 7)
+                        g.name.clone()
                     } else {
                         (i + 1).to_string()
                     };
@@ -556,7 +556,7 @@ impl Panel {
                         active: i == b.current,
                     });
                 }
-                credit -= n * if self.named_spaces { 96 } else { 32 };
+                credit -= n * if self.named_spaces { 116 } else { 32 };
             }
         }
         let mut extra_buttons = vec![];

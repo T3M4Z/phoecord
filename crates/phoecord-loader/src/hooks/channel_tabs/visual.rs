@@ -319,6 +319,7 @@ fn export_channel_tabs() {
         (820, 560, "pl"),
     ] {
         for kind in [
+            "typing",
             "appearance",
             "studio",
             "arrange",
@@ -431,8 +432,8 @@ fn export_channel_tabs() {
             match kind {
                 "spaces" | "manage" | "inside" | "saved" | "none" | "crowded" | "search"
                 | "commands" | "recent" | "empty" | "import" => super::hub::sample(&b, &f, kind, h),
-                "appearance" | "studio" | "arrange" | "global" | "personal" | "channel"
-                | "copy" => editor::sample(&b, &f, kind, h),
+                "typing" | "appearance" | "studio" | "arrange" | "global" | "personal"
+                | "channel" | "copy" => editor::sample(&b, &f, kind, h),
                 "workspace" | "switcher" => {}
                 s if s.starts_with("kind")
                     || matches!(

@@ -916,3 +916,22 @@ mod tests {
         assert_eq!(tabs.book, f.book);
     }
 }
+
+#[test]
+fn drop_on_another_space_copies_and_never_targets_self() {
+    reset();
+    let f = super::visual::fixture(1024, "ru");
+    let src = Edit(Select(f.book.tabs[0].slot));
+    assert!(plan(&f, src, Space(0), false, false).is_none());
+    assert!(matches!(
+        plan(&f, src, Space(1), false, false),
+        Some((
+            Cue::Inside,
+            Input::Work(super::session::Work::Transfer(_, 1, false))
+        ))
+    ));
+    assert!(matches!(
+        plan(&f, OpenFavorite(0), Space(2), false, false),
+        Some((Cue::Inside, Input::TransferEntries(_, Some(2), true)))
+    ));
+}
