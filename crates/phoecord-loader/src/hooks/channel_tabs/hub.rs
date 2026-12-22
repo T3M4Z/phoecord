@@ -281,6 +281,21 @@ impl Hub {
         None
     }
 }
+pub(super) fn mode_scope(f: &Snapshot) -> &str {
+    &f.panel.menu[if f.book.prefs.mode.is_some() {
+        250
+    } else {
+        249
+    }]
+}
+pub(super) fn mode_toggle(f: &Snapshot) -> (&str, String) {
+    let t = &f.panel.menu;
+    if f.book.prefs.mode.is_some() {
+        (&t[248], t[183 + f.book.shelf as usize].clone())
+    } else {
+        (&t[261], space(f, f.book.current))
+    }
+}
 pub(super) fn open(b: &Bridge, f: &Snapshot, page: usize) {
     if f.panel.private {
         return;
@@ -849,7 +864,7 @@ pub(super) fn sample(b: &Bridge, f: &Snapshot, scene: &str, height: f32) {
     let page = match scene {
         "spaces" | "manage" | "crowded" => 1,
         "saved" | "inside" | "none" => 4,
-        "commands" | "import" => 2,
+        "localcommands" | "commands" | "import" => 2,
         "recent" => 3,
         _ => 0,
     };

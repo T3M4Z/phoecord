@@ -357,7 +357,7 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
     if !f.panel.private {
         use super::super::session::Work;
         use crate::ui::channel_tabs::Shelf::*;
-        let modes = [Shared, Local, Combined]
+        let mut modes: Vec<_> = [Shared, Local, Combined]
             .into_iter()
             .enumerate()
             .map(|(i, m)| {
@@ -367,11 +367,18 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
                     if b.mode() == m { "✓" } else { " " },
                     Command::Send(Input::Work(Work::Mode(m))),
                 );
+                row.label = format!("{} · {}", super::super::hub::mode_scope(f), row.label);
                 row.note = Some(t[if m == Shared { 193 } else { 192 }].clone());
                 row.height = 46.;
                 row
             })
             .collect();
+        let (label, detail) = super::super::hub::mode_toggle(f);
+        let mut toggle = Item::new(label, "↶", Command::Send(Input::Work(Work::OverrideMode)));
+        toggle.line = true;
+        toggle.note = Some(detail);
+        toggle.height = 46.;
+        modes.push(toggle);
         tools.push(Item::action(t, 182, "›", Command::Choices(modes)));
         if f.panel.can_undo {
             tools.push(Item::action(

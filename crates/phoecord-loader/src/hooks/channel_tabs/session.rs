@@ -16,6 +16,7 @@ pub(super) type Lookup<'a> = dyn Fn(u64, Option<u64>) -> Option<Channel> + 'a;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Work {
     Act(Action),
+    OverrideMode,
     Mode(crate::ui::channel_tabs::Shelf),
     Switch(usize, Option<u8>),
     Recent(usize),
@@ -478,6 +479,14 @@ impl Session {
                 self.bar
                     .reveal(&self.tabs, self.tabs.active(), self.options);
             }
+            OverrideMode => {
+                b.prefs.mode = if b.prefs.mode.is_some() {
+                    None
+                } else {
+                    Some(b.shelf)
+                };
+                self.bar.favorite_page = 0;
+            }
             Mode(mode) => {
                 if b.prefs.mode.is_some() {
                     b.prefs.mode = Some(mode)
@@ -673,4 +682,30 @@ fn nested_snapshot_roundtrip_is_independent_and_preserves_focus() {
     s.work(Work::Remove(3), tmp.path());
     assert_eq!(s.tabs.book.folder_routes(3), routes);
     assert_eq!(s.tabs.book.groups[3].icon, 2);
+}
+
+#[test]
+fn override_only_on_explicit_action_and_restore_profile() {
+    use crate::ui::channel_tabs::Shelf::*;
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::load(d.path(), 42, Options::default());
+    let route = Route {
+        channel: 1000000000000000001,
+        guild: None,
+    };
+    s.tabs.observe(route, true);
+    assert!(s.tabs.book.create_space("B", false, route));
+    s.work(Work::Mode(Combined), d.path());
+    assert!(s.tabs.book.rotate(0));
+    assert_eq!(s.tabs.book.mode(), Combined);
+    s.work(Work::OverrideMode, d.path());
+    s.work(Work::Mode(Local), d.path());
+    assert!(s.tabs.book.rotate(1));
+    assert_eq!(s.tabs.book.mode(), Combined);
+    s.work(Work::Mode(Shared), d.path());
+    assert!(s.tabs.book.rotate(0));
+    assert_eq!(s.tabs.book.mode(), Local);
+    s.work(Work::OverrideMode, d.path());
+    assert_eq!(s.tabs.book.mode(), Shared);
+    assert_eq!(s.tabs.book.prefs.mode, None);
 }

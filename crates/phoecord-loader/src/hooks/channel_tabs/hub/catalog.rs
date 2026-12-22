@@ -392,11 +392,17 @@ pub(super) fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
         for (i, m) in [Shared, Local, Combined].into_iter().enumerate() {
             add(
                 t[183 + i].clone(),
-                format!("{} · {}", t[182], t[if m == Shared { 193 } else { 192 }]),
+                format!(
+                    "{} · {}",
+                    super::mode_scope(f),
+                    t[if m == Shared { 193 } else { 192 }]
+                ),
                 if b.mode() == m { "✓" } else { "★" },
                 Go::Work(Work::Mode(m)),
             );
         }
+        let (toggle, detail) = super::mode_toggle(f);
+        add(toggle.into(), detail, "↶", Go::Work(Work::OverrideMode));
         if let Some(tab) = b
             .selected
             .and_then(|s| b.tab(s))

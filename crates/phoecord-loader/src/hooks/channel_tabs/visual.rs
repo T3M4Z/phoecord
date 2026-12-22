@@ -328,6 +328,8 @@ fn export_channel_tabs() {
             "mixed",
             "locations",
             "remove",
+            "localcommands",
+            "localmodes",
             "modes",
             "spaces",
             "manage",
@@ -374,6 +376,9 @@ fn export_channel_tabs() {
                 lang,
                 matches!(kind, "mixed" | "locations" | "remove" | "modes"),
             );
+            if matches!(kind, "localcommands" | "localmodes") {
+                f.book.prefs.mode = Some(crate::ui::channel_tabs::Shelf::Local);
+            }
             if kind == "switcher" {
                 use crate::ui::channel_tabs::personal::Switcher;
                 f.book.prefs.switcher = Some(Switcher::Names);
@@ -431,7 +436,9 @@ fn export_channel_tabs() {
             unsafe { draw::mount(&BUILDERS, &Words, 128, &f.panel) }.unwrap();
             match kind {
                 "spaces" | "manage" | "inside" | "saved" | "none" | "crowded" | "search"
-                | "commands" | "recent" | "empty" | "import" => super::hub::sample(&b, &f, kind, h),
+                | "localcommands" | "commands" | "recent" | "empty" | "import" => {
+                    super::hub::sample(&b, &f, kind, h)
+                }
                 "typing" | "appearance" | "studio" | "arrange" | "global" | "personal"
                 | "channel" | "copy" => editor::sample(&b, &f, kind, h),
                 "workspace" | "switcher" => {}
@@ -448,7 +455,7 @@ fn export_channel_tabs() {
                 "mixed" => super::hub::sample(&b, &f, "saved", h),
                 "locations" => popup::sample(&f, Folder(0), true, 12., 72., h, Some(186)),
                 "remove" => popup::sample(&f, Folder(0), true, 12., 72., h, Some(179)),
-                "modes" => popup::sample(&f, More, true, 12., 72., h, Some(182)),
+                "localmodes" | "modes" => popup::sample(&f, More, true, 12., 72., h, Some(182)),
                 "folder" => popup::sample(&f, Folder(0), true, 12., 72., h, Some(82)),
                 "list" => popup::sample(&f, Folder(0), false, 6., 68., h, None),
                 // SAFETY: same isolated scene as the strip.
