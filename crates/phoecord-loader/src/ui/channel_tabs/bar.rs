@@ -383,6 +383,10 @@ pub const MENU_KEYS: &[&str] = &[
     "drag-global",
     "see-chat",
     "menu-gesture",
+    "quick-open",
+    "menu-click-option-Ctrl",
+    "menu-click-option-Ctrl-Shift",
+    "menu-click-option-Off",
 ];
 pub struct Labels {
     menu: std::sync::Arc<[String]>,

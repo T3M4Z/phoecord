@@ -304,3 +304,5 @@ channel-tabs-menu-gesture = +ЛКМ по ChannelTabs
 channel-tabs-menu-click-option-Ctrl = Ctrl + ЛКМ
 channel-tabs-menu-click-option-Ctrl-Shift = Ctrl + Shift + ЛКМ
 channel-tabs-menu-click-option-Off = Отключено
+channel-tabs-quick-open = Быстрое открытие
+channel-tabs-click-error = Сочетание не сохранено

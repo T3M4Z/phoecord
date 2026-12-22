@@ -52,6 +52,25 @@ fn transition(previous: Option<Route>, route: Route) -> &'static str {
     }
 }
 
+#[cfg(any(windows, test))]
+fn save_menu_click(
+    path: &Path,
+    choice: crate::ui::channel_tabs::bar::MenuClick,
+) -> Result<(), settings::EditError> {
+    use phoecord_plugins::channel_tabs::{MENU_CLICK, MENU_CLICKS};
+    let edit = settings::Edit::Set {
+        plugin: ID.into(),
+        key: MENU_CLICK.into(),
+        value: phoecord_core::Val::Str(choice.chord().unwrap_or(MENU_CLICKS[2]).into()),
+    };
+    if let Some(t) = crate::worker::in_process() {
+        return settings::engine_commit(t.engine(), &edit);
+    }
+    let mut infos = vec![];
+    settings::local_channel_tabs(&mut infos, "en");
+    settings::file_commit(path, &infos, &edit).map(drop)
+}
+
 struct Driver {
     root: PathBuf,
     session: Option<Session>,
@@ -307,6 +326,17 @@ impl Driver {
             session.switching = None;
             session.notice_clear();
             match input {
+                #[cfg(any(windows, test))]
+                Input::MenuClick(choice) => {
+                    if save_menu_click(&Paths::resolve().config, choice).is_ok() {
+                        options.menu_click = choice;
+                        session.set_options(options);
+                        (bridge.log)("channel tabs: menu shortcut saved");
+                    } else {
+                        session.click_error();
+                        (bridge.log)("channel tabs: menu shortcut save failed");
+                    }
+                }
                 #[cfg(any(windows, test))]
                 Input::Work(action) => {
                     replacing = matches!(

@@ -532,10 +532,15 @@ pub(crate) fn local_channel_tabs(infos: &mut Vec<crate::ipc::PluginInfo>, lang: 
     use crate::ipc::{PluginInfo, SettingInfo};
     use phoecord_core::Plugin;
     use phoecord_plugins::channel_tabs::{BUILD, ChannelTabs, ID};
-    if infos
-        .iter()
-        .any(|i| i.id == ID && (i.package || i.crashed || i.version == BUILD))
-    {
+    if infos.iter().any(|i| {
+        i.id == ID
+            && (i.package
+                || i.crashed
+                || (i.version == BUILD
+                    && i.settings
+                        .iter()
+                        .any(|s| s.key == phoecord_plugins::channel_tabs::MENU_CLICK)))
+    }) {
         return false;
     }
     let labels = super::channel_tabs::bar::Labels::new(lang.into());

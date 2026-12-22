@@ -341,6 +341,7 @@ fn export_channel_tabs() {
             "coldwait",
             "coldready",
             "colddm",
+            "quickopen",
             "nativeclick",
             "nativeshift",
             "nativeoff",
@@ -428,7 +429,7 @@ fn export_channel_tabs() {
             if kind == "coldwait" {
                 f.panel.passive = true;
             }
-            if kind == "nativeshift" {
+            if matches!(kind, "nativeshift" | "quickopen") {
                 f.panel.base.menu_click = crate::ui::channel_tabs::bar::MenuClick::CtrlShift;
             }
             if kind == "nativeoff" {
@@ -560,6 +561,15 @@ fn export_channel_tabs() {
                 "typing" | "appearance" | "studio" | "arrange" | "global" | "personal"
                 | "channel" | "copy" => editor::sample(&b, &f, kind, h),
                 "workspace" | "switcher" | "coldstart" | "coldwait" | "coldready" | "colddm" => {}
+                "quickopen" => popup::sample(
+                    &f,
+                    Edit(Action::Duplicate),
+                    true,
+                    w as f32 - 150.,
+                    25.,
+                    h,
+                    Some(u8::MAX),
+                ),
                 "nativeclick" | "nativeshift" | "nativeoff" => popup::sample_native(&f, h),
                 s if s.starts_with("kind")
                     || matches!(

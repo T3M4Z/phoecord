@@ -304,3 +304,5 @@ channel-tabs-menu-gesture = +click on ChannelTabs
 channel-tabs-menu-click-option-Ctrl = Ctrl + Left click
 channel-tabs-menu-click-option-Ctrl-Shift = Ctrl + Shift + Left click
 channel-tabs-menu-click-option-Off = Off
+channel-tabs-quick-open = Quick open shortcut
+channel-tabs-click-error = Shortcut not saved

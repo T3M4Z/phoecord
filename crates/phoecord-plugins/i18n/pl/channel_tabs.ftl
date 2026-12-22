@@ -304,3 +304,5 @@ channel-tabs-menu-gesture = +LPM na ChannelTabs
 channel-tabs-menu-click-option-Ctrl = Ctrl + LPM
 channel-tabs-menu-click-option-Ctrl-Shift = Ctrl + Shift + LPM
 channel-tabs-menu-click-option-Off = Wyłączone
+channel-tabs-quick-open = Szybkie otwieranie
+channel-tabs-click-error = Nie zapisano skrótu

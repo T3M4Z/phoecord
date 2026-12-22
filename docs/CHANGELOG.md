@@ -6,6 +6,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- ChannelTabs RC19 restores missing proxy catalog entries from the loader and offers a shortcut picker on the strip.
+
 - ChannelTabs RC18 keeps a passive strip during same-account metadata gaps and offers a configurable Windows shortcut on the ChannelTabs context menu entry.
 - ChannelTabs RC17 previews bookmark ownership and copy limits, switches between confirmed chats and locates matching tabs and bookmarks across workspaces.
 - ChannelTabs shows which bookmark settings affect the profile and lets each workspace opt in or out directly.

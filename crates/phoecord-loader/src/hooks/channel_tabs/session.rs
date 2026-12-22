@@ -426,6 +426,10 @@ impl Session {
             None
         };
     }
+    #[cfg(any(windows, test))]
+    pub fn click_error(&mut self) {
+        self.notice = Some("channel-tabs-click-error");
+    }
     pub fn notice_clear(&mut self) {
         self.notice = None;
         if self.options.privacy {

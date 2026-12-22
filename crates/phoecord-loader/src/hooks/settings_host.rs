@@ -66,6 +66,7 @@ struct Cache {
     section: Option<(Instant, SectionPage, Arc<Vec<Node>>)>,
     /// The proxy's last answer.
     infos: Option<Arc<Vec<PluginInfo>>>,
+    local_only: bool,
     asked: Option<Instant>,
 }
 
@@ -224,6 +225,7 @@ impl Host {
                             "channel tabs: proxy catalog missing or outdated, using local settings",
                         );
                     }
+                    cache.local_only = false;
                     cache.infos = Some(Arc::new(infos));
                     cache.items = None;
                     cache.section = None;
@@ -241,6 +243,7 @@ impl Host {
                         );
                         let mut cache = lock(&host.cache);
                         if cache.infos.is_none() {
+                            cache.local_only = true;
                             cache.infos = Some(Arc::new(local));
                             cache.items = None;
                             cache.section = None;
@@ -331,7 +334,7 @@ impl Host {
             self.with_source(|src| src.manifests.iter().map(|m| m.id.clone()).collect());
         let path = plugin_marks::path(&self.paths.data);
         let mut read = Marks::load(&path);
-        if ids.is_empty() {
+        if ids.is_empty() || lock(&self.cache).local_only {
             // The proxy has not answered: counted when it has.
             return (read, BTreeSet::new());
         }
@@ -416,6 +419,9 @@ impl Host {
         let Some(press) = self.presses().clicked(key) else {
             return;
         };
+        if matches!(&press, section::Press::Cog(id) if id == phoecord_plugins::channel_tabs::ID) {
+            (self.log)("channel tabs: settings cog clicked");
+        }
         RECORDER.set(keys::State::Idle);
         #[cfg(windows)]
         if let section::Press::TabMenus = press {
@@ -731,7 +737,12 @@ impl Host {
         match &self.plugins {
             Plugins::Engine(engine) => engine.chain.manifests(),
             Plugins::Proxy(_) => {
-                let infos = lock(&self.cache).infos.clone().unwrap_or_default();
+                let cache = lock(&self.cache);
+                if cache.local_only {
+                    return Vec::new();
+                }
+                let infos = cache.infos.clone().unwrap_or_default();
+                drop(cache);
                 settings::from_ipc(&infos).manifests
             }
         }

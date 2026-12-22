@@ -970,3 +970,22 @@ fn active_menu_setting_is_separate_from_plain_navigation() {
         assert_eq!(opts.menu_click, expected);
     }
 }
+
+#[test]
+fn menu_click_from_strip_persists_without_proxy_and_refuses_broken_config() {
+    use crate::ui::channel_tabs::bar::{MenuClick, Options};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("config.toml");
+    let mut existing = Config::default();
+    existing.set_enabled(ID, true).unwrap();
+    existing.save(&path).unwrap();
+    for choice in [MenuClick::CtrlShift, MenuClick::Off, MenuClick::Ctrl] {
+        save_menu_click(&path, choice).unwrap();
+        let config = Config::load(&path).unwrap();
+        assert_eq!(Options::from_config(&config).menu_click, choice);
+        assert!(config.is_enabled(ID));
+    }
+    std::fs::write(&path, "[broken").unwrap();
+    assert!(save_menu_click(&path, MenuClick::Off).is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "[broken");
+}

@@ -2452,7 +2452,7 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
             n += 1;
         }
     }
-    if tabs && n > 0 {
+    if tabs && n > 0 && mem.word(vec + 0x10) == len.checked_add(n) {
         let bit = if menu.kind == MenuKind::Channel {
             25
         } else {

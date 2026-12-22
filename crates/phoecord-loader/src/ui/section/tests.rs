@@ -892,39 +892,50 @@ fn channel_tabs_offers_record_reset_and_disable_for_every_chord() {
 
 #[test]
 fn channel_tabs_proxy_catalog_recovers_card_cog_choice_and_file_round_trip() {
-    use phoecord_plugins::channel_tabs::{ID, MENU_CLICK, BUILD};
-    use crate::ui::channel_tabs::bar::{Options,MenuClick};
+    use crate::ui::channel_tabs::bar::{MenuClick, Options};
+    use phoecord_plugins::channel_tabs::{BUILD, ID, MENU_CLICK};
     let mut infos = vec![];
-    assert!(settings::local_channel_tabs(&mut infos,"ru"));
+    assert!(settings::local_channel_tabs(&mut infos, "ru"));
     infos[0].version = "old".into();
     infos[0].settings.clear();
-    assert!(settings::local_channel_tabs(&mut infos,"ru"));
-    assert!(!settings::local_channel_tabs(&mut infos,"ru"));
-    assert_eq!(infos.len(),1);
-    assert_eq!(infos[0].version,BUILD);
-    let mut config=Config::default();
-    config.set_enabled(ID,true).unwrap();
+    assert!(settings::local_channel_tabs(&mut infos, "ru"));
+    assert!(!settings::local_channel_tabs(&mut infos, "ru"));
+    assert_eq!(infos.len(), 1);
+    assert_eq!(infos[0].version, BUILD);
+    let mut config = Config::default();
+    config.set_enabled(ID, true).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let path=dir.path().join("config.toml");
+    let path = dir.path().join("config.toml");
     config.save(&path).unwrap();
-    for (index, expected) in [(1,MenuClick::CtrlShift),(2,MenuClick::Off),(0,MenuClick::Ctrl)] {
-        let edit=settings::with_ipc_source(&infos,&config,"ru",|src| {
-            let mut state=State::default();
-            state.view.query=ID.into();
+    for (index, expected) in [
+        (1, MenuClick::CtrlShift),
+        (2, MenuClick::Off),
+        (0, MenuClick::Ctrl),
+    ] {
+        let edit = settings::with_ipc_source(&infos, &config, "ru", |src| {
+            let mut state = State::default();
+            state.view.query = ID.into();
             state.view.tags.push(phoecord_core::Layer::Ui);
-            let cog=Press::Cog(ID.into());
-            assert!(has(&plugins(&state,src,true,&ui),&cog));
-            state.press(&cog,true);
-            let nodes=plugins(&state,src,true,&ui);
-            let modal=modal_of(&nodes).unwrap();
-            let press=Press::Choose{plugin:ID.into(),key:MENU_CLICK.into(),index};
-            assert!(has(&modal.children,&press));
-            assert!(matches!(state.press(&press,true),Some(Effect::Choose{..})));
-            choose(src,ID,MENU_CLICK,index).unwrap().unwrap()
+            let cog = Press::Cog(ID.into());
+            assert!(has(&plugins(&state, src, true, &ui), &cog));
+            state.press(&cog, true);
+            let nodes = plugins(&state, src, true, &ui);
+            let modal = modal_of(&nodes).unwrap();
+            let press = Press::Choose {
+                plugin: ID.into(),
+                key: MENU_CLICK.into(),
+                index,
+            };
+            assert!(has(&modal.children, &press));
+            assert!(matches!(
+                state.press(&press, true),
+                Some(Effect::Choose { .. })
+            ));
+            choose(src, ID, MENU_CLICK, index).unwrap().unwrap()
         });
-        settings::file_commit(&path,&infos,&edit).unwrap();
-        config=Config::load(&path).unwrap();
-        assert_eq!(Options::from_config(&config).menu_click,expected);
+        settings::file_commit(&path, &infos, &edit).unwrap();
+        config = Config::load(&path).unwrap();
+        assert_eq!(Options::from_config(&config).menu_click, expected);
         assert!(config.is_enabled(ID));
     }
 }

@@ -81,6 +81,8 @@ enum Input {
     #[cfg(any(windows, test))]
     Work(session::Work),
     #[cfg(any(windows, test))]
+    MenuClick(crate::ui::channel_tabs::bar::MenuClick),
+    #[cfg(any(windows, test))]
     Personal(
         session::Target,
         crate::ui::channel_tabs::Group,
@@ -275,11 +277,17 @@ impl Bridge {
 
 pub(super) fn menu_language() -> Option<String> {
     let bridge = BRIDGE.get()?;
-    if bridge.off.get().is_some() || bridge.paused.load(Ordering::Acquire) {
+    if bridge.off.get().is_some() {
         return None;
     }
+    // A cold pane must not drop the catalog until the next background
+    // refresh. Visibility and clicks still require a live drawn revision.
     let latest = bridge.latest.read().unwrap_or_else(|e| e.into_inner());
-    latest.as_ref().map(|frame| frame.panel.language.clone())
+    Some(
+        latest
+            .as_ref()
+            .map_or_else(|| "en".into(), |frame| frame.panel.language.clone()),
+    )
 }
 
 pub(super) fn menu_ready() -> bool {

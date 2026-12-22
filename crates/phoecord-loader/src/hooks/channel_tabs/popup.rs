@@ -169,7 +169,39 @@ fn items(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
         return available(frame, control, false);
     }
     let (kind, rows) = actions::commands(frame, control);
-    actions::layout(frame, kind, rows)
+    let mut rows = actions::layout(frame, kind, rows);
+    // Keep an entry point even when the proxy or the native settings page
+    // is unavailable. This preference is independent of the menu designer.
+    if kind == 5
+        && matches!(control, Control::More | Control::Edit(Action::Duplicate))
+        && !frame.panel.private
+    {
+        use crate::ui::channel_tabs::bar::MenuClick::*;
+        let t = &frame.panel.menu;
+        let current = frame.panel.base.menu_click;
+        let mut selected = String::new();
+        let choices = [Ctrl, CtrlShift, Off]
+            .into_iter()
+            .enumerate()
+            .map(|(i, value)| {
+                let label = &t[272 + i];
+                let checked = value == current;
+                if checked {
+                    selected = label.clone();
+                }
+                Item::new(
+                    label,
+                    if checked { "✓" } else { " " },
+                    Command::Send(Input::MenuClick(value)),
+                )
+            })
+            .collect();
+        let mut item = Item::new(&t[271], "›", Command::Choices(choices)).split();
+        item.note = Some(selected);
+        item.height = 46.;
+        rows.push(item);
+    }
+    rows
 }
 fn available(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
     use Command::*;
@@ -1520,7 +1552,10 @@ pub(super) fn sample(
             if r.line {
                 top += SEP;
             }
-            if r.id == Some(id) {
+            if r.id == Some(id)
+                || (id == u8::MAX
+                    && matches!(&r.command, Command::Choices(v) if v.first().is_some_and(|c| matches!(c.command, Command::Send(Input::MenuClick(_))))))
+            {
                 list.hover = Some(i);
                 if let Command::Choices(rows) = &r.command {
                     child = Some(list.child(rows.clone(), top, w, height));
@@ -1780,6 +1815,45 @@ mod tests {
         tabs.library(Library::RemoveGroup(1));
         assert!(!menu.rebuild(&snapshot(&tabs, 6)));
     }
+    #[test]
+    fn quick_open_choices_send_only_the_selected_setting_for_the_current_frame() {
+        use crate::ui::channel_tabs::bar::MenuClick;
+        let (tx, rx) = mpsc::sync_channel(10);
+        let b = Bridge::new(tx, Arc::new(|_| {}));
+        let f = super::super::visual::fixture(460, "ru");
+        for (i, expected) in [MenuClick::Ctrl, MenuClick::CtrlShift, MenuClick::Off]
+            .into_iter()
+            .enumerate()
+        {
+            open(
+                &b,
+                &f,
+                Control::Edit(Action::Duplicate),
+                true,
+                (310., 25.),
+                480.,
+            );
+            let (x, y) = MENU.with_borrow(|m| {
+                let list = &m.as_ref().unwrap().lists[0];
+                assert_eq!(list.rows.last().unwrap().label, "Быстрое открытие");
+                (list.x + 15., list.y + list.height() - 20.)
+            });
+            assert!(event(&b, &f, x, y, Mouse::Move));
+            let (x, y) = MENU.with_borrow(|m| {
+                let list = &m.as_ref().unwrap().lists[1];
+                assert_eq!(list.rows.len(), 3);
+                (list.x + 15., list.y + list.pad + ROW * (i as f32 + 0.5))
+            });
+            for mouse in [Mouse::Down, Mouse::Up] {
+                assert!(event(&b, &f, x, y, mouse));
+            }
+            assert!(
+                matches!(rx.try_recv(),Ok(Message::Action(revision, Input::MenuClick(value))) if revision==f.revision && value==expected)
+            );
+            assert!(MENU.with_borrow(Option::is_none));
+        }
+    }
+
     #[test]
     fn menu_owns_only_the_opening_revision_and_uses_gpui() {
         let (tx, rx) = mpsc::sync_channel(10);

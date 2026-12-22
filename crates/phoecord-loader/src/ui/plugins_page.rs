@@ -146,8 +146,17 @@ pub struct Page {
 /// Whether `name` or `description` contains `query`, ignoring case; a blank query matches all.
 fn matches(row: &Row, query: &str) -> bool {
     let q = query.trim().to_lowercase();
+    // Also find CamelCase names typed as separate words or snake_case.
+    let joined = q.replace([' ', '_'], "");
     q.is_empty()
-        || [&row.name, &row.id, &row.description]
+        || (!joined.is_empty()
+            && joined != q
+            && row
+                .name
+                .to_lowercase()
+                .replace([' ', '_'], "")
+                .contains(&joined))
+        || [&row.name, &row.description]
             .iter()
             .any(|s| s.to_lowercase().contains(&q))
 }
