@@ -300,20 +300,20 @@ fn build_fixture(w: usize, lang: &str, scoped: bool, scene: &str) -> Snapshot {
         );
         t.observe(target, false);
     }
-    let panel = Bar::default().panel(
-        &t,
-        Options {
-            viewport: w,
-            hub: true,
-            fit: true,
-            drag_list: true,
-            unread: true,
-            ..Default::default()
-        },
-        &Labels::new(lang.into()),
-        &data,
-        None,
-    );
+    let options = Options {
+        viewport: w,
+        hub: true,
+        fit: true,
+        drag_list: true,
+        unread: true,
+        ..Default::default()
+    };
+    let mut bar = Bar::default();
+    if scene.starts_with("cold") {
+        // Session::observe reveals the selected slot, including on narrow windows.
+        bar.reveal(&t, t.active(), options);
+    }
+    let panel = bar.panel(&t, options, &Labels::new(lang.into()), &data, None);
     Snapshot {
         revision: 3,
         account: 1,
