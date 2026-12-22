@@ -9,6 +9,16 @@ from pathlib import Path
 
 TARGETS = ("chat_pane_render", "chat_pane_element_render")
 ROUTES = ("same server", "cross server", "server to dm", "dm to server")
+HOST_EVENTS = ("channel hook", "user hook", "settings hook", "menu layout missing",
+               "channel anchor missing", "user anchor missing", "user builder missing",
+               "channel target missing", "user target missing")
+MENU_EVENTS = ("native entries registered (source=local fallback)",
+               "native entries registered (source=catalog)",
+               "proxy catalog missing or outdated, using local settings",
+               "local settings only, proxy unavailable",
+               "channel menu entry appended", "user menu entry appended",
+               "channel menu skipped (strip ready=false)", "user menu skipped (strip ready=false)",
+               "native entry clicked", "settings cog clicked", "menu shortcut saved", "menu shortcut save failed")
 INPUT_EVENTS = ("selection changed", "transfer applied", "brush started", "art undo", "art redo", "folders restored",
                 "drop submitted", "group editor opened", "menu editor opened", "group style applied", "editor paint refused", "native menu opened", "native action accepted", "shortcut accepted", "menu opened", "menu painted", "menu paint refused", "name form unavailable", "menu action", "window input ready", "window input unavailable", "caption hit on strip",
                 "mouse down on strip", "mouse up on strip", "GPUI click callback",
@@ -61,6 +71,26 @@ def events(lines):
             counts["off"] += 1
             in_flight = False
             continue
+        # Hook registration precedes the tab worker. Never print raw messages,
+        # record labels, addresses or the proxy error text.
+        if source == pid:
+            hooks = re.match(r"context menu: hooked \(([a-z, ]+)\)", message)
+            if hooks:
+                for kind in ("channel", "user"):
+                    if kind in hooks[1].split(", "):
+                        counts[kind + " hook"] += 1
+            if message.startswith("settings page: hooked ("):
+                counts["settings hook"] += 1
+            if message.startswith("context menu: no menu layout"):
+                counts["menu layout missing"] += 1
+            for kind in ("channel", "user"):
+                if message.startswith(f"context menu: {kind} menu"):
+                    if "the Vec holds no anchor record" in message:
+                        counts[kind + " anchor missing"] += 1
+                    if "no user builder ran since" in message:
+                        counts["user builder missing"] += 1
+                if message.startswith(f"context menu: the {kind} menu's anchor holds no ids"):
+                    counts[kind + " target missing"] += 1
         if not message.startswith("channel tabs: "):
             continue
         event = message[len("channel tabs: "):]
@@ -72,10 +102,11 @@ def events(lines):
             counts["build"] = event[6:]
         if event in ("diagnostics enabled", "diagnostics disabled"):
             counts["diagnostics"] = 1 if event.endswith("enabled") else -1
-        if event in INPUT_EVENTS:
+        if event in INPUT_EVENTS or event in MENU_EVENTS:
             counts[event] += 1
         if event == "registered paired chat renders":
-            counts, in_flight = Counter(registered=1), False
+            early = {key: counts[key] for key in HOST_EVENTS if counts[key]}
+            counts, in_flight = Counter(early, registered=1), False
         elif event in ("mounted on chat pane", "mounted on app content"):
             counts[event] += 1
             counts["mounted"] += 1
@@ -112,6 +143,8 @@ def report_log(path, require_routes):
     print(f"diagnostics            {mode[counts['diagnostics']]}")
     if counts["diagnostics"] != 1:
         print("Zero input counters cannot establish whether the mouse reached the strip.")
+    for key in (*HOST_EVENTS, *MENU_EVENTS):
+        print(f"{key:<34} {counts[key]}")
     for key in ("registered", "mounted", "mounted on app content", "mounted on chat pane", "off", "waiting", "save errors", *INPUT_EVENTS, "handed off",
                 "unconfirmed", *ROUTES, "other pane changes"):
         print(f"{key:<22} {counts[key]}")

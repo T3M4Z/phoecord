@@ -19,6 +19,29 @@ class Diagnostics(unittest.TestCase):
         redirect.__enter__()
         self.addCleanup(redirect.__exit__, None, None, None)
 
+    def test_menu_pipeline_keeps_pre_registration_hooks_and_never_echoes_labels(self):
+        messages = [
+            "client build: version 2",
+            "context menu: hooked (message, user, channel); plugin entries show there",
+            "channel tabs: registered paired chat renders",
+            "settings page: hooked (sidebar section)",
+            "context menu: user menu: the Vec holds no anchor record (private label)",
+            "channel tabs: native entries registered (source=local fallback)",
+            "channel tabs: channel menu entry appended",
+            "channel tabs: native entry clicked private label",
+        ]
+        lines = [f"[1.000] [pid 9] {m}\n" for m in messages]
+        counts = check.events(lines)
+        for key in ("user hook", "channel hook", "settings hook", "user anchor missing",
+                    "native entries registered (source=local fallback)", "channel menu entry appended"):
+            self.assertEqual(counts[key], 1)
+        self.assertEqual(counts["native entry clicked"], 0)
+        self.assertEqual(counts["user menu entry appended"], 0)
+        self.assertEqual(check.events(lines + ["[2.000] [pid 4] client build: version 3"])["user hook"], 0)
+        self.path.write_text("".join(lines), encoding="utf-8")
+        check.report_log(self.path, False)
+        self.assertNotIn("private label", self.output.getvalue())
+
     def test_build_marker_is_strict_and_local_to_launch(self):
         marker = "[1.000] [pid 1] channel tabs: build "
         build = "1.0.0-rc.11+g123456abcdef"
