@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- ChannelTabs RC17 previews bookmark ownership and copy limits, switches between confirmed chats and locates matching tabs and bookmarks across workspaces.
 - ChannelTabs shows which bookmark settings affect the profile and lets each workspace opt in or out directly.
 
 - ChannelTabs RC11 adds cross-folder selection, batch menus, bookmark drops onto tabs, draggable strip dividers and a visual menu editor. Its independent build version includes the commit. Back up v5 sessions before upgrading.
