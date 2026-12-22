@@ -6,7 +6,7 @@ ChannelTabs is a built-in PhoeCord plugin in the [fork branch](https://github.co
 
 ## RC18 cold navigation and active menu shortcut
 
-[Windows guide and acceptance scenarios](../scripts/package/channel-tabs.ru.md). When the paired pane changes before metadata resolves, a validated account can retain its previous strip as a passive layout. It cannot acknowledge startup restore or issue commands. No changes to the native unread banner or read state. A missing pane, unknown account or privacy change can still prevent reuse. Live flicker remains to be measured.
+[QA report and screenshots](channel-tabs-rc18/README.md) · [Windows guide and acceptance scenarios](../scripts/package/channel-tabs.ru.md). When the paired pane changes before metadata resolves, a validated account can retain its previous strip as a passive layout. It cannot acknowledge startup restore or issue commands. No changes to the native unread banner or read state. A missing pane, unknown account or privacy change can still prevent reuse. Live flicker remains to be measured.
 
 On Windows, right-click a channel or DM and Ctrl+click the ChannelTabs **menu entry** to open and activate the target, reusing an existing tab. `activeMenuClick` accepts Ctrl, Ctrl+Shift or Off. The native sidebar has no verified text-channel or DM row click binding in this build. The menu supplies an explicit account-scoped target. No global Ctrl state is applied to future route observations.
 
