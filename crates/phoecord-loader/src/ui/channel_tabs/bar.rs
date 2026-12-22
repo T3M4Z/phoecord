@@ -467,6 +467,7 @@ pub struct Panel {
     pub names: HashMap<Route, (String, String)>,
     pub looks: HashMap<usize, super::Group>,
     pub badges: HashMap<u64, (u32, bool)>,
+    pub previous_chat: Option<(usize, u8, Route)>,
     pub can_undo: bool,
     pub import: Option<(usize, usize, usize, usize)>,
     pub fit: bool,

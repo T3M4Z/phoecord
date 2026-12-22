@@ -624,6 +624,9 @@ fn handle(m: &MSG) -> bool {
             );
             return true;
         }
+        (WM_MBUTTONDOWN, Control::Back, _) if frame.panel.previous_chat.is_some() => {
+            Input::Work(super::session::Work::Previous)
+        }
         (WM_MBUTTONDOWN, Control::Folder(i), _) => Input::Library(Library::OpenAll(i)),
         (WM_MBUTTONDOWN, OpenFavorite(i), _) => Input::Library(Library::OpenBackground(i)),
         (WM_MBUTTONDOWN, Edit(Select(slot)), _) => Input::Gesture(slot, Gesture::Close),

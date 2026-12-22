@@ -387,6 +387,14 @@ pub(super) fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
         if f.panel.can_undo {
             add(t[194].clone(), t[138].clone(), "↶", Go::Work(Work::Undo));
         }
+        if let Some((i, _, route)) = f.panel.previous_chat {
+            add(
+                t[246].clone(),
+                format!("{} · {}", space(f, i), name(f, route).0),
+                "↶",
+                Go::Work(Work::Previous),
+            );
+        }
         add(t[197].clone(), space(f, b.current), "⚙", Go::Customize);
         use crate::ui::channel_tabs::Shelf::*;
         for (i, m) in [Shared, Local, Combined].into_iter().enumerate() {

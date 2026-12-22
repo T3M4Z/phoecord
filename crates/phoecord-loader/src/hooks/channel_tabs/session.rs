@@ -16,6 +16,7 @@ pub(super) type Lookup<'a> = dyn Fn(u64, Option<u64>) -> Option<Channel> + 'a;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Work {
     Act(Action),
+    Previous,
     OverrideMode,
     Mode(crate::ui::channel_tabs::Shelf),
     Switch(usize, Option<u8>),
@@ -41,6 +42,9 @@ pub(super) enum Target {
 }
 
 pub(super) struct Session {
+    // Confirmed origin and the route still occupying that exact slot.
+    // The latter can differ after manual same-tab navigation.
+    previous: Option<(usize, u8, Route, Route)>,
     pub switching: Option<(usize, u8, Route)>,
     pub undo: Option<Book>,
     pub staged: Option<Book>,
@@ -60,6 +64,7 @@ impl Session {
         // An unreadable or newer file must not be overwritten on first render.
         let saved = store::load(root, account).ok();
         Self {
+            previous: None,
             switching: None,
             undo: None,
             staged: None,
@@ -78,6 +83,7 @@ impl Session {
     pub fn set_options(&mut self, options: Options) {
         if options.privacy {
             self.staged = None;
+            self.previous = None;
         }
         if self.options.viewport != options.viewport || self.options.compact != options.compact {
             self.bar.reveal(&self.tabs, self.tabs.active(), options);
@@ -85,7 +91,31 @@ impl Session {
         self.options = options;
     }
 
+    fn return_target(&self) -> Option<(usize, u8, Route)> {
+        let (i, s, r, occupant) = self.previous?;
+        let b = &self.tabs.book;
+        if self.options.privacy || i > b.others.len() || Some(r) == self.tabs.shown {
+            return None;
+        }
+        let tab = b
+            .space(i)
+            .1
+            .iter()
+            .find(|t| t.slot == s && t.route == occupant)?;
+        if occupant != r
+            && (i != b.current
+                || self.tabs.active() != Some(s)
+                || tab.pinned
+                || self.options.open_new)
+        {
+            return None;
+        }
+        Some((i, s, r))
+    }
     pub fn persist(&mut self, root: &Path) -> bool {
+        if self.return_target().is_none() {
+            self.previous = None;
+        }
         if let Some(saved) = self.saved.as_mut() {
             if *saved == self.tabs.book {
                 self.save_failed = false;
@@ -136,8 +166,14 @@ impl Session {
     /// The only exception to passive synchronization is an explicit startup
     /// preference, consumed on the first *resolved* pane of this session.
     pub fn observe(&mut self, route: Route, lookup: &Lookup<'_>) -> Option<Route> {
+        let origin = self
+            .tabs
+            .active()
+            .zip(self.tabs.shown)
+            .map(|(s, r)| (self.tabs.book.current, s, r));
         if let Some((i, slot, target)) = self.switching.take()
             && route == target
+            && i != self.tabs.book.current
         {
             self.tabs.book.rotate(i);
             self.tabs.pending = Some(slot);
@@ -152,6 +188,20 @@ impl Session {
             .filter(|_| first && self.options.restore);
         self.notice = None;
         self.tabs.observe(route, self.options.open_new);
+        if !self.options.privacy
+            && self.tabs.shown == Some(route)
+            && let Some((i, s, r)) = origin
+            && r != route
+        {
+            self.previous = self
+                .tabs
+                .book
+                .space(i)
+                .1
+                .iter()
+                .find(|t| t.slot == s)
+                .map(|t| (i, s, r, t.route));
+        }
         self.bar
             .reveal(&self.tabs, self.tabs.active(), self.options);
         let slot = resume?;
@@ -338,6 +388,7 @@ impl Session {
             &self.data,
             notice.map(|k| labels.get(k)),
         );
+        panel.previous_chat = self.return_target();
         panel.can_undo = self.undo.is_some();
         if !self.options.privacy
             && let Some(b) = &self.staged
@@ -452,6 +503,19 @@ impl Session {
             return None;
         }
         self.notice = None;
+        if action == Previous {
+            let (i, s, r) = self.return_target()?;
+            if i != self.tabs.book.current {
+                return self.work(Switch(i, Some(s)), root);
+            }
+            if self.tabs.book.tab(s)?.route == r {
+                return self.press(Control::Edit(Action::Select(s)));
+            }
+            // The chat changed in place. Only a pane observation may replace it.
+            self.tabs.pending = None;
+            self.switching = Some((i, s, r));
+            return Some(r);
+        }
         let b = &mut self.tabs.book;
         match action {
             Act(a) => return self.press(Control::Edit(a)),
@@ -495,7 +559,14 @@ impl Session {
                 }
                 self.bar.favorite_page = 0;
             }
-            Remove(i) => b.remove_space(i),
+            Remove(i) => {
+                if i != b.current && i <= b.others.len() {
+                    self.previous = self.previous.and_then(|(k, s, r, t)| {
+                        (k != i).then(|| (k - usize::from(k > i), s, r, t))
+                    });
+                    b.remove_space(i);
+                }
+            }
             Transfer(slot, i, moving) => {
                 if moving && b.tab(slot).is_none_or(|t| t.pinned) || !b.copy_to_space(slot, i) {
                     self.notice = Some("channel-tabs-capacity");
@@ -561,6 +632,7 @@ impl Session {
                 }
                 self.undo = None;
                 self.saved = Some(next.clone());
+                self.previous = None;
                 self.tabs.book = next;
                 self.tabs.pending = None;
                 self.tabs.failed = None;
@@ -708,4 +780,79 @@ fn override_only_on_explicit_action_and_restore_profile() {
     s.work(Work::OverrideMode, d.path());
     assert_eq!(s.tabs.book.mode(), Shared);
     assert_eq!(s.tabs.book.prefs.mode, None);
+}
+
+#[test]
+fn previous_is_a_confirmed_pair_across_spaces_and_does_not_reopen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut s = Session::load(
+        root,
+        42,
+        Options {
+            open_new: true,
+            ..Default::default()
+        },
+    );
+    let r = |n: u64| Route {
+        channel: 1000000000000000001 + n,
+        guild: None,
+    };
+    let lookup = |_, _| None;
+    s.observe(r(0), &lookup);
+    s.observe(r(1), &lookup);
+    s.observe(r(2), &lookup);
+    assert_eq!(s.return_target(), Some((0, 1, r(1))));
+    s.work(Work::Act(Action::Select(2)), root);
+    assert!(s.tabs.book.create_space("B", false, r(3)));
+    s.tabs.book.rotate(0);
+    assert_eq!(s.work(Work::Switch(1, None), root), Some(r(3)));
+    s.observe(r(3), &lookup);
+    assert_eq!(s.work(Work::Previous, root), Some(r(2)));
+    s.navigation_failed();
+    assert_eq!(s.tabs.book.current, 1);
+    assert_eq!(s.work(Work::Previous, root), Some(r(2)));
+    s.observe(r(2), &lookup);
+    assert_eq!(s.work(Work::Previous, root), Some(r(3)));
+    s.observe(r(3), &lookup);
+    assert_eq!(s.tabs.book.current, 1);
+    s.work(Work::Remove(0), root);
+    assert!(s.work(Work::Previous, root).is_none());
+    s.observe(r(4), &lookup);
+    s.press(Control::Edit(Action::Close(0)));
+    assert!(s.work(Work::Previous, root).is_none());
+    assert!(s.persist(root));
+    for id in [42, 43] {
+        assert!(
+            Session::load(root, id, Options::default())
+                .return_target()
+                .is_none()
+        );
+    }
+}
+#[test]
+fn previous_in_place_waits_for_observation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = Session::load(tmp.path(), 42, Options::default());
+    let a = Route {
+        channel: 1000000000000000001,
+        guild: None,
+    };
+    let b = Route {
+        channel: a.channel + 1,
+        ..a
+    };
+    let lookup = |_, _| None;
+    s.observe(a, &lookup);
+    s.observe(b, &lookup);
+    assert_eq!(s.work(Work::Previous, tmp.path()), Some(a));
+    assert_eq!(s.tabs.book.tabs[0].route, b);
+    s.observe(a, &lookup);
+    assert_eq!(s.work(Work::Previous, tmp.path()), Some(b));
+    assert_eq!(s.tabs.book.tabs.len(), 1);
+    s.set_options(Options {
+        privacy: true,
+        ..Default::default()
+    });
+    assert!(s.return_target().is_none());
 }

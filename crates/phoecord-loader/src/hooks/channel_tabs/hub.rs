@@ -440,6 +440,7 @@ fn portrait(f: &Snapshot, go: Go) -> draw::Face<'_> {
         return Face::default();
     }
     let route = match go {
+        Go::Work(Work::Previous) => f.panel.previous_chat.map(|v| v.2),
         Go::Tab(s) => b.tab(s).map(|t| t.route),
         Go::Manage(crate::ui::channel_tabs::Entry::Bookmark(i)) | Go::Bookmark(i) => {
             b.favorites.get(i as usize).copied()
