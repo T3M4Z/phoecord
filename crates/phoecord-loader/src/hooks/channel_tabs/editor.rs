@@ -418,9 +418,7 @@ pub(super) fn input(bridge: &Bridge, f: &Snapshot, key: u8, mods: u8, text: &str
         && let Some(m) = &mut d.design
     {
         m.input(key, mods, text);
-        if m.typing.is_none() {
-            d.layout();
-        }
+        m.refresh();
         bridge.dirty.store(true, Ordering::Release);
     }
 }

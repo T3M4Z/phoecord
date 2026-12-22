@@ -85,8 +85,11 @@ impl Design {
             return;
         }
         self.checkpoint();
-        let r = self.current();
-        match w.key {
+        Self::write(self.current(), w.key, s);
+        self.dirty = true;
+    }
+    fn write(r: &mut MenuRow, key: u8, s: &str) {
+        match key {
             3 => r.title = s.into(),
             4 => r.note = (!s.is_empty()).then(|| s.to_owned()),
             _ => {
@@ -94,7 +97,6 @@ impl Design {
                 r.branch = s.into();
             }
         }
-        self.dirty = true;
     }
     pub(super) fn input(&mut self, key: u8, mods: u8, text: &str) {
         let Some(w) = &mut self.typing else { return };
@@ -343,14 +345,31 @@ impl Design {
             s.refresh(self.w);
             return;
         }
+        // Preview the draft without committing intermediate values to history.
+        let mut transient;
+        let menus = if let Some(w) = &self.typing
+            && !w.select
+            && (w.key != 5 || !w.value.trim().is_empty())
+        {
+            transient = self.menus.clone();
+            Self::write(
+                &mut transient[self.kind].rows[self.selected],
+                w.key,
+                w.value.trim(),
+            );
+            &transient
+        } else {
+            &self.menus
+        };
         self.preview = Preview::build(
             &self.labels,
-            &self.menus,
+            menus,
             self.kind,
             self.rail(),
             self.w - self.left() - 12.,
             self.h - self.top() - 10.,
         );
+        self.preview.transient = self.typing.is_some();
     }
     pub(super) fn focus(&mut self, x: f32, y: f32) -> (bool, Option<u8>) {
         if self.studio.is_some() || !self.example() {
@@ -579,16 +598,16 @@ impl Design {
                     tile(
                         side,
                         yy,
-                        79.,
+                        if key == 3 { 72. } else { 79. },
                         24.,
                         info,
                         &t[if key == 3 { 242 } else { 238 }],
                         0,
                     );
                     tile(
-                        side + 80.,
+                        side + if key == 3 { 73. } else { 80. },
                         yy,
-                        area - 138.,
+                        area - if key == 3 { 104. } else { 138. },
                         24.,
                         if fixed { info } else { Op::Field(key) },
                         label.as_deref().unwrap_or(value),

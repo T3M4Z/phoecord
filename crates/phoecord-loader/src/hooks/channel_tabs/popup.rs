@@ -1296,9 +1296,41 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
         };
         // SAFETY: the slot consumes one new icon.
         let slot = unsafe { draw::make(builders, slot) }?;
-        let mut lines = vec![Child::Text(intern(&label)?)];
+        // Phoenix holds text pointers. Never intern every prefix while typing.
+        let transient = panel.passive && (item.id.is_none() || item.id == list.editing);
+        let glyphs = |s: &str| {
+            s.chars()
+                .map(|c| intern(&c.to_string()).map(Child::Text))
+                .collect::<Option<Vec<_>>>()
+        };
+        let mut lines = if transient {
+            let parts = glyphs(&label)?;
+            // SAFETY: this row owns all its glyphs for this frame.
+            vec![unsafe {
+                draw::make(
+                    builders,
+                    Block {
+                        style: Style {
+                            flex: Some(Direction::Row),
+                            ..Default::default()
+                        },
+                        children: &parts,
+                        ..Default::default()
+                    },
+                )
+            }?]
+        } else {
+            vec![Child::Text(intern(&label)?)]
+        };
         if let Some(note) = &item.note {
+            let text = draw::clipped(note, room, 11.);
+            let parts = if transient {
+                glyphs(&text)?
+            } else {
+                vec![Child::Text(intern(&text)?)]
+            };
             let style = Style {
+                flex: Some(Direction::Row),
                 text_size: Some(11.),
                 text_color: Some(Hsla::rgb(if selected { 0xe5e8ff } else { 0xaeb2bc }, 1.)),
                 ..Style::default()
@@ -1309,7 +1341,7 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
                     builders,
                     Block {
                         style,
-                        children: &[Child::Text(intern(&draw::clipped(note, room, 11.))?)],
+                        children: &parts,
                         ..Block::default()
                     },
                 )

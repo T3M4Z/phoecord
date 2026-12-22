@@ -3,6 +3,7 @@ use super::*;
 use crate::ui::channel_tabs::{MenuLayout, Route, Tabs};
 #[derive(Clone, Default)]
 pub(in super::super) struct Preview {
+    pub(in super::super) transient: bool,
     lists: Vec<List>,
     width: f32,
 }
@@ -75,6 +76,7 @@ impl Preview {
         // Single-column layouts reserve the left side for the open child.
         root.x = (w - root.width) * if w > 316. { 1. } else { 0.5 };
         Self {
+            transient: false,
             lists: vec![root],
             width: w,
         }
@@ -144,7 +146,16 @@ impl Preview {
             }
             let list = &styled;
             // SAFETY: use ordinary popup blocks without mounting listeners or executing actions.
-            let child = unsafe { layer(b, list, &Panel::default()) }?;
+            let child = unsafe {
+                layer(
+                    b,
+                    list,
+                    &Panel {
+                        passive: self.transient,
+                        ..Default::default()
+                    },
+                )
+            }?;
             let wrapper = Block {
                 style: Style {
                     inset: Some([Some(y + list.y), None, None, Some(x + list.x)]),
