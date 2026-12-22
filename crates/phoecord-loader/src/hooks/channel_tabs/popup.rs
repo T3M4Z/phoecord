@@ -21,6 +21,7 @@ const SEP: f32 = 9.;
 enum Command {
     Design,
     Customize,
+    Where(crate::ui::channel_tabs::Route),
     Hub,
     Personal(super::session::Target),
     Send(Input),
@@ -988,6 +989,7 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
             if matches!(
                 action,
                 Command::Hub
+                    | Command::Where(_)
                     | Command::Personal(_)
                     | Command::Customize
                     | Command::Design
@@ -1026,6 +1028,7 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
         bridge.trace("channel tabs: menu action");
         super::drag::reset();
         match action {
+            Command::Where(r) => super::hub::locations(bridge, frame, r),
             Command::Hub => super::hub::open(bridge, frame, 0),
             Command::Personal(r) => super::editor::personal(bridge, frame, r),
             Command::Customize => super::editor::customize(bridge, frame),

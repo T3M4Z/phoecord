@@ -344,6 +344,7 @@ pub const MENU_KEYS: &[&str] = &[
     "drag-copy-tabs",
     "drag-scope",
     "drag-global",
+    "see-chat",
 ];
 pub struct Labels {
     menu: std::sync::Arc<[String]>,

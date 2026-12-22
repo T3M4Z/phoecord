@@ -5,8 +5,8 @@ use crate::ui::channel_tabs::{Entry, LIMIT, MenuLayout, MenuRow};
 pub(in super::super) const KINDS: [usize; 7] = [85, 86, 40, 87, 88, 89, 105];
 // Stable label slots in Panel::menu. Append new labels, never renumber shipped slots.
 const CATALOG: [&[u8]; 7] = [
-    &[0, 62, 28, 60, 3, 5, 10, 80, 24, 83, 121, 122],
-    &[23, 15, 186, 61, 32, 81, 14, 83, 121],
+    &[0, 62, 28, 60, 245, 3, 5, 10, 80, 24, 83, 121, 122],
+    &[23, 15, 186, 61, 245, 32, 81, 14, 83, 121],
     &[17, 157, 47, 82, 15, 186, 32, 81, 57, 179, 83],
     &[15, 186, 16, 32, 81, 33, 83],
     &[79, 15, 186, 102, 180, 97, 83],
@@ -341,6 +341,7 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
             _ => None,
         };
         if let Some(r) = route {
+            rows.push(Item::action(t, 245, "⌕", Command::Where(r)));
             rows.push(Item::action(
                 t,
                 121,
@@ -367,7 +368,6 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
                     if b.mode() == m { "✓" } else { " " },
                     Command::Send(Input::Work(Work::Mode(m))),
                 );
-                row.label = format!("{} · {}", super::super::hub::mode_scope(f), row.label);
                 row.note = Some(t[if m == Shared { 193 } else { 192 }].clone());
                 row.height = 46.;
                 row
@@ -379,7 +379,10 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
         toggle.note = Some(detail);
         toggle.height = 46.;
         modes.push(toggle);
-        tools.push(Item::action(t, 182, "›", Command::Choices(modes)));
+        let mut mode = Item::action(t, 182, "›", Command::Choices(modes));
+        mode.note = Some(super::super::hub::mode_scope(f).into());
+        mode.height = 46.;
+        tools.push(mode);
         if f.panel.can_undo {
             tools.push(Item::action(
                 t,

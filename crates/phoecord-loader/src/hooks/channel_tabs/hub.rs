@@ -26,6 +26,7 @@ enum Hit {
     Field,
 }
 struct Hub {
+    caption: Option<String>,
     rev: u64,
     page: usize,
     q: String,
@@ -99,6 +100,10 @@ impl Hub {
     }
     fn build(f: &Snapshot, page: usize, scope: Option<Go>) -> Self {
         let mut h = Self {
+            caption: match scope {
+                Some(Go::Where(r)) => Some(catalog::name(f, r).0),
+                _ => None,
+            },
             rev: f.revision,
             page,
             q: String::new(),
@@ -121,7 +126,9 @@ impl Hub {
         self.catalog.get(*self.rows.get(i)?)
     }
     fn expandable(&self, i: usize) -> bool {
-        self.parent.is_none() && self.row(i).is_some_and(Row::expandable)
+        self.row(i).is_some_and(|r| {
+            matches!(r.go, Go::Where(_) | Go::Reveal(_)) || self.parent.is_none() && r.expandable()
+        })
     }
     fn expand(&mut self, f: &Snapshot, i: usize) {
         if !self.expandable(i) {
@@ -226,7 +233,19 @@ impl Hub {
     fn key(&mut self, f: &Snapshot, key: u8, text: &str, n: usize) -> Option<Go> {
         match key {
             13 => {
-                if self.parent.is_none()
+                if let Some(go @ (Go::Where(_) | Go::Reveal(_))) =
+                    self.row(self.focus).map(|r| r.go)
+                {
+                    self.expand(f, self.focus);
+                    if let Go::Reveal(k) = go
+                        && let Some(index) = self
+                            .rows
+                            .iter()
+                            .position(|&i| self.catalog[i].go == Go::Bookmark(k))
+                    {
+                        self.step(index as isize, n);
+                    }
+                } else if self.parent.is_none()
                     && self
                         .row(self.focus)
                         .is_some_and(|r| r.go == Go::Work(Work::Switch(f.book.current, None)))
@@ -259,6 +278,12 @@ impl Hub {
             27 | KEY_CLEAR => {
                 self.q.clear();
                 self.filter();
+            }
+            39 if self
+                .row(self.focus)
+                .is_some_and(|r| matches!(r.go, Go::Where(_) | Go::Reveal(_))) =>
+            {
+                return self.key(f, 13, "", n);
             }
             39 => self.expand(f, self.focus),
             37 => self.back(),
@@ -313,9 +338,20 @@ pub(super) fn cancel(b: &Bridge) {
 pub(super) fn active() -> bool {
     HUB.with_borrow(Option::is_some)
 }
+pub(super) fn locations(b: &Bridge, f: &Snapshot, r: crate::ui::channel_tabs::Route) {
+    if f.panel.private {
+        return;
+    }
+    open(b, f, 2);
+    let mut next = Hub::build(f, 2, Some(Go::Where(r)));
+    next.parent = HUB.take().map(Box::new);
+    next.filter();
+    HUB.set(Some(next));
+}
 fn execute(b: &Bridge, f: &Snapshot, go: Go) {
     cancel(b);
     let op = match go {
+        Go::Where(_) | Go::Reveal(_) => return,
         Go::Work(w) => Input::Work(w),
         Go::Tab(s) => Input::Work(Work::Act(Action::Select(s))),
         Go::Bookmark(i) => Input::OpenMember(i),
@@ -412,7 +448,10 @@ pub(super) fn mouse(b: &Bridge, f: &Snapshot, x: f32, y: f32, m: popup::Mouse) -
         match hit {
             Some(Hit::Close) => return true,
             Some(Hit::Page(i)) => hub.section(i),
-            Some(Hit::Actions(i)) => hub.expand(f, i + hub.first),
+            Some(Hit::Actions(i)) => {
+                hub.focus = i + hub.first;
+                hub.key(f, 39, "", l.n);
+            }
             Some(Hit::Back) => hub.back(),
             Some(Hit::Clear) => {
                 hub.q.clear();
@@ -440,6 +479,7 @@ fn portrait(f: &Snapshot, go: Go) -> draw::Face<'_> {
         return Face::default();
     }
     let route = match go {
+        Go::Where(r) => Some(r),
         Go::Work(Work::Previous) => f.panel.previous_chat.map(|v| v.2),
         Go::Tab(s) => b.tab(s).map(|t| t.route),
         Go::Manage(crate::ui::channel_tabs::Entry::Bookmark(i)) | Go::Bookmark(i) => {
@@ -620,7 +660,16 @@ unsafe fn layer(builders: &Builders, f: &Snapshot, h: &Hub, l: &Layout) -> Optio
         cell(
             None,
             [112., 49., w - 128., 26.],
-            &parent.row(parent.focus)?.title,
+            if let Some(title) = &h.caption {
+                title
+            } else {
+                let row = parent.row(parent.focus)?;
+                if matches!(row.go, Go::Reveal(_)) {
+                    &row.detail
+                } else {
+                    &row.title
+                }
+            },
             14.,
             white,
             0,
@@ -865,7 +914,7 @@ pub(super) fn sample(b: &Bridge, f: &Snapshot, scene: &str, height: f32) {
     let page = match scene {
         "spaces" | "manage" | "crowded" => 1,
         "saved" | "inside" | "none" => 4,
-        "localcommands" | "commands" | "import" => 2,
+        "previous" | "localcommands" | "commands" | "import" => 2,
         "recent" => 3,
         _ => 0,
     };
@@ -873,6 +922,14 @@ pub(super) fn sample(b: &Bridge, f: &Snapshot, scene: &str, height: f32) {
     assert!(active());
     let l = Layout::new(f.panel.viewport, height);
     match scene {
+        "wherechat" | "reveal" | "unique" => {
+            let r = f.book.tabs[if scene == "unique" { 2 } else { 1 }].route;
+            locations(b, f, r);
+            if scene == "reveal" {
+                key(b, f, 35, "");
+                key(b, f, 13, "");
+            }
+        }
         "search" => {
             key(b, f, 0, "диз");
             key(b, f, 40, "");
@@ -1065,4 +1122,33 @@ fn visible_palette_rows_use_current_metadata_across_scopes() {
     for go in sources {
         assert!(portrait(&f, go).url.is_none());
     }
+}
+
+#[test]
+fn places_use_route_and_resolve_hidden_siblings_without_navigation() {
+    use crate::ui::channel_tabs::Entry;
+    let mut f = super::visual::fixture(640, "ru");
+    let r = f.book.tabs[1].route;
+    let same_name = f.panel.names[&r].clone();
+    f.panel.names.insert(f.book.tabs[3].route, same_name);
+    let slot = f.book.insert(r, 2, false).unwrap();
+    f.book.save_copies(&[r], Some(2), 0);
+    assert!(f.book.transfer_entries(&[Entry::Group(0)], Some(1), false));
+    let before = f.book.clone();
+    let mut h = Hub::build(&f, 2, Some(Go::Where(r)));
+    h.parent = Some(Box::new(Hub::new(&f, 2)));
+    h.filter();
+    assert_eq!(h.rows.len(), 5);
+    assert_eq!(h.row(0).unwrap().go, Go::Tab(1));
+    assert_eq!(h.row(1).unwrap().go, Go::Tab(slot));
+    assert_eq!(h.row(2).unwrap().go, Go::Work(Work::Switch(1, Some(0))));
+    assert!(h.row(4).unwrap().detail.contains("Проекты / Документы"));
+    h.focus = 4;
+    assert!(h.key(&f, 13, "", 5).is_none());
+    assert!(matches!(h.row(h.focus).unwrap().go, Go::Bookmark(_)));
+    assert_eq!(f.book, before);
+    h.back();
+    assert_eq!(h.focus, 4);
+    f.panel.private = true;
+    assert!(catalog(&f, Some(Go::Where(r))).is_empty());
 }

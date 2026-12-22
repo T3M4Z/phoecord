@@ -339,6 +339,10 @@ fn export_channel_tabs() {
             "crowded",
             "copy",
             "search",
+            "previous",
+            "wherechat",
+            "reveal",
+            "unique",
             "commands",
             "recent",
             "empty",
@@ -408,6 +412,22 @@ fn export_channel_tabs() {
                     None,
                 );
             }
+            if kind == "previous" {
+                f.panel.previous_chat = Some((1, 0, f.book.tabs[1].route));
+            }
+            if matches!(kind, "wherechat" | "reveal") {
+                let r = f.book.tabs[1].route;
+                f.book.insert(r, 2, false);
+                f.book.save_copies(&[r], Some(2), 0);
+                assert!(f.book.transfer_entries(
+                    &[crate::ui::channel_tabs::Entry::Group(0)],
+                    Some(1),
+                    false
+                ));
+            }
+            if kind == "unique" {
+                f.book.remove_all(f.book.tabs[2].route);
+            }
             if kind == "none" {
                 f.book.favorites.clear();
                 f.book.order.clear();
@@ -435,10 +455,9 @@ fn export_channel_tabs() {
             // SAFETY: all blocks and final placements intercepted by capture.
             unsafe { draw::mount(&BUILDERS, &Words, 128, &f.panel) }.unwrap();
             match kind {
-                "spaces" | "manage" | "inside" | "saved" | "none" | "crowded" | "search"
-                | "localcommands" | "commands" | "recent" | "empty" | "import" => {
-                    super::hub::sample(&b, &f, kind, h)
-                }
+                "wherechat" | "unique" | "reveal" | "previous" | "spaces" | "manage" | "inside"
+                | "saved" | "none" | "crowded" | "search" | "localcommands" | "commands"
+                | "recent" | "empty" | "import" => super::hub::sample(&b, &f, kind, h),
                 "typing" | "appearance" | "studio" | "arrange" | "global" | "personal"
                 | "channel" | "copy" => editor::sample(&b, &f, kind, h),
                 "workspace" | "switcher" => {}

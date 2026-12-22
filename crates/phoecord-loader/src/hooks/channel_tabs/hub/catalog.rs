@@ -3,6 +3,8 @@ use super::{Snapshot, Target, Work};
 use crate::ui::channel_tabs::{Entry, Route, spaces::SPACES};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Go {
+    Where(Route),
+    Reveal(u8),
     Work(Work),
     Edit(Target),
     Tab(u8),
@@ -52,7 +54,7 @@ impl Row {
         )
     }
 }
-fn name(f: &Snapshot, r: Route) -> (String, String) {
+pub(super) fn name(f: &Snapshot, r: Route) -> (String, String) {
     let (real, server) = f.panel.names.get(&r).cloned().unwrap_or_default();
     let label = f
         .book
@@ -103,13 +105,102 @@ pub(super) fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
     let mut rows = vec![];
     let mut add = |title: String, detail: String, icon, go| {
         rows.push(Row {
-            searchable: format!("{title}\0{detail}").to_lowercase(),
+            searchable: format!(
+                "{title}\0{detail} {}",
+                if matches!(go, Go::Work(Work::Mode(_) | Work::OverrideMode)) {
+                    &t[182]
+                } else {
+                    ""
+                }
+            )
+            .to_lowercase(),
             title,
             detail,
             icon,
             go,
         })
     };
+    if f.panel.private {
+        return rows;
+    }
+    if let Some(Go::Where(route)) = scope {
+        for i in 0..=b.others.len() {
+            let label = space(f, i);
+            for (pos, tab) in b
+                .space(i)
+                .1
+                .iter()
+                .enumerate()
+                .filter(|(_, tab)| tab.route == route)
+            {
+                let active =
+                    i == b.current && Some(tab.slot) == b.selected && f.channel == route.channel;
+                let detail = format!(
+                    "{} {} · {}{}",
+                    t[85],
+                    pos + 1,
+                    label,
+                    if active {
+                        format!(" · {}", t[177])
+                    } else {
+                        String::new()
+                    }
+                );
+                add(
+                    name(f, route).0,
+                    detail,
+                    "▤",
+                    if i == b.current {
+                        Go::Tab(tab.slot)
+                    } else {
+                        Go::Work(Work::Switch(i, Some(tab.slot)))
+                    },
+                );
+            }
+        }
+        for e in b.walk(None) {
+            if let Entry::Bookmark(i) = e
+                && b.favorites[i as usize] == route
+            {
+                let owner = b.owner(e).map_or_else(|| t[187].clone(), |k| space(f, k));
+                let trail = path(f, e);
+                let (title, detail) = if trail.is_empty() {
+                    (252, owner)
+                } else {
+                    (251, format!("{owner} / {trail}"))
+                };
+                add(t[title].clone(), detail, "★", Go::Reveal(i));
+            }
+        }
+        return rows;
+    }
+    if let Some(Go::Reveal(i)) = scope {
+        let target = Entry::Bookmark(i);
+        let parent = b.parent(target);
+        let owner = b.owner(target);
+        let entries = parent.map_or_else(|| b.sequence(), |_| b.list(parent));
+        for e in entries.into_iter().filter(|e| b.owner(*e) == owner) {
+            match e {
+                Entry::Bookmark(k) => {
+                    let (title, server) = name(f, b.favorites[k as usize]);
+                    add(
+                        title,
+                        if k == i { t[269].clone() } else { server },
+                        "★",
+                        Go::Bookmark(k),
+                    );
+                }
+                Entry::Group(k) => add(
+                    b.groups[k as usize].name.clone(),
+                    t[40].clone(),
+                    "▸",
+                    Go::Folder(k),
+                ),
+                Entry::Divider(_) => {}
+            }
+        }
+        return rows;
+    }
     if let Some(Go::Bookmark(i)) = scope {
         let e = Entry::Bookmark(i);
         let (title, context) = name(f, b.favorites[i as usize]);
@@ -393,6 +484,18 @@ pub(super) fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
                 format!("{} · {}", space(f, i), name(f, route).0),
                 "↶",
                 Go::Work(Work::Previous),
+            );
+        }
+        if let Some(tab) = b
+            .selected
+            .and_then(|s| b.tab(s))
+            .filter(|tab| tab.route.channel == f.channel)
+        {
+            add(
+                t[245].clone(),
+                name(f, tab.route).0,
+                "⌕",
+                Go::Where(tab.route),
             );
         }
         add(t[197].clone(), space(f, b.current), "⚙", Go::Customize);

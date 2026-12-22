@@ -298,3 +298,4 @@ channel-tabs-drag-mixed-all = Some become shared
 channel-tabs-drag-copy-tabs = Copy one tab at a time
 channel-tabs-drag-scope = Local bookmarks
 channel-tabs-drag-global = Shared bookmarks
+channel-tabs-see-chat = Open chat

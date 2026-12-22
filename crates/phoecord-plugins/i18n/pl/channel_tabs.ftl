@@ -298,3 +298,4 @@ channel-tabs-drag-mixed-all = Część będzie wspólna
 channel-tabs-drag-copy-tabs = Kopiuj po jednej karcie
 channel-tabs-drag-scope = Lokalne zakładki
 channel-tabs-drag-global = Wspólne zakładki
+channel-tabs-see-chat = Otwórz czat
