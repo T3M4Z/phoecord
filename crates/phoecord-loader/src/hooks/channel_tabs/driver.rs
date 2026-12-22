@@ -84,9 +84,24 @@ impl Driver {
     }
 
     fn hide(&mut self, bridge: &Bridge) {
+        self.waiting = false;
+        if bridge
+            .standby
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .is_some()
+        {
+            bridge.dirty.store(true, Ordering::Release);
+        }
+        self.invalidate(bridge);
+    }
+
+    fn invalidate(&mut self, bridge: &Bridge) {
         self.resume = None;
         self.navigator.cancel();
         if let Some(session) = self.session.as_mut() {
+            session.switching = None;
             session.tabs.pending = None;
         }
         bridge.drawn.store(0, Ordering::Release);
@@ -221,10 +236,20 @@ impl Driver {
                     (bridge.log)("channel tabs: waiting for cache or matching channel metadata");
                     self.waiting = true;
                 }
-                self.hide(bridge);
+                // Drop all action targets, but keep the strip in the layout
+                // until this account supplies a confirmed route.
+                if options.privacy {
+                    self.hide(bridge);
+                    self.waiting = true;
+                } else {
+                    self.invalidate(bridge);
+                }
                 self.navigator.tick(now);
                 return;
             };
+            if self.waiting && options.diagnostics {
+                (bridge.log)("channel tabs: metadata ready after cold pane");
+            }
             self.waiting = false;
             if session.tabs.shown != Some(route) {
                 // Ordinary navigation while a restore is waiting wins.
@@ -509,6 +534,12 @@ impl Driver {
         } else {
             self.revision += 1;
         }
+        let standby = (!panel.private).then(|| {
+            let mut display = panel.clone();
+            display.passive = true;
+            (user, Arc::new(display))
+        });
+        *bridge.standby.write().unwrap_or_else(|e| e.into_inner()) = standby;
         let snapshot = Snapshot {
             revision: self.revision,
             awaiting_mount: self.resume.is_some(),

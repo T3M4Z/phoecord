@@ -193,9 +193,9 @@ impl Memory for Words {
     }
 }
 pub(super) fn fixture(w: usize, lang: &str) -> Snapshot {
-    build_fixture(w, lang, false)
+    build_fixture(w, lang, false, "")
 }
-fn build_fixture(w: usize, lang: &str, scoped: bool) -> Snapshot {
+fn build_fixture(w: usize, lang: &str, scoped: bool, scene: &str) -> Snapshot {
     let mut t = Tabs::default();
     let mut data = std::collections::HashMap::new();
     for (i, name) in ["разработка", "дизайн-интерфейса", "релизы", "объявления"]
@@ -282,6 +282,24 @@ fn build_fixture(w: usize, lang: &str, scoped: bool) -> Snapshot {
                 .transfer_entries(&[Entry::Bookmark(2)], Some(1), false)
         );
     }
+    if matches!(scene, "coldready" | "colddm") {
+        let dm = scene == "colddm";
+        let target = Route {
+            channel: r[0].channel + 80,
+            guild: if dm { None } else { r[0].guild },
+        };
+        data.insert(
+            target,
+            Channel {
+                guild: target.guild,
+                name: Some(if dm { "Алиса" } else { "новости" }.into()),
+                mentions: if dm { 0 } else { 5 },
+                unread: !dm,
+                ..Default::default()
+            },
+        );
+        t.observe(target, false);
+    }
     let panel = Bar::default().panel(
         &t,
         Options {
@@ -299,7 +317,7 @@ fn build_fixture(w: usize, lang: &str, scoped: bool) -> Snapshot {
     Snapshot {
         revision: 3,
         account: 1,
-        channel: r[3].channel,
+        channel: t.shown.unwrap().channel,
         book: t.book,
         panel,
         awaiting_mount: false,
@@ -319,6 +337,13 @@ fn export_channel_tabs() {
         (820, 560, "pl"),
     ] {
         for kind in [
+            "coldstart",
+            "coldwait",
+            "coldready",
+            "colddm",
+            "nativeclick",
+            "nativeshift",
+            "nativeoff",
             "typing",
             "appearance",
             "studio",
@@ -395,9 +420,19 @@ fn export_channel_tabs() {
                         | "dragmixed"
                         | "dragline"
                 ),
+                kind,
             );
             if matches!(kind, "localcommands" | "localmodes") {
                 f.book.prefs.mode = Some(crate::ui::channel_tabs::Shelf::Local);
+            }
+            if kind == "coldwait" {
+                f.panel.passive = true;
+            }
+            if kind == "nativeshift" {
+                f.panel.base.menu_click = crate::ui::channel_tabs::bar::MenuClick::CtrlShift;
+            }
+            if kind == "nativeoff" {
+                f.panel.base.menu_click = crate::ui::channel_tabs::bar::MenuClick::Off;
             }
             if kind == "dragfull" {
                 while f.book.copy_to_space(1, 1) {}
@@ -524,7 +559,8 @@ fn export_channel_tabs() {
                 | "recent" | "empty" | "import" => super::hub::sample(&b, &f, kind, h),
                 "typing" | "appearance" | "studio" | "arrange" | "global" | "personal"
                 | "channel" | "copy" => editor::sample(&b, &f, kind, h),
-                "workspace" | "switcher" => {}
+                "workspace" | "switcher" | "coldstart" | "coldwait" | "coldready" | "colddm" => {}
+                "nativeclick" | "nativeshift" | "nativeoff" => popup::sample_native(&f, h),
                 s if s.starts_with("kind")
                     || matches!(
                         s,

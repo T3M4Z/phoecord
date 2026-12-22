@@ -9,6 +9,8 @@ pub const DM_MENU: &str = "dm_tabs";
 pub const MENU: &str = "open_in_tab";
 
 pub type Toggle = (&'static str, bool, &'static str);
+pub const MENU_CLICK: &str = "activeMenuClick";
+pub const MENU_CLICKS: [&str; 3] = ["Ctrl", "Ctrl+Shift", "Off"];
 pub const OPEN_NEW: Toggle = ("newTabOnNavigate", false, "channel-tabs-auto");
 pub const RESTORE: Toggle = ("restoreSelected", false, "channel-tabs-restore");
 pub const UNREAD: Toggle = ("showUnread", true, "channel-tabs-unread");
@@ -109,7 +111,7 @@ mod tests {
 
         assert!(!tabs.wants(&EventKind::Dispatch { name: "READY" }));
         let settings = crate::settings::specs(ID);
-        assert_eq!(settings.len(), OPTIONS.len() + SHORTCUTS.len());
+        assert_eq!(settings.len(), OPTIONS.len() + SHORTCUTS.len() + 1);
         assert_eq!(
             settings
                 .iter()

@@ -18,6 +18,9 @@ use windows_sys::Win32::{
 };
 
 thread_local! {
+    // A native menu activation is synchronous on this UI thread. Discard
+    // the modifier sample on every subsequent message, even in a nested loop.
+    static MENU_RELEASE: Cell<Option<(u64, usize)>> = const { Cell::new(None) };
     static CAPTURED:Cell<bool>=const{Cell::new(false)};
     static WINDOW:Cell<usize>=const {Cell::new(0)};
     static FRAME:RefCell<Option<Arc<Snapshot>>>=const{RefCell::new(None)};
@@ -343,6 +346,7 @@ fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
 }
 
 fn handle(m: &MSG) -> bool {
+    MENU_RELEASE.set(None);
     if WINDOW.get() == 0 || WINDOW.get() != m.hwnd as usize {
         return false;
     }
@@ -419,6 +423,13 @@ fn handle(m: &MSG) -> bool {
     {
         cancel_drag(bridge);
         return false;
+    }
+    if kind == WM_LBUTTONUP && m.message == WM_LBUTTONUP && !frame.panel.private {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+        // SAFETY: only inspect Alt and Windows keys in this foreground queue.
+        if unsafe { GetKeyState(18) >= 0 && GetKeyState(0x5b) >= 0 && GetKeyState(0x5c) >= 0 } {
+            MENU_RELEASE.set(Some((frame.revision, m.wParam)));
+        }
     }
     let mut pt = windows_sys::Win32::Foundation::POINT {
         x: m.lParam as i16 as i32,
@@ -728,6 +739,23 @@ pub(super) fn native(bridge: &Bridge, target: super::Target) {
     let Some(frame) = FRAME.with(|v| v.borrow().clone()) else {
         return;
     };
+    if frame.revision != bridge.drawn.load(Ordering::Acquire) {
+        return;
+    }
+    // Only the ChannelTabs entry callback has a validated native target.
+    // Never infer a sidebar click from a later pane change.
+    if !frame.panel.private
+        && let Some((revision, flags)) = MENU_RELEASE.take()
+        && revision == frame.revision
+        && frame
+            .panel
+            .base
+            .menu_click
+            .matches(flags & 8 != 0, flags & 4 != 0)
+    {
+        bridge.send(Input::Native(target, super::Native::Foreground));
+        return;
+    }
     let mut point = windows_sys::Win32::Foundation::POINT::default();
     // SAFETY: writable stack point and this thread's foreground window.
     let pos = unsafe {

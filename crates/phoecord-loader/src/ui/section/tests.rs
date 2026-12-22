@@ -853,6 +853,16 @@ fn channel_tabs_offers_record_reset_and_disable_for_every_chord() {
         let nodes = plugins(&state, &source, true, &ui);
         let modal = modal_of(&nodes).unwrap();
         assert_unique(&modal.children);
+        for index in 0..phoecord_plugins::channel_tabs::MENU_CLICKS.len() {
+            assert!(has(
+                &modal.children,
+                &Press::Choose {
+                    plugin: ID.into(),
+                    key: phoecord_plugins::channel_tabs::MENU_CLICK.into(),
+                    index
+                }
+            ));
+        }
         for i in 0..SHORTCUTS.len() {
             for op in [Change::Record, Change::Reset, Change::Disable] {
                 assert!(has(&modal.children, &Press::TabKey(i, op)));

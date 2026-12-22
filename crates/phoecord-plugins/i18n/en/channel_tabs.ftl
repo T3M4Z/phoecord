@@ -299,3 +299,5 @@ channel-tabs-drag-copy-tabs = Copy one tab at a time
 channel-tabs-drag-scope = Local bookmarks
 channel-tabs-drag-global = Shared bookmarks
 channel-tabs-see-chat = Open chat
+channel-tabs-menu-click = Open directly · left-click ChannelTabs in the context menu
+channel-tabs-menu-gesture = +click on ChannelTabs

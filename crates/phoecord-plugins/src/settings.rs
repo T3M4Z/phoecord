@@ -1912,6 +1912,15 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             .map(|&(key, default, label)| {
                 SettingSpec::new(key, SettingKind::Bool, Val::Bool(default), label)
             })
+            .chain([SettingSpec::choice(
+                crate::channel_tabs::MENU_CLICK,
+                crate::channel_tabs::MENU_CLICKS
+                    .into_iter()
+                    .map(|s| Val::Str(s.into()))
+                    .collect(),
+                Val::Str(crate::channel_tabs::MENU_CLICKS[0].into()),
+                "channel-tabs-menu-click",
+            )])
             .chain(
                 crate::channel_tabs::SHORTCUTS
                     .into_iter()

@@ -754,6 +754,33 @@ fn app_content_owns_the_strip_and_the_pane_remains_intact() {
         1
     );
     assert!(render().is_empty());
+    // App content must still wrap the native pane exactly once on both
+    // sides of the worker invalidating the old interactive snapshot.
+    c.bridge.observe(Some(Pane {
+        channel: ME + 99,
+        entity: ENTITY,
+        user: Some(ME),
+    }));
+    for _ in 0..2 {
+        result = ORIGINAL;
+        hook.after(&app);
+        assert_ne!(result, ORIGINAL);
+        let calls = stand_in::take();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|c| matches!(c,Call::Push{child,..} if child==&ORIGINAL))
+                .count(),
+            1
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|c| matches!(c,Call::Text{text,..} if text=="#general"))
+        );
+        assert_eq!(c.bridge.drawn.load(Ordering::Acquire), 0);
+        c.pump(ME);
+    }
     c.bridge.observe(None);
     result = ORIGINAL;
     hook.after(&app);
@@ -803,4 +830,143 @@ fn remove_folder_and_undo_preserve_open_channel_and_checkpoint() {
     assert_eq!(after.book, before.book);
     assert!(!after.panel.can_undo);
     assert!(c.session().tabs.pending.is_none());
+}
+
+#[test]
+fn cold_panes_keep_only_a_passive_strip_until_the_matching_metadata_arrives() {
+    for guild in [None, Some(SERVER)] {
+        let mut c = Client::new();
+        let initial = c.paint(A);
+        let cold = ME + 99;
+        let pane = Some(Pane {
+            channel: cold,
+            entity: ENTITY,
+            user: Some(ME),
+        });
+        c.bridge.send(action(Action::Close(0)));
+        assert!(c.bridge.observe(pane).is_none());
+        for _ in 0..3 {
+            c.pump(ME);
+            let held = c.bridge.standby(Some(ME)).unwrap();
+            assert!(held.passive);
+            assert_eq!(held.strip, initial.panel.strip);
+            assert_eq!(held.favorites, initial.panel.favorites);
+            assert!(c.bridge.standby(None).is_none());
+            assert!(c.bridge.standby(Some(ME + 1)).is_none());
+            assert_eq!(c.bridge.drawn.load(Ordering::Acquire), 0);
+            assert!(c.bridge.latest.read().unwrap().is_none());
+            assert_eq!(c.session().tabs.book, initial.book);
+        }
+        c.bridge.hint(Route {
+            channel: cold,
+            guild,
+        });
+        c.pump(ME);
+        let next = c.bridge.observe(pane).unwrap();
+        assert!(!next.panel.passive);
+        assert!(next.revision > initial.revision);
+        assert_eq!(next.book.tabs.len(), 1);
+        assert_eq!(
+            next.book.tabs[0].route,
+            Route {
+                channel: cold,
+                guild
+            }
+        );
+        assert!(c.session().tabs.pending.is_none());
+        assert!(c.session().switching.is_none());
+        c.bridge.observe(None);
+        c.pump(ME);
+        assert!(c.bridge.standby(Some(ME)).is_none());
+    }
+}
+
+#[test]
+fn cold_pane_superseded_by_another_route_never_replays_a_late_hint() {
+    let mut c = Client::new();
+    c.paint(A);
+    c.bridge.observe(Some(Pane {
+        channel: ME + 77,
+        entity: ENTITY,
+        user: Some(ME),
+    }));
+    c.pump(ME);
+    c.paint(B);
+    c.bridge.hint(Route {
+        channel: ME + 77,
+        guild: None,
+    });
+    c.pump(ME);
+    assert_eq!(c.session().tabs.shown.unwrap().channel, B);
+    c.pump(ME + 1);
+    assert!(c.bridge.standby(Some(ME)).is_none());
+}
+
+#[test]
+fn active_menu_click_reuses_the_target_and_leaves_plain_navigation_alone() {
+    use super::super::{Native, Target};
+    for (channel, guild) in [(B, SERVER), (DM, 0)] {
+        let mut c = Client::new();
+        let before = c.paint(A);
+        let target = Target::Channel(channel, Some(guild));
+        c.click(Input::Native(target, Native::Foreground));
+        assert_eq!(c.session().tabs.active(), Some(0));
+        assert_eq!(c.session().tabs.pending, Some(1));
+        let opened = c.paint(channel);
+        assert_eq!(opened.book.tabs[0], before.book.tabs[0]);
+        assert_eq!(opened.book.selected, Some(1));
+        c.click(Input::Native(target, Native::Foreground));
+        assert_eq!(c.session().tabs.book.tabs.len(), 2);
+        let plain = c.paint(C);
+        assert_eq!(plain.book.tabs.len(), 2);
+        assert_eq!(plain.book.tabs[0], before.book.tabs[0]);
+        assert_eq!(plain.book.tabs[1].route.channel, C);
+    }
+}
+
+#[test]
+fn active_menu_click_respects_capacity_and_exact_modifiers() {
+    use super::super::Native;
+    use crate::ui::channel_tabs::{LIMIT, bar::MenuClick};
+    assert!(MenuClick::default().matches(true, false));
+    assert!(!MenuClick::Ctrl.matches(true, true));
+    assert!(MenuClick::CtrlShift.matches(true, true));
+    assert!(!MenuClick::CtrlShift.matches(true, false));
+    assert!(!MenuClick::Off.matches(true, false));
+    assert!(!MenuClick::Ctrl.matches(false, false));
+    let mut c = Client::new();
+    c.paint(A);
+    let s = c.driver.session.as_mut().unwrap();
+    let a = s.tabs.shown.unwrap();
+    s.tabs.book.tabs[0].pinned = true;
+    for i in 1..LIMIT {
+        s.tabs.book.insert(a, i as usize, false).unwrap();
+    }
+    let before = s.tabs.book.clone();
+    assert!(
+        s.native(B, Some(SERVER), Native::Foreground, &cached)
+            .is_none()
+    );
+    assert_eq!(s.tabs.book, before);
+    assert!(s.tabs.pending.is_none());
+}
+
+#[test]
+fn active_menu_setting_is_separate_from_plain_navigation() {
+    use crate::ui::channel_tabs::bar::MenuClick;
+    let mut config = Config::default();
+    assert_eq!(Options::from_config(&config).menu_click, MenuClick::Ctrl);
+    for (name, expected) in [
+        ("Ctrl+Shift", MenuClick::CtrlShift),
+        ("Off", MenuClick::Off),
+        ("invalid", MenuClick::Off),
+        ("Ctrl", MenuClick::Ctrl),
+    ] {
+        let t = config.plugins.entry(ID.into()).or_default();
+        t.insert("activeMenuClick".into(), name.into());
+        t.insert("newTabOnNavigate".into(), true.into());
+        let opts = Options::from_config(&config);
+        assert!(opts.open_new);
+        assert_eq!(opts.menu_click, expected);
+    }
 }

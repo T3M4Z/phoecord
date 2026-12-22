@@ -809,6 +809,12 @@ pub(super) fn native(
     point: (f32, f32),
     height: f32,
 ) {
+    let rows = native_rows(frame, target);
+    bridge.trace("channel tabs: native menu opened");
+    show(bridge, frame, None, point, height, rows);
+}
+
+fn native_rows(frame: &Snapshot, target: super::Target) -> Vec<Item> {
     use super::Native::*;
     let t = &frame.panel.menu;
     let op = |label: &str, icon, action| {
@@ -829,8 +835,15 @@ pub(super) fn native(
     if !groups.is_empty() {
         rows.push(Item::action(t, 28, "›", Command::Choices(groups)));
     }
-    bridge.trace("channel tabs: native menu opened");
-    show(bridge, frame, None, point, height, rows);
+    rows[1].note = Some(t[99].clone());
+    rows[1].height = 46.;
+    if !frame.panel.private
+        && let Some(chord) = frame.panel.base.menu_click.chord()
+    {
+        rows[0].note = Some(format!("{chord}{}", t[270]));
+        rows[0].height = 46.;
+    }
+    rows
 }
 
 fn show(
@@ -1477,6 +1490,15 @@ pub(super) unsafe fn paint(
         }
         true
     })
+}
+
+#[cfg(test)]
+pub(super) fn sample_native(f: &Snapshot, height: f32) {
+    let rows = native_rows(f, super::Target::Channel(f.channel, None));
+    let list = List::new(12., 72., rows, f.panel.viewport as f32, height);
+    // SAFETY: synthetic data and stand-in builders only.
+    let el = unsafe { layer(&crate::hooks::element::stand_in::BUILDERS, &list, &f.panel) }.unwrap();
+    super::visual::place(el, list.x, list.y);
 }
 
 #[cfg(test)]

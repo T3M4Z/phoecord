@@ -296,10 +296,9 @@ impl Session {
             Background => self.background(channel, route.guild, lookup),
             Foreground => {
                 self.notice = Some("channel-tabs-full");
-                let slot = self
-                    .tabs
-                    .book
-                    .insert(route, self.tabs.book.tabs.len(), false)?;
+                // Reuse before checking capacity. Only select once Phoenix
+                // confirms the requested pane, just like a regular tab press.
+                let slot = self.tabs.background(route)?;
                 return self.press(Control::Edit(Action::Select(slot)));
             }
             Favorite => {

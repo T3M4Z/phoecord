@@ -145,6 +145,9 @@ struct Bridge {
     tx: SyncSender<Message>,
     observed: Mutex<Observed>,
     latest: RwLock<Option<Arc<Snapshot>>>,
+    // A cold pane can precede its cache entry. Keep only a non-interactive
+    // display copy, never a second source of routing or action targets.
+    standby: RwLock<Option<(u64, Arc<Panel>)>>,
     drawn: AtomicU64,
     // Claim one rendering surface per launch. A pane already returned to
     // GPUI can remain cached when the app renders, so never draw both.
@@ -167,6 +170,7 @@ impl Bridge {
             tx,
             observed: Mutex::default(),
             latest: RwLock::default(),
+            standby: RwLock::default(),
             drawn: AtomicU64::new(0),
             candidate: AtomicU64::new(0),
             root: OnceLock::new(),
@@ -180,6 +184,13 @@ impl Bridge {
             off: OnceLock::new(),
             log,
         }
+    }
+
+    fn standby(&self, user: Option<u64>) -> Option<Arc<Panel>> {
+        let user = user?;
+        let cache = self.standby.try_read().ok()?;
+        let (account, panel) = cache.as_ref()?;
+        (*account == user && !self.paused.load(Ordering::Acquire)).then(|| panel.clone())
     }
 
     fn observe(&self, pane: Option<Pane>) -> Option<Arc<Snapshot>> {
@@ -424,6 +435,11 @@ impl<M: Memory> Surface<M> {
             return;
         }
         let Some(snapshot) = self.bridge.observe(pane) else {
+            if self.bridge.root.get() == Some(&None)
+                && let Some(pane) = pane
+            {
+                self.paint_standby(call.out, pane.user);
+            }
             return;
         };
         if self
@@ -495,14 +511,27 @@ impl<M: Memory> Surface<M> {
             bridge.dirty.store(true, Ordering::Release);
             return;
         };
-        let Some(snapshot) = latest.clone() else {
-            return;
-        };
+        let snapshot = latest.clone();
         drop(latest);
-        if snapshot.channel == pane.channel
-            && user.or(pane.user).is_none_or(|id| id == snapshot.account)
+        let account = user.or(pane.user);
+        if let Some(snapshot) = snapshot
+            && snapshot.channel == pane.channel
+            && account.is_none_or(|id| id == snapshot.account)
         {
             self.paint(out, &snapshot, "channel tabs: mounted on app content");
+        } else {
+            self.paint_standby(out, account);
+        }
+    }
+
+    fn paint_standby(&self, out: usize, user: Option<u64>) {
+        self.bridge.drawn.store(0, Ordering::Release);
+        if let Some(panel) = self.bridge.standby(user) {
+            // SAFETY: the same validated surface as paint. No pointer frame,
+            // click handlers, popups or startup acknowledgements while cold.
+            if let Err(reason) = unsafe { draw::mount(&self.builders, &self.memory, out, &panel) } {
+                self.bridge.stop(reason);
+            }
         }
     }
 

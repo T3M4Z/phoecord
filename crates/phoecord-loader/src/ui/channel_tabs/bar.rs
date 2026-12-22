@@ -18,6 +18,7 @@ pub struct Options {
     pub hide_fav: bool,
     pub privacy: bool,
     pub open_new: bool,
+    pub menu_click: MenuClick,
     pub restore: bool,
     pub unread: bool,
     pub compact: bool,
@@ -25,6 +26,30 @@ pub struct Options {
     pub quick_save: bool,
     pub compact_pins: bool,
     pub diagnostics: bool,
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum MenuClick {
+    #[default]
+    Ctrl,
+    CtrlShift,
+    Off,
+}
+
+impl MenuClick {
+    #[cfg(any(windows, test))]
+    pub fn chord(self) -> Option<&'static str> {
+        match self {
+            Self::Ctrl => Some(plugin::MENU_CLICKS[0]),
+            Self::CtrlShift => Some(plugin::MENU_CLICKS[1]),
+            Self::Off => None,
+        }
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn matches(self, ctrl: bool, shift: bool) -> bool {
+        ctrl && matches!((self, shift), (Self::Ctrl, false) | (Self::CtrlShift, true))
+    }
 }
 
 impl Options {
@@ -46,6 +71,18 @@ impl Options {
             hide_fav: !read(plugin::FAV_BAR),
             privacy: read(plugin::PRIVACY),
             open_new: read(plugin::OPEN_NEW),
+            menu_click: match config
+                .plugins
+                .get(ID)
+                .and_then(|t| t.get(plugin::MENU_CLICK))
+            {
+                None => MenuClick::Ctrl,
+                Some(v) => match v.as_str() {
+                    Some("Ctrl") => MenuClick::Ctrl,
+                    Some("Ctrl+Shift") => MenuClick::CtrlShift,
+                    _ => MenuClick::Off,
+                },
+            },
             restore: read(plugin::RESTORE),
             unread: read(plugin::UNREAD),
             compact: read(plugin::COMPACT),
@@ -345,6 +382,7 @@ pub const MENU_KEYS: &[&str] = &[
     "drag-scope",
     "drag-global",
     "see-chat",
+    "menu-gesture",
 ];
 pub struct Labels {
     menu: std::sync::Arc<[String]>,

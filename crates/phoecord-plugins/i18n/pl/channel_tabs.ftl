@@ -299,3 +299,5 @@ channel-tabs-drag-copy-tabs = Kopiuj po jednej karcie
 channel-tabs-drag-scope = Lokalne zakładki
 channel-tabs-drag-global = Wspólne zakładki
 channel-tabs-see-chat = Otwórz czat
+channel-tabs-menu-click = Otwórz od razu · LPM na ChannelTabs w menu kontekstowym
+channel-tabs-menu-gesture = +LPM na ChannelTabs
