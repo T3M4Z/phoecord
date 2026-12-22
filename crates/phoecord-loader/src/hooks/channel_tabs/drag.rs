@@ -685,7 +685,19 @@ pub(super) unsafe fn ghost(
         (x as f32 - width - 14.).max(0.)
     };
     let margin = if lines.is_empty() { 14. } else { 36. };
-    let top = if y as f32 + margin + height <= h as f32 {
+    // Keep the entire shelf visible while crossing the space switcher.
+    let rows = panel.favorite_rows().count().max(usize::from(
+        panel.favorites.is_empty() && !panel.hide_fav && tab_drag(),
+    ));
+    let shelf_end = if panel.compact {
+        26. + rows as f32 * 26.
+    } else {
+        36. + rows as f32 * 32.
+    };
+    let below = (y as f32 + margin).max(shelf_end);
+    let top = if below + height <= h as f32 {
+        below
+    } else if y as f32 + margin + height <= h as f32 {
         y as f32 + margin
     } else {
         y as f32 - height - margin

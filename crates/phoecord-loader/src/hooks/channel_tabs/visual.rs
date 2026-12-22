@@ -481,12 +481,11 @@ fn export_channel_tabs() {
                     })
                     .find(|(_, c)| *c == Space(1))
                 {
-                    drag::preview(
-                        &f,
-                        OpenFavorite(3),
-                        Some((Space(1), false, false)),
-                        (x, 16., h),
-                    );
+                    let full = kind == "dragfull";
+                    let source = if full { tab } else { OpenFavorite(3) };
+                    let (_, action) =
+                        drag::preview(&f, source, Some((Space(1), false, false)), (x, 16., h));
+                    assert_eq!(action.is_none(), full, "{kind} at {w}");
                 } else {
                     // Narrow title bars use the space list, not a drop target.
                     drag::preview(&f, OpenFavorite(3), None, (36., 16., h));
