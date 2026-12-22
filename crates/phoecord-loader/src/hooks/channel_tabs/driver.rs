@@ -325,7 +325,17 @@ impl Driver {
                         if options.diagnostics {
                             (bridge.log)("channel tabs: tab handler accepted");
                         }
-                        request = session.press(control);
+                        #[cfg(any(windows, test))]
+                        if let crate::ui::channel_tabs::bar::Control::Space(i) = control {
+                            request = session
+                                .work(super::session::Work::Switch(i as usize, None), &self.root);
+                        } else {
+                            request = session.press(control);
+                        }
+                        #[cfg(not(any(windows, test)))]
+                        {
+                            request = session.press(control);
+                        }
                     }
                 }
                 #[cfg(any(windows, test))]
@@ -340,9 +350,25 @@ impl Driver {
                     request = session.close_selected(&slots);
                 }
                 #[cfg(any(windows, test))]
+                Input::Customize(settings) => {
+                    if !options.privacy && settings.apply(&mut session.tabs.book) {
+                        session.bar = Default::default();
+                        session
+                            .bar
+                            .reveal(&session.tabs, session.tabs.active(), options);
+                    }
+                }
+                #[cfg(any(windows, test))]
                 Input::Menus(menus) => {
                     if !options.privacy && crate::ui::channel_tabs::valid_menus(&menus) {
-                        session.tabs.book.menus = menus;
+                        let book = &mut session.tabs.book;
+                        if book.prefs.separate
+                            && let Some(local) = &mut book.prefs.menus
+                        {
+                            *local = menus;
+                        } else {
+                            book.menus = menus;
+                        }
                     }
                 }
                 #[cfg(any(windows, test))]

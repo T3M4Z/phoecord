@@ -13,6 +13,7 @@ use std::sync::{
 };
 
 mod designer;
+mod studio;
 use designer::{Design, Tool};
 const W: f32 = 398.;
 const H: f32 = 430.;
@@ -45,6 +46,7 @@ struct Draft {
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Op {
+    Panel(studio::Edit),
     Tool(Tool),
     Field(u8),
     Color(Option<u32>),
@@ -112,6 +114,14 @@ pub(super) fn personal(bridge: &Bridge, f: &Snapshot, target: super::session::Ta
         d.personal = Some(target);
         d.layout();
     }
+}
+pub(super) fn customize(bridge: &Bridge, f: &Snapshot) {
+    if f.panel.private {
+        return;
+    }
+    let mut m = Design::new(f);
+    m.studio = Some(studio::Studio::new(f));
+    begin(bridge, f, 0, Group::default(), Some(m));
 }
 pub(super) fn design(bridge: &Bridge, f: &Snapshot) {
     begin(bridge, f, 0, Group::default(), Some(Design::new(f)));
@@ -385,10 +395,35 @@ pub(super) fn stop() {
 #[cfg(windows)]
 pub(super) fn drawing() -> bool {
     state().as_ref().is_some_and(|d| {
-        d.stroke.is_some() || matches!(d.pressed, Some(Op::Tool(designer::Tool::Row(_))))
+        d.stroke.is_some()
+            || matches!(
+                d.pressed,
+                Some(Op::Tool(designer::Tool::Row(_)) | Op::Panel(studio::Edit::Row(_)))
+            )
     })
 }
 type Art = (u8, Vec<u32>);
+#[cfg(windows)]
+pub(super) fn editing() -> bool {
+    state()
+        .as_ref()
+        .and_then(|d| d.design.as_ref())
+        .is_some_and(|m| m.typing.is_some())
+}
+#[cfg(any(windows, test))]
+pub(super) fn input(bridge: &Bridge, f: &Snapshot, key: u8, mods: u8, text: &str) {
+    if let Some(d) = state().as_mut()
+        && d.rev == f.revision
+        && !f.panel.private
+        && let Some(m) = &mut d.design
+    {
+        m.input(key, mods, text);
+        if m.typing.is_none() {
+            d.layout();
+        }
+        bridge.dirty.store(true, Ordering::Release);
+    }
+}
 pub(super) fn shortcut(bridge: &Bridge, f: &Snapshot, key: u8, mods: u8) {
     let mut guard = state();
     let Some(d) = guard.as_mut() else { return };
@@ -835,10 +870,33 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
         return true;
     }
     if mouse == Mouse::Down {
+        if let Some(m) = &mut d.design
+            && m.typing.is_some()
+        {
+            m.commit();
+            d.layout();
+        }
         d.pressed = hit;
         if d.design.is_some() {
             bridge.dirty.store(true, Ordering::Release);
         }
+        return true;
+    }
+    if mouse == Mouse::Up
+        && let Some(m) = &mut d.design
+        && let Some(s) = &mut m.studio
+        && let Some(Panel(studio::Edit::Row(i))) = d.pressed
+    {
+        d.pressed = None;
+        if let Some(Panel(studio::Edit::Row(j))) = hit
+            && i != j
+        {
+            s.reorder(i, j);
+            m.dirty = true;
+            d.confirm = None;
+            d.layout();
+        }
+        bridge.dirty.store(true, Ordering::Release);
         return true;
     }
     if mouse == Mouse::Up
@@ -875,6 +933,15 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
     }
     match op {
         Cancel => *guard = None,
+        Panel(edit) => {
+            if let Some(m) = &mut d.design
+                && let Some(s) = &mut m.studio
+            {
+                s.change(edit);
+                m.dirty |= !matches!(edit, studio::Edit::Scope(_) | studio::Edit::Page(_));
+                d.layout();
+            }
+        }
         Tool(action) => {
             if let Some(m) = &mut d.design {
                 d.hover = None;
@@ -886,7 +953,13 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
             if let Some(m) = &d.design
                 && bridge
                     .tx
-                    .try_send(Message::Action(f.revision, Input::Menus(m.saved())))
+                    .try_send(Message::Action(
+                        f.revision,
+                        match &m.studio {
+                            Some(s) => Input::Customize(Box::new(s.settings.clone())),
+                            None => Input::Menus(m.saved()),
+                        },
+                    ))
                     .is_ok()
             {
                 *guard = None;
@@ -981,6 +1054,11 @@ pub(super) fn event(bridge: &Bridge, f: &Snapshot, x: f32, y: f32, mouse: Mouse)
             drop(guard);
             import(token);
         }
+        Field(key) if key >= 3 && d.design.is_some() => {
+            if let Some(m) = &mut d.design {
+                m.begin_text(key);
+            }
+        }
         Field(key) => {
             if key == 2 {
                 d.library = false;
@@ -1002,7 +1080,18 @@ unsafe fn layer(builders: &Builders, d: &Draft, t: &[String]) -> Option<Child> {
         if let Some(m) = &d.design {
             let (style, text) = m.style(d, &tile);
             let mut parts = vec![];
-            if !text.is_empty() {
+            if matches!(tile.op, Op::Field(_)) && m.typing.is_some() {
+                // Keep transient prefixes out of the permanent host string pool.
+                for c in text.chars() {
+                    parts.push(Child::Text(intern(&c.to_string())?));
+                }
+            } else if let Op::Tool(Tool::Symbol(k @ 1..)) = tile.op {
+                let (path, symbol) = SYMBOLS[k as usize - 1];
+                // SAFETY: static symbol, current frame only.
+                parts.push(
+                    unsafe { builders.icon(path, 14., 0xe9ebf5) }.unwrap_or(Child::Text(symbol)),
+                );
+            } else if !text.is_empty() {
                 parts.push(Child::Text(intern(&text)?));
             }
             // SAFETY: one fresh block per draft tile.
@@ -1180,7 +1269,9 @@ pub(super) unsafe fn paint(
 
 #[cfg(test)]
 pub(super) fn sample(b: &Bridge, f: &Snapshot, kind: &str, height: f32) {
-    if kind == "copy" {
+    if matches!(kind, "studio" | "arrange" | "global") {
+        customize(b, f);
+    } else if kind == "copy" {
         personal(b, f, super::session::Target::FromFolder(0));
     } else if kind == "personal" {
         personal(b, f, super::session::Target::Space(f.book.current));
@@ -1209,6 +1300,31 @@ pub(super) fn sample(b: &Bridge, f: &Snapshot, kind: &str, height: f32) {
     }
     let (x, y) = d.resize(f, height);
     if let Some(m) = d.design.as_mut() {
+        if let Some(s) = &mut m.studio {
+            if kind == "global" {
+                s.change(studio::Edit::Scope(false));
+            }
+            s.change(studio::Edit::Value(1));
+            s.change(studio::Edit::Value(0));
+            s.change(studio::Edit::Value(2));
+            if kind == "arrange" {
+                s.change(studio::Edit::Page(true));
+                s.change(studio::Edit::Toggle(5));
+                s.reorder(5, 2);
+                d.pressed = Some(Op::Panel(studio::Edit::Row(2)));
+                d.hover = Some(Op::Panel(studio::Edit::Row(4)));
+            }
+            m.refresh();
+        }
+        if kind == "appearance" {
+            m.change(Tool::Properties(1));
+            m.change(Tool::Symbol(3));
+            m.change(Tool::Tint(3));
+            m.refresh();
+        }
+        if kind == "branch" {
+            m.change(Tool::Properties(2));
+        }
         if kind == "rail" {
             m.change(Tool::Category(3));
             m.change(Tool::Example(16));

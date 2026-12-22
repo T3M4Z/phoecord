@@ -48,6 +48,9 @@ pub(super) fn cells(panel: &Panel) -> Vec<(&Button, f32)> {
     let mut row = vec![];
     for b in panel.visible() {
         let size = match b.control {
+            Control::Gap => 0.,
+            Control::Rule => 10.,
+            Control::Space(_) if panel.named_spaces => 96.,
             Control::Back | Control::Forward => 35.,
             Control::Edit(Action::Select(slot)) if panel.minimized.contains(&slot) => 32.,
             Control::Edit(Action::Select(_)) => {
@@ -74,11 +77,16 @@ pub(super) fn cells(panel: &Panel) -> Vec<(&Button, f32)> {
     } else {
         panel.viewport as f32 - 144.
     };
-    let width = ((available - fixed) / n.max(1) as f32)
-        .floor()
-        .clamp(78., 198.);
+    let width = ((available - fixed) / n.max(1) as f32).floor().clamp(
+        78.,
+        if panel.tab_width == 0 {
+            198.
+        } else {
+            panel.tab_width as f32
+        },
+    );
     for (b, w) in &mut row {
-        if *w == 0. {
+        if *w == 0. && b.control != Control::Gap {
             *w = if panel.fit {
                 (b.label
                     .chars()
@@ -90,6 +98,10 @@ pub(super) fn cells(panel: &Panel) -> Vec<(&Button, f32)> {
                 width
             };
         }
+    }
+    let rest = (available - row.iter().map(|(_, w)| w).sum::<f32>()).max(0.);
+    if let Some((_, w)) = row.iter_mut().find(|(b, _)| b.control == Control::Gap) {
+        *w = rest;
     }
     row
 }
@@ -271,7 +283,7 @@ pub(super) unsafe fn content(
     minimized: bool,
 ) -> Option<Vec<Child>> {
     let mut children = Vec::new();
-    if matches!(b.control, Control::Divider(_)) {
+    if matches!(b.control, Control::Divider(_) | Control::Rule) {
         let line = Block {
             style: Style {
                 width: Some(Length::Px(1.)),
@@ -289,6 +301,12 @@ pub(super) unsafe fn content(
     // SAFETY: fresh frame, only validated artwork and Phoenix metadata.
     if let Some(icon) = unsafe { face.render(builders, 0xdbdee1) } {
         children.push(icon);
+    }
+    if matches!(b.control, Control::Space(_)) && !panel.named_spaces && !children.is_empty() {
+        if b.label.starts_with('•') {
+            children.push(Child::Text("•"));
+        }
+        return Some(children);
     }
     if b.control == Control::Hub && !children.is_empty() {
         return Some(children);
@@ -389,7 +407,7 @@ unsafe fn button(
             b,
             width,
             font,
-            select || favorite,
+            select || favorite || matches!(b.control, Control::Space(_)) && panel.named_spaces,
             select && width <= 32.,
         )
     }?;
@@ -459,16 +477,18 @@ unsafe fn button(
         }),
         ..Style::default()
     };
-    if favorite || matches!(b.control, Control::Divider(_)) {
+    if favorite || matches!(b.control, Control::Divider(_) | Control::Space(_)) {
         // SAFETY: current control owns the children and the optional overlay.
         unsafe { feedback(builders, b.control, false, &mut children, &mut style) };
     }
     let block = Block {
         style,
-        click: Some(Click {
-            id,
-            key: KEYS + b.control.key(),
-        }),
+        click: (!panel.passive && !matches!(b.control, Control::Rule | Control::Gap)).then_some(
+            Click {
+                id,
+                key: KEYS + b.control.key(),
+            },
+        ),
         hover: Hover::Lift {
             group: id,
             until: if b.active {
@@ -486,6 +506,66 @@ unsafe fn button(
     unsafe { make(builders, block) }
 }
 
+pub(super) unsafe fn header(builders: &Builders, panel: &Panel) -> Result<Child, &'static str> {
+    let tool = !panel.tools.is_empty();
+    let mut children = Vec::new();
+    let row = cells(panel);
+    let mut it = row.into_iter();
+    while let Some((b, width)) = it.next() {
+        // SAFETY: only the current row consumes this child.
+        let body =
+            unsafe { button(builders, b, tool, panel, width) }.ok_or("button unavailable")?;
+        if let Control::Edit(Action::Select(slot)) = b.control {
+            let (end, space) = it.next().ok_or("missing tab end")?;
+            if !matches!(end.control,Control::Edit(Action::Close(s)|Action::Unpin(s)) if s==slot) {
+                return Err("invalid tab end");
+            }
+            // SAFETY: distinct close listener and element within the same container.
+            let close =
+                unsafe { button(builders, end, false, panel, 16.) }.ok_or("close unavailable")?;
+            #[cfg(windows)]
+            let over = super::pointer::hovered(b.control) || super::pointer::hovered(end.control);
+            #[cfg(not(windows))]
+            let over = false;
+            let mut parts = vec![body, close];
+            let mut style = Style {
+                width: Some(Length::Px(width + space)),
+                shrink: Some(if panel.viewport == 0 { 1. } else { 0. }),
+                radius: Some(4.),
+                blocks_hits: true,
+                background: if matches!(end.control, Control::Edit(Action::Unpin(_))) && !over {
+                    Some(Hsla::rgb(if b.active { 0x524739 } else { 0x332f2b }, 1.))
+                } else if b.active {
+                    Some(Hsla::rgb(0x393c41, 1.))
+                } else {
+                    over.then_some(Hsla::rgb(0x303238, 1.))
+                },
+                ..row_style()
+            };
+            // SAFETY: the tab and its preview share this render.
+            unsafe { feedback(builders, b.control, false, &mut parts, &mut style) };
+            let group = Block {
+                style,
+                children: &parts,
+                ..Block::default()
+            };
+            // SAFETY: both controls have a single parent and the parent clips its children.
+            children.push(unsafe { make(builders, group) }.ok_or("tab unavailable")?);
+        } else {
+            children.push(body);
+        }
+    }
+    let block = Block {
+        style: Style {
+            wrap: tool,
+            ..row_style()
+        },
+        children: &children,
+        ..Block::default()
+    };
+    // SAFETY: the row takes each button exactly once.
+    unsafe { make(builders, block) }.ok_or("row layout unavailable")
+}
 /// # Safety
 /// `out` is the writable result of the matched GPUI render closure. Builders
 /// are the client's own, on the UI thread before returning the element.
@@ -500,66 +580,8 @@ pub(super) unsafe fn mount(
     }
     let mut rows = Vec::new();
     if !panel.strip.is_empty() {
-        let tool = !panel.tools.is_empty();
-        let mut children = Vec::new();
-        let row = cells(panel);
-        let mut it = row.into_iter();
-        while let Some((b, width)) = it.next() {
-            // SAFETY: only the current row consumes this child.
-            let body =
-                unsafe { button(builders, b, tool, panel, width) }.ok_or("button unavailable")?;
-            if let Control::Edit(Action::Select(slot)) = b.control {
-                let (end, space) = it.next().ok_or("missing tab end")?;
-                if !matches!(end.control,Control::Edit(Action::Close(s)|Action::Unpin(s)) if s==slot)
-                {
-                    return Err("invalid tab end");
-                }
-                // SAFETY: distinct close listener and element within the same container.
-                let close = unsafe { button(builders, end, false, panel, 16.) }
-                    .ok_or("close unavailable")?;
-                #[cfg(windows)]
-                let over =
-                    super::pointer::hovered(b.control) || super::pointer::hovered(end.control);
-                #[cfg(not(windows))]
-                let over = false;
-                let mut parts = vec![body, close];
-                let mut style = Style {
-                    width: Some(Length::Px(width + space)),
-                    shrink: Some(if panel.viewport == 0 { 1. } else { 0. }),
-                    radius: Some(4.),
-                    blocks_hits: true,
-                    background: if matches!(end.control, Control::Edit(Action::Unpin(_))) && !over {
-                        Some(Hsla::rgb(if b.active { 0x524739 } else { 0x332f2b }, 1.))
-                    } else if b.active {
-                        Some(Hsla::rgb(0x393c41, 1.))
-                    } else {
-                        over.then_some(Hsla::rgb(0x303238, 1.))
-                    },
-                    ..row_style()
-                };
-                // SAFETY: the tab and its preview share this render.
-                unsafe { feedback(builders, b.control, false, &mut parts, &mut style) };
-                let group = Block {
-                    style,
-                    children: &parts,
-                    ..Block::default()
-                };
-                // SAFETY: both controls have a single parent and the parent clips its children.
-                children.push(unsafe { make(builders, group) }.ok_or("tab unavailable")?);
-            } else {
-                children.push(body);
-            }
-        }
-        let block = Block {
-            style: Style {
-                wrap: tool,
-                ..row_style()
-            },
-            children: &children,
-            ..Block::default()
-        };
-        // SAFETY: the row takes each button exactly once.
-        rows.push(unsafe { make(builders, block) }.ok_or("row layout unavailable")?);
+        // SAFETY: active builders, validated panel.
+        rows.push(unsafe { header(builders, panel) }?);
     }
     #[cfg(any(windows, test))]
     if panel.favorites.is_empty() && !panel.hide_fav && super::drag::tab_drag() {

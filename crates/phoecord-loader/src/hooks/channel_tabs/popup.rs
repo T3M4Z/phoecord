@@ -20,6 +20,7 @@ const SEP: f32 = 9.;
 #[derive(Clone)]
 enum Command {
     Design,
+    Customize,
     Hub,
     Personal(super::session::Target),
     Send(Input),
@@ -36,6 +37,8 @@ enum Command {
 }
 #[derive(Clone)]
 struct Item {
+    symbol: u8,
+    tint: u8,
     workspace: Option<crate::ui::channel_tabs::Group>,
     id: Option<u8>,
     label: String,
@@ -70,6 +73,8 @@ impl Item {
     fn new(label: &str, icon: &'static str, command: Command) -> Self {
         Self {
             workspace: None,
+            symbol: 0,
+            tint: 0,
             id: None,
             label: label.to_owned(),
             note: None,
@@ -112,7 +117,7 @@ fn destinations(frame: &Snapshot) -> Vec<(u8, String)> {
                 return Some((i, "••••".into()));
             }
             let mut label = book.groups[i as usize].name.clone();
-            if book.shelf == crate::ui::channel_tabs::Shelf::Combined && book.owner(e).is_some() {
+            if book.mode() == crate::ui::channel_tabs::Shelf::Combined && book.owner(e).is_some() {
                 label.insert_str(0, "· ");
             }
             let mut parent = book.parent(e);
@@ -276,7 +281,7 @@ fn available(frame: &Snapshot, control: Control, context: bool) -> Vec<Item> {
                     ),
                     Some(Folder(j)) => Item::new(&p.folders[j as usize].label, "›", Branch(j)),
                     Some(Divider(i)) => {
-                        let mut item = Item::new("", "", Rule(i));
+                        let mut item = Item::new("", "", Command::Rule(i));
                         item.height = 14.;
                         rows.push(item);
                         continue;
@@ -984,6 +989,7 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
                 action,
                 Command::Hub
                     | Command::Personal(_)
+                    | Command::Customize
                     | Command::Design
                     | Command::Sub(_)
                     | Command::Editor(_)
@@ -1022,6 +1028,7 @@ pub(super) fn event(bridge: &Bridge, frame: &Snapshot, x: f32, y: f32, mouse: Mo
         match action {
             Command::Hub => super::hub::open(bridge, frame, 0),
             Command::Personal(r) => super::editor::personal(bridge, frame, r),
+            Command::Customize => super::editor::customize(bridge, frame),
             Command::Design => super::editor::design(bridge, frame),
             Command::Editor(i) => super::editor::open(bridge, frame, i),
             Command::Send(input) => {
@@ -1101,7 +1108,11 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
         } else if item.danger {
             0xff656b
         } else {
-            0xdbdee1
+            item.tint
+                .checked_sub(1)
+                .and_then(|i| crate::ui::channel_tabs::COLORS.get(i as usize))
+                .copied()
+                .unwrap_or(0xdbdee1)
         };
         if let Some(control) = item.control()
             && !matches!(item.command, Command::Empty(_))
@@ -1256,9 +1267,20 @@ unsafe fn layer(builders: &Builders, list: &List, panel: &Panel) -> Option<Child
             other => other,
         };
         // SAFETY: static bundled paths and active frame builders.
-        let glyph = custom
-            .or_else(|| path.and_then(|path| unsafe { builders.icon(path, 16., tint) }))
-            .unwrap_or(Child::Text(fallback));
+        let glyph = if let Some((path, fallback)) = item
+            .symbol
+            .checked_sub(1)
+            .and_then(|i| crate::ui::channel_tabs::SYMBOLS.get(i as usize))
+            .copied()
+            && !matches!(item.command, Command::Choices(_))
+        {
+            // SAFETY: static bundled path and fresh frame builders.
+            unsafe { builders.icon(path, 16., tint) }.unwrap_or(Child::Text(fallback))
+        } else {
+            custom
+                .or_else(|| path.and_then(|path| unsafe { builders.icon(path, 16., tint) }))
+                .unwrap_or(Child::Text(fallback))
+        };
         let slot = Block {
             style: Style {
                 flex: Some(Direction::Row),

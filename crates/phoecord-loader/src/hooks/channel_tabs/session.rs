@@ -45,7 +45,7 @@ pub(super) struct Session {
     pub staged: Option<Book>,
     pub account: u64,
     pub tabs: Tabs,
-    bar: Bar,
+    pub(super) bar: Bar,
     options: Options,
     background_cursor: usize,
     data: HashMap<Route, Channel>,
@@ -367,8 +367,8 @@ impl Session {
         self.notice = if !b.transfer_entries(entries, to, copy) {
             Some("channel-tabs-capacity")
         } else if to
-            .is_some_and(|i| i != b.current || b.shelf == crate::ui::channel_tabs::Shelf::Shared)
-            || to.is_none() && b.shelf == crate::ui::channel_tabs::Shelf::Local
+            .is_some_and(|i| i != b.current || b.mode() == crate::ui::channel_tabs::Shelf::Shared)
+            || to.is_none() && b.mode() == crate::ui::channel_tabs::Shelf::Local
         {
             Some("channel-tabs-shelf-done")
         } else {
@@ -479,7 +479,11 @@ impl Session {
                     .reveal(&self.tabs, self.tabs.active(), self.options);
             }
             Mode(mode) => {
-                b.shelf = mode;
+                if b.prefs.mode.is_some() {
+                    b.prefs.mode = Some(mode)
+                } else {
+                    b.shelf = mode;
+                }
                 self.bar.favorite_page = 0;
             }
             Remove(i) => b.remove_space(i),

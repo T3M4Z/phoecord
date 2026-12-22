@@ -100,6 +100,8 @@ enum Input {
     #[cfg(any(windows, test))]
     Menus(Vec<crate::ui::channel_tabs::MenuLayout>),
     #[cfg(any(windows, test))]
+    Customize(Box<crate::ui::channel_tabs::personal::Settings>),
+    #[cfg(any(windows, test))]
     CloseSelected(Vec<u8>),
     #[cfg(any(windows, test))]
     OpenMember(u8),

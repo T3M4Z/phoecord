@@ -10,6 +10,7 @@ pub(super) enum Go {
     Manage(Entry),
     Folder(u8),
     Menus,
+    Customize,
     OpenAll(u8),
     Duplicate,
     Pin,
@@ -348,7 +349,7 @@ pub(super) fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
         if b.others.len() + 1 < SPACES {
             add(
                 t[130].clone(),
-                t[match b.shelf {
+                t[match b.mode() {
                     crate::ui::channel_tabs::Shelf::Shared => 183,
                     crate::ui::channel_tabs::Shelf::Local => 184,
                     crate::ui::channel_tabs::Shelf::Combined => 185,
@@ -386,12 +387,13 @@ pub(super) fn catalog(f: &Snapshot, scope: Option<Go>) -> Vec<Row> {
         if f.panel.can_undo {
             add(t[194].clone(), t[138].clone(), "↶", Go::Work(Work::Undo));
         }
+        add(t[197].clone(), space(f, b.current), "⚙", Go::Customize);
         use crate::ui::channel_tabs::Shelf::*;
         for (i, m) in [Shared, Local, Combined].into_iter().enumerate() {
             add(
                 t[183 + i].clone(),
                 format!("{} · {}", t[182], t[if m == Shared { 193 } else { 192 }]),
-                if b.shelf == m { "✓" } else { "★" },
+                if b.mode() == m { "✓" } else { "★" },
                 Go::Work(Work::Mode(m)),
             );
         }

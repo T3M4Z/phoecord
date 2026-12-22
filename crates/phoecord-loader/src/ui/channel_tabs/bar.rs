@@ -1,6 +1,7 @@
 //! A bounded, pageable tab strip. The worker resolves labels and produces this
 //! immutable description. GPUI sees only the visible page and its controls.
 
+use super::personal::{Part, Switcher};
 use super::{Action, LIMIT, Route, Tab, Tabs};
 use phoecord_i18n::PluginStrings;
 use phoecord_plugins::channel_tabs::{self as plugin, ID};
@@ -55,11 +56,13 @@ impl Options {
         }
     }
 
-    fn width(self, rails: usize) -> usize {
+    fn width(self, book: &super::Book) -> usize {
+        let rails = book.rails.len();
+        let extra = extras(book, self).1;
         if self.viewport > 0 {
             (self
                 .viewport
-                .saturating_sub(349 + rails * 10 + usize::from(self.hub) * 32)
+                .saturating_sub(349 + extra + rails * 10 + usize::from(self.hub) * 32)
                 / 100)
                 .clamp(1, 32)
         } else if self.compact {
@@ -269,6 +272,54 @@ pub const MENU_KEYS: &[&str] = &[
     "undo-library",
     "shelf-done",
     "delete-count",
+    "customize",
+    "profile-tab",
+    "scope-here",
+    "inherit",
+    "bar-width",
+    "bar-density",
+    "bar-switch",
+    "bar-hidden",
+    "bar-icons",
+    "bar-names",
+    "bar-list",
+    "bar-fit",
+    "bar-activity",
+    "bar-menu",
+    "bar-yes",
+    "bar-no",
+    "bar-own",
+    "part-search",
+    "part-spaces",
+    "part-nav",
+    "part-tabs",
+    "part-add",
+    "part-history",
+    "part-studio",
+    "part-gap",
+    "part-rule",
+    "bar-arrange",
+    "bar-prefs",
+    "bar-reset",
+    "bar-drag",
+    "bar-show",
+    "bar-factory",
+    "bar-local",
+    "bar-profile",
+    "bar-here",
+    "labels",
+    "appearance",
+    "placement",
+    "auto-name",
+    "main-level",
+    "add-branch",
+    "bar-details",
+    "bar-line",
+    "bar-reset-menu",
+    "bar-reset-row",
+    "bar-label",
+    "bar-color",
+    "bar-next",
 ];
 pub struct Labels {
     menu: std::sync::Arc<[String]>,
@@ -302,6 +353,12 @@ impl Labels {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
+    Space(u8),
+    Spaces,
+    Studio,
+    History,
+    Gap,
+    Rule,
     Hub,
     CloseCurrent,
     Folder(u8),
@@ -324,6 +381,12 @@ impl Control {
         use Action::*;
         let base = 3 * usize::from(LIMIT);
         match self {
+            Self::Space(i) => base + 47 + i as usize,
+            Self::Spaces => base + 59,
+            Self::Studio => base + 60,
+            Self::History => base + 61,
+            Self::Gap => base + 62,
+            Self::Rule => base + 13,
             Self::Hub => base + 46,
             Self::CloseCurrent => base + 63,
             Self::Divider(i) => base + 96 + usize::from(i),
@@ -371,6 +434,12 @@ impl Button {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Panel {
+    pub language: String,
+    pub activity: bool,
+    pub base: Options,
+    pub tab_width: u16,
+    pub named_spaces: bool,
+    pub passive: bool,
     pub names: HashMap<Route, (String, String)>,
     pub looks: HashMap<usize, super::Group>,
     pub badges: HashMap<u64, (u32, bool)>,
@@ -416,7 +485,122 @@ pub fn advance(c: char, font: f32) -> f32 {
     }
 }
 
+// Switchers collapse to a single list before the strip loses its last tab.
+fn extras(b: &super::Book, o: Options) -> (Switcher, usize) {
+    let layout = b.arrangement();
+    if o.privacy || o.viewport == 0 {
+        return (Switcher::Hidden, 0);
+    }
+    let mut budget = o
+        .viewport
+        .saturating_sub(449 + b.rails.len() * 10 + usize::from(o.hub) * 32);
+    let initial = budget;
+    let n = b.others.len() + 1;
+    let style = if layout.shows(Part::Spaces) {
+        b.switcher()
+    } else {
+        Switcher::Hidden
+    };
+    let (actual, cost) = match style {
+        Switcher::Hidden => (Switcher::Hidden, 0),
+        Switcher::Names if budget >= n * 96 => (Switcher::Names, n * 96),
+        Switcher::Names | Switcher::Icons if budget >= n * 32 => (Switcher::Icons, n * 32),
+        _ => (Switcher::List, 32),
+    };
+    budget = budget.saturating_sub(cost);
+    for (p, w) in [(Part::Studio, 32), (Part::History, 32), (Part::Rule, 10)] {
+        if layout.shows(p) && budget >= w {
+            budget -= w;
+        }
+    }
+    (actual, (initial - budget).max(cost))
+}
 impl Panel {
+    fn compose(&mut self, b: &super::Book, o: Options, data: &HashMap<Route, Channel>) {
+        use Control::*;
+        let layout = b.arrangement();
+        if layout == Default::default() && b.switcher() == Switcher::Hidden {
+            return;
+        }
+        let (mode, extra) = extras(b, o);
+        let mut credit = extra;
+        let n = b.others.len() + 1;
+        self.named_spaces = mode == Switcher::Names;
+        let mut spaces = vec![];
+        match mode {
+            Switcher::List => {
+                spaces.push(Button::new(Spaces, "▾"));
+                credit -= 32;
+            }
+            Switcher::Hidden => {}
+            _ => {
+                for i in 0..n {
+                    let (g, tabs) = b.space(i);
+                    let c = Space(i as u8);
+                    let mut style = g.clone();
+                    let unread = o.unread
+                        && tabs.iter().any(|t| {
+                            data.get(&t.route)
+                                .is_some_and(|c| c.unread || c.mentions > 0)
+                        });
+                    let name = if self.named_spaces && !g.name.is_empty() {
+                        shorten(&g.name, 7)
+                    } else {
+                        (i + 1).to_string()
+                    };
+                    style.name.clear();
+                    self.looks.insert(c.key(), style);
+                    spaces.push(Button {
+                        control: c,
+                        label: if unread { format!("•{name}") } else { name },
+                        active: i == b.current,
+                    });
+                }
+                credit -= n * if self.named_spaces { 96 } else { 32 };
+            }
+        }
+        let mut extra_buttons = vec![];
+        for (part, c, text, cost) in [
+            (Part::Studio, Studio, "⚙", 32),
+            (Part::History, History, "↶", 32),
+            (Part::Rule, Rule, "", 10),
+        ] {
+            if layout.shows(part) && credit >= cost {
+                extra_buttons.push((part, Button::new(c, text)));
+                credit -= cost;
+            }
+        }
+        let mut buttons = std::mem::take(&mut self.nav);
+        let mut tabs = std::mem::take(&mut self.strip);
+        let create = tabs
+            .last()
+            .is_some_and(|v| v.control == Edit(Action::Duplicate))
+            .then(|| tabs.pop().unwrap());
+        for p in layout.order {
+            if !layout.shows(p) {
+                continue;
+            }
+            match p {
+                Part::Search => self
+                    .strip
+                    .extend(buttons.extract_if(.., |v| v.control == Hub)),
+                Part::Navigation => self
+                    .strip
+                    .extend(buttons.extract_if(.., |v| v.control != Hub)),
+                Part::Spaces => self.strip.append(&mut spaces),
+                Part::Tabs => self.strip.append(&mut tabs),
+                Part::Create => self.strip.extend(create.clone()),
+                Part::Gap => self.strip.push(Button::new(Gap, "")),
+                _ => self.strip.extend(
+                    extra_buttons
+                        .iter()
+                        .filter(|x| x.0 == p)
+                        .map(|x| x.1.clone()),
+                ),
+            }
+        }
+    }
+
     pub fn artwork(&self, c: Control) -> Option<&[u32]> {
         if let Some(g) = self.looks.get(&c.key()) {
             return (g.pixels.len() == 100).then_some(g.pixels.as_slice());
@@ -595,7 +779,7 @@ pub struct Bar {
 
 impl Bar {
     pub fn reveal(&mut self, tabs: &Tabs, slot: Option<u8>, options: Options) {
-        let width = options.width(tabs.book.rails.len());
+        let width = tabs.book.resolve(options).width(&tabs.book);
         let max = tabs.book.tabs.len().saturating_sub(width);
         self.first = self.first.min(max);
         if let Some(i) = slot.and_then(|s| tabs.book.index(s)) {
@@ -658,7 +842,7 @@ impl Bar {
         None
     }
     pub fn press(&mut self, control: Control, tabs: &mut Tabs, options: Options) -> Option<Route> {
-        let width = options.width(tabs.book.rails.len());
+        let width = tabs.book.resolve(options).width(&tabs.book);
         match control {
             Control::CloseCurrent => {
                 return self.press(Control::Edit(Action::Close(tabs.active()?)), tabs, options);
@@ -693,7 +877,13 @@ impl Bar {
             Control::Next => {
                 self.first = (self.first + width).min(tabs.book.tabs.len().saturating_sub(width))
             }
-            Control::Hub => {}
+            Control::Hub
+            | Control::Space(_)
+            | Control::Spaces
+            | Control::History
+            | Control::Studio
+            | Control::Gap
+            | Control::Rule => {}
             Control::More => self.expanded = !self.expanded,
             Control::Edit(action) => {
                 let background_edit = matches!(
@@ -729,8 +919,14 @@ impl Bar {
         use Action::*;
         use Control::*;
         let active = tabs.active();
-        let width = options.width(tabs.book.rails.len());
+        let width = tabs.book.resolve(options).width(&tabs.book);
+        let base = options;
+        let options = tabs.book.resolve(base);
         let mut panel = Panel {
+            language: labels.language.clone(),
+            activity: options.unread,
+            base,
+            tab_width: tabs.book.tab_width(),
             fit: options.fit,
             bindings: options.bindings,
             viewport: options.viewport,
@@ -850,7 +1046,7 @@ impl Bar {
                     .and_then(|e| seq.iter().position(|v| *v == e))
             });
         }
-        if !options.privacy && tabs.book.shelf == super::Shelf::Combined {
+        if !options.privacy && tabs.book.mode() == super::Shelf::Combined {
             for b in &mut entries {
                 if !matches!(b.control, Divider(_))
                     && tabs
@@ -986,6 +1182,9 @@ impl Bar {
                     .tools
                     .push(Button::new(Edit(Reopen), labels.get("channel-tabs-reopen")));
             }
+        }
+        if options.viewport > 0 && !options.privacy {
+            panel.compose(&tabs.book, options, data);
         }
         if options.privacy {
             for b in panel

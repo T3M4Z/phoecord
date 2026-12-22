@@ -7,6 +7,8 @@ pub const STYLES: usize = 128;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Space {
+    #[serde(default)]
+    pub prefs: personal::Prefs,
     pub style: Group,
     pub tabs: Vec<Tab>,
     pub selected: Option<u8>,
@@ -49,7 +51,8 @@ impl Book {
             .iter()
             .all(|s| s.route.valid() && style(&s.style) && ids.insert(s.route.channel))
             && self.others.iter().all(|s| {
-                style(&s.style)
+                s.prefs.valid()
+                    && style(&s.style)
                     && history(&s.recent)
                     && s.tabs.len() <= LIMIT as usize
                     && s.tabs.iter().enumerate().all(|(i, t)| {
@@ -81,6 +84,7 @@ impl Book {
         }
         let next = self.others.remove(i - usize::from(i > self.current));
         let old = Space {
+            prefs: std::mem::replace(&mut self.prefs, next.prefs),
             style: std::mem::replace(&mut self.desk, next.style),
             tabs: std::mem::replace(&mut self.tabs, next.tabs),
             selected: std::mem::replace(&mut self.selected, next.selected),
@@ -104,6 +108,7 @@ impl Book {
             ..Default::default()
         };
         if duplicate {
+            next.prefs = self.prefs.clone();
             next.tabs = self.tabs.clone();
             next.selected = self.selected;
             next.style = self.desk.clone();

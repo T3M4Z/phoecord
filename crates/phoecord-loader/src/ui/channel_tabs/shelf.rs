@@ -30,8 +30,8 @@ impl Book {
     }
     pub fn visible_entry(&self, e: Entry) -> bool {
         match self.owner(e) {
-            None => self.shelf != Shelf::Local,
-            Some(i) => i == self.current && self.shelf != Shelf::Shared,
+            None => self.mode() != Shelf::Local,
+            Some(i) => i == self.current && self.mode() != Shelf::Shared,
         }
     }
     pub(super) fn owners_valid(&self) -> bool {
@@ -48,7 +48,7 @@ impl Book {
             })
     }
     pub(super) fn new_root(&mut self, e: Entry) {
-        if self.shelf != Shelf::Shared {
+        if self.mode() != Shelf::Shared {
             self.local.push((e, self.current));
         }
     }

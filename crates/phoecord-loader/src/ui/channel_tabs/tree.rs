@@ -170,7 +170,7 @@ impl Book {
             .iter()
             .map(|&e| {
                 if self.control(e).is_some_and(|c| self.rail(c).is_some()) {
-                    (self.shelf != super::Shelf::Shared).then_some(self.current)
+                    (self.mode() != super::Shelf::Shared).then_some(self.current)
                 } else {
                     self.owner(e)
                 }

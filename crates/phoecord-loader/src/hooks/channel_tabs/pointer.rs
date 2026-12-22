@@ -181,6 +181,31 @@ fn cancel_drag(bridge: &Bridge) {
     }
 }
 
+fn typed(m: &MSG, key: u8, mods: u8) -> String {
+    let mut text = String::new();
+    if key >= 32 && mods & 5 == 0 {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, ToUnicode};
+        let mut state = [0u8; 256];
+        let mut buf = [0u16; 8];
+        // SAFETY: own focused window only. Sized local buffers. Flag 4 leaves keyboard dead-key state alone.
+        unsafe {
+            if GetKeyboardState(state.as_mut_ptr()) != 0 {
+                let n = ToUnicode(
+                    key as u32,
+                    ((m.lParam >> 16) & 255) as u32,
+                    state.as_ptr(),
+                    buf.as_mut_ptr(),
+                    8,
+                    4,
+                );
+                if (1..=8).contains(&n) {
+                    text = String::from_utf16_lossy(&buf[..n as usize]);
+                }
+            }
+        }
+    }
+    text
+}
 fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
     let Some((width, _)) = size(m.hwnd) else {
@@ -217,28 +242,7 @@ fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
             super::hub::cancel(bridge);
             return false;
         }
-        let mut text = String::new();
-        if key >= 32 && mods & 5 == 0 {
-            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, ToUnicode};
-            let mut state = [0u8; 256];
-            let mut buf = [0u16; 8];
-            // SAFETY: own focused window only. Sized local buffers. Flag 4 leaves keyboard dead-key state alone.
-            unsafe {
-                if GetKeyboardState(state.as_mut_ptr()) != 0 {
-                    let n = ToUnicode(
-                        key as u32,
-                        ((m.lParam >> 16) & 255) as u32,
-                        state.as_ptr(),
-                        buf.as_mut_ptr(),
-                        8,
-                        4,
-                    );
-                    if (1..=8).contains(&n) {
-                        text = String::from_utf16_lossy(&buf[..n as usize]);
-                    }
-                }
-            }
-        }
+        let text = typed(m, key, mods);
         if !repeated || !matches!(key, 13 | 27 | 9) {
             let action = match (key, mods) {
                 (9, 2) => super::hub::KEY_REVERSE,
@@ -265,7 +269,16 @@ fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
         {
             return false;
         }
-        if !repeated && let Some(f) = FRAME.with(|v| v.borrow().clone()) {
+        if let Some(f) = FRAME.with(|v| v.borrow().clone()) {
+            if super::editor::editing() {
+                if !repeated || !matches!(key, 13 | 27 | 9) {
+                    super::editor::input(bridge, &f, key, mods, &typed(m, key, mods));
+                }
+                return true;
+            }
+            if repeated {
+                return true;
+            }
             if key == 27 {
                 release_mouse();
             }
@@ -588,6 +601,14 @@ fn handle(m: &MSG) -> bool {
     use Control::{Edit, OpenFavorite};
     let input = match (button, source, dest) {
         _ if source != dest => return true,
+        (WM_LBUTTONDOWN, Control::Studio, _) => {
+            super::editor::customize(bridge, &frame);
+            return true;
+        }
+        (WM_LBUTTONDOWN, c @ (Control::Spaces | Control::History), _) => {
+            super::hub::open(bridge, &frame, if c == Control::History { 3 } else { 1 });
+            return true;
+        }
         (WM_LBUTTONDOWN, Control::Hub, _) => {
             super::hub::open(bridge, &frame, 0);
             return true;

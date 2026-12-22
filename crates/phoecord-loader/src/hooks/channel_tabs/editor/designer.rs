@@ -8,11 +8,18 @@ use crate::hooks::style::Edges;
 use crate::ui::channel_tabs::{MenuLayout, MenuRow};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tool {
+    Properties(u8),
+    Tint(u8),
+    Symbol(u8),
+    Icons,
+    Location(usize),
+    ClearText(u8),
     Category(usize),
     Row(usize),
     Show(usize),
     Icon,
     Line,
+    #[cfg(test)]
     More,
     Note,
     History(bool),
@@ -25,6 +32,10 @@ pub(super) enum Tool {
 }
 #[derive(Clone)]
 pub(super) struct Design {
+    pub(super) studio: Option<studio::Studio>,
+    pub(super) typing: Option<Writing>,
+    section: u8,
+    icons: usize,
     undo: Vec<(MenuLayout, usize)>,
     redo: Vec<(MenuLayout, usize)>,
     menus: Vec<MenuLayout>,
@@ -38,13 +49,94 @@ pub(super) struct Design {
     preview: Preview,
     notes: std::collections::BTreeMap<(usize, u8), String>,
 }
+#[derive(Clone)]
+pub(super) struct Writing {
+    key: u8,
+    value: String,
+    select: bool,
+}
 impl Design {
+    fn locations(&self) -> Vec<String> {
+        let mut names = vec![String::new()];
+        for row in &self.menus[self.kind].rows {
+            if row.nested && !names.contains(&row.branch) {
+                names.push(row.branch.clone())
+            }
+        }
+        names
+    }
+    pub(super) fn begin_text(&mut self, key: u8) {
+        let r = self.current();
+        let value = match key {
+            3 => r.title.clone(),
+            4 => r.note.clone().unwrap_or_default(),
+            _ => String::new(),
+        };
+        self.typing = Some(Writing {
+            key,
+            value,
+            select: true,
+        });
+    }
+    pub(super) fn commit(&mut self) {
+        let Some(w) = self.typing.take() else { return };
+        let s = w.value.trim();
+        if w.select || (!s.is_empty() && !valid_name(s)) || w.key == 5 && s.is_empty() {
+            return;
+        }
+        self.checkpoint();
+        let r = self.current();
+        match w.key {
+            3 => r.title = s.into(),
+            4 => r.note = (!s.is_empty()).then(|| s.to_owned()),
+            _ => {
+                r.nested = true;
+                r.branch = s.into();
+            }
+        }
+        self.dirty = true;
+    }
+    pub(super) fn input(&mut self, key: u8, mods: u8, text: &str) {
+        let Some(w) = &mut self.typing else { return };
+        match (key, mods) {
+            (27, _) => self.typing = None,
+            (13 | 9, _) => self.commit(),
+            (b'A', 1) => w.select = true,
+            (35 | 39, _) => w.select = false,
+            (8 | 46, _) => {
+                if w.select || mods == 1 {
+                    w.value.clear()
+                } else {
+                    w.value.pop();
+                }
+                w.select = false;
+            }
+            _ if !text.is_empty() && !text.chars().any(char::is_control) => {
+                let mut next = if w.select {
+                    String::new()
+                } else {
+                    w.value.clone()
+                };
+                next.push_str(text);
+                if next.len() <= 96 && (w.key != 5 || next.chars().count() <= 24) {
+                    w.value = next;
+                    w.select = false;
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn new(f: &Snapshot) -> Self {
         Self {
+            studio: None,
+            typing: None,
+            section: 0,
+            icons: 0,
             undo: vec![],
             redo: vec![],
             menus: (0..KINDS.len())
-                .map(|i| merge(i as u8, &f.book.menus))
+                .map(|i| merge(i as u8, f.book.menu_profile()))
                 .collect(),
             kind: 0,
             selected: 0,
@@ -129,11 +221,42 @@ impl Design {
         use Tool::*;
         if matches!(
             action,
-            Reset | Restore | Show(_) | Icon | Line | More | Note
+            Reset
+                | Restore
+                | Show(_)
+                | Icon
+                | Line
+                | Note
+                | Tint(_)
+                | Symbol(_)
+                | Location(_)
+                | ClearText(_)
         ) {
             self.checkpoint();
         }
         match action {
+            Properties(i) => {
+                self.section = i;
+                return;
+            }
+            Icons => {
+                self.icons = (self.icons + 1) % 3;
+                return;
+            }
+            Symbol(i) => {
+                let r = self.current();
+                r.symbol = i;
+                r.plain = false;
+            }
+            Tint(i) => self.current().tint = i,
+            ClearText(3) => self.current().title.clear(),
+            ClearText(_) => self.current().note = None,
+            Location(i) => {
+                let names = self.locations();
+                let r = self.current();
+                r.nested = i != 0;
+                r.branch = names.get(i.wrapping_sub(1)).cloned().unwrap_or_default();
+            }
             History(redo) => {
                 self.history(redo);
                 return;
@@ -174,7 +297,9 @@ impl Design {
             }
             Icon => self.current().plain = !self.current().plain,
             Line => self.current().line = !self.current().line,
+            #[cfg(test)]
             More => {
+                self.checkpoint();
                 let r = self.current();
                 r.nested = !r.nested;
                 r.branch.clear();
@@ -214,6 +339,10 @@ impl Design {
         self.kind == 3 && self.menus[3].rows[self.selected].id == 16
     }
     pub(super) fn refresh(&mut self) {
+        if let Some(s) = &mut self.studio {
+            s.refresh(self.w);
+            return;
+        }
         self.preview = Preview::build(
             &self.labels,
             &self.menus,
@@ -224,7 +353,7 @@ impl Design {
         );
     }
     pub(super) fn focus(&mut self, x: f32, y: f32) -> (bool, Option<u8>) {
-        if !self.example() {
+        if self.studio.is_some() || !self.example() {
             return (false, None);
         }
         let left = self.left();
@@ -234,6 +363,9 @@ impl Design {
     }
     pub(super) fn tiles(&self, t: &[String], d: &Draft) -> Vec<Tile> {
         use Tool::*;
+        if let Some(s) = &self.studio {
+            return s.tiles(t, d, self.w, self.h);
+        }
         let mut out = vec![];
         let mut tile = |x, y, w, h, op, text: &str, bg| {
             out.push(Tile {
@@ -365,10 +497,8 @@ impl Design {
         tile(end - 43., top - 25., 45., 24., info, &t[118], 0);
         let rows = &self.menus[self.kind].rows;
         let count = rows.len() as f32;
-        let pitch = ((h - 103. - top) / count).clamp(16., 34.);
-        let bottom = top + count * pitch;
-        let caption = h - bottom >= 134.;
-        let props = (bottom + if caption { 34. } else { 9. }).min(h - 97.);
+        let props = h - 116.;
+        let pitch = ((props - 9. - top) / count).min(34.).floor();
         for (i, r) in rows.iter().enumerate() {
             let y = top + i as f32 * pitch;
             let title = if r.title.is_empty() {
@@ -414,131 +544,212 @@ impl Design {
             }
         }
         let r = &rows[self.selected];
-        if caption {
-            let name = if r.title.is_empty() {
-                &t[r.id as usize]
-            } else {
-                &r.title
-            };
-            tile(
-                side,
-                props - 32.,
-                area,
-                24.,
-                info,
-                &format!("{}  ·  {}", t[119], name),
-                0,
-            );
-        }
         let col = area / 3.;
-        tile(side, props - 5., area, 1., info, "", 0x44464e);
-        for (n, (op, id, on)) in [
-            (Icon, 92, !r.plain),
-            (Line, 93, r.line),
-            (More, 94, r.nested),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if op == Icon
-                && matches!(
-                    r.id,
-                    28 | 60 | 15 | 61 | 81 | 82 | 83 | 182 | 186 | 179 | 97 | 102 | 106 | 108 | 122
-                )
-            {
-                tile(
-                    side,
-                    props,
-                    col - 3.,
-                    26.,
-                    info,
-                    &format!("› {}", t[113]),
-                    0,
-                );
-                continue;
-            }
+        tile(side, props - 6., area, 1., info, "", 0x464952);
+        for i in 0..3 {
             tile(
-                side + col * n as f32,
+                side + i as f32 * col,
                 props,
                 col - 3.,
-                26.,
-                Op::Tool(op),
-                &format!(
-                    "{} {}",
-                    if on { "✓" } else { "○" },
-                    if op == More && !r.branch.is_empty() {
-                        &r.branch
-                    } else {
-                        &t[id]
-                    }
-                ),
-                if on { active } else { muted },
+                23.,
+                Op::Tool(Properties(i)),
+                &t[232 + i as usize],
+                if i == self.section { active } else { 0 },
             );
         }
-        let fixed = matches!(r.id, 3 | 5 | 62);
-        // Only offer hiding an existing note. Editing always replaces a hidden note.
-        let has_note = r.note.is_some() || matches!(r.id, 5 | 23 | 79);
-        let field = (area / (1 + usize::from(!fixed) + usize::from(has_note)) as f32).floor();
-        let mut x = side;
-        if !fixed {
-            tile(
-                x,
-                props + 29.,
-                field - 3.,
-                26.,
-                Op::Field(3),
-                &t[103],
-                button,
-            );
-            x += field;
+        let y = props + 28.;
+        match self.section {
+            0 => {
+                for (i, key) in [3u8, 4].into_iter().enumerate() {
+                    let yy = y + i as f32 * 27.;
+                    let fixed = key == 3 && matches!(r.id, 3 | 5 | 62);
+                    let value = if key == 3 {
+                        if fixed {
+                            &t[235]
+                        } else if r.title.is_empty() {
+                            &t[r.id as usize]
+                        } else {
+                            &r.title
+                        }
+                    } else {
+                        r.note.as_deref().filter(|v| !v.is_empty()).unwrap_or("…")
+                    };
+                    let focus = self.typing.as_ref().filter(|v| v.key == key);
+                    let label = focus.map(|v| format!("{}│", v.value));
+                    tile(
+                        side,
+                        yy,
+                        79.,
+                        24.,
+                        info,
+                        &t[if key == 3 { 242 } else { 238 }],
+                        0,
+                    );
+                    tile(
+                        side + 80.,
+                        yy,
+                        area - 138.,
+                        24.,
+                        if fixed { info } else { Op::Field(key) },
+                        label.as_deref().unwrap_or(value),
+                        if focus.is_some() { active } else { 0x141619 },
+                    );
+                    if key == 4 {
+                        tile(
+                            end - 55.,
+                            yy,
+                            25.,
+                            24.,
+                            Op::Tool(Note),
+                            if r.note.as_deref() == Some("") {
+                                "○"
+                            } else {
+                                "✓"
+                            },
+                            muted,
+                        );
+                    }
+                    if !fixed {
+                        tile(end - 28., yy, 26., 24., Op::Tool(ClearText(key)), "↶", 0);
+                    }
+                }
+            }
+            1 => {
+                let branch = matches!(
+                    r.id,
+                    28 | 60 | 15 | 61 | 81 | 82 | 83 | 182 | 186 | 179 | 97 | 102 | 106 | 108 | 122
+                );
+                if !branch {
+                    tile(
+                        side,
+                        y,
+                        78.,
+                        24.,
+                        Op::Tool(Icon),
+                        &format!("{} {}", if r.plain { "○" } else { "✓" }, t[92]),
+                        muted,
+                    );
+                    let cw = (area - 82.) / 10.;
+                    for j in 0..=8 {
+                        let k = if j == 0 { 0 } else { self.icons * 8 + j };
+                        tile(
+                            side + 82. + j as f32 * cw,
+                            y,
+                            cw - 2.,
+                            24.,
+                            Op::Tool(Symbol(k as u8)),
+                            if k == 0 { "↶" } else { SYMBOLS[k - 1].1 },
+                            if r.symbol as usize == k {
+                                ACCENT
+                            } else {
+                                button
+                            },
+                        );
+                    }
+                    tile(end - cw, y, cw, 24., Op::Tool(Icons), "›", muted);
+                } else {
+                    tile(side, y, area, 24., info, &format!("›  {}", t[113]), 0);
+                }
+                tile(side, y + 27., 78., 24., info, &t[243], 0);
+                for k in 0..=COLORS.len() {
+                    let cw = (area - 82.) / 7.;
+                    tile(
+                        side + 82. + k as f32 * cw,
+                        y + 27.,
+                        cw - 3.,
+                        24.,
+                        Op::Tool(Tint(k as u8)),
+                        if k == 0 {
+                            "↶"
+                        } else if r.tint as usize == k {
+                            "◆"
+                        } else {
+                            "●"
+                        },
+                        if r.tint as usize == k { active } else { button },
+                    );
+                }
+            }
+            _ => {
+                let names = self.locations();
+                let at = if !r.nested {
+                    0
+                } else {
+                    names
+                        .iter()
+                        .position(|v| v == &r.branch)
+                        .unwrap_or_default()
+                        + 1
+                };
+                let current = if at == 0 {
+                    &t[236]
+                } else if at == 1 {
+                    &t[27]
+                } else {
+                    &r.branch
+                };
+                tile(
+                    side,
+                    y,
+                    29.,
+                    24.,
+                    Op::Tool(Location((at + names.len()) % (names.len() + 1))),
+                    "‹",
+                    button,
+                );
+                tile(side + 32., y, area - 64., 24., info, current, 0x141619);
+                tile(
+                    end - 29.,
+                    y,
+                    29.,
+                    24.,
+                    Op::Tool(Location((at + 1) % (names.len() + 1))),
+                    "›",
+                    button,
+                );
+                let name = self
+                    .typing
+                    .as_ref()
+                    .filter(|v| v.key == 5)
+                    .map(|v| format!("{}│", v.value));
+                tile(
+                    side,
+                    y + 27.,
+                    area,
+                    24.,
+                    Op::Field(5),
+                    name.as_deref().unwrap_or(&t[237]),
+                    if name.is_some() { active } else { button },
+                );
+            }
         }
         tile(
-            x,
-            props + 29.,
-            field - 3.,
-            26.,
-            Op::Field(4),
-            &t[90],
-            button,
+            side,
+            props + 82.,
+            col - 3.,
+            25.,
+            Op::Tool(Line),
+            &format!("{} {}", if r.line { "✓" } else { "○" }, t[239]),
+            if r.line { active } else { 0 },
         );
-        if has_note {
-            let hidden = r.note.as_deref() == Some("");
-            tile(
-                x + field,
-                props + 29.,
-                field - 3.,
-                26.,
-                Op::Tool(Note),
-                &t[if hidden { 91 } else { 100 }],
-                if hidden { active } else { button },
-            );
-        }
-        tile(side, props + 59., col - 3., 28., Op::Field(5), &t[151], 0);
         tile(
             side + col,
-            props + 59.,
+            props + 82.,
             col - 3.,
-            28.,
+            25.,
             Op::Tool(Restore),
-            &t[152],
+            &t[241],
             0,
         );
+        let confirm = d.confirm == Some(Op::Tool(Reset));
         tile(
-            side + col * 2.,
-            props + 59.,
+            side + 2. * col,
+            props + 82.,
             col - 3.,
-            28.,
+            25.,
             Op::Tool(Reset),
-            &t[if d.confirm == Some(Op::Tool(Reset)) {
-                66
-            } else {
-                109
-            }],
-            if d.confirm == Some(Op::Tool(Reset)) {
-                0x983644
-            } else {
-                0
-            },
+            &t[if confirm { 66 } else { 240 }],
+            if confirm { 0x983644 } else { 0 },
         );
         out
     }
@@ -547,8 +758,9 @@ impl Design {
         let [x, y, w, h] = v.rect;
         let heading = v.op == Op::Tool(Heading);
         let info = v.op == Op::Tool(Info);
-        let row = matches!(v.op, Op::Tool(Row(_)));
-        let left = heading
+        let row = matches!(v.op, Op::Tool(Row(_)) | Op::Panel(studio::Edit::Row(_)));
+        let left = matches!(v.op, Op::Field(_))
+            || heading
             || row
             || (info && w > 50.)
             || self.wide() && matches!(v.op, Op::Tool(Category(_)));
@@ -567,7 +779,9 @@ impl Design {
             12.
         };
         let bg = if hover { 0x454958 } else { v.bg };
-        let fg = if muted {
+        let fg = if let Op::Tool(Tint(i @ 1..)) = v.op {
+            COLORS[i as usize - 1]
+        } else if muted {
             0xa9afbf
         } else if bg == 0x35395a || matches!(v.op, Op::Tool(Show(_) | Restore | Reset)) {
             0xc2caff
@@ -605,6 +819,10 @@ impl Design {
         hover: Option<Op>,
         children: &mut Vec<Child>,
     ) -> Option<()> {
+        if let Some(s) = &self.studio {
+            // SAFETY: render passive panel with frame builders.
+            return unsafe { s.paint(b, children) };
+        }
         if self.example() {
             let highlight = match hover {
                 Some(Op::Tool(Tool::Row(i) | Tool::Show(i))) => {

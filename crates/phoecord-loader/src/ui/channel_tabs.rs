@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub mod bar;
 pub mod keys;
 pub mod navigation;
+pub mod personal;
 mod shelf;
 pub mod spaces;
 pub use shelf::Shelf;
@@ -109,6 +110,10 @@ pub enum Entry {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Book {
     #[serde(default)]
+    pub defaults: personal::Prefs,
+    #[serde(default)]
+    pub prefs: personal::Prefs,
+    #[serde(default)]
     pub shelf: Shelf,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local: Vec<(Entry, usize)>,
@@ -146,6 +151,10 @@ pub struct MenuLayout {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MenuRow {
+    #[serde(default)]
+    pub symbol: u8,
+    #[serde(default)]
+    pub tint: u8,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub branch: String,
     /// Append-only command id. Never a dispatch target.
@@ -163,7 +172,9 @@ pub fn valid_menus(m: &[MenuLayout]) -> bool {
             !m[..i].iter().any(|a| a.kind == c.kind)
                 && c.rows.len() <= 24
                 && c.rows.iter().enumerate().all(|(j, r)| {
-                    !c.rows[..j].iter().any(|x| x.id == r.id)
+                    r.symbol as usize <= SYMBOLS.len()
+                        && r.tint as usize <= COLORS.len()
+                        && !c.rows[..j].iter().any(|x| x.id == r.id)
                         && (r.branch.is_empty()
                             || r.nested && valid_name(&r.branch) && r.branch.chars().count() <= 24)
                         && [r.title.as_str(), r.note.as_deref().unwrap_or("")]
@@ -359,6 +370,10 @@ impl Book {
     }
     pub fn valid(&self) -> bool {
         self.spaces_valid()
+            && self.defaults.valid()
+            && self.defaults.menus.is_none()
+            && self.defaults.mode.is_none()
+            && self.prefs.valid()
             && self.owners_valid()
             && valid_menus(&self.menus)
             && self.rails.len() <= RAIL_LIMIT

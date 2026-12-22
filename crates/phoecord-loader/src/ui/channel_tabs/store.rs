@@ -52,7 +52,7 @@ fn decode(bytes: &[u8], account: u64) -> io::Result<Book> {
             }
             book
         }
-        Some(2..=8) => {
+        Some(2..=9) => {
             // RC8 displayed members by favourite order, independently of assignment order.
             if value["version"].as_u64() < Some(4) {
                 let ids: Vec<_> = value["favorites"]
@@ -129,6 +129,13 @@ fn decode(bytes: &[u8], account: u64) -> io::Result<Book> {
                 return Err(invalid());
             }
             let mut book = saved.book;
+            if saved.version < 9 {
+                book.defaults = Default::default();
+                book.prefs = Default::default();
+                for s in &mut book.others {
+                    s.prefs = Default::default();
+                }
+            }
             if saved.version < 8 {
                 book.local.clear();
                 book.shelf = super::Shelf::Shared;
@@ -173,7 +180,7 @@ pub fn save(root: &Path, account: u64, book: &Book) -> io::Result<()> {
         return Err(invalid());
     }
     let bytes = serde_json::to_vec(&SessionFile {
-        version: 8,
+        version: 9,
         account,
         book: book.clone(),
     })?;
@@ -185,7 +192,7 @@ pub fn save(root: &Path, account: u64, book: &Book) -> io::Result<()> {
     if path(root, account).exists() {
         let old = load(root, account)?;
         let backup = serde_json::to_vec(&SessionFile {
-            version: 8,
+            version: 9,
             account,
             book: old,
         })?;
@@ -223,7 +230,7 @@ pub fn export(root: &Path, account: u64, book: &Book) -> io::Result<()> {
         return Err(invalid());
     }
     let bytes = serde_json::to_vec(&SessionFile {
-        version: 8,
+        version: 9,
         account,
         book: book.clone(),
     })?;
@@ -281,7 +288,7 @@ mod tests {
         let bytes = fs::read(path(root, A)).unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["version"],
-            8
+            9
         );
         #[cfg(unix)]
         {
@@ -321,7 +328,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = path(dir.path(), A);
         for bad in [
-            json!({"version":9,"account":A,"tabs":[]}),
+            json!({"version":10,"account":A,"tabs":[]}),
             json!({"version":2,"account":A,"tabs":[{"slot":1,"route":{"channel":A}}]}),
             json!({"version":2,"account":A,"tabs":[{"slot":32,"route":{"channel":A,"guild":null}}]}),
             json!({"version":1,"account":A,"channels":[{"channel":2,"guild":null}]}),

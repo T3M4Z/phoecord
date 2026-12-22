@@ -248,6 +248,25 @@ fn plan(
     if sources.contains(&dest) {
         return None;
     }
+    if let Control::Space(i) = dest {
+        let i = i as usize;
+        if i == book.current || i > book.others.len() {
+            return None;
+        }
+        let op = if let [Edit(Select(slot))] = sources.as_slice() {
+            if book.space(i).1.len() >= crate::ui::channel_tabs::LIMIT as usize {
+                return None;
+            }
+            Input::Work(super::session::Work::Transfer(*slot, i, false))
+        } else {
+            let entries = roots(book, &sources);
+            if entries.is_empty() {
+                return None;
+            }
+            Input::TransferEntries(entries, Some(i), true)
+        };
+        return Some((Cue::Inside, op));
+    }
     let edge = Cue::Edge(after);
     let rail = book.rail(dest);
     let boundary = match dest {
@@ -421,7 +440,7 @@ pub(super) fn side(f: &Snapshot, c: Control, x: f32) -> Option<(Control, bool, b
         if b.control == c
             && matches!(
                 c,
-                Divider(_) | Edit(crate::ui::channel_tabs::Action::Duplicate)
+                Space(_) | Divider(_) | Edit(crate::ui::channel_tabs::Action::Duplicate)
             )
         {
             return Some((c, x >= left + w / 2., false));

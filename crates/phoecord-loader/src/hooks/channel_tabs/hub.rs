@@ -312,6 +312,7 @@ fn execute(b: &Bridge, f: &Snapshot, go: Go) {
         }
         Go::Edit(target) => return editor::personal(b, f, target),
         Go::OpenAll(i) => Input::Library(crate::ui::channel_tabs::Library::OpenAll(i)),
+        Go::Customize => return editor::customize(b, f),
         Go::Menus => return editor::design(b, f),
         Go::Folder(i) => {
             return popup::open(

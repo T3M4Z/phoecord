@@ -10,7 +10,7 @@ const CATALOG: [&[u8]; 7] = [
     &[17, 157, 47, 82, 15, 186, 32, 81, 57, 179, 83],
     &[15, 186, 16, 32, 81, 33, 83],
     &[79, 15, 186, 102, 180, 97, 83],
-    &[12, 32, 80, 182, 194, 84, 120],
+    &[12, 32, 80, 197, 182, 194, 84, 120],
     &[106, 5, 108, 83],
 ];
 pub(in super::super) fn defaults(kind: u8) -> MenuLayout {
@@ -50,7 +50,7 @@ pub(super) fn layout(f: &Snapshot, kind: u8, mut rows: Vec<Item>) -> Vec<Item> {
     let mut main = vec![];
     let mut more = vec![];
     let mut branches: std::collections::HashMap<String, usize> = Default::default();
-    for spec in merge(kind, &f.book.menus).rows {
+    for spec in merge(kind, f.book.menu_profile()).rows {
         let Some(j) = rows.iter().position(|row| row.id == Some(spec.id)) else {
             continue;
         };
@@ -66,6 +66,12 @@ pub(super) fn layout(f: &Snapshot, kind: u8, mut rows: Vec<Item>) -> Vec<Item> {
             && let Some(note) = spec.note
         {
             row.note = (!note.is_empty()).then_some(note);
+        }
+        if !f.panel.private {
+            row.tint = spec.tint;
+            if !spec.plain {
+                row.symbol = spec.symbol;
+            }
         }
         if spec.plain {
             row.icon = "";
@@ -358,7 +364,7 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
                 let mut row = Item::action(
                     t,
                     183 + i,
-                    if b.shelf == m { "✓" } else { " " },
+                    if b.mode() == m { "✓" } else { " " },
                     Command::Send(Input::Work(Work::Mode(m))),
                 );
                 row.note = Some(t[if m == Shared { 193 } else { 192 }].clone());
@@ -375,6 +381,7 @@ pub(super) fn for_selection(f: &Snapshot, c: Control, picked: Vec<Control>) -> (
                 Command::Send(Input::Work(Work::Undo)),
             ));
         }
+        tools.push(Item::action(t, 197, "⚙", Command::Customize));
         tools.push(Item::action(t, 120, "⌕", Command::Hub));
         tools.push(Item::action(t, 84, "✎", Command::Design));
     }

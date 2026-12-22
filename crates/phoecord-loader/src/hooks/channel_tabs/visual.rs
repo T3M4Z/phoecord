@@ -319,6 +319,11 @@ fn export_channel_tabs() {
         (820, 560, "pl"),
     ] {
         for kind in [
+            "appearance",
+            "studio",
+            "arrange",
+            "global",
+            "switcher",
             "mixed",
             "locations",
             "remove",
@@ -368,6 +373,35 @@ fn export_channel_tabs() {
                 lang,
                 matches!(kind, "mixed" | "locations" | "remove" | "modes"),
             );
+            if kind == "switcher" {
+                use crate::ui::channel_tabs::personal::Switcher;
+                f.book.prefs.switcher = Some(Switcher::Names);
+                let mut tabs = Tabs::start(f.book.clone());
+                tabs.shown = Some(tabs.book.tabs[0].route);
+                let data = f
+                    .panel
+                    .names
+                    .iter()
+                    .map(|(&r, (name, _))| {
+                        (
+                            r,
+                            Channel {
+                                guild: r.guild,
+                                icon: f.panel.icons.get(&r).cloned(),
+                                name: Some(name.clone()),
+                                ..Default::default()
+                            },
+                        )
+                    })
+                    .collect();
+                f.panel = Bar::default().panel(
+                    &tabs,
+                    f.panel.base,
+                    &Labels::new(lang.into()),
+                    &data,
+                    None,
+                );
+            }
             if kind == "none" {
                 f.book.favorites.clear();
                 f.book.order.clear();
@@ -397,8 +431,9 @@ fn export_channel_tabs() {
             match kind {
                 "spaces" | "manage" | "inside" | "saved" | "none" | "crowded" | "search"
                 | "commands" | "recent" | "empty" | "import" => super::hub::sample(&b, &f, kind, h),
-                "personal" | "channel" | "copy" => editor::sample(&b, &f, kind, h),
-                "workspace" => {}
+                "appearance" | "studio" | "arrange" | "global" | "personal" | "channel"
+                | "copy" => editor::sample(&b, &f, kind, h),
+                "workspace" | "switcher" => {}
                 s if s.starts_with("kind")
                     || matches!(
                         s,
