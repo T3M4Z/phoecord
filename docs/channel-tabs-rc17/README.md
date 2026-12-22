@@ -46,3 +46,13 @@ python3 scripts/channel_tabs_visual.py /tmp/channel-tabs-rc17 --strict --compare
 - Форматирование, Clippy всей рабочей области со всеми целями и `-D warnings`, проверка решений и локализация 116 файлов прошли. Прежнее предупреждение — польская строка `gui-phase-shortcut-mac` без английского источника.
 - Прошли 90 тестов ChannelTabs загрузчика. Пропущенный по умолчанию экспорт кадров выполнен отдельно. Прошли проверки диапазонов ключей GPUI (1), chat_pane (3), phoenix_store::channels (3), плагина (1), ui::section (23), menu (39) и Python (8). [Журнал результатов](tests.txt).
 - Полный `cargo test --workspace --locked --no-fail-fast` в Linux завершился кодом 101. Прошли 3624, упали 44, проигнорированы 8. Список сбоев совпадает с исходным прогоном среды до переключения ветки. Все относятся к phoecord-loader, включая два из девяти тестов hooks::context_menu. В этой среде `process_vm_readv` возвращает ENOSYS. На Windows отдельный прогон меню прошёл.
+
+## Проверка опубликованной сборки
+
+Все три прогона GitHub Actions прошли. Тег `channel-tabs-1.0.0-rc.17` указывает на `31bce7a68cd5422a3e43b0cc18126faf4d6ea790`. Следующие коммиты содержат документацию и результаты проверки.
+
+[Скачать ZIP Windows x86_64](https://github.com/T3M4Z/phoecord/releases/download/channel-tabs-1.0.0-rc.17/phoecord-channel-tabs-1.0.0-rc.17-windows-x86_64.zip) · [SHA256SUMS](https://github.com/T3M4Z/phoecord/releases/download/channel-tabs-1.0.0-rc.17/SHA256SUMS)
+
+SHA-256 архива `1ef4e1e61ca7ac7581d28d0377862263bf3b59322aba9fc8b98f0285fe528e81`. Все четыре файла скачаны и проверены дважды, из черновика и после публикации. Проверены контрольные суммы, целостность ZIP, совпадение инструкции, BUILD.txt и диагностического скрипта, архитектура AMD64 и строка `1.0.0-rc.17+g31bce7a68cd5` в phoecord.exe, phoecord-installer.exe и loader/version.dll. Сборка без цифровой подписи.
+
+GitHub отклонил публикацию комментариев в #16 и #18 с HTTP 422 (IssueComment, объект задачи не найден по идентификатору). Результаты обеих проверок сохранены здесь. Приёмка в Phoenix остаётся открытой.
