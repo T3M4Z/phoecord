@@ -360,6 +360,12 @@ fn export_channel_tabs() {
             "folder",
             "list",
             "art",
+            "dragcopy",
+            "draglocal",
+            "dragshared",
+            "dragmixed",
+            "dragfull",
+            "dragline",
             "drag",
             "edge",
             "multi",
@@ -378,12 +384,25 @@ fn export_channel_tabs() {
             let mut f = build_fixture(
                 w,
                 lang,
-                matches!(kind, "mixed" | "locations" | "remove" | "modes"),
+                matches!(
+                    kind,
+                    "mixed"
+                        | "locations"
+                        | "remove"
+                        | "modes"
+                        | "draglocal"
+                        | "dragshared"
+                        | "dragmixed"
+                        | "dragline"
+                ),
             );
             if matches!(kind, "localcommands" | "localmodes") {
                 f.book.prefs.mode = Some(crate::ui::channel_tabs::Shelf::Local);
             }
-            if kind == "switcher" {
+            if kind == "dragfull" {
+                while f.book.copy_to_space(1, 1) {}
+            }
+            if matches!(kind, "switcher" | "dragcopy" | "dragfull") {
                 use crate::ui::channel_tabs::personal::Switcher;
                 f.book.prefs.switcher = Some(Switcher::Names);
                 let mut tabs = Tabs::start(f.book.clone());
@@ -452,6 +471,52 @@ fn export_channel_tabs() {
                     drag::preview(&f, tab, Some((Folder(0), false, true)), (42., 50., h));
                 }
             }
+            if matches!(kind, "dragcopy" | "dragfull") {
+                if let Some((x, _)) = draw::cells(&f.panel)
+                    .iter()
+                    .scan(3., |x, (b, w)| {
+                        let mid = *x + *w * 0.5;
+                        *x += *w;
+                        Some((mid, b.control))
+                    })
+                    .find(|(_, c)| *c == Space(1))
+                {
+                    drag::preview(
+                        &f,
+                        OpenFavorite(3),
+                        Some((Space(1), false, false)),
+                        (x, 16., h),
+                    );
+                } else {
+                    // Narrow title bars use the space list, not a drop target.
+                    drag::preview(&f, OpenFavorite(3), None, (36., 16., h));
+                }
+            }
+            if matches!(kind, "draglocal" | "dragshared" | "dragmixed" | "dragline") {
+                let (src, dest) = if kind == "dragshared" {
+                    (Folder(0), Folder(1))
+                } else {
+                    (OpenFavorite(3), Folder(0))
+                };
+                if kind == "dragmixed" {
+                    drag::choose(&f, src, false, true);
+                    drag::choose(&f, OpenFavorite(0), false, true);
+                }
+                let mut x = 3.;
+                for (b, width) in f.panel.cells(0) {
+                    if b.control == dest {
+                        x += if kind == "dragline" { 2. } else { width / 2. };
+                        break;
+                    }
+                    x += width;
+                }
+                drag::preview(
+                    &f,
+                    src,
+                    Some((dest, false, kind != "dragline")),
+                    (x, 48., h),
+                );
+            }
             // SAFETY: all blocks and final placements intercepted by capture.
             unsafe { draw::mount(&BUILDERS, &Words, 128, &f.panel) }.unwrap();
             match kind {
@@ -478,7 +543,9 @@ fn export_channel_tabs() {
                 "folder" => popup::sample(&f, Folder(0), true, 12., 72., h, Some(82)),
                 "list" => popup::sample(&f, Folder(0), false, 6., 68., h, None),
                 // SAFETY: same isolated scene as the strip.
-                "drag" => unsafe { drag::ghost(&BUILDERS, &Words, 128, &f) }.unwrap(),
+                s if s.starts_with("drag") => {
+                    unsafe { drag::ghost(&BUILDERS, &Words, 128, &f) }.unwrap()
+                }
                 _ => unreachable!(),
             }
             let scene = SCENE.with_borrow_mut(Option::take).unwrap();

@@ -156,24 +156,28 @@ impl Book {
             self.current -= 1;
         }
     }
-    pub fn copy_to_space(&mut self, slot: u8, i: usize) -> bool {
+    pub fn can_copy_tab(&self, slot: u8, i: usize) -> bool {
         if i == self.current || i > self.others.len() {
             return false;
         }
-        let Some(mut tab) = self.tab(slot).copied() else {
+        let Some(tab) = self.tab(slot) else {
             return false;
         };
+        let dst = self.space(i).1;
+        dst.len() < LIMIT as usize
+            && !dst
+                .iter()
+                .any(|a| a.route.channel == tab.route.channel && a.route != tab.route)
+    }
+    pub fn copy_to_space(&mut self, slot: u8, i: usize) -> bool {
+        if !self.can_copy_tab(slot, i) {
+            return false;
+        }
+        let mut tab = *self.tab(slot).unwrap();
         let dst = &mut self.others[i - usize::from(i > self.current)];
         let Some(free) = (0..LIMIT).find(|s| dst.tabs.iter().all(|a| a.slot != *s)) else {
             return false;
         };
-        if dst
-            .tabs
-            .iter()
-            .any(|a| a.route.channel == tab.route.channel && a.route != tab.route)
-        {
-            return false;
-        }
         tab.slot = free;
         dst.tabs.push(tab);
         dst.selected.get_or_insert(free);

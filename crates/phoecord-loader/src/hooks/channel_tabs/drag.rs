@@ -18,7 +18,15 @@ pub(super) enum Cue {
     Edge(bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hint {
+    Copy(usize),
+    Move(u8, usize),
+    Text(usize),
+    Blocked(usize),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Preview {
+    hint: Option<Hint>,
     point: (i32, i32, i32),
     source: Control,
     target: Option<(Control, Cue)>,
@@ -236,6 +244,97 @@ impl Batch {
         }
     }
 }
+fn room_for_copy(b: &Book, entries: &[Entry]) -> bool {
+    use crate::ui::channel_tabs::{BOOKMARKS, DIVIDERS, LIMIT};
+    let (mut slots, mut folders, mut lines) =
+        (b.favorites.len(), b.groups.len(), b.divider_count());
+    for e in flatten(b, entries) {
+        match e {
+            Entry::Bookmark(_) => slots += 1,
+            Entry::Group(_) => folders += 1,
+            Entry::Divider(_) => lines += 1,
+        }
+    }
+    slots <= BOOKMARKS && folders <= LIMIT as usize && lines <= DIVIDERS
+}
+fn hint(book: &Book, input: &Input) -> Option<Hint> {
+    use super::session::Work;
+    match input {
+        Input::Work(Work::Transfer(_, i, false)) | Input::TransferEntries(_, Some(i), true) => {
+            Some(Hint::Copy(*i))
+        }
+        Input::Batch(Batch::Shelf(items, Some(g), _)) => {
+            let owner = book.owner(Entry::Group(*g));
+            let changed = items.iter().filter(|&&e| book.owner(e) != owner).count();
+            if changed == 0 {
+                return None;
+            }
+            let key = if changed < items.len() {
+                264
+            } else if changed == 1 {
+                259
+            } else {
+                254
+            };
+            Some(Hint::Move(*g, key + usize::from(owner.is_none())))
+        }
+        Input::Batch(Batch::Save(routes, parent, _))
+            if routes.iter().any(|r| book.saved_at(*r, *parent).is_none()) =>
+        {
+            let local = parent.map_or_else(
+                || book.mode() != crate::ui::channel_tabs::Shelf::Shared,
+                |g| book.owner(Entry::Group(g)).is_some(),
+            );
+            Some(Hint::Text(if local { 267 } else { 268 }))
+        }
+        Input::Batch(Batch::Open(..)) => Some(Hint::Text(258)),
+        _ => None,
+    }
+}
+fn blocked(book: &Book, source: Control, dest: Control, inside: bool) -> Option<Hint> {
+    if let Space(i) = dest
+        && i as usize != book.current
+        && i as usize <= book.others.len()
+    {
+        let items = collection(source);
+        if matches!(source, Edit(Select(_))) {
+            return Some(Hint::Blocked(if items.len() > 1 { 266 } else { 257 }));
+        }
+        if !roots(book, &items).is_empty() {
+            return Some(Hint::Blocked(257));
+        }
+    }
+    if matches!(source, Edit(Select(_))) && (dest == More || book.entry(dest).is_some()) {
+        let parent = match dest {
+            Folder(i) if inside => Some(i),
+            _ => book.entry(dest).and_then(|e| book.parent(e)),
+        };
+        let routes: Vec<_> = collection(source)
+            .into_iter()
+            .filter_map(|v| match v {
+                Edit(Select(s)) => book.tab(s).map(|t| t.route),
+                _ => None,
+            })
+            .collect();
+        if !book.can_save(&routes, parent) {
+            return Some(Hint::Blocked(257));
+        }
+        if inside && routes.iter().all(|r| book.saved_at(*r, parent).is_some()) {
+            return Some(Hint::Blocked(262));
+        }
+    }
+    if matches!(
+        dest,
+        Edit(Select(_) | crate::ui::channel_tabs::Action::Duplicate)
+    ) && book.entry(source).is_some()
+    {
+        let routes = routes(book, &roots(book, &collection(source)));
+        if !routes.is_empty() {
+            return Some(Hint::Blocked(257));
+        }
+    }
+    None
+}
 fn plan(
     f: &Snapshot,
     source: Control,
@@ -254,13 +353,13 @@ fn plan(
             return None;
         }
         let op = if let [Edit(Select(slot))] = sources.as_slice() {
-            if book.space(i).1.len() >= crate::ui::channel_tabs::LIMIT as usize {
+            if !book.can_copy_tab(*slot, i) {
                 return None;
             }
             Input::Work(super::session::Work::Transfer(*slot, i, false))
         } else {
             let entries = roots(book, &sources);
-            if entries.is_empty() {
+            if entries.is_empty() || !room_for_copy(book, &entries) {
                 return None;
             }
             Input::TransferEntries(entries, Some(i), true)
@@ -412,12 +511,22 @@ pub(super) fn preview(
 ) -> (bool, Option<Input>) {
     sync(f.revision);
     let mut action = None;
+    let mut message = None;
     let target = target.and_then(|(dest, after, inside)| {
-        let (mark, input) = plan(f, source, dest, after, inside)?;
+        let Some((mark, input)) = plan(f, source, dest, after, inside) else {
+            if !f.panel.private {
+                message = blocked(&f.book, source, dest, inside);
+            }
+            return None;
+        };
+        if !f.panel.private {
+            message = hint(&f.book, &input);
+        }
         action = Some(input);
         Some((dest, mark))
     });
     let next = Some(Preview {
+        hint: message,
         source,
         target,
         point: (
@@ -532,7 +641,25 @@ pub(super) unsafe fn ghost(
     } else {
         budget
     };
-    let width = if expanded {
+    let t = &panel.menu;
+    let hint = if panel.private { None } else { preview.hint };
+    let mut lines = Vec::new();
+    match hint {
+        Some(Hint::Copy(i)) => lines.push(format!("{} «{}»", t[253], super::hub::space(frame, i))),
+        Some(Hint::Move(g, id)) => {
+            lines.push(format!(
+                "{} «{}»",
+                t[263],
+                frame.book.groups.get(g as usize)?.name
+            ));
+            lines.push(t[id].clone());
+        }
+        Some(Hint::Text(id) | Hint::Blocked(id)) => lines.push(t[id].clone()),
+        None => {}
+    }
+    let width = if !lines.is_empty() {
+        244.
+    } else if expanded {
         208.
     } else {
         let text = panel
@@ -551,16 +678,17 @@ pub(super) unsafe fn ghost(
         (text + if n > 1 { 86. } else { 46. }).clamp(44., 252.)
     }
     .min(panel.viewport as f32);
-    let height = budget as f32 * 26.;
+    let height = budget as f32 * 26. + lines.len() as f32 * 23.;
     let left = if x as f32 + 14. + width <= panel.viewport as f32 {
         x as f32 + 14.
     } else {
-        x as f32 - width - 14.
+        (x as f32 - width - 14.).max(0.)
     };
-    let top = if y as f32 + 14. + height <= h as f32 {
-        y as f32 + 14.
+    let margin = if lines.is_empty() { 14. } else { 36. };
+    let top = if y as f32 + margin + height <= h as f32 {
+        y as f32 + margin
     } else {
-        y as f32 - height - 14.
+        y as f32 - height - margin
     };
     let at = Placement {
         right: left.max(0.),
@@ -569,6 +697,37 @@ pub(super) unsafe fn ghost(
         from_bottom: false,
     };
     let mut rows = Vec::new();
+    for text in lines {
+        let style = Style {
+            flex: Some(Direction::Row),
+            align: Some(Align::Center),
+            padding: Some(Edges::xy(8., 0.)),
+            height: Some(Length::Px(23.)),
+            text_size: Some(12.),
+            text_color: Some(Hsla::rgb(0xffffff, 1.)),
+            background: Some(Hsla::rgb(
+                if matches!(hint, Some(Hint::Blocked(_))) {
+                    0x913840
+                } else {
+                    0x4752bc
+                },
+                1.,
+            )),
+            ..Default::default()
+        };
+        let caption = draw::clipped(&text, width - 16., 12.);
+        // SAFETY: this passive row consumes only frame-local children.
+        rows.push(unsafe {
+            draw::make(
+                builders,
+                Block {
+                    style,
+                    children: &[Child::Text(intern(&caption)?)],
+                    ..Default::default()
+                },
+            )
+        }?);
+    }
     for (i, &item) in items.iter().take(budget).enumerate() {
         let mut parts = vec![];
         let mut color = 0xffffff;
@@ -934,4 +1093,69 @@ fn drop_on_another_space_copies_and_never_targets_self() {
         plan(&f, OpenFavorite(0), Space(2), false, false),
         Some((Cue::Inside, Input::TransferEntries(_, Some(2), true)))
     ));
+}
+
+#[test]
+fn predicted_scope_tracks_target_and_mixed_roots_and_is_cancelled() {
+    let mut f = super::visual::fixture(640, "ru");
+    let b = &mut f.book;
+    b.shelf = crate::ui::channel_tabs::Shelf::Combined;
+    assert!(b.transfer_entries(&[Entry::Group(0)], Some(0), false));
+    reset();
+    clear();
+    let before = f.book.clone();
+    let at = (10., 45., 480.);
+    let src = OpenFavorite(3);
+    let drop = |dest, inside| preview(&f, src, Some((dest, false, inside)), at).1;
+    let hint = || CURRENT.get().unwrap().hint;
+    drop(Space(1), true);
+    assert_eq!(hint(), Some(Hint::Copy(1)));
+    drop(Folder(0), false);
+    assert_eq!(hint(), None);
+    drop(Folder(0), true);
+    assert_eq!(hint(), Some(Hint::Move(0, 259)));
+    choose(&f, src, false, true);
+    choose(&f, Folder(1), false, true);
+    choose(&f, OpenFavorite(0), false, true);
+    drop(Folder(0), true);
+    assert_eq!(hint(), Some(Hint::Move(0, 264)));
+    choose(&f, Folder(1), false, true);
+    let Some(Input::Batch(action)) = drop(Folder(0), true) else {
+        panic!()
+    };
+    assert_eq!(hint(), Some(Hint::Move(0, 264)));
+    let mut result = f.book.clone();
+    action.apply(&mut result);
+    assert_eq!(result.owner(Entry::Bookmark(3)), Some(0));
+    assert_eq!(result.owner(Entry::Bookmark(0)), Some(0));
+    assert!(result.valid());
+    clear();
+    reset();
+    assert_eq!(f.book, before);
+    assert!(!active());
+}
+#[test]
+fn copy_preview_counts_descendants_once_and_blocks_full_destinations() {
+    let mut f = super::visual::fixture(640, "ru");
+    reset();
+    clear();
+    choose(&f, Folder(0), false, true);
+    choose(&f, OpenFavorite(0), false, true);
+    let target = Some((Space(1), false, false));
+    let at = (20., 16., 480.);
+    let Some(Input::TransferEntries(items, to, copy)) = preview(&f, Folder(0), target, at).1 else {
+        panic!()
+    };
+    assert_eq!(items, [Entry::Group(0)]);
+    let mut next = f.book.clone();
+    assert!(next.transfer_entries(&items, to, copy));
+    assert_eq!(next.favorites.len(), f.book.favorites.len() + 2);
+    while f.book.copy_to_space(1, 1) {}
+    assert!(preview(&f, Edit(Select(1)), target, at).1.is_none());
+    assert_eq!(CURRENT.get().unwrap().hint, Some(Hint::Blocked(257)));
+    while f.book.transfer_entries(&items, to, true) {}
+    assert!(preview(&f, Folder(0), target, at).1.is_none());
+    assert_eq!(CURRENT.get().unwrap().hint, Some(Hint::Blocked(257)));
+    clear();
+    reset();
 }
