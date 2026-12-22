@@ -301,3 +301,6 @@ channel-tabs-drag-global = Общие закладки
 channel-tabs-see-chat = Открыть чат
 channel-tabs-menu-click = Открыть чат сразу · ЛКМ по пункту ChannelTabs в контекстном меню
 channel-tabs-menu-gesture = +ЛКМ по ChannelTabs
+channel-tabs-menu-click-option-Ctrl = Ctrl + ЛКМ
+channel-tabs-menu-click-option-Ctrl-Shift = Ctrl + Shift + ЛКМ
+channel-tabs-menu-click-option-Off = Отключено

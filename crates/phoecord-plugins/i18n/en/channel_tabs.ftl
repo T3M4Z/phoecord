@@ -301,3 +301,6 @@ channel-tabs-drag-global = Shared bookmarks
 channel-tabs-see-chat = Open chat
 channel-tabs-menu-click = Open directly · left-click ChannelTabs in the context menu
 channel-tabs-menu-gesture = +click on ChannelTabs
+channel-tabs-menu-click-option-Ctrl = Ctrl + Left click
+channel-tabs-menu-click-option-Ctrl-Shift = Ctrl + Shift + Left click
+channel-tabs-menu-click-option-Off = Off

@@ -301,3 +301,6 @@ channel-tabs-drag-global = Wspólne zakładki
 channel-tabs-see-chat = Otwórz czat
 channel-tabs-menu-click = Otwórz od razu · LPM na ChannelTabs w menu kontekstowym
 channel-tabs-menu-gesture = +LPM na ChannelTabs
+channel-tabs-menu-click-option-Ctrl = Ctrl + LPM
+channel-tabs-menu-click-option-Ctrl-Shift = Ctrl + Shift + LPM
+channel-tabs-menu-click-option-Off = Wyłączone
