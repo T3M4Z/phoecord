@@ -1,7 +1,7 @@
 @echo off
 setlocal DisableDelayedExpansion
 set "RC18_SCRIPT=%~f0"
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -Command "$text=[IO.File]::ReadAllText($env:RC18_SCRIPT); & ([scriptblock]::Create(($text -split '(?m)^# POWERSHELL\r?$',2)[1]))"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -STA -Command "$text=[IO.File]::ReadAllText($env:RC18_SCRIPT); & ([scriptblock]::Create(($text -split '(?m)^# POWERSHELL\r?$',2)[1]))"
 if errorlevel 1 pause
 exit /b
 # POWERSHELL
@@ -69,32 +69,68 @@ function New-VerifiedCopy {
     return $dir
 }
 
+function Select-CompatibilityArchive {
+    Add-Type -AssemblyName System.Windows.Forms
+    $dialog = New-Object System.Windows.Forms.OpenFileDialog
+    try {
+        $dialog.Title = 'Выберите скачанный ZIP сборки проверки меню'
+        $dialog.Filter = 'ZIP (*.zip)|*.zip'
+        $dialog.CheckFileExists = $true
+        $dialog.Multiselect = $false
+        $dialog.RestoreDirectory = $true
+        $dialog.InitialDirectory = $root
+        if (Test-Path -LiteralPath (Join-Path $root $compatArchive) -PathType Leaf) {
+            $dialog.FileName = $compatArchive
+        } else {
+            $downloads = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads'
+            if (Test-Path -LiteralPath $downloads -PathType Container) {
+                $dialog.InitialDirectory = $downloads
+            }
+        }
+        if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+            return $dialog.FileName
+        }
+    } finally { $dialog.Dispose() }
+}
+
 # Keep the verified ZIP open while extracting only the two runtime files.
-function New-VerifiedCompatibilityCopy($zip) {
+function New-VerifiedCompatibilityCopy($zip, $verification = [ordered]@{}) {
+    $verification['Compatibility ZIP result'] = 'archive support unavailable'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $verification['Compatibility ZIP result'] = 'cannot open file'
     $stream = [IO.File]::Open($zip,'Open','Read','Read')
     try {
-        if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $compatArchiveHash) {
+        $verification['Compatibility ZIP bytes'] = $stream.Length
+        $verification['Compatibility ZIP result'] = 'cannot compute SHA256'
+        $actualHash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+        $verification['Compatibility ZIP SHA256'] = $actualHash
+        if ($actualHash -ne $compatArchiveHash) {
+            $verification['Compatibility ZIP result'] = 'SHA256 mismatch'
             throw 'compatibility archive hash'
         }
+        $verification['Compatibility ZIP result'] = 'cannot read archive or manifest'
         $stream.Position = 0
         $reader = [IO.Compression.ZipArchive]::new($stream,'Read',$true)
         try {
             $manifest = [IO.StreamReader]::new($reader.GetEntry('BUILD.txt').Open())
             try { $build = $manifest.ReadToEnd() } finally { $manifest.Dispose() }
             if (($build -split '\r?\n') -notcontains "Commit $compatCommit") {
+                $verification['Compatibility ZIP result'] = 'unexpected build commit'
                 throw 'compatibility manifest'
             }
+            $verification['Compatibility ZIP result'] = 'cannot extract or read binaries'
             $dir = Join-Path $store ([guid]::NewGuid().ToString('N'))
             [void][IO.Directory]::CreateDirectory((Join-Path $dir 'loader'))
             foreach ($file in 'phoecord.exe','loader/version.dll') {
                 [IO.Compression.ZipFileExtensions]::ExtractToFile($reader.GetEntry($file),(Join-Path $dir $file))
             }
-            return [pscustomobject]@{
+            $copy = [pscustomobject]@{
                 Directory = $dir
                 ExeHash = (Get-FileHash -LiteralPath (Join-Path $dir 'phoecord.exe') -Algorithm SHA256).Hash
                 DllHash = (Get-FileHash -LiteralPath (Join-Path $dir 'loader/version.dll') -Algorithm SHA256).Hash
             }
+            $verification['Compatibility ZIP result'] = 'verified'
+            return $copy
         } finally { $reader.Dispose() }
     } finally { $stream.Dispose() }
 }
@@ -261,15 +297,16 @@ Write-Host 'ChannelTabs RC18  /  Проверка Windows' -ForegroundColor Cyan
 Write-Host '1  Собрать отчёт из открытого Phoenix. Ничего не закрывать.'
 Write-Host '2  Перезапуск с исходной RC18. При необходимости скачает её с GitHub.'
 Write-Host '3  Последний запуск RC18 из журнала. Даже если Phoenix закрыт.'
-Write-Host '4  Перезапуск со сборкой проверки меню. Требуется ZIP из Windows CI рядом со скриптом.'
+Write-Host '4  Перезапуск со сборкой проверки меню. Откроется выбор ZIP из Windows CI.'
 Write-Host 'Перед перезапуском сохраните работу. Другие клиенты с общим прокси могут потерять связь.'
 Write-Host 'Enter  Выход. Отчёт остаётся на компьютере.'
 $choice = Read-Host 'Выберите 1, 2, 3 или 4'
 if ($choice -notin '1','2','3','4') { return }
 [void][IO.Directory]::CreateDirectory($store)
 $out = Join-Path $store ('RC18-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.txt')
-$report = @('ChannelTabs RC18 / report v4','Missing markers are unknown. Menu rows include all plugins.')
+$report = @('ChannelTabs RC18 / report v5','Missing markers are unknown. Menu rows include all plugins.')
 $stage = 'initial checks'
+$verification = [ordered]@{}
 try {
     if ($choice -eq '3') {
         $stage = 'read last RC18 log'
@@ -285,9 +322,15 @@ try {
         $report += @(Get-Snapshot)
         $stage = 'download / SHA256'
         Write-Host 'Проверяю файлы до закрытия клиента...'
-        $compatZip = Join-Path $root $compatArchive
         if ($choice -eq '4') {
-            $copy = New-VerifiedCompatibilityCopy $compatZip
+            $stage = 'compatibility ZIP'
+            $verification['Compatibility ZIP result'] = 'file picker unavailable'
+            $compatZip = Select-CompatibilityArchive
+            if (!$compatZip) {
+                $verification['Compatibility ZIP result'] = 'selection cancelled'
+                return
+            }
+            $copy = New-VerifiedCompatibilityCopy $compatZip $verification
             $dir = $copy.Directory
             $exeHash = $copy.ExeHash
             $dllHash = $copy.DllHash
@@ -339,10 +382,16 @@ try {
 } catch {
     $report += "Stopped at $stage"
     Write-Host "Остановка на этапе $stage. Сохраню доступные данные." -ForegroundColor Yellow
+    if ($stage -eq 'compatibility ZIP') {
+        Write-Host 'Клиент не закрыт. Подробность проверки ZIP будет в отчёте.'
+    }
     if ($stage -eq 'download / SHA256') { Write-Host 'Клиент не закрыт. Проверьте SHA-256 и имя скачанного ZIP.' }
     if ($stage -eq 'close Phoenix and proxies') { Write-Host 'Проверьте трей и другие процессы PhoeCord.' }
     if ($stage -eq 'start RC18') { Write-Host 'Проверьте окно PhoeCord и путь установки Phoenix.' }
 } finally {
+    foreach ($key in $verification.Keys) {
+        $report += "$key = $($verification[$key])"
+    }
     $report | Set-Content -LiteralPath $out -Encoding UTF8
     Write-Host "Отчёт сохранён: $out"
     Start-Process -FilePath "$env:SystemRoot\System32\notepad.exe" -ArgumentList ('"' + $out + '"')

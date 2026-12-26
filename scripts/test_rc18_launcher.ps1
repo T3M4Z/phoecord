@@ -78,13 +78,26 @@ try {
     [IO.File]::WriteAllText((Join-Path $fixture 'phoecord.exe'),'synthetic EXE')
     [IO.File]::WriteAllText((Join-Path $fixture 'loader/version.dll'),'synthetic DLL')
     [IO.File]::WriteAllText((Join-Path $fixture 'BUILD.txt'),"Commit $compatCommit`n")
-    $zip = Join-Path $root $compatArchive
+    $zip = Join-Path $root 'renamed candidate (1).zip'
     [IO.Compression.ZipFile]::CreateFromDirectory($fixture,$zip)
+    $verification = [ordered]@{}
     $refused = $false
-    try { New-VerifiedCompatibilityCopy $zip } catch { $refused = $_.Exception.Message -eq 'compatibility archive hash' }
+    try { New-VerifiedCompatibilityCopy $zip $verification } catch { $refused = $_.Exception.Message -eq 'compatibility archive hash' }
     Assert-True $refused 'wrong compatibility archive rejected'
+    Assert-True ($verification['Compatibility ZIP result'] -eq 'SHA256 mismatch') 'mismatch reported'
+    Assert-True ($verification['Compatibility ZIP bytes'] -eq (Get-Item -LiteralPath $zip).Length) 'size reported'
     $compatArchiveHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-    $copy = New-VerifiedCompatibilityCopy $zip
+    Assert-True ($verification['Compatibility ZIP SHA256'] -eq $compatArchiveHash) 'actual hash reported'
+
+    $verification = [ordered]@{}
+    $refused = $false
+    try { New-VerifiedCompatibilityCopy (Join-Path $root 'missing.zip') $verification } catch { $refused = $true }
+    Assert-True $refused 'missing archive rejected'
+    Assert-True ($verification['Compatibility ZIP result'] -eq 'cannot open file') 'missing input reported separately'
+
+    $verification = [ordered]@{}
+    $copy = New-VerifiedCompatibilityCopy $zip $verification
+    Assert-True ($verification['Compatibility ZIP result'] -eq 'verified') 'success reported'
     $exeHash = $copy.ExeHash
     $dllHash = $copy.DllHash
     Assert-True (Test-Pair $copy.Directory) 'verified compatibility copy'
