@@ -96,33 +96,58 @@ function Select-CompatibilityArchive {
 # Keep the verified ZIP open while extracting only the two runtime files.
 function New-VerifiedCompatibilityCopy($zip, $verification = [ordered]@{}) {
     $verification['Compatibility ZIP result'] = 'archive support unavailable'
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $verification['Compatibility ZIP result'] = 'cannot open file'
     $stream = [IO.File]::Open($zip,'Open','Read','Read')
     try {
         $verification['Compatibility ZIP bytes'] = $stream.Length
         $verification['Compatibility ZIP result'] = 'cannot compute SHA256'
-        $actualHash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            $actualHash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')
+        } finally { $sha.Dispose() }
         $verification['Compatibility ZIP SHA256'] = $actualHash
         if ($actualHash -ne $compatArchiveHash) {
             $verification['Compatibility ZIP result'] = 'SHA256 mismatch'
             throw 'compatibility archive hash'
         }
-        $verification['Compatibility ZIP result'] = 'cannot read archive or manifest'
+        $verification['Compatibility ZIP result'] = 'cannot open ZIP directory'
         $stream.Position = 0
-        $reader = [IO.Compression.ZipArchive]::new($stream,'Read',$true)
+        $reader = [IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Read,$true)
         try {
-            $manifest = [IO.StreamReader]::new($reader.GetEntry('BUILD.txt').Open())
+            $entries = @{}
+            foreach ($entry in $reader.Entries) {
+                $name = $entry.FullName.Replace('\','/')
+                if ($entries.ContainsKey($name)) { throw 'duplicate ZIP entry' }
+                $entries[$name] = $entry
+            }
+            $manifests = @($entries.Keys | Where-Object { $_ -cmatch '(^|/)BUILD\.txt$' })
+            if ($manifests.Count -ne 1) {
+                $verification['Compatibility ZIP result'] = 'missing or ambiguous BUILD.txt'
+                throw 'compatibility manifest entry'
+            }
+            $manifestPath = $manifests[0]
+            $prefix = $manifestPath.Substring(0, $manifestPath.Length - 'BUILD.txt'.Length)
+            $verification['Compatibility ZIP result'] = 'cannot read BUILD.txt'
+            $manifest = [IO.StreamReader]::new($entries[$manifestPath].Open())
             try { $build = $manifest.ReadToEnd() } finally { $manifest.Dispose() }
             if (($build -split '\r?\n') -notcontains "Commit $compatCommit") {
                 $verification['Compatibility ZIP result'] = 'unexpected build commit'
                 throw 'compatibility manifest'
             }
+            $files = 'phoecord.exe','loader/version.dll'
+            foreach ($file in $files) {
+                if (!$entries.ContainsKey($prefix + $file)) {
+                    $verification['Compatibility ZIP result'] = "missing $file"
+                    throw 'compatibility binary entry'
+                }
+            }
             $verification['Compatibility ZIP result'] = 'cannot extract or read binaries'
             $dir = Join-Path $store ([guid]::NewGuid().ToString('N'))
             [void][IO.Directory]::CreateDirectory((Join-Path $dir 'loader'))
-            foreach ($file in 'phoecord.exe','loader/version.dll') {
-                [IO.Compression.ZipFileExtensions]::ExtractToFile($reader.GetEntry($file),(Join-Path $dir $file))
+            foreach ($file in $files) {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[$prefix + $file],(Join-Path $dir $file))
             }
             $copy = [pscustomobject]@{
                 Directory = $dir
@@ -304,7 +329,7 @@ $choice = Read-Host 'Выберите 1, 2, 3 или 4'
 if ($choice -notin '1','2','3','4') { return }
 [void][IO.Directory]::CreateDirectory($store)
 $out = Join-Path $store ('RC18-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.txt')
-$report = @('ChannelTabs RC18 / report v5','Missing markers are unknown. Menu rows include all plugins.')
+$report = @('ChannelTabs RC18 / report v6','Missing markers are unknown. Menu rows include all plugins.')
 $stage = 'initial checks'
 $verification = [ordered]@{}
 try {
@@ -383,6 +408,7 @@ try {
     $report += "Stopped at $stage"
     Write-Host "Остановка на этапе $stage. Сохраню доступные данные." -ForegroundColor Yellow
     if ($stage -eq 'compatibility ZIP') {
+        $verification['Compatibility ZIP error type'] = $_.Exception.GetBaseException().GetType().Name
         Write-Host 'Клиент не закрыт. Подробность проверки ZIP будет в отчёте.'
     }
     if ($stage -eq 'download / SHA256') { Write-Host 'Клиент не закрыт. Проверьте SHA-256 и имя скачанного ZIP.' }

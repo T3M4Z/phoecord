@@ -1,5 +1,5 @@
 # Offline PowerShell checks. Pass the original release ZIP to test staging as well.
-param([string]$ReleaseZip)
+param([string]$ReleaseZip, [string]$CompatibilityZip)
 $ErrorActionPreference = 'Stop'
 $env:RC18_SCRIPT = Join-Path $PSScriptRoot 'RC18.cmd'
 $source = ([IO.File]::ReadAllText($env:RC18_SCRIPT) -split '(?m)^# POWERSHELL\r?$',2)[1]
@@ -9,6 +9,16 @@ $env:LOCALAPPDATA = Join-Path ([IO.Path]::GetTempPath()) ('QA ! ' + [guid]::NewG
 function Assert-True($ok, $name) { if (!$ok) { throw $name } }
 try {
     . ([scriptblock]::Create(($source -split '(?m)^# MAIN')[0]))
+    if ($CompatibilityZip) {
+        $verification = [ordered]@{}
+        try { $copy = New-VerifiedCompatibilityCopy $CompatibilityZip $verification }
+        finally { $verification.GetEnumerator() | ForEach-Object { "$($_.Key) = $($_.Value)" } }
+        $exeHash = $copy.ExeHash
+        $dllHash = $copy.DllHash
+        Assert-True (Test-Pair $copy.Directory) 'pinned Actions artifact'
+        'Pinned Windows compatibility artifact verified'
+        return
+    }
     Assert-True (Test-PhoenixPath "$env:LOCALAPPDATA\DiscordPhoenix\app\Discord.exe") 'native'
     Assert-True (Test-PhoenixPath "$env:LOCALAPPDATA\Discord\phoenix-2.0.101989\DiscordDevelopment.exe") 'early access'
     Assert-True (!(Test-PhoenixPath "$env:LOCALAPPDATA\Discord\app-1.0\Discord.exe")) 'do not close ordinary Discord'
@@ -79,7 +89,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $fixture 'loader/version.dll'),'synthetic DLL')
     [IO.File]::WriteAllText((Join-Path $fixture 'BUILD.txt'),"Commit $compatCommit`n")
     $zip = Join-Path $root 'renamed candidate (1).zip'
-    [IO.Compression.ZipFile]::CreateFromDirectory($fixture,$zip)
+    [IO.Compression.ZipFile]::CreateFromDirectory($fixture,$zip,'Optimal',$true)
     $verification = [ordered]@{}
     $refused = $false
     try { New-VerifiedCompatibilityCopy $zip $verification } catch { $refused = $_.Exception.Message -eq 'compatibility archive hash' }
