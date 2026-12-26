@@ -1,12 +1,24 @@
 # ChannelTabs 1.0.0-rc.18 · Windows x86_64
 
-> Пользовательская приёмка RC18. **#20** — исчезновение мерцания подтверждено. **#19 не принята** — нет пункта в меню канала и ЛС, жест не проверен. Карточка настроек не найдена. [Расследование и повторная проверка](INTEGRATION-RU.md).
+> Пользовательская приёмка RC18. **#20** — исчезновение мерцания подтверждено. **#19 не принята** — нет пункта в меню канала и ЛС, жест не проверен. Карточка RC18 и настройка Ctrl + ЛКМ теперь видны. [Расследование и повторная проверка](INTEGRATION-RU.md).
 
 [Повторная проверка по #16](QA-RU.md) · [Лист живого тестирования Windows](LIVE-RU.md)
 
 [Release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.0.0-rc.18) · [Source 29e4da728594](https://github.com/T3M4Z/phoecord/commit/29e4da728594d3aec03fd65dd7074d1072cdabf3) · [Installation and Russian test guide](../../scripts/package/channel-tabs.ru.md)
 
 Before upgrading, exit Phoenix completely and back up `config.toml` and `plugins/channel_tabs`. RC17 and RC18 use profile v9. To revert, use the RC17 binaries and the matching pre-upgrade backup. Earlier RC15 migration checks in the guide only apply to older profiles. No downgrade is required for testing.
+
+## Быстрая проверка Windows
+
+[Скачать RC18.cmd](https://raw.githubusercontent.com/T3M4Z/phoecord/32432934a46bdd641eb089136943963d9f8d6ed7/scripts/RC18.cmd) · [Исходный код](../../scripts/RC18.cmd)
+
+Сохраните файл с расширением .cmd и откройте двойным щелчком. Нужен Windows PowerShell. Python не требуется.
+
+1. Если Phoenix уже открыт, выберите **1**. Клиент останется запущенным. Для чистого запуска сохраните работу и выберите **2**. Этот режим закрывает Phoenix и останавливает распознанные процессы PhoeCord вашей сессии, в том числе установленный прокси. Если окно свернулось в трей, программа запросит подтверждение принудительного выхода. Другие клиенты с общим прокси могут потерять связь.
+2. Когда чат загрузится, откройте ПКМ меню другого канала и ЛС. При наличии команды проверьте Ctrl + ЛКМ по ней.
+3. Вернитесь в окно проверки. Укажите, где виден пункт, или нажмите Enter. В Блокноте откроется файл из `%LOCALAPPDATA%\PhoeCord-RC18-QA`. Передавайте только этот TXT. Программа не отправляет отчёт и не копирует переписку.
+
+Режим 2 сначала проверяет файлы по SHA-256. Используется отдельная копия в каталоге проверки. При отсутствии проверенной пары рядом с программой или в кеше понадобится исходный ZIP рядом с RC18.cmd либо доступ к GitHub для его загрузки. Сборка не подписана. Пустой EXE не заменяется на месте. Проверка не отключает штатное обновление PhoeCord. При несовпадении активного процесса смотрите отчёт. Поддерживаются стандартные каталоги Windows DiscordPhoenix/app и Discord/phoenix-<версия>, журнал LocalAppData/PhoeCord/loader.log. Автоматический возврат прежнего прокси после теста не предусмотрен.
 
 ## Windows acceptance follow-up
 
