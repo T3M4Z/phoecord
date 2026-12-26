@@ -26,7 +26,7 @@ try {
         '[2.005] [pid 22] ui check after 15 s: private; menu hooks entered: message build 1, user builder 2, rows passes 3, MenuItem grow 4, push helpers 5, server record pass 0'
     ) | Set-Content -LiteralPath $log -Encoding UTF8
     $summary = @(Read-Evidence $log 22 1500)
-    foreach ($value in 'RC18 build = True','channel hooked = True','channel first rows = 0','user last logged rows = 3','push = 5') {
+    foreach ($value in 'RC18 build = 1','ChannelTabs build = 1.0.0-rc.18+g29e4da728594','channel hooked = True','channel first rows = 0','user last logged rows = 3','push = 5') {
         Assert-True ($summary -contains $value) $value
     }
     Assert-True (!($summary -match 'private|channel off|pid')) 'privacy and isolation'
@@ -48,8 +48,9 @@ try {
     Assert-True (!($summary -match 'private|user hooked|pid|menu registration')) 'reused PID'
     @('[5.000] [pid 22] phoecord-loader 1.4.0 started in private',
       '[5.001] [pid 22] context menu: not installed (detour error: private)',
-      $build.Replace('3.003','5.003')) | Add-Content -LiteralPath $log -Encoding UTF8
+      $build.Replace('3.003','5.003').Replace('29e4da728594','4cfc54bc315a')) | Add-Content -LiteralPath $log -Encoding UTF8
     $summary = @(Read-LastRC18 $log)
+    Assert-True ($summary -contains 'ChannelTabs build = 1.0.0-rc.18+g4cfc54bc315a') 'candidate build'
     Assert-True ($summary -contains 'install category = detour error') 'installation failure'
     Assert-True (!($summary -match 'private|layout unavailable')) 'only last RC18'
     function Invoke-WebRequest { throw 'tests must stay offline' }

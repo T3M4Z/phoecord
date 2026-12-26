@@ -15,6 +15,7 @@ $zipHash = '35dbd48d0897904461709434016fb000d9cbd7305f190b9efc32ae5ab402eabc'
 $exeHash = '12a855233ce17fdff7210c8fbe411e4086834b1f4c7d5ab7cee4adb3dd256c6b'
 $dllHash = 'b7095c17773af1c8f96004724f80e38218de8753a9baf827e5dfbe5ec16022e6'
 $session = (Get-Process -Id $PID).SessionId
+$buildLine = '^channel tabs: build (1\.0\.0-rc\.18\+g[0-9a-f]{12})$'
 
 function Get-FileState($path, $expected) {
     try {
@@ -121,7 +122,10 @@ function Read-Evidence($path, $processId, $since, $first=1, $end=[long]::MaxValu
                 '^phoecord-loader .* started in ' { $seen.Clear(); $seen['loader start']=1 }
                 '^client build: version (\d+\.\d+\.\d+(?:\.\d+)?) ' { $seen['Phoenix version']=$Matches[1] }
                 '^launched with transport (proxy|in-process)$' { $seen['transport']=$Matches[1] }
-                '^channel tabs: build ' { $seen['RC18 build']=($msg -eq 'channel tabs: build 1.0.0-rc.18+g29e4da728594') }
+                $buildLine {
+                    $seen['RC18 build']=1
+                    $seen['ChannelTabs build']=$Matches[1]
+                }
                 '^channel tabs: (mounted on app content|mounted on chat pane|diagnostics enabled|diagnostics disabled|native menu opened|native action accepted|shortcut accepted|menu painted|navigation requested)$' { $seen[$Matches[1]]=1 }
                 '^channel tabs: navigation confirmed \(' { $seen['navigation confirmed']=1 }
                 '^settings page: (hooked|no plugin list from the proxy|nothing drawn)' { $seen[$Matches[1] + ' (settings)']=1 }
@@ -180,7 +184,7 @@ function Read-LastRC18($path) {
                 if ($last -and $last.id -eq $id -and !$last.end) { $last.end = $number }
                 $starts[$id] = $number
             }
-            if ($msg -eq 'channel tabs: build 1.0.0-rc.18+g29e4da728594') {
+            if ($msg -match $buildLine) {
                 $first = $starts[$id]
                 if (!$first) { $first = $number }
                 $last = @{id=$id; first=$first; end=0}
@@ -190,13 +194,13 @@ function Read-LastRC18($path) {
     if (!$last) { return 'No RC18 launch found' }
     if (!$last.end) { $last.end = $number + 1 }
     $summary = @(Read-Evidence $path $last.id 0 $last.first $last.end)
-    if ($summary -contains 'RC18 build = True') { $summary } else { 'Log changed, retry' }
+    if ($summary -contains 'RC18 build = 1') { $summary } else { 'Log changed, retry' }
 }
 
 function Get-Snapshot {
     $proxies = @(Get-Proxies)
     "Proxy count = $($proxies.Count)"
-    foreach ($p in $proxies) { 'Proxy file = ' + (Get-FileState $p.Path $exeHash) }
+    foreach ($p in $proxies) { 'Proxy file against official RC18 = ' + (Get-FileState $p.Path $exeHash) }
     $clients = @(Get-Phoenix)
     "Phoenix count = $($clients.Count)"
     foreach ($p in $clients) {
@@ -229,7 +233,7 @@ $choice = Read-Host 'Выберите 1, 2 или 3'
 if ($choice -notin '1','2','3') { return }
 [void][IO.Directory]::CreateDirectory($store)
 $out = Join-Path $store ('RC18-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.txt')
-$report = @('ChannelTabs RC18 / 29e4da728594 / report v2','Missing markers are unknown. Menu rows include all plugins.')
+$report = @('ChannelTabs RC18 / report v3','Missing markers are unknown. Menu rows include all plugins.')
 $stage = 'initial checks'
 try {
     if ($choice -eq '3') {
