@@ -51,7 +51,7 @@ use phoecord_plugins::{channel_tabs, permissions_viewer, pin_dms};
 use phoecord_transport::menu::MenuClick;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub use super::menu_sink::{Item, MenuSink};
 pub use grow::Anchor;
@@ -315,6 +315,33 @@ static MESSAGE: AtomicU64 = AtomicU64::new(0);
 static USER: AtomicU64 = AtomicU64::new(0);
 static USER_GUILD: AtomicU64 = AtomicU64::new(0);
 static USER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+/// The DM row menu (Stable 2.0.101989, #1136): its builder's original, the DM channel of the last
+/// one built (0: the last user menu was not a DM row's), and whether one was built and has not had
+/// PhoeCord's entries put in yet ([`grow::insert_dm`]).
+#[cfg_attr(not(windows), allow(dead_code))]
+static DM_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static DM_CHANNEL: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    static DM_PENDING: std::cell::Cell<Option<(u64, u64, Instant)>> = const { std::cell::Cell::new(None) };
+}
+
+fn dm_pending() -> bool {
+    DM_PENDING
+        .get()
+        .is_some_and(|(_, _, start)| start.elapsed() <= Duration::from_millis(250))
+}
+
+fn take_dm_target() -> bool {
+    let Some((user, channel, start)) = DM_PENDING.take() else {
+        return false;
+    };
+    if start.elapsed() > Duration::from_millis(250) {
+        return false;
+    }
+    remember_user(user, 0);
+    DM_CHANNEL.store(channel, Ordering::Relaxed);
+    true
+}
 /// The server menu's id dispatcher's original (Discord 2.0.x, [`IdSource::Dispatcher`]).
 static DISPATCH_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 /// The server menu's submenu builder's original (Discord 2.0.x, [`IdSource::Dispatcher`]).
@@ -417,6 +444,8 @@ const LOG_GROUP_FLAT: u32 = 1 << 19;
 const LOG_GROUP_ROW: u32 = 1 << 20;
 const LOG_GROUP_EMPTY: u32 = 1 << 21;
 const LOG_PANE: u32 = 1 << 22;
+#[cfg_attr(not(windows), allow(dead_code))]
+const LOG_FIRST_DM: u32 = 1 << 23;
 
 /// How often the entry list is asked for again (plugins turned on or off, a language change).
 const REFRESH: Duration = Duration::from_secs(3);
@@ -1620,6 +1649,8 @@ extern "C" fn on_user(user: u64, guild: u64) {
         || (),
         || {
             remember_user(user, guild);
+            DM_CHANNEL.store(0, Ordering::Relaxed);
+            DM_PENDING.set(None);
             // The previous user menu got no entries: say once where its helper's pushes returned.
             if USER_PENDING.swap(true, Ordering::Relaxed)
                 && let Ok(mut pushes) = USER_PUSHES.try_lock()
@@ -1650,6 +1681,89 @@ extern "C" fn on_user(user: u64, guild: u64) {
                 )
             });
         },
+    );
+}
+
+/// The DM row menu's builder was entered (Stable 2.0.101989, #1136): a user menu for `user` in the
+/// DM `channel`, no server. Its finished Vec gets the user menu's entries at whichever rows pass it
+/// reaches ([`grow::insert_dm`]).
+#[cfg_attr(not(windows), allow(dead_code))]
+extern "C" fn on_dm(user: u64, channel: u64) {
+    count_call(CALL_USER);
+    let Some(state) = STATE.get() else { return };
+    state.breaker.guard(
+        &state.log,
+        || (),
+        || {
+            let valid_user = layout::plausible_user_id(user);
+            let valid_channel = layout::plausible_user_id(channel);
+            DM_PENDING.set((valid_user && valid_channel).then(|| (user, channel, Instant::now())));
+            once(state, LOG_FIRST_DM, || {
+                format!(
+                    "context menu: first DM row menu built (user id {}, channel id {})",
+                    if valid_user { "read" } else { "not an id" },
+                    if valid_channel { "read" } else { "not an id" }
+                )
+            });
+        },
+    );
+}
+
+/// The channel a user menu's click goes with: the DM row's whose menu it is, else the chat open.
+fn user_menu_channel() -> Option<u64> {
+    match DM_CHANNEL.load(Ordering::Relaxed) {
+        0 => crate::hooks::row_ui::last_channel(),
+        c => Some(c),
+    }
+}
+
+/// Detours the DM row menu's builder at `entry` (Stable 2.0.101989, #1136; `phoecord-sigs`'
+/// `dm_menu_builder`): it takes the user's id in `rdx` and the DM channel's in `r8`, by value.
+/// Call after [`prepare`], before the set is installed.
+///
+/// # Safety
+/// `entry` must be the entry of that builder in the client's code, whole relocatable instructions
+/// first.
+#[cfg(windows)]
+pub unsafe fn hook_dm_builder(set: &mut HookSet, entry: usize) -> Result<(), HookError> {
+    if STATE.get().is_none_or(|s| {
+        !s.menus
+            .iter()
+            .any(|m| m.kind == MenuKind::User && m.grow.is_some())
+    }) {
+        return Err(HookError::Detour(
+            "no grow-mode user menu is prepared".into(),
+        ));
+    }
+    // SAFETY: forwarded from the caller's contract; the detour passes every argument register on.
+    let hook = unsafe { set.add(entry as *const (), dm_entry as *const ()) }?;
+    note_site("DM row menu builder", entry);
+    DM_ORIGINAL.store(hook.original() as usize, Ordering::Release);
+    Ok(())
+}
+
+#[cfg(windows)]
+/// The detour on the DM row menu's builder: keeps the user's id (`rdx`) and the channel's (`r8`),
+/// then runs the builder with every argument register as it came.
+#[unsafe(naked)]
+unsafe extern "C" fn dm_entry() {
+    std::arch::naked_asm!(
+        "push rcx",
+        "push rdx",
+        "push r8",
+        "push r9",
+        "sub rsp, 0x28",
+        "mov rcx, rdx",
+        "mov rdx, r8",
+        "call {hook}",
+        "add rsp, 0x28",
+        "pop r9",
+        "pop r8",
+        "pop rdx",
+        "pop rcx",
+        "jmp qword ptr [rip + {original}]",
+        hook = sym on_dm,
+        original = sym DM_ORIGINAL,
     );
 }
 
@@ -2072,7 +2186,7 @@ fn click_of(menu: &Menu, template: &[u8]) -> Option<MenuClick> {
         return (user != 0).then_some(MenuClick::User {
             user_id: user,
             guild_id: (guild != 0).then_some(guild),
-            channel_id: crate::hooks::row_ui::last_channel(),
+            channel_id: user_menu_channel(),
         });
     }
     let Some(offsets) = &menu.closure else {
@@ -3064,6 +3178,21 @@ mod tests {
                 user_id: old_user,
                 guild_id: Some(old_guild),
                 channel_id: None
+            })
+        );
+        // A DM row's menu (2.0.101989, #1136): the click goes with the DM it was opened on, not
+        // the chat that is open.
+        let dm = 1_451_234_567_890_123_456_u64;
+        remember_user(user, 0);
+        DM_CHANNEL.store(dm, Ordering::Relaxed);
+        let click = click_of(&user_menu(), &[]);
+        DM_CHANNEL.store(0, Ordering::Relaxed);
+        assert_eq!(
+            click,
+            Some(MenuClick::User {
+                user_id: user,
+                guild_id: None,
+                channel_id: Some(dm)
             })
         );
     }
