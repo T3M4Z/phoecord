@@ -8,9 +8,21 @@
 
 Before upgrading, exit Phoenix completely and back up `config.toml` and `plugins/channel_tabs`. RC17 and RC18 use profile v9. To revert, use the RC17 binaries and the matching pre-upgrade backup. Earlier RC15 migration checks in the guide only apply to older profiles. No downgrade is required for testing.
 
+## Сборка для проверки меню Windows
+
+Версия для повторной приёмки #19 — `1.0.0-rc.18+g4cfc54bc315a`. Когда сборка готова, архив `rc18-menu-compat-windows-x86_64` доступен в разделе Artifacts. Сборка проверяет поддержку формата `0x220` на Phoenix 2.0.102170. [Windows CI](https://github.com/T3M4Z/phoecord/actions/runs/51983655149)
+
+Выходите из Phoenix и завершите старый прокси перед запуском. Распакуйте архив в отдельный каталог. После сверки файлов с SHA256SUMS запустите в PowerShell из этой папки командой
+
+```powershell
+.\phoecord.exe launch --channel phoenix --build installed --transport proxy
+```
+
+Проверьте пункт в контекстных меню канала и ЛС, затем Ctrl + ЛКМ на пункте. Режим **1** программы ниже собирает отчёт. В нём должна быть строка `ChannelTabs build = 1.0.0-rc.18+g4cfc54bc315a`. Режим **2** предназначен для запуска исходной RC18 из предварительного релиза.
+
 ## Быстрая проверка Windows
 
-[Скачать RC18.cmd](https://raw.githubusercontent.com/T3M4Z/phoecord/1f502b62d2ff596be3909008d68a3a90ab26fe37/scripts/RC18.cmd) · [Исходный код](../../scripts/RC18.cmd)
+[Скачать RC18.cmd](https://raw.githubusercontent.com/T3M4Z/phoecord/c1b3c7bb8cd87c7779ab21ed4219527e32403835/scripts/RC18.cmd) · [Исходный код](../../scripts/RC18.cmd)
 
 Сохраните файл с расширением .cmd и откройте двойным щелчком. Нужен Windows PowerShell. Python не требуется.
 
