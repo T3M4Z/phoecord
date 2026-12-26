@@ -28,6 +28,7 @@ jobs:
         run: |
           cargo test --locked -p phoecord-loader --lib hooks::context_menu
           cargo test --locked -p phoecord-loader --lib ui::context_menu::tests
+          cargo test --locked -p phoecord-loader --lib native_menu_release_survives_housekeeping
           cargo test --locked -p phoecord-loader --lib ui::section
           cargo test --locked -p phoecord-plugins --lib menu
       - name: Package the RC18 menu compatibility build

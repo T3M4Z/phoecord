@@ -222,7 +222,7 @@ function Read-Evidence($path, $processId, $since, $first=1, $end=[long]::MaxValu
                     $seen['RC18 build']=1
                     $seen['ChannelTabs build']=$Matches[1]
                 }
-                '^channel tabs: (mounted on app content|mounted on chat pane|diagnostics enabled|diagnostics disabled|native menu opened|native action accepted|shortcut accepted|menu painted|navigation requested)$' { $seen[$Matches[1]]=1 }
+                '^channel tabs: (mounted on app content|mounted on chat pane|diagnostics enabled|diagnostics disabled|native menu opened|native action accepted|native mouse release sampled|native menu modifier matched|native menu modifier rejected|native menu modifier unavailable|native menu action not queued|native DM entry selected|native channel entry selected|window input ready|window input unavailable|shortcut accepted|menu painted|navigation requested)$' { $seen[$Matches[1]]=1 }
                 '^channel tabs: navigation confirmed \(' { $seen['navigation confirmed']=1 }
                 '^settings page: (hooked|no plugin list from the proxy|nothing drawn)' { $seen[$Matches[1] + ' (settings)']=1 }
                 '^context menu: hooked' {
@@ -240,6 +240,12 @@ function Read-Evidence($path, $processId, $since, $first=1, $end=[long]::MaxValu
                 '^context menu: hook sites as the code is now:' { $seen['menu sites reported']=1 }
                 '^ui check after \d+ s: .*; menu hooks entered: not hooked$' { $seen['sample not hooked']=1 }
                 '^context menu: (message|user|channel|server) menu off ' { $seen[$Matches[1] + ' off']=1 }
+                '^context menu: DM row menu builder hooked' { $seen['DM builder hooked']=1 }
+                '^context menu: (no DM row menu builder|DM row menu off)' { $seen['DM builder unavailable']=1 }
+                '^context menu: first DM row menu built ' { $seen['DM builder entered']=1 }
+                '^context menu: DM row menu: .* \(length (\d+) -> (\d+)\)' {
+                    $seen['DM rows added']=[int]$Matches[2] - [int]$Matches[1]
+                }
                 '^context menu: first user menu built ' { $seen['user built']=1 }
                 '^context menu: first click \(channel_tabs/' { $seen['tabs clicked']=1 }
                 '^context menu: (channel|user) menu: (\d+) entr\(y/ies\) appended ' { $seen[$Matches[1] + ' last logged rows']=$Matches[2] }

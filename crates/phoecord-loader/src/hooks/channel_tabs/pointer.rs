@@ -10,6 +10,7 @@ use crate::ui::channel_tabs::{
 use std::{
     cell::{Cell, RefCell},
     sync::{Arc, atomic::Ordering},
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
@@ -18,15 +19,118 @@ use windows_sys::Win32::{
 };
 
 thread_local! {
-    // A native menu activation is synchronous on this UI thread. Discard
-    // the modifier sample on every subsequent message, even in a nested loop.
-    static MENU_RELEASE: Cell<Option<(u64, usize)>> = const { Cell::new(None) };
+    static MENU_RELEASE: Cell<Option<MenuRelease>> = const { Cell::new(None) };
     static CAPTURED:Cell<bool>=const{Cell::new(false)};
     static WINDOW:Cell<usize>=const {Cell::new(0)};
     static FRAME:RefCell<Option<Arc<Snapshot>>>=const{RefCell::new(None)};
     static DOWN:Cell<Option<(u32,u64,Control,f32,f32)>>=const{Cell::new(None)};
     static HOVER:Cell<Option<Control>>=const{Cell::new(None)};
     static HEIGHT:Cell<f32>=const{Cell::new(540.)};
+}
+
+/// GPUI can process a paint or timer message between mouse-up and the native entry callback.
+const MENU_RELEASE_TIMEOUT: Duration = Duration::from_millis(250);
+
+#[derive(Clone, Copy)]
+struct MenuRelease {
+    revision: u64,
+    flags: usize,
+    sampled: Instant,
+}
+
+impl MenuRelease {
+    fn matches(
+        self,
+        revision: u64,
+        mode: crate::ui::channel_tabs::bar::MenuClick,
+        now: Instant,
+    ) -> bool {
+        self.revision == revision
+            && now.saturating_duration_since(self.sampled) <= MENU_RELEASE_TIMEOUT
+            && mode.matches(self.flags & 8 != 0, self.flags & 4 != 0)
+    }
+}
+
+/// A later activation or cancelled interaction supersedes the sample.
+fn cancels_menu_release(message: u32) -> bool {
+    matches!(
+        message,
+        WM_KEYDOWN
+            | WM_SYSKEYDOWN
+            | WM_CHAR
+            | WM_SYSCHAR
+            | WM_CANCELMODE
+            | WM_ACTIVATEAPP
+            | WM_CONTEXTMENU
+            | WM_LBUTTONDOWN
+            | WM_RBUTTONDOWN
+            | WM_MBUTTONDOWN
+            | WM_XBUTTONDOWN
+            | WM_NCLBUTTONDOWN
+            | WM_NCRBUTTONDOWN
+            | WM_NCMBUTTONDOWN
+            | WM_NCXBUTTONDOWN
+            | WM_LBUTTONDBLCLK
+            | WM_RBUTTONDBLCLK
+            | WM_MBUTTONDBLCLK
+            | WM_XBUTTONDBLCLK
+            | WM_RBUTTONUP
+            | WM_MBUTTONUP
+            | WM_XBUTTONUP
+            | WM_NCLBUTTONUP
+            | WM_NCRBUTTONUP
+            | WM_NCMBUTTONUP
+            | WM_NCXBUTTONUP
+            | WM_MOUSEWHEEL
+            | WM_MOUSEHWHEEL
+            | WM_POINTERDOWN
+    )
+}
+
+fn observe_menu_release(msg: &MSG) {
+    if cancels_menu_release(msg.message) {
+        MENU_RELEASE.set(None);
+        return;
+    }
+    if msg.message != WM_LBUTTONUP {
+        return;
+    }
+    // Even an unmodified release supersedes an earlier Ctrl release.
+    MENU_RELEASE.set(None);
+    let hwnd = WINDOW.get() as HWND;
+    if hwnd.is_null() || msg.hwnd.is_null() || msg.wParam & 8 == 0 {
+        return;
+    }
+    let Some(bridge) = BRIDGE.get() else { return };
+    let Some(frame) = FRAME.with(|v| v.borrow().clone()) else {
+        return;
+    };
+    if frame.panel.private
+        || frame.revision != bridge.drawn.load(Ordering::Acquire)
+        || bridge.paused.load(Ordering::Acquire)
+        || bridge.off.get().is_some()
+    {
+        return;
+    }
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+    // SAFETY: this is this thread's message queue. Consider the bound window and its owned menus.
+    let release_in_client = unsafe {
+        let root = GetAncestor(hwnd, GA_ROOTOWNER);
+        !root.is_null()
+            && GetAncestor(msg.hwnd, GA_ROOTOWNER) == root
+            && GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == root
+            && GetKeyState(18) >= 0
+            && GetKeyState(0x5b) >= 0
+            && GetKeyState(0x5c) >= 0
+    };
+    if release_in_client {
+        MENU_RELEASE.set(Some(MenuRelease {
+            revision: frame.revision,
+            flags: msg.wParam,
+            sampled: Instant::now(),
+        }));
+        bridge.trace("channel tabs: native mouse release sampled");
+    }
 }
 
 fn size(hwnd: HWND) -> Option<(usize, f32)> {
@@ -346,7 +450,6 @@ fn keyboard(m: &MSG, bridge: &Bridge) -> bool {
 }
 
 fn handle(m: &MSG) -> bool {
-    MENU_RELEASE.set(None);
     if WINDOW.get() == 0 || WINDOW.get() != m.hwnd as usize {
         return false;
     }
@@ -423,13 +526,6 @@ fn handle(m: &MSG) -> bool {
     {
         cancel_drag(bridge);
         return false;
-    }
-    if kind == WM_LBUTTONUP && m.message == WM_LBUTTONUP && !frame.panel.private {
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
-        // SAFETY: only inspect Alt and Windows keys in this foreground queue.
-        if unsafe { GetKeyState(18) >= 0 && GetKeyState(0x5b) >= 0 && GetKeyState(0x5c) >= 0 } {
-            MENU_RELEASE.set(Some((frame.revision, m.wParam)));
-        }
     }
     let mut pt = windows_sys::Win32::Foundation::POINT {
         x: m.lParam as i16 as i32,
@@ -656,7 +752,15 @@ unsafe extern "system" fn message(code: i32, w: usize, l: isize) -> isize {
         // SAFETY: Windows supplies a live MSG while the callback runs. Copy
         // before tracking a menu so no mutable borrow spans the nested loop.
         let msg = unsafe { *(l as *const MSG) };
-        if std::panic::catch_unwind(|| handle(&msg)).unwrap_or(false) {
+        if std::panic::catch_unwind(|| {
+            observe_menu_release(&msg);
+            handle(&msg)
+        })
+        .unwrap_or(false)
+        {
+            if msg.message == WM_LBUTTONUP {
+                MENU_RELEASE.set(None);
+            }
             // SAFETY: removed messages can be replaced. Avoid a second GPUI click.
             unsafe {
                 (*(l as *mut MSG)).message = WM_NULL;
@@ -669,6 +773,40 @@ unsafe extern "system" fn message(code: i32, w: usize, l: isize) -> isize {
 
 pub(super) fn hovered(control: Control) -> bool {
     HOVER.get() == Some(control)
+}
+
+#[test]
+fn native_menu_release_survives_housekeeping_but_expires_or_loses_to_new_input() {
+    use crate::ui::channel_tabs::bar::MenuClick;
+
+    assert!(!cancels_menu_release(WM_PAINT));
+    assert!(!cancels_menu_release(WM_TIMER));
+    assert!(cancels_menu_release(WM_KEYDOWN));
+    assert!(cancels_menu_release(WM_RBUTTONDOWN));
+    assert!(cancels_menu_release(WM_CANCELMODE));
+
+    let now = Instant::now();
+    let release = MenuRelease {
+        revision: 3,
+        flags: 8,
+        sampled: now,
+    };
+    assert!(release.matches(3, MenuClick::Ctrl, now));
+    assert!(!release.matches(4, MenuClick::Ctrl, now));
+    assert!(!release.matches(3, MenuClick::CtrlShift, now));
+    assert!(!release.matches(3, MenuClick::Off, now));
+    assert!(!release.matches(
+        3,
+        MenuClick::Ctrl,
+        now + MENU_RELEASE_TIMEOUT + Duration::from_millis(1)
+    ));
+    assert!(
+        MenuRelease {
+            flags: 8 | 4,
+            ..release
+        }
+        .matches(3, MenuClick::CtrlShift, now)
+    );
 }
 
 #[test]
@@ -744,18 +882,39 @@ pub(super) fn native(bridge: &Bridge, target: super::Target) {
     }
     // Only the ChannelTabs entry callback has a validated native target.
     // Never infer a sidebar click from a later pane change.
+    bridge.trace(match target {
+        super::Target::User(_) | super::Target::Channel(_, None) => {
+            "channel tabs: native DM entry selected"
+        }
+        super::Target::Channel(_, Some(_)) => "channel tabs: native channel entry selected",
+    });
+    let release = MENU_RELEASE.take();
     if !frame.panel.private
-        && let Some((revision, flags)) = MENU_RELEASE.take()
-        && revision == frame.revision
-        && frame
-            .panel
-            .base
-            .menu_click
-            .matches(flags & 8 != 0, flags & 4 != 0)
+        && release.is_some_and(|release| {
+            release.matches(frame.revision, frame.panel.base.menu_click, Instant::now())
+        })
     {
-        bridge.send(Input::Native(target, super::Native::Foreground));
+        let accepted = !bridge.paused.load(Ordering::Acquire)
+            && bridge.off.get().is_none()
+            && bridge
+                .tx
+                .try_send(Message::Action(
+                    frame.revision,
+                    Input::Native(target, super::Native::Foreground),
+                ))
+                .is_ok();
+        bridge.trace(if accepted {
+            "channel tabs: native menu modifier matched"
+        } else {
+            "channel tabs: native menu action not queued"
+        });
         return;
     }
+    bridge.trace(if release.is_some() {
+        "channel tabs: native menu modifier rejected"
+    } else {
+        "channel tabs: native menu modifier unavailable"
+    });
     let mut point = windows_sys::Win32::Foundation::POINT::default();
     // SAFETY: writable stack point and this thread's foreground window.
     let pos = unsafe {
