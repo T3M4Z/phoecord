@@ -71,6 +71,25 @@ try {
         [IO.File]::WriteAllText((Join-Path $dir 'version.dll'),'wrong')
         Assert-True (!(Test-Pair $dir)) 'unexpected root DLL'
     }
+    # Simulate the Actions artifact without needing access to its storage.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $fixture = Join-Path $root 'compat fixture'
+    [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'loader'))
+    [IO.File]::WriteAllText((Join-Path $fixture 'phoecord.exe'),'synthetic EXE')
+    [IO.File]::WriteAllText((Join-Path $fixture 'loader/version.dll'),'synthetic DLL')
+    [IO.File]::WriteAllText((Join-Path $fixture 'BUILD.txt'),"Commit $compatCommit`n")
+    $zip = Join-Path $root $compatArchive
+    [IO.Compression.ZipFile]::CreateFromDirectory($fixture,$zip)
+    $refused = $false
+    try { New-VerifiedCompatibilityCopy $zip } catch { $refused = $_.Exception.Message -eq 'compatibility archive hash' }
+    Assert-True $refused 'wrong compatibility archive rejected'
+    $compatArchiveHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+    $copy = New-VerifiedCompatibilityCopy $zip
+    $exeHash = $copy.ExeHash
+    $dllHash = $copy.DllHash
+    Assert-True (Test-Pair $copy.Directory) 'verified compatibility copy'
+    Assert-True ((Get-Item -LiteralPath $empty).Length -eq 0) 'legacy file untouched'
+    Assert-True (!(Test-Path -LiteralPath (Join-Path $copy.Directory 'BUILD.txt'))) 'runtime files only'
     'RC18 launcher checks passed'
 } finally {
     [IO.Directory]::Delete($env:LOCALAPPDATA,$true)

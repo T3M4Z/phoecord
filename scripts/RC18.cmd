@@ -14,6 +14,10 @@ $release = 'https://github.com/T3M4Z/phoecord/releases/download/channel-tabs-1.0
 $zipHash = '35dbd48d0897904461709434016fb000d9cbd7305f190b9efc32ae5ab402eabc'
 $exeHash = '12a855233ce17fdff7210c8fbe411e4086834b1f4c7d5ab7cee4adb3dd256c6b'
 $dllHash = 'b7095c17773af1c8f96004724f80e38218de8753a9baf827e5dfbe5ec16022e6'
+$officialExeHash = $exeHash
+$compatArchive = 'rc18-menu-compat-windows-x86_64.zip'
+$compatArchiveHash = '122ddab701698f5d7ec9620a1673829f2badd070d735a15fae30b0d4448a4d46'
+$compatCommit = '4cfc54bc315a35e33ca6b20462050fce5ced4a73'
 $session = (Get-Process -Id $PID).SessionId
 $buildLine = '^channel tabs: build (1\.0\.0-rc\.18\+g[0-9a-f]{12})$'
 
@@ -65,6 +69,36 @@ function New-VerifiedCopy {
     return $dir
 }
 
+# Keep the verified ZIP open while extracting only the two runtime files.
+function New-VerifiedCompatibilityCopy($zip) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $stream = [IO.File]::Open($zip,'Open','Read','Read')
+    try {
+        if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $compatArchiveHash) {
+            throw 'compatibility archive hash'
+        }
+        $stream.Position = 0
+        $reader = [IO.Compression.ZipArchive]::new($stream,'Read',$true)
+        try {
+            $manifest = [IO.StreamReader]::new($reader.GetEntry('BUILD.txt').Open())
+            try { $build = $manifest.ReadToEnd() } finally { $manifest.Dispose() }
+            if (($build -split '\r?\n') -notcontains "Commit $compatCommit") {
+                throw 'compatibility manifest'
+            }
+            $dir = Join-Path $store ([guid]::NewGuid().ToString('N'))
+            [void][IO.Directory]::CreateDirectory((Join-Path $dir 'loader'))
+            foreach ($file in 'phoecord.exe','loader/version.dll') {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($reader.GetEntry($file),(Join-Path $dir $file))
+            }
+            return [pscustomobject]@{
+                Directory = $dir
+                ExeHash = (Get-FileHash -LiteralPath (Join-Path $dir 'phoecord.exe') -Algorithm SHA256).Hash
+                DllHash = (Get-FileHash -LiteralPath (Join-Path $dir 'loader/version.dll') -Algorithm SHA256).Hash
+            }
+        } finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
 function Test-PhoenixPath($path) {
     if (!$path) { return $false }
     $local = [regex]::Escape($env:LOCALAPPDATA)
@@ -85,7 +119,8 @@ function Stop-TestClients {
     $proxies = @(Get-Proxies)
     foreach ($p in $proxies) {
         if (!$p.Path -or ($p.Path -ne (Join-Path $env:LOCALAPPDATA 'PhoeCord\phoecord.exe') -and
-            (Get-FileState $p.Path $exeHash) -ne 'RC18')) { throw 'unknown proxy' }
+            (Get-FileState $p.Path $exeHash) -ne 'RC18' -and
+            (Get-FileState $p.Path $officialExeHash) -ne 'RC18')) { throw 'unknown proxy' }
     }
     foreach ($p in $clients) { if (!$p.HasExited) { [void]$p.CloseMainWindow() } }
     for ($i=0; $i -lt 8 -and @(Get-Phoenix).Count; $i++) { Start-Sleep 1 }
@@ -200,7 +235,7 @@ function Read-LastRC18($path) {
 function Get-Snapshot {
     $proxies = @(Get-Proxies)
     "Proxy count = $($proxies.Count)"
-    foreach ($p in $proxies) { 'Proxy file against official RC18 = ' + (Get-FileState $p.Path $exeHash) }
+    foreach ($p in $proxies) { 'Proxy file against selected build = ' + (Get-FileState $p.Path $exeHash) }
     $clients = @(Get-Phoenix)
     "Phoenix count = $($clients.Count)"
     foreach ($p in $clients) {
@@ -224,16 +259,16 @@ function Get-Snapshot {
 $host.UI.RawUI.WindowTitle = 'ChannelTabs RC18'
 Write-Host 'ChannelTabs RC18  /  Проверка Windows' -ForegroundColor Cyan
 Write-Host '1  Собрать отчёт из открытого Phoenix. Ничего не закрывать.'
-Write-Host '2  Подготовить RC18, закрыть Phoenix и его прокси, запустить и собрать отчёт.'
-Write-Host '   При необходимости загрузится неподписанная RC18 с GitHub с проверкой SHA-256.'
-Write-Host '   Сохраните работу. Другие клиенты с общим прокси могут потерять связь.'
+Write-Host '2  Перезапуск с исходной RC18. При необходимости скачает её с GitHub.'
 Write-Host '3  Последний запуск RC18 из журнала. Даже если Phoenix закрыт.'
+Write-Host '4  Перезапуск со сборкой проверки меню. Требуется ZIP из Windows CI рядом со скриптом.'
+Write-Host 'Перед перезапуском сохраните работу. Другие клиенты с общим прокси могут потерять связь.'
 Write-Host 'Enter  Выход. Отчёт остаётся на компьютере.'
-$choice = Read-Host 'Выберите 1, 2 или 3'
-if ($choice -notin '1','2','3') { return }
+$choice = Read-Host 'Выберите 1, 2, 3 или 4'
+if ($choice -notin '1','2','3','4') { return }
 [void][IO.Directory]::CreateDirectory($store)
 $out = Join-Path $store ('RC18-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.txt')
-$report = @('ChannelTabs RC18 / report v3','Missing markers are unknown. Menu rows include all plugins.')
+$report = @('ChannelTabs RC18 / report v4','Missing markers are unknown. Menu rows include all plugins.')
 $stage = 'initial checks'
 try {
     if ($choice -eq '3') {
@@ -245,12 +280,22 @@ try {
     $report += 'Adjacent EXE = ' + (Get-FileState (Join-Path $root 'phoecord.exe') $exeHash)
     $report += 'Adjacent DLL = ' + (Get-FileState (Join-Path $root 'loader/version.dll') $dllHash)
     $report += 'Root DLL present = ' + (Test-Path -LiteralPath (Join-Path $root 'version.dll'))
-    if ($choice -eq '2') {
+    if ($choice -in '2','4') {
         $report += 'Before restart'
         $report += @(Get-Snapshot)
         $stage = 'download / SHA256'
         Write-Host 'Проверяю файлы до закрытия клиента...'
-        $dir = New-VerifiedCopy
+        $compatZip = Join-Path $root $compatArchive
+        if ($choice -eq '4') {
+            $copy = New-VerifiedCompatibilityCopy $compatZip
+            $dir = $copy.Directory
+            $exeHash = $copy.ExeHash
+            $dllHash = $copy.DllHash
+            $report += "Staged menu compatibility commit = $compatCommit"
+        } else {
+            $dir = New-VerifiedCopy
+        }
+        if (!(Test-Pair $dir)) { throw 'pair' }
         $report += 'Staged pair = RC18'
         $stage = 'close Phoenix and proxies'
         Write-Host 'Файлы проверены. Закрываю Phoenix и прокси...'
@@ -283,7 +328,7 @@ try {
     }
     $report += "Menu visible (user) = $result"
     $report += 'Current session'
-    if ($choice -eq '2') {
+    if ($choice -in '2','4') {
         $report += 'Staged proxy still active = ' + (@(Get-Proxies | Where-Object { $_.Path -eq $exe }).Count -eq 1)
     }
     $report += @(Get-Snapshot)
@@ -294,7 +339,7 @@ try {
 } catch {
     $report += "Stopped at $stage"
     Write-Host "Остановка на этапе $stage. Сохраню доступные данные." -ForegroundColor Yellow
-    if ($stage -eq 'download / SHA256') { Write-Host 'Клиент не закрыт. Положите оригинальный ZIP RC18 рядом с программой.' }
+    if ($stage -eq 'download / SHA256') { Write-Host 'Клиент не закрыт. Проверьте SHA-256 и имя скачанного ZIP.' }
     if ($stage -eq 'close Phoenix and proxies') { Write-Host 'Проверьте трей и другие процессы PhoeCord.' }
     if ($stage -eq 'start RC18') { Write-Host 'Проверьте окно PhoeCord и путь установки Phoenix.' }
 } finally {
