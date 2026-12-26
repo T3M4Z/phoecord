@@ -51,6 +51,38 @@ foreach ($proc in $running) {
 
 [CLI](../../crates/phoecord-cli/src/main.rs) при обнаружении работающего прокси PhoeCord может выполнить reuse_proxy до создания своей цепочки. В этом пути нет сравнения ChannelTabs BUILD. Прокси из другой установки без плагина объяснил бы оба симптома. **Это проверяемая гипотеза.** Для подтверждённого запуска внутри процесса без прокси она неприменима. Версия файла, запускаемого с --version, сама по себе не идентифицирует уже работающий процесс.
 
+## Уточнение после проверки процессов
+
+CLI в распаковке сообщил RC18 и включённый channel_tabs. Найденный процесс phoecord.exe запущен из установленной копии в LocalAppData. Хеш loader/version.dll совпал, соседней version.dll нет. Для EXE из распаковки получен SHA-256 пустого потока. Такой файл не мог бы вывести версию. Требуется повторное чтение с проверкой длины. Это не доказывает повреждение или подмену. Результат команды plugins относится к запрошенному CLI, а не к работающему прокси.
+
+После сохранения сводки и полного выхода из Phoenix и других клиентов, использующих этот прокси, запустите блок из каталога RC18. Используйте штатную команду stop только для знакомой установленной копии. Она может остановить и другие прокси этой установки. Не завершайте процессы по старому PID. При ошибке проверки распакуйте проверенный ZIP в новую пустую папку. Ни профиль, ни кеш удалять не нужно.
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $exe = Get-Item -LiteralPath .\phoecord.exe
+    $exe.Length
+    if ($exe.Length -ne 46577152 -or
+        (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash -ne '12a855233ce17fdff7210c8fbe411e4086834b1f4c7d5ab7cee4adb3dd256c6b') {
+        throw 'RC18 EXE mismatch'
+    }
+    if ((Test-Path -LiteralPath .\version.dll) -or
+        (Get-FileHash -LiteralPath .\loader\version.dll -Algorithm SHA256).Hash -ne 'b7095c17773af1c8f96004724f80e38218de8753a9baf827e5dfbe5ec16022e6') {
+        throw 'Check RC18 DLL'
+    }
+    $installed = Join-Path $env:LOCALAPPDATA 'PhoeCord\phoecord.exe'
+    if (Get-Process -Name phoecord -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $installed }) {
+        & $installed stop
+        if ($LASTEXITCODE -ne 0) { throw 'Proxy stop failed' }
+        Start-Sleep -Seconds 2
+    }
+    if (Get-Process -Name phoecord -ErrorAction SilentlyContinue) { throw 'Another PhoeCord is running' }
+    & $exe.FullName launch --channel phoenix --build installed --transport proxy
+}
+```
+
+Контрольный запуск явно выбирает прокси. Флаг --build installed выбирает клиент Phoenix. Перед запуском CLI может применить готовое обновление. Если появилось сообщение об обновлении или повторном использовании прокси, снова проверьте файлы и процесс. Пока Phoenix открыт, сравните в другом окне PowerShell путь работающего phoecord.exe с папкой RC18, проверьте сводку нового запуска и повторите тест меню. Сам блок PowerShell требует проверки на Windows.
+
 ## Повторный запуск без замены RC18
 
 1. Сначала сохраните сводку проблемного запуска. Скачайте [скрипт для RC18](../../scripts/check_channel_tabs_rc18.py) отдельно. Он не входил в опубликованный ZIP. Запустите в PowerShell, подставив PID процесса с записью о сборке RC18. Укажите путь к исходному журналу, если он нестандартный.
