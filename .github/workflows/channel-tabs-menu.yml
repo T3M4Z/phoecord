@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/channel-tabs-menu.yml
       - crates/phoecord-loader/src/hooks/context_menu.rs
+      - crates/phoecord-loader/src/ui/context_menu.rs
       - crates/phoecord-loader/src/hooks/channel_tabs/**
       - crates/phoecord-plugins/src/channel_tabs.rs
 
@@ -16,6 +17,7 @@ jobs:
     runs-on: windows-latest
     env:
       CARGO_PROFILE_TEST_DEBUG: "0"
+      CHANNEL_TABS_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -25,5 +27,29 @@ jobs:
         shell: bash
         run: |
           cargo test --locked -p phoecord-loader --lib hooks::context_menu
+          cargo test --locked -p phoecord-loader --lib ui::context_menu::tests
           cargo test --locked -p phoecord-loader --lib ui::section
           cargo test --locked -p phoecord-plugins --lib menu
+      - name: Package the RC18 menu compatibility build
+        if: github.ref_name == 'feat/channel-tabs-rc18'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p phoecord-cli
+          cargo build --release --locked -p phoecord-loader
+          mkdir -p menu-build/loader
+          cp target/release/phoecord.exe LICENSE NOTICE TERMS.md TERMS.ru.md menu-build/
+          cp -r LICENSES menu-build/
+          cp target/release/phoecord_loader.dll menu-build/loader/version.dll
+          cd menu-build
+          ./phoecord.exe --version > BUILD.txt
+          grep -Fx "ChannelTabs 1.0.0-rc.18+g${GITHUB_SHA:0:12}" BUILD.txt
+          echo "Commit $GITHUB_SHA" >> BUILD.txt
+          sha256sum phoecord.exe loader/version.dll > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: github.ref_name == 'feat/channel-tabs-rc18'
+        with:
+          name: rc18-menu-compat-windows-x86_64
+          path: menu-build/
+          if-no-files-found: error
