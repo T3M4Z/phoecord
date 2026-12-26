@@ -1,0 +1,36 @@
+name: ChannelTabs RC18 on Windows PowerShell
+on:
+  push:
+    branches: [feat/channel-tabs-rc18]
+    paths:
+      - .github/workflows/channel-tabs-rc18-launcher.yml
+      - scripts/RC18.cmd
+      - scripts/test_rc18_launcher.ps1
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  launcher:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch the pinned build archive
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/17926607982/zip"
+          curl.exe --fail --silent --show-error --location --retry 2 --output candidate.zip --header "Authorization: Bearer $env:GH_TOKEN" $uri
+          if ($LASTEXITCODE -ne 0) { throw 'Actions artifact download failed' }
+      - name: Verify the build archive in Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'Expected Windows PowerShell' }
+          .\scripts\test_rc18_launcher.ps1 -CompatibilityZip .\candidate.zip
+      - name: Run offline launcher regression tests
+        shell: powershell
+        run: .\scripts\test_rc18_launcher.ps1
