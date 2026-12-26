@@ -175,13 +175,19 @@ function Get-Proxies {
     Get-Process -Name phoecord -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }
 }
 
+function Test-StagedProxyPath($path) {
+    $escaped = [regex]::Escape($store)
+    return $path -match ('^' + $escaped + '\\(?:runtime|[0-9a-f]{32})\\phoecord\.exe$')
+}
+
 function Stop-TestClients {
     $clients = @(Get-Phoenix)
     $proxies = @(Get-Proxies)
     foreach ($p in $proxies) {
         if (!$p.Path -or ($p.Path -ne (Join-Path $env:LOCALAPPDATA 'PhoeCord\phoecord.exe') -and
             (Get-FileState $p.Path $exeHash) -ne 'RC18' -and
-            (Get-FileState $p.Path $officialExeHash) -ne 'RC18')) { throw 'unknown proxy' }
+            (Get-FileState $p.Path $officialExeHash) -ne 'RC18' -and
+            !(Test-StagedProxyPath $p.Path))) { throw 'unknown proxy' }
     }
     foreach ($p in $clients) { if (!$p.HasExited) { [void]$p.CloseMainWindow() } }
     for ($i=0; $i -lt 8 -and @(Get-Phoenix).Count; $i++) { Start-Sleep 1 }
@@ -407,7 +413,7 @@ try {
     }
     $report += @(Get-Snapshot)
     $report += 'Live acceptance remains manual'
-    if ($choice -eq '2' -and !@(Get-Proxies | Where-Object { $_.Path -eq $exe }).Count) {
+    if ($choice -in '2','4' -and !@(Get-Proxies | Where-Object { $_.Path -eq $exe }).Count) {
         Write-Host 'Проверенная копия прокси не обнаружена. Тест RC18 не подтверждён.' -ForegroundColor Yellow
     }
 } catch {

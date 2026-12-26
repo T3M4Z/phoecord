@@ -23,6 +23,8 @@ try {
     Assert-True (Test-PhoenixPath "$env:LOCALAPPDATA\Discord\phoenix-2.0.101989\DiscordDevelopment.exe") 'early access'
     Assert-True (!(Test-PhoenixPath "$env:LOCALAPPDATA\Discord\app-1.0\Discord.exe")) 'do not close ordinary Discord'
     Assert-True (!(Test-PhoenixPath "$env:LOCALAPPDATA\DiscordPhoenix\app\Other.exe")) 'unrelated process'
+    Assert-True (Test-StagedProxyPath "$store\0123456789abcdef0123456789abcdef\phoecord.exe") 'previous staged candidate'
+    Assert-True (!(Test-StagedProxyPath "$store\another-project\phoecord.exe")) 'do not stop another proxy'
     [void][IO.Directory]::CreateDirectory($store)
     $log = Join-Path $store 'synthetic.log'
     @(
@@ -34,9 +36,14 @@ try {
         '[2.003] [pid 22] context menu: 0 PhoeCord entr(y/ies) appended to a channel menu section [private]'
         '[2.004] [pid 22] context menu: user menu: 3 entr(y/ies) appended at address private'
         '[2.005] [pid 22] ui check after 15 s: private; menu hooks entered: message build 1, user builder 2, rows passes 3, MenuItem grow 4, push helpers 5, server record pass 0'
+        '[2.006] [pid 22] context menu: DM row menu builder hooked; DM rows get the user menu entries'
+        '[2.007] [pid 22] context menu: first DM row menu built (user id read, channel id read)'
+        '[2.008] [pid 22] context menu: DM row menu: PhoeCord user menu entries put in at rows pass 1 (length 4 -> 6)'
+        '[2.009] [pid 22] channel tabs: native mouse release sampled'
+        '[2.010] [pid 22] channel tabs: native menu modifier matched'
     ) | Set-Content -LiteralPath $log -Encoding UTF8
     $summary = @(Read-Evidence $log 22 1500)
-    foreach ($value in 'RC18 build = 1','ChannelTabs build = 1.0.0-rc.18+g29e4da728594','channel hooked = True','channel first rows = 0','user last logged rows = 3','push = 5') {
+    foreach ($value in 'RC18 build = 1','ChannelTabs build = 1.0.0-rc.18+g29e4da728594','channel hooked = True','channel first rows = 0','user last logged rows = 3','push = 5','DM builder hooked = 1','DM builder entered = 1','DM rows added = 2','native mouse release sampled = 1','native menu modifier matched = 1') {
         Assert-True ($summary -contains $value) $value
     }
     Assert-True (!($summary -match 'private|channel off|pid')) 'privacy and isolation'
