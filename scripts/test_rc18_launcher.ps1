@@ -30,6 +30,28 @@ try {
         Assert-True ($summary -contains $value) $value
     }
     Assert-True (!($summary -match 'private|channel off|pid')) 'privacy and isolation'
+    $build = '[3.003] [pid 22] channel tabs: build 1.0.0-rc.18+g29e4da728594'
+    @(
+        '[3.000] [pid 22] phoecord-loader 1.4.0 started in private'
+        '[3.001] [pid 22] context menu: no menu layout for build 2.0.102170; the message, user and channel menus are off'
+        '[3.002] [pid 22] context menu: server menu off (private)'
+        $build
+        '[3.004] [pid 22] ui check after 15 s: private; menu hooks entered: not hooked'
+        '[3.005] [pid 23] context menu: hooked (user); plugin entries show there'
+        '[4.000] [pid 22] phoecord-loader 1.5.0 started in private'
+        '[4.001] [pid 22] context menu: hooked (user); plugin entries show there'
+    ) | Add-Content -LiteralPath $log -Encoding UTF8
+    $summary = @(Read-LastRC18 $log)
+    Assert-True ($summary -contains 'menu layout unavailable = 1') 'layout failure before build'
+    Assert-True ($summary -contains 'sample not hooked = 1') 'not hooked sample'
+    Assert-True ($summary -contains 'server off = 1') 'independent server result'
+    Assert-True (!($summary -match 'private|user hooked|pid|menu registration')) 'reused PID'
+    @('[5.000] [pid 22] phoecord-loader 1.4.0 started in private',
+      '[5.001] [pid 22] context menu: not installed (detour error: private)',
+      $build.Replace('3.003','5.003')) | Add-Content -LiteralPath $log -Encoding UTF8
+    $summary = @(Read-LastRC18 $log)
+    Assert-True ($summary -contains 'install category = detour error') 'installation failure'
+    Assert-True (!($summary -match 'private|layout unavailable')) 'only last RC18'
     function Invoke-WebRequest { throw 'tests must stay offline' }
     function Get-Phoenix { throw 'no client access in tests' }
     function Get-Proxies { throw 'no proxy access in tests' }

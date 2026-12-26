@@ -103,13 +103,17 @@ function Stop-TestClients {
 }
 
 # Only fixed labels and numeric counters may reach the report.
-function Read-Evidence($path, $processId, $since) {
+function Read-Evidence($path, $processId, $since, $first=1, $end=[long]::MaxValue) {
     $seen = [ordered]@{}
     if (![IO.File]::Exists($path)) { return 'log missing' }
     $stream = [IO.File]::Open($path,'Open','Read','ReadWrite, Delete')
     $reader = [IO.StreamReader]::new($stream)
     try {
+        $number = 0
         while ($null -ne ($line = $reader.ReadLine())) {
+            $number++
+            if ($number -ge $end) { break }
+            if ($number -lt $first) { continue }
             if ($line -notmatch '^\[(\d+)\.(\d{3})\] \[pid (\d+)\] (.*)$') { continue }
             if ($Matches[3] -ne "$processId" -or ([long]$Matches[1]*1000 + [int]$Matches[2]) -lt $since) { continue }
             $msg = $Matches[4]
@@ -128,7 +132,14 @@ function Read-Evidence($path, $processId, $since) {
                         foreach ($kind in 'channel','user','server','message') { $seen["$kind hooked"]=($names -contains $kind) }
                     }
                 }
-                '^context menu: (user|channel|server) menu off ' { $seen[$Matches[1] + ' off']=1 }
+                '^context menu: no menu layout for build ' { $seen['menu layout unavailable']=1 }
+                '^context menu: not installed ' { $seen['menu install failed']=1 }
+                '^context menu: not installed \((detour error|patch error|could not suspend all threads|a thread was executing inside the patch site)' { $seen['install category']=$Matches[1] }
+                '^context menu: off ' { $seen['menu subsystem off']=1 }
+                '^context menu: not on this architecture' { $seen['menu architecture unsupported']=1 }
+                '^context menu: hook sites as the code is now:' { $seen['menu sites reported']=1 }
+                '^ui check after \d+ s: .*; menu hooks entered: not hooked$' { $seen['sample not hooked']=1 }
+                '^context menu: (message|user|channel|server) menu off ' { $seen[$Matches[1] + ' off']=1 }
                 '^context menu: first user menu built ' { $seen['user built']=1 }
                 '^context menu: first click \(channel_tabs/' { $seen['tabs clicked']=1 }
                 '^context menu: (channel|user) menu: (\d+) entr\(y/ies\) appended ' { $seen[$Matches[1] + ' last logged rows']=$Matches[2] }
@@ -143,7 +154,43 @@ function Read-Evidence($path, $processId, $since) {
         }
     } finally { $reader.Dispose() }
     if (!$seen.Count) { return 'no matching log events' }
+    if ($seen['menu layout unavailable']) { 'Menu diagnosis = layout unavailable for user/channel' }
+    elseif ($seen['menu install failed']) { 'Menu diagnosis = installation failed' }
+    elseif ($seen['menu registration']) { 'Menu diagnosis = registration logged, visibility unknown' }
+    elseif ($seen['sample not hooked']) { 'Menu diagnosis = not hooked at sample' }
+    else { 'Menu diagnosis = registration unknown' }
     foreach ($key in $seen.Keys) { "$key = $($seen[$key])" }
+}
+
+# Find the last RC18 build marker and its own startup, even if Phoenix has exited.
+function Read-LastRC18($path) {
+    if (![IO.File]::Exists($path)) { return 'log missing' }
+    $starts = @{}
+    $last = $null
+    $stream = [IO.File]::Open($path,'Open','Read','ReadWrite, Delete')
+    $reader = [IO.StreamReader]::new($stream)
+    try {
+        $number = 0
+        while ($null -ne ($line = $reader.ReadLine())) {
+            $number++
+            if ($line -notmatch '^\[\d+\.\d{3}\] \[pid (\d+)\] (.*)$') { continue }
+            $id = $Matches[1]
+            $msg = $Matches[2]
+            if ($msg -match '^phoecord-loader .* started in ') {
+                if ($last -and $last.id -eq $id -and !$last.end) { $last.end = $number }
+                $starts[$id] = $number
+            }
+            if ($msg -eq 'channel tabs: build 1.0.0-rc.18+g29e4da728594') {
+                $first = $starts[$id]
+                if (!$first) { $first = $number }
+                $last = @{id=$id; first=$first; end=0}
+            }
+        }
+    } finally { $reader.Dispose() }
+    if (!$last) { return 'No RC18 launch found' }
+    if (!$last.end) { $last.end = $number + 1 }
+    $summary = @(Read-Evidence $path $last.id 0 $last.first $last.end)
+    if ($summary -contains 'RC18 build = True') { $summary } else { 'Log changed, retry' }
 }
 
 function Get-Snapshot {
@@ -156,7 +203,11 @@ function Get-Snapshot {
         try {
             $dlls = @($p.Modules | Where-Object { $_.ModuleName -eq 'version.dll' })
             if (!$dlls.Count) { 'version.dll not observed' }
-            foreach ($m in $dlls) { 'version.dll on disk = ' + (Get-FileState $m.FileName $dllHash) }
+            foreach ($m in $dlls) {
+                if ($m.FileName -eq (Join-Path $env:SystemRoot 'System32\version.dll')) {
+                    'System32 version.dll present'
+                } else { 'Non-system-path version.dll on disk = ' + (Get-FileState $m.FileName $dllHash) }
+            }
         } catch { 'version.dll unknown' }
         try {
             $start = ([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds()
@@ -172,14 +223,21 @@ Write-Host '1  Собрать отчёт из открытого Phoenix. Нич
 Write-Host '2  Подготовить RC18, закрыть Phoenix и его прокси, запустить и собрать отчёт.'
 Write-Host '   При необходимости загрузится неподписанная RC18 с GitHub с проверкой SHA-256.'
 Write-Host '   Сохраните работу. Другие клиенты с общим прокси могут потерять связь.'
+Write-Host '3  Последний запуск RC18 из журнала. Даже если Phoenix закрыт.'
 Write-Host 'Enter  Выход. Отчёт остаётся на компьютере.'
-$choice = Read-Host 'Выберите 1 или 2'
-if ($choice -notin '1','2') { return }
+$choice = Read-Host 'Выберите 1, 2 или 3'
+if ($choice -notin '1','2','3') { return }
 [void][IO.Directory]::CreateDirectory($store)
 $out = Join-Path $store ('RC18-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.txt')
-$report = @('ChannelTabs RC18 / 29e4da728594','Missing markers are unknown. Menu rows include all plugins.')
+$report = @('ChannelTabs RC18 / 29e4da728594 / report v2','Missing markers are unknown. Menu rows include all plugins.')
 $stage = 'initial checks'
 try {
+    if ($choice -eq '3') {
+        $stage = 'read last RC18 log'
+        $report += 'Historical session / last recorded RC18 build'
+        $report += @(Read-LastRC18 $log)
+        return
+    }
     $report += 'Adjacent EXE = ' + (Get-FileState (Join-Path $root 'phoecord.exe') $exeHash)
     $report += 'Adjacent DLL = ' + (Get-FileState (Join-Path $root 'loader/version.dll') $dllHash)
     $report += 'Root DLL present = ' + (Test-Path -LiteralPath (Join-Path $root 'version.dll'))
