@@ -398,15 +398,14 @@ try {
     Write-Host 'Откройте текстовый канал. После загрузки нажмите ПКМ по другому каналу и по ЛС.' -ForegroundColor Cyan
     Write-Host 'Если пункт ChannelTabs есть, проверьте Ctrl + ЛКМ по нему. Вернитесь сюда.'
     Write-Host 'Где виден пункт ChannelTabs? 0 — нигде, 1 — только канал, 2 — только ЛС, 3 — в обоих.'
-    $answer = Read-Host 'Цифра и Enter — сохранить. Просто Enter — без оценки'
-    $result = switch -Exact ($answer) {
-        '0' { 'neither' }
-        '1' { 'channel only' }
-        '2' { 'DM only' }
-        '3' { 'both' }
-        default { 'not reported' }
-    }
+    $answers = @{'0'='neither'; '1'='channel only'; '2'='DM only'; '3'='both'}
+    $answer = Read-Host 'Цифра и Enter. Просто Enter — без оценки'
+    $result = if ($answers.ContainsKey($answer)) { $answers[$answer] } else { 'not reported' }
     $report += "Menu visible (user) = $result"
+    Write-Host 'Где Ctrl + ЛКМ по пункту ChannelTabs действительно открыл чат?'
+    $answer = Read-Host '0 — нигде, 1 — только канал, 2 — только ЛС, 3 — в обоих. Enter — без оценки'
+    $result = if ($answers.ContainsKey($answer)) { $answers[$answer] } else { 'not reported' }
+    $report += "Ctrl click switched chat (user) = $result"
     $report += 'Current session'
     if ($choice -in '2','4') {
         $report += 'Staged proxy still active = ' + (@(Get-Proxies | Where-Object { $_.Path -eq $exe }).Count -eq 1)
