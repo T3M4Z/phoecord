@@ -1,12 +1,14 @@
 # ChannelTabs 1.0.0-rc.18 · Windows x86_64
 
+> Пользовательская приёмка RC18. **#20** — исчезновение мерцания подтверждено. **#19 не принята** — нет пункта в меню канала и ЛС, жест не проверен. Карточка настроек не найдена. [Расследование и повторная проверка](INTEGRATION-RU.md).
+
 [Повторная проверка по #16](QA-RU.md) · [Лист живого тестирования Windows](LIVE-RU.md)
 
 [Release](https://github.com/T3M4Z/phoecord/releases/tag/channel-tabs-1.0.0-rc.18) · [Source 29e4da728594](https://github.com/T3M4Z/phoecord/commit/29e4da728594d3aec03fd65dd7074d1072cdabf3) · [Installation and Russian test guide](../../scripts/package/channel-tabs.ru.md)
 
 Before upgrading, exit Phoenix completely and back up `config.toml` and `plugins/channel_tabs`. RC17 and RC18 use profile v9. To revert, use the RC17 binaries and the matching pre-upgrade backup. Earlier RC15 migration checks in the guide only apply to older profiles. No downgrade is required for testing.
 
-## Windows acceptance still required
+## Windows acceptance follow-up
 
 ### [#19](https://github.com/T3M4Z/phoecord/issues/19) · Open and switch
 
