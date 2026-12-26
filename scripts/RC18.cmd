@@ -16,8 +16,8 @@ $exeHash = '12a855233ce17fdff7210c8fbe411e4086834b1f4c7d5ab7cee4adb3dd256c6b'
 $dllHash = 'b7095c17773af1c8f96004724f80e38218de8753a9baf827e5dfbe5ec16022e6'
 $officialExeHash = $exeHash
 $compatArchive = 'rc18-menu-compat-windows-x86_64.zip'
-$compatArchiveHash = '122ddab701698f5d7ec9620a1673829f2badd070d735a15fae30b0d4448a4d46'
-$compatCommit = '4cfc54bc315a35e33ca6b20462050fce5ced4a73'
+$compatArchiveHash = '62498f16eef16a677d91e4ae95b29b908013d08d663d755db15f8363a9f44f69'
+$compatCommit = 'd7372836e2152e694f4c53a5312cf78429079bf2'
 $session = (Get-Process -Id $PID).SessionId
 $buildLine = '^channel tabs: build (1\.0\.0-rc\.18\+g[0-9a-f]{12})$'
 
@@ -341,7 +341,7 @@ $choice = Read-Host 'Выберите 1, 2, 3 или 4'
 if ($choice -notin '1','2','3','4') { return }
 [void][IO.Directory]::CreateDirectory($store)
 $out = Join-Path $store ('RC18-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.txt')
-$report = @('ChannelTabs RC18 / report v6','Missing markers are unknown. Menu rows include all plugins.')
+$report = @('ChannelTabs RC18 / report v7','Missing markers are unknown. Menu rows include all plugins.')
 $stage = 'initial checks'
 $verification = [ordered]@{}
 try {
@@ -400,11 +400,11 @@ try {
     Write-Host 'Где виден пункт ChannelTabs? 0 — нигде, 1 — только канал, 2 — только ЛС, 3 — в обоих.'
     $answers = @{'0'='neither'; '1'='channel only'; '2'='DM only'; '3'='both'}
     $answer = Read-Host 'Цифра и Enter. Просто Enter — без оценки'
-    $result = if ($answers.ContainsKey($answer)) { $answers[$answer] } else { 'not reported' }
+    $result = if ($answer -and $answers.ContainsKey($answer)) { $answers[$answer] } else { 'not reported' }
     $report += "Menu visible (user) = $result"
     Write-Host 'Где Ctrl + ЛКМ по пункту ChannelTabs действительно открыл чат?'
     $answer = Read-Host '0 — нигде, 1 — только канал, 2 — только ЛС, 3 — в обоих. Enter — без оценки'
-    $result = if ($answers.ContainsKey($answer)) { $answers[$answer] } else { 'not reported' }
+    $result = if ($answer -and $answers.ContainsKey($answer)) { $answers[$answer] } else { 'not reported' }
     $report += "Ctrl click switched chat (user) = $result"
     $report += 'Current session'
     if ($choice -in '2','4') {

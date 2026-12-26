@@ -23,7 +23,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/17926607982/zip"
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/17929108732/zip"
           curl.exe --fail --silent --show-error --location --retry 2 --output candidate.zip --header "Authorization: Bearer $env:GH_TOKEN" $uri
           if ($LASTEXITCODE -ne 0) { throw 'Actions artifact download failed' }
       - name: Verify the build archive in Windows PowerShell 5.1
