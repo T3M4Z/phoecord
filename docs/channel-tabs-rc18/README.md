@@ -12,15 +12,17 @@ Before upgrading, exit Phoenix completely and back up `config.toml` and `plugins
 
 Версия для повторной приёмки #19 — `1.0.0-rc.18+g4cfc54bc315a`. Windows CI собрал EXE и DLL и сверил их контрольные суммы. [Архив сборки](https://github.com/T3M4Z/phoecord/actions/runs/51983655149/artifacts/17926607982) · [Запуск CI](https://github.com/T3M4Z/phoecord/actions/runs/51983655149)
 
-1. Сохраните `rc18-menu-compat-windows-x86_64.zip` и [RC18.cmd v4](https://raw.githubusercontent.com/T3M4Z/phoecord/f326ee585bf223a6a0548efa90939a227b1ffdd5/scripts/RC18.cmd) в одной папке.
-2. Запустите RC18.cmd и выберите **4**. Сценарий сверит SHA-256 архива с метаданными GitHub Actions, распакует EXE и DLL в отдельный каталог и перезапустит Phoenix.
+1. Скачайте ZIP из раздела Artifacts и обновите сценарий. Сохраните ZIP целиком. [RC18.cmd v5](https://raw.githubusercontent.com/T3M4Z/phoecord/73237e9b3b67fabacbe11e088f61be7ad6ab559e/scripts/RC18.cmd)
+2. Запустите RC18.cmd, выберите **4** и укажите скачанный ZIP в диалоге. Сценарий сверит SHA-256 архива с метаданными GitHub Actions, распакует EXE и DLL в отдельный каталог и перезапустит Phoenix.
 3. Проверьте команду ChannelTabs и Ctrl + ЛКМ в меню канала и ЛС. Сохраните отчёт со строкой `ChannelTabs build = 1.0.0-rc.18+g4cfc54bc315a`.
+
+Если проверка остановится, строка `Compatibility ZIP result` покажет причину. Отчёт включает размер и SHA-256 файла, если файл удалось прочитать.
 
 Режим 4 проверен на тестовых процессах и ZIP с тем же набором файлов. Загрузка архива из Cloud вернула HTTP 403. Сборка без цифровой подписи. Проверка сценария сверяет SHA-256 архива с дайджестом Actions.
 
 ## Быстрая проверка Windows
 
-[Скачать RC18.cmd](https://raw.githubusercontent.com/T3M4Z/phoecord/f326ee585bf223a6a0548efa90939a227b1ffdd5/scripts/RC18.cmd) · [Исходный код](../../scripts/RC18.cmd)
+[Скачать RC18.cmd](https://raw.githubusercontent.com/T3M4Z/phoecord/73237e9b3b67fabacbe11e088f61be7ad6ab559e/scripts/RC18.cmd) · [Исходный код](../../scripts/RC18.cmd)
 
 Сохраните файл с расширением .cmd и откройте двойным щелчком. Нужен Windows PowerShell. Python не требуется.
 
