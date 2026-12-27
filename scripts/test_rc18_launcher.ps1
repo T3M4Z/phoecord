@@ -41,9 +41,12 @@ try {
         '[2.008] [pid 22] context menu: DM row menu: PhoeCord user menu entries put in at rows pass 1 (length 4 -> 6)'
         '[2.009] [pid 22] channel tabs: native mouse release sampled'
         '[2.010] [pid 22] channel tabs: native menu modifier matched'
+        '[2.011] [pid 22] channel tabs: menu shortcut route selected'
+        '[2.012] [pid 22] channel tabs: navigation confirmed (server to dm)'
+        '[2.013] [pid 22] channel tabs: menu shortcut navigation confirmed'
     ) | Set-Content -LiteralPath $log -Encoding UTF8
     $summary = @(Read-Evidence $log 22 1500)
-    foreach ($value in 'RC18 build = 1','ChannelTabs build = 1.0.0-rc.18+g29e4da728594','channel hooked = True','channel first rows = 0','user last logged rows = 3','push = 5','DM builder hooked = 1','DM builder entered = 1','DM rows added = 2','native mouse release sampled = 1','native menu modifier matched = 1') {
+    foreach ($value in 'RC18 build = 1','ChannelTabs build = 1.0.0-rc.18+g29e4da728594','channel hooked = True','channel first rows = 0','user last logged rows = 3','push = 5','DM builder hooked = 1','DM builder entered = 1','DM rows added = 2','native mouse release sampled = 1','native menu modifier matched = 1','menu shortcut route selected = 1','menu shortcut navigation confirmed = 1') {
         Assert-True ($summary -contains $value) $value
     }
     Assert-True (!($summary -match 'private|channel off|pid')) 'privacy and isolation'

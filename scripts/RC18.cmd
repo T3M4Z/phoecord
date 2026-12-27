@@ -228,7 +228,10 @@ function Read-Evidence($path, $processId, $since, $first=1, $end=[long]::MaxValu
                     $seen['RC18 build']=1
                     $seen['ChannelTabs build']=$Matches[1]
                 }
-                '^channel tabs: (mounted on app content|mounted on chat pane|diagnostics enabled|diagnostics disabled|native menu opened|native action accepted|native mouse release sampled|native menu modifier matched|native menu modifier rejected|native menu modifier unavailable|native menu action not queued|native DM entry selected|native channel entry selected|window input ready|window input unavailable|shortcut accepted|menu painted|navigation requested)$' { $seen[$Matches[1]]=1 }
+                '^channel tabs: (mounted on app content|mounted on chat pane|diagnostics enabled|diagnostics disabled|native menu opened|native action accepted|native mouse release sampled|native menu modifier matched|native menu modifier rejected|native menu modifier unavailable|native menu action not queued|native DM entry selected|native channel entry selected|native click without a bound window and frame|native click with stale frame|window input ready|window input unavailable|shortcut accepted|menu painted|navigation requested)$' { $seen[$Matches[1]]=1 }
+                '^channel tabs: (menu shortcut (?:route selected|destination unavailable|has no tab slot|destination already shown or pending|navigation (?:confirmed|superseded|handed off|failed)))$' {
+                    $seen[$Matches[1]]=1
+                }
                 '^channel tabs: navigation confirmed \(' { $seen['navigation confirmed']=1 }
                 '^settings page: (hooked|no plugin list from the proxy|nothing drawn)' { $seen[$Matches[1] + ' (settings)']=1 }
                 '^context menu: hooked' {
