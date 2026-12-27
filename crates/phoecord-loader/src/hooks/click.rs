@@ -79,6 +79,9 @@ const STRONG: usize = 1 << 60;
 
 /// In the count-first `ClickEvent`: the click count, a `usize` (1 single, 2 double).
 pub const EVENT_COUNT: usize = 0x00;
+/// In the mouse-up copied into a `ClickEvent`, the button precedes the modifiers.
+const EVENT_BUTTON: usize = 0x10;
+const LEFT_BUTTON: u8 = 2;
 /// In the `ClickEvent`: the five modifier bytes, `control, alt, shift, platform, function`.
 pub const EVENT_MODIFIERS: usize = 0x11;
 
@@ -93,6 +96,9 @@ pub struct Detail {
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
+    pub left_button: bool,
+    pub platform: bool,
+    pub function: bool,
 }
 
 /// Decodes the `ClickEvent` at `event`. `None` for no event (a null or low address) or bytes
@@ -122,11 +128,12 @@ unsafe fn event_fields(event: usize) -> Option<(Detail, Option<(f32, f32)>)> {
         return None;
     }
     // SAFETY: the caller's contract. Both layouts use the same first 22 bytes.
-    let (first, second, mods) = unsafe {
+    let (first, second, button, mods) = unsafe {
         let base = event as *const u8;
         (
             base.add(EVENT_COUNT).cast::<usize>().read_unaligned(),
             base.add(EVENT_POSITION).cast::<usize>().read_unaligned(),
+            base.add(EVENT_BUTTON).read(),
             base.add(EVENT_MODIFIERS).cast::<[u8; 5]>().read_unaligned(),
         )
     };
@@ -136,18 +143,18 @@ unsafe fn event_fields(event: usize) -> Option<(Detail, Option<(f32, f32)>)> {
         let plausible = |v: f32| v.is_finite() && (-1.0..=20_000.0).contains(&v);
         (plausible(x) && plausible(y)).then_some((x, y))
     };
-    if let Some(detail) = decode(first, mods) {
+    if let Some(detail) = decode(first, button, mods) {
         return Some((detail, position(second)));
     }
     // Linux Stable 2.0.101652 puts the position first. Only trust that alternative when
     // both the position and the count/modifiers are plausible.
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return Some((decode(second, mods)?, Some(position(first)?)));
+        return Some((decode(second, button, mods)?, Some(position(first)?)));
     }
     None
 }
 
-fn decode(count: usize, mods: [u8; 5]) -> Option<Detail> {
+fn decode(count: usize, button: u8, mods: [u8; 5]) -> Option<Detail> {
     if !(1..=64).contains(&count) || mods.iter().any(|b| *b > 1) {
         return None;
     }
@@ -156,6 +163,9 @@ fn decode(count: usize, mods: [u8; 5]) -> Option<Detail> {
         ctrl: mods[0] == 1,
         alt: mods[1] == 1,
         shift: mods[2] == 1,
+        left_button: button == LEFT_BUTTON,
+        platform: mods[3] == 1,
+        function: mods[4] == 1,
     })
 }
 
@@ -631,6 +641,7 @@ mod tests {
         let event = |count: u8, modifier: usize, value: u8| {
             let mut event = Event([0; 0x18]);
             event.0[EVENT_COUNT] = count;
+            event.0[EVENT_BUTTON] = LEFT_BUTTON;
             event.0[EVENT_MODIFIERS + modifier] = value;
             event
         };
@@ -639,9 +650,9 @@ mod tests {
         let at = double.0.as_ptr() as usize;
         let double_shift = Detail {
             count: 2,
-            ctrl: false,
-            alt: false,
             shift: true,
+            left_button: true,
+            ..Detail::default()
         };
         // SAFETY: each event is 0x18 readable bytes.
         unsafe {

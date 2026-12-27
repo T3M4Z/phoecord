@@ -4,7 +4,9 @@ on:
     branches: ['feat/channel-tabs-rc*']
     paths:
       - .github/workflows/channel-tabs-menu.yml
+      - crates/phoecord-loader/src/hooks/channel_tabs.rs
       - crates/phoecord-loader/src/hooks/context_menu.rs
+      - crates/phoecord-loader/src/hooks/click.rs
       - crates/phoecord-loader/src/ui/context_menu.rs
       - crates/phoecord-loader/src/hooks/channel_tabs/**
       - crates/phoecord-plugins/src/channel_tabs.rs
@@ -28,7 +30,9 @@ jobs:
         run: |
           cargo test --locked -p phoecord-loader --lib hooks::context_menu
           cargo test --locked -p phoecord-loader --lib ui::context_menu::tests
+          cargo test --locked -p phoecord-loader --lib hooks::click::tests
           cargo test --locked -p phoecord-loader --lib native_menu_release_survives_housekeeping
+          cargo test --locked -p phoecord-loader --lib native_menu_uses_its_click_event_before_any_window_sample
           cargo test --locked -p phoecord-loader --lib menu_shortcut_confirms_only_its_own_handed_off_route
           cargo test --locked -p phoecord-loader --lib ui::section
           cargo test --locked -p phoecord-plugins --lib menu

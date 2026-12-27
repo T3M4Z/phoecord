@@ -294,7 +294,7 @@ pub(super) fn menu_ready() -> bool {
         .is_some_and(|bridge| bridge.drawn.load(Ordering::Acquire) != 0)
 }
 
-pub(super) fn background(channel: u64, guild: Option<u64>) {
+pub(super) fn background(channel: u64, guild: Option<u64>, _click: Option<click::Detail>) {
     if plausible_snowflake(channel)
         && guild.is_none_or(plausible_snowflake)
         && let Some(bridge) = BRIDGE.get()
@@ -302,16 +302,16 @@ pub(super) fn background(channel: u64, guild: Option<u64>) {
         #[cfg(not(windows))]
         bridge.send(Input::Background(channel, guild));
         #[cfg(windows)]
-        pointer::native(bridge, Target::Channel(channel, guild));
+        pointer::native(bridge, Target::Channel(channel, guild), _click);
     }
 }
 
 #[cfg(windows)]
-pub(super) fn direct(user: u64, dm_row_channel: Option<u64>) {
+pub(super) fn direct(user: u64, dm_row_channel: Option<u64>, click: Option<click::Detail>) {
     if let Some(target) = Target::direct(user, dm_row_channel)
         && let Some(bridge) = BRIDGE.get()
     {
-        pointer::native(bridge, target);
+        pointer::native(bridge, target, click);
     }
 }
 

@@ -1,10 +1,10 @@
-//! Window-local input for the app strip. GPUI's routed click doesn't carry
-//! the button or the drag source. Bind only the rendering thread's own HWND.
+//! Window-local input for the app strip. Bind only the rendering thread's own HWND.
 //! Keep the exact painted snapshot through a press, including popup tracking.
 use super::{BRIDGE, Bridge, Input, Message, Snapshot, drag, draw, popup};
+use crate::hooks::click::Detail;
 use crate::ui::channel_tabs::{
     Action, Library,
-    bar::{Control, Gesture},
+    bar::{Control, Gesture, MenuClick},
     keys,
 };
 use std::{
@@ -39,15 +39,29 @@ struct MenuRelease {
 }
 
 impl MenuRelease {
-    fn matches(
-        self,
-        revision: u64,
-        mode: crate::ui::channel_tabs::bar::MenuClick,
-        now: Instant,
-    ) -> bool {
+    fn matches(self, revision: u64, mode: MenuClick, now: Instant) -> bool {
         self.revision == revision
             && now.saturating_duration_since(self.sampled) <= MENU_RELEASE_TIMEOUT
             && mode.matches(self.flags & 8 != 0, self.flags & 4 != 0)
+    }
+}
+
+fn menu_gesture_matches(
+    event: Option<Detail>,
+    release: Option<MenuRelease>,
+    revision: u64,
+    mode: MenuClick,
+    now: Instant,
+) -> bool {
+    match event {
+        Some(click) => {
+            click.left_button
+                && !click.alt
+                && !click.platform
+                && !click.function
+                && mode.matches(click.ctrl, click.shift)
+        }
+        None => release.is_some_and(|release| release.matches(revision, mode, now)),
     }
 }
 
@@ -777,8 +791,6 @@ pub(super) fn hovered(control: Control) -> bool {
 
 #[test]
 fn native_menu_release_survives_housekeeping_but_expires_or_loses_to_new_input() {
-    use crate::ui::channel_tabs::bar::MenuClick;
-
     assert!(!cancels_menu_release(WM_PAINT));
     assert!(!cancels_menu_release(WM_TIMER));
     assert!(cancels_menu_release(WM_KEYDOWN));
@@ -807,6 +819,57 @@ fn native_menu_release_survives_housekeeping_but_expires_or_loses_to_new_input()
         }
         .matches(3, MenuClick::CtrlShift, now)
     );
+}
+
+#[test]
+fn native_menu_uses_its_click_event_before_any_window_sample() {
+    let now = Instant::now();
+    let release = MenuRelease {
+        revision: 3,
+        flags: 8,
+        sampled: now,
+    };
+    let ctrl = Detail {
+        count: 1,
+        left_button: true,
+        ctrl: true,
+        ..Detail::default()
+    };
+    let ctrl_shift = Detail {
+        shift: true,
+        ..ctrl
+    };
+    let matches = |event, sample, mode| menu_gesture_matches(event, sample, 3, mode, now);
+    assert!(matches(Some(ctrl), None, MenuClick::Ctrl));
+    assert!(matches(
+        Some(ctrl_shift),
+        Some(release),
+        MenuClick::CtrlShift
+    ));
+    assert!(!matches(Some(ctrl), None, MenuClick::Off));
+    assert!(matches(None, Some(release), MenuClick::Ctrl));
+    for ordinary in [
+        Detail {
+            ctrl: false,
+            ..ctrl
+        },
+        Detail {
+            left_button: false,
+            ..ctrl
+        },
+        Detail { alt: true, ..ctrl },
+        Detail {
+            platform: true,
+            ..ctrl
+        },
+        Detail {
+            function: true,
+            ..ctrl
+        },
+        ctrl_shift,
+    ] {
+        assert!(!matches(Some(ordinary), Some(release), MenuClick::Ctrl));
+    }
 }
 
 #[test]
@@ -871,7 +934,7 @@ fn logical_hits_exclude_window_controls_and_respect_nav_and_compact_height() {
     assert_eq!(hit(&frame, boundary, 48.), None);
 }
 
-pub(super) fn native(bridge: &Bridge, target: super::Target) {
+pub(super) fn native(bridge: &Bridge, target: super::Target, click: Option<Detail>) {
     bridge.trace(match target {
         super::Target::User(_) | super::Target::Channel(_, None | Some(0)) => {
             "channel tabs: native DM entry selected"
@@ -889,10 +952,17 @@ pub(super) fn native(bridge: &Bridge, target: super::Target) {
         return;
     }
     // Only the ChannelTabs entry callback has a validated native target.
+    if click.is_some() {
+        bridge.trace("channel tabs: native menu event decoded");
+    }
     if !frame.panel.private
-        && release.is_some_and(|release| {
-            release.matches(frame.revision, frame.panel.base.menu_click, Instant::now())
-        })
+        && menu_gesture_matches(
+            click,
+            release,
+            frame.revision,
+            frame.panel.base.menu_click,
+            Instant::now(),
+        )
     {
         let accepted = !bridge.paused.load(Ordering::Acquire)
             && bridge.off.get().is_none()
@@ -910,7 +980,7 @@ pub(super) fn native(bridge: &Bridge, target: super::Target) {
         });
         return;
     }
-    bridge.trace(if release.is_some() {
+    bridge.trace(if click.is_some() || release.is_some() {
         "channel tabs: native menu modifier rejected"
     } else {
         "channel tabs: native menu modifier unavailable"

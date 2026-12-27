@@ -367,9 +367,8 @@ mod tests {
     fn double(shift: bool) -> Option<Detail> {
         Some(Detail {
             count: 2,
-            ctrl: false,
-            alt: false,
             shift,
+            ..Detail::default()
         })
     }
 

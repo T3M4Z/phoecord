@@ -2774,7 +2774,7 @@ extern "C" fn noop_drop(_value: usize) {}
 
 /// The handler's call slots: `Fn(&ClickEvent, &mut Window, &mut App)` with `self` (the value in
 /// PhoeCord's `RcBox`: the slot index) first.
-extern "C" fn on_click(value: *const u64, _event: usize, window: usize, app: usize) {
+extern "C" fn on_click(value: *const u64, event: usize, window: usize, app: usize) {
     let Some(state) = STATE.get() else { return };
     state.breaker.guard(
         &state.log,
@@ -2803,12 +2803,18 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, app: usi
             };
             let click = capture.click;
             if slot.plugin == channel_tabs::ID {
+                let detail = if cfg!(windows) {
+                    // SAFETY: this menu listener receives the client's &ClickEvent as its second argument.
+                    unsafe { super::click::read_event(event) }
+                } else {
+                    None
+                };
                 match click {
                     MenuClick::Channel {
                         channel_id,
                         guild_id,
                     } if slot.entry == channel_tabs::MENU => {
-                        super::channel_tabs::background(channel_id, guild_id)
+                        super::channel_tabs::background(channel_id, guild_id, detail)
                     }
                     #[cfg(windows)]
                     MenuClick::User {
@@ -2816,7 +2822,7 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, app: usi
                         guild_id: None,
                         ..
                     } if slot.entry == channel_tabs::DM_MENU => {
-                        super::channel_tabs::direct(user_id, capture.dm_row_channel)
+                        super::channel_tabs::direct(user_id, capture.dm_row_channel, detail)
                     }
                     _ => {}
                 }
