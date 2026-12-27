@@ -1,6 +1,6 @@
 # ChannelTabs 1.0.0-rc.18 · Windows x86_64
 
-> Пользователь подтвердил исчезновение мерцания (#20), наличие карточки ChannelTabs и пункта в обоих меню. **#19 остаётся открытой.** При проверке `d7372836e215` Ctrl + ЛКМ не переключил чат ни в канале, ни в ЛС. [Расследование и повторная проверка](INTEGRATION-RU.md).
+> Пользователь подтвердил исчезновение мерцания (#20), наличие карточки ChannelTabs и пункта в обоих меню. **#19 остаётся открытой.** При проверке `3001f6ed6fbb` Ctrl + ЛКМ не переключил чат ни в канале, ни в ЛС. [Расследование и повторная проверка](INTEGRATION-RU.md).
 
 [Повторная проверка по #16](QA-RU.md) · [Лист живого тестирования Windows](LIVE-RU.md)
 
@@ -10,19 +10,19 @@ Before upgrading, exit Phoenix completely and back up `config.toml` and `plugins
 
 ## Сборка для проверки меню Windows
 
-Сборка `1.0.0-rc.18+g3001f6ed6fbb` передаёт выбранный чат из меню ЛС и записывает отдельное подтверждение перехода по Ctrl + ЛКМ. Windows CI собрал EXE и DLL. Windows PowerShell 5.1 проверил SHA-256 ZIP и обоих извлечённых файлов. [Архив сборки](https://github.com/T3M4Z/phoecord/actions/runs/52107979780/artifacts/17976188532) · [Тесты Windows](https://github.com/T3M4Z/phoecord/actions/runs/52107979780) · [Проверка ZIP](https://github.com/T3M4Z/phoecord/actions/runs/52110843559)
+Сборка `1.0.0-rc.18+g13e73fc27ccb` читает Ctrl и Shift из события самого пункта меню. Windows CI проверил распознавание клика, а Windows PowerShell 5.1 сверил SHA-256 ZIP и обоих извлечённых файлов. [Архив сборки](https://github.com/T3M4Z/phoecord/actions/runs/52153804903/artifacts/17994487841) · [Тесты Windows](https://github.com/T3M4Z/phoecord/actions/runs/52153804903) · [Проверка ZIP](https://github.com/T3M4Z/phoecord/actions/runs/52156578548)
 
-1. Скачайте ZIP из раздела Artifacts и обновите сценарий. Сохраните ZIP целиком. [RC18.cmd v8](https://raw.githubusercontent.com/T3M4Z/phoecord/d8b5b2a5ed343737cba0afa4f9a2676083eab78f/scripts/RC18.cmd)
+1. Скачайте ZIP из раздела Artifacts и обновите сценарий. Сохраните ZIP целиком. [RC18.cmd v9](https://raw.githubusercontent.com/T3M4Z/phoecord/95cd13e2685ab0fd378e32faaa14a084be73e76d/scripts/RC18.cmd)
 2. Запустите RC18.cmd, выберите **4** и укажите скачанный ZIP в диалоге. Сценарий сверит SHA-256 архива с метаданными GitHub Actions, распакует EXE и DLL в отдельный каталог и перезапустит Phoenix.
-3. Нажмите Ctrl + ЛКМ по самому пункту ChannelTabs в меню другого текстового канала, затем другого ЛС. Проверьте, открылся ли выбранный чат. В сценарии отдельно укажите видимость пункта и фактический переход. Сохраните отчёт со строкой `ChannelTabs build = 1.0.0-rc.18+g3001f6ed6fbb`.
+3. Нажмите Ctrl + ЛКМ по самому пункту ChannelTabs в меню другого текстового канала, затем другого ЛС. Проверьте, открылся ли выбранный чат. В сценарии отдельно укажите видимость пункта и фактический переход. Сохраните отчёт со строкой `ChannelTabs build = 1.0.0-rc.18+g13e73fc27ccb`.
 
-При включённой диагностике `menu shortcut navigation confirmed` отмечает открытие выбранного чата после жеста. Если проверка остановится, строка `Compatibility ZIP result` покажет причину. Отчёт включает размер и SHA-256 файла, если файл удалось прочитать.
+При включённой диагностике `native menu event decoded` отмечает распознанное событие клика. `menu shortcut navigation confirmed` отмечает открытие выбранного чата после жеста. Если проверка остановится, строка `Compatibility ZIP result` покажет причину. Отчёт включает размер и SHA-256 файла, если файл удалось прочитать.
 
 Режим 4 сверяет SHA-256 архива и извлекает EXE и DLL. Режим перезапуска проверен на тестовых процессах.
 
 ## Быстрая проверка Windows
 
-[Скачать RC18.cmd](https://raw.githubusercontent.com/T3M4Z/phoecord/d8b5b2a5ed343737cba0afa4f9a2676083eab78f/scripts/RC18.cmd) · [Исходный код](../../scripts/RC18.cmd)
+[Скачать RC18.cmd](https://raw.githubusercontent.com/T3M4Z/phoecord/95cd13e2685ab0fd378e32faaa14a084be73e76d/scripts/RC18.cmd) · [Исходный код](../../scripts/RC18.cmd)
 
 Сохраните файл с расширением .cmd и откройте двойным щелчком. Нужен Windows PowerShell. Python не требуется.
 
