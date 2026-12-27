@@ -28,6 +28,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
+- ChannelTabs uses the selected DM sidebar row to resolve the chat on Windows. The loader records shortcut confirmation when that chat opens.
 - ChannelTabs keeps titles stable in transit and retains the open folder behind member menus. Escape backs out one level.
 
 - ChannelTabs RC2 resolves the paired chat renders on Windows Stable 2.0.101989 when three callbacks share the RC1 signature. The locator still rejects missing or ambiguous pairs. Verified on the client image only.
