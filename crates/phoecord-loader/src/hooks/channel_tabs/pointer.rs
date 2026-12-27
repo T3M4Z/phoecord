@@ -872,23 +872,23 @@ fn logical_hits_exclude_window_controls_and_respect_nav_and_compact_height() {
 }
 
 pub(super) fn native(bridge: &Bridge, target: super::Target) {
-    let hwnd = WINDOW.get() as HWND;
-    let Some((_, scale)) = size(hwnd) else { return };
-    let Some(frame) = FRAME.with(|v| v.borrow().clone()) else {
-        return;
-    };
-    if frame.revision != bridge.drawn.load(Ordering::Acquire) {
-        return;
-    }
-    // Only the ChannelTabs entry callback has a validated native target.
-    // Never infer a sidebar click from a later pane change.
     bridge.trace(match target {
-        super::Target::User(_) | super::Target::Channel(_, None) => {
+        super::Target::User(_) | super::Target::Channel(_, None | Some(0)) => {
             "channel tabs: native DM entry selected"
         }
         super::Target::Channel(_, Some(_)) => "channel tabs: native channel entry selected",
     });
     let release = MENU_RELEASE.take();
+    let hwnd = WINDOW.get() as HWND;
+    let (Some((_, scale)), Some(frame)) = (size(hwnd), FRAME.with(|v| v.borrow().clone())) else {
+        bridge.trace("channel tabs: native click without a bound window and frame");
+        return;
+    };
+    if frame.revision != bridge.drawn.load(Ordering::Acquire) {
+        bridge.trace("channel tabs: native click with stale frame");
+        return;
+    }
+    // Only the ChannelTabs entry callback has a validated native target.
     if !frame.panel.private
         && release.is_some_and(|release| {
             release.matches(frame.revision, frame.panel.base.menu_click, Instant::now())
@@ -900,7 +900,7 @@ pub(super) fn native(bridge: &Bridge, target: super::Target) {
                 .tx
                 .try_send(Message::Action(
                     frame.revision,
-                    Input::Native(target, super::Native::Foreground),
+                    Input::Native(target, super::Native::MenuShortcut),
                 ))
                 .is_ok();
         bridge.trace(if accepted {

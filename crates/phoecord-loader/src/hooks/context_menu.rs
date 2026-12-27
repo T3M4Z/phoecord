@@ -256,6 +256,14 @@ struct GrowMenu {
 /// How many appends per menu are logged with their path and the Vec's length before and after.
 const APPENDS_SAID: u32 = 3;
 
+#[derive(Clone, Copy)]
+struct MenuCapture {
+    click: MenuClick,
+    // Set only when the dedicated builder and the DM row anchor both matched.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    dm_row_channel: Option<u64>,
+}
+
 struct State {
     sink: Arc<dyn MenuSink>,
     log: LogFn,
@@ -265,7 +273,7 @@ struct State {
     /// The slots to show, in order; written by [`refresh`], read on every menu frame.
     shown: RwLock<Vec<Arc<Slot>>>,
     /// The ids of the last menu of each kind built ([`kind_index`]).
-    current: Mutex<[Option<MenuClick>; MenuKind::ALL.len()]>,
+    current: Mutex<[Option<MenuCapture>; MenuKind::ALL.len()]>,
     vtable: usize,
     /// Size of one entry record of this build ([`layout::MenuLayout::item_size`]).
     item_size: usize,
@@ -331,16 +339,14 @@ fn dm_pending() -> bool {
         .is_some_and(|(_, _, start)| start.elapsed() <= Duration::from_millis(250))
 }
 
-fn take_dm_target() -> bool {
-    let Some((user, channel, start)) = DM_PENDING.take() else {
-        return false;
-    };
+fn take_dm_target() -> Option<u64> {
+    let (user, channel, start) = DM_PENDING.take()?;
     if start.elapsed() > Duration::from_millis(250) {
-        return false;
+        return None;
     }
     remember_user(user, 0);
     DM_CHANNEL.store(channel, Ordering::Relaxed);
-    true
+    Some(channel)
 }
 /// The server menu's id dispatcher's original (Discord 2.0.x, [`IdSource::Dispatcher`]).
 static DISPATCH_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
@@ -2084,7 +2090,7 @@ fn before_separator(state: &State, menu: &Menu, vec: usize) {
     // separator is pushed back last, moved, not dropped.
     unsafe { *((vec + 0x10) as *mut usize) = len - 1 };
     MOVING.with(|m| m.set(true));
-    append_from(state, menu, vec, Some(anchor_at));
+    append_from(state, menu, vec, Some(anchor_at), None);
     if menu.kind == MenuKind::User {
         USER_PENDING.store(false, Ordering::Relaxed);
     }
@@ -2334,12 +2340,18 @@ fn already_appended(state: &State, shape: &layout::RecordShape, vec: usize) -> b
 }
 
 fn append(state: &State, menu: &Menu, vec: usize) {
-    append_from(state, menu, vec, None);
+    append_from(state, menu, vec, None, None);
 }
 
 /// Appends PhoeCord's entries to `vec`, each a copy of the record at `template_at` (the anchor),
 /// or of the last record when `None`, so they take its row height and layout.
-fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize>) {
+fn append_from(
+    state: &State,
+    menu: &Menu,
+    vec: usize,
+    template_at: Option<usize>,
+    dm_row_channel: Option<u64>,
+) {
     if already_appended(state, &menu.shape, vec) {
         return;
     }
@@ -2398,7 +2410,10 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
     if !menu.dispatched
         && let Ok(mut current) = state.current.lock()
     {
-        current[kind_index(menu.kind)] = Some(click);
+        current[kind_index(menu.kind)] = Some(MenuCapture {
+            click,
+            dm_row_channel,
+        });
     }
     // SAFETY: `menu.append` is the append helper `push(vec: &mut Vec<Item>, item: *const Item)`,
     // which copies `item_size` bytes from `item` (growing the Vec through the client's allocator
@@ -2677,7 +2692,12 @@ fn fill_group(state: &State, out: usize, value: usize) {
     };
     let kind = kind_index(group.menu);
     let look = state.group_look.lock().ok().and_then(|l| l[kind].clone());
-    let click = state.current.lock().ok().and_then(|c| c[kind]);
+    let click = state
+        .current
+        .lock()
+        .ok()
+        .and_then(|c| c[kind])
+        .map(|c| c.click);
     let (Some(look), Some(click)) = (look.filter(|l| l.len() == menu.shape.size), click) else {
         return once(state, LOG_GROUP_EMPTY, || {
             format!(
@@ -2771,17 +2791,17 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, app: usi
             once(state, LOG_FIRST_CLICK, || {
                 format!("context menu: first click ({}/{})", slot.plugin, slot.entry)
             });
-            let click = state
+            let capture = state
                 .current
                 .lock()
                 .ok()
                 .and_then(|c| c[kind_index(slot.menu)]);
-            let Some(click) = click else {
+            let Some(capture) = capture else {
                 return once(state, LOG_NO_TARGET, || {
                     "context menu: a click without the menu's ids; not sent".into()
                 });
             };
-            // Local only. A user menu's last channel is not the clicked DM.
+            let click = capture.click;
             if slot.plugin == channel_tabs::ID {
                 match click {
                     MenuClick::Channel {
@@ -2796,7 +2816,7 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, app: usi
                         guild_id: None,
                         ..
                     } if slot.entry == channel_tabs::DM_MENU => {
-                        super::channel_tabs::direct(user_id)
+                        super::channel_tabs::direct(user_id, capture.dm_row_channel)
                     }
                     _ => {}
                 }

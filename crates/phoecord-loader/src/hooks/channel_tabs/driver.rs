@@ -58,6 +58,7 @@ struct Driver {
     resumed: HashSet<u64>,
     resume: Option<(Route, Instant)>,
     navigator: Navigator,
+    menu_gesture: Option<Route>,
     revision: u64,
     language: String,
     labels: Labels,
@@ -74,6 +75,7 @@ impl Driver {
             resumed: HashSet::new(),
             resume: None,
             navigator: Navigator::default(),
+            menu_gesture: None,
             revision: 0,
             language: "en".into(),
             labels: Labels::new("en".into()),
@@ -100,6 +102,9 @@ impl Driver {
     fn invalidate(&mut self, bridge: &Bridge) {
         self.resume = None;
         self.navigator.cancel();
+        if self.menu_gesture.take().is_some() && bridge.trace.load(Ordering::Acquire) {
+            (bridge.log)("channel tabs: menu shortcut navigation superseded");
+        }
         if let Some(session) = self.session.as_mut() {
             session.switching = None;
             session.tabs.pending = None;
@@ -229,6 +234,8 @@ impl Driver {
             session.refresh(lookup);
         }
         let mut request = None;
+        #[allow(unused_mut)]
+        let mut request_from_menu_gesture = false;
         let changed = session.tabs.shown.is_none_or(|r| r.channel != pane.channel);
         if changed || refresh {
             let Some(route) = session.resolve(pane.channel, observed.hint, lookup) else {
@@ -266,17 +273,25 @@ impl Driver {
                     .observe(route, lookup)
                     .map(|target| (target, now + REFRESH));
                 self.resumed.insert(user);
+                let menu_gesture = self.menu_gesture.take();
+                let confirmed = self.navigator.handed_off() == Some(route)
+                    && pending.is_some()
+                    && pending == session.tabs.active();
                 if options.diagnostics {
-                    let result = if self.navigator.handed_off()
-                        && pending.is_some()
-                        && pending == session.tabs.active()
-                    {
+                    let result = if confirmed {
                         "navigation confirmed"
                     } else {
                         "pane observed"
                     };
                     let kind = transition(before, route);
                     (bridge.log)(&format!("channel tabs: {result} ({kind})"));
+                    if let Some(target) = menu_gesture {
+                        if confirmed && target == route {
+                            (bridge.log)("channel tabs: menu shortcut navigation confirmed");
+                        } else {
+                            (bridge.log)("channel tabs: menu shortcut navigation superseded");
+                        }
+                    }
                 }
             }
         }
@@ -441,8 +456,31 @@ impl Driver {
                     if options.diagnostics {
                         (bridge.log)("channel tabs: native action accepted");
                     }
-                    if let super::Target::Channel(channel, guild) = target {
-                        request = session.native(channel, guild, action, lookup);
+                    use super::session::NativeOutcome;
+                    let menu_shortcut = matches!(action, super::Native::MenuShortcut);
+                    let outcome = match target {
+                        super::Target::Channel(channel, guild) => {
+                            session.native(channel, guild, action, lookup)
+                        }
+                        super::Target::User(_) => NativeOutcome::DestinationUnavailable,
+                    };
+                    if let NativeOutcome::Request(route) = outcome {
+                        request = Some(route);
+                        request_from_menu_gesture = menu_shortcut;
+                    }
+                    if options.diagnostics && menu_shortcut {
+                        (bridge.log)(match outcome {
+                            NativeOutcome::Request(_) => {
+                                "channel tabs: menu shortcut route selected"
+                            }
+                            NativeOutcome::DestinationUnavailable => {
+                                "channel tabs: menu shortcut destination unavailable"
+                            }
+                            NativeOutcome::NoSlot => "channel tabs: menu shortcut has no tab slot",
+                            NativeOutcome::NoNewRequest => {
+                                "channel tabs: menu shortcut destination already shown or pending"
+                            }
+                        });
                     }
                 }
                 #[cfg(any(not(windows), test))]
@@ -478,12 +516,17 @@ impl Driver {
                 self.resume = None;
                 if session.refresh_one(target, lookup) {
                     request = Some(target);
+                    request_from_menu_gesture = false;
                 } else {
                     session.tabs.pending = None;
                 }
             }
         }
         if let Some(route) = request {
+            if self.menu_gesture.is_some() && options.diagnostics {
+                (bridge.log)("channel tabs: menu shortcut navigation superseded");
+            }
+            self.menu_gesture = request_from_menu_gesture.then_some(route);
             self.navigator.request(route, now);
             if options.diagnostics {
                 (bridge.log)("channel tabs: navigation requested");
@@ -491,6 +534,9 @@ impl Driver {
         }
         if session.tabs.pending.is_none() && session.switching.is_none() {
             self.navigator.cancel();
+            if self.menu_gesture.take().is_some() && options.diagnostics {
+                (bridge.log)("channel tabs: menu shortcut navigation superseded");
+            }
         }
         // A newer render may have arrived while reading a busy database.
         if bridge
@@ -505,12 +551,18 @@ impl Driver {
         }
         match self.navigator.tick(now) {
             Step::HandedOff if options.diagnostics => {
-                (bridge.log)("channel tabs: navigation handed off")
+                (bridge.log)("channel tabs: navigation handed off");
+                if self.menu_gesture.is_some() {
+                    (bridge.log)("channel tabs: menu shortcut navigation handed off");
+                }
             }
             Step::HandedOff | Step::Waiting => {}
             Step::Failed => {
                 session.navigation_failed();
                 (bridge.log)("channel tabs: navigation failed or timed out");
+                if self.menu_gesture.take().is_some() && options.diagnostics {
+                    (bridge.log)("channel tabs: menu shortcut navigation failed");
+                }
             }
         }
         let saved = session.persist(&self.root);

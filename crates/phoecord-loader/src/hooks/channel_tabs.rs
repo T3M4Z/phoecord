@@ -65,9 +65,24 @@ enum Target {
     User(u64),
 }
 #[cfg(any(windows, test))]
+impl Target {
+    fn direct(user: u64, dm_row_channel: Option<u64>) -> Option<Self> {
+        if !plausible_snowflake(user) {
+            return None;
+        }
+        match dm_row_channel {
+            Some(channel) if plausible_snowflake(channel) => Some(Self::Channel(channel, Some(0))),
+            Some(_) => None,
+            None => Some(Self::User(user)),
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
 #[derive(Clone, Debug)]
 enum Native {
     Foreground,
+    MenuShortcut,
     Background,
     Favorite,
     Group(u8),
@@ -292,11 +307,11 @@ pub(super) fn background(channel: u64, guild: Option<u64>) {
 }
 
 #[cfg(windows)]
-pub(super) fn direct(user: u64) {
-    if plausible_snowflake(user)
+pub(super) fn direct(user: u64, dm_row_channel: Option<u64>) {
+    if let Some(target) = Target::direct(user, dm_row_channel)
         && let Some(bridge) = BRIDGE.get()
     {
-        pointer::native(bridge, Target::User(user));
+        pointer::native(bridge, target);
     }
 }
 

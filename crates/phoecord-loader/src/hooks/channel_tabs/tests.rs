@@ -925,6 +925,75 @@ fn active_menu_click_reuses_the_target_and_leaves_plain_navigation_alone() {
 }
 
 #[test]
+fn menu_shortcut_confirms_only_its_own_handed_off_route_and_uses_the_dm_row_channel() {
+    use super::super::{Native, Target};
+    use std::process::Command;
+
+    let mut c = Client::new();
+    let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let output = messages.clone();
+    Arc::get_mut(&mut c.bridge).unwrap().log = Arc::new(move |line| {
+        output.lock().unwrap().push(line.to_owned());
+    });
+    c.config
+        .plugins
+        .get_mut(ID)
+        .unwrap()
+        .insert("diagnostics".into(), true.into());
+    c.paint(A);
+
+    // The menu has the actual DM channel. The fixture has no recipient index.
+    let target = Target::direct(ME + 20, Some(DM)).unwrap();
+    c.click(Input::Native(target, Native::MenuShortcut));
+    let dm = Route {
+        channel: DM,
+        guild: None,
+    };
+    assert_eq!(c.driver.menu_gesture, Some(dm));
+    assert_eq!(c.session().tabs.pending, Some(1));
+
+    let fake_forwarder = |_| {
+        if cfg!(windows) {
+            Command::new("cmd.exe").args(["/D", "/C", "exit 0"]).spawn()
+        } else {
+            Command::new("/bin/true").spawn()
+        }
+    };
+    c.now += Duration::from_millis(100);
+    assert_eq!(
+        c.driver.navigator.step(c.now, fake_forwarder),
+        Step::HandedOff
+    );
+    let frame = c.paint(DM);
+    assert_eq!(frame.book.selected, Some(1));
+    assert_eq!(frame.book.tabs[0].route.channel, A);
+    assert_eq!(c.driver.menu_gesture, None);
+
+    c.click(Input::Native(
+        Target::Channel(B, Some(SERVER)),
+        Native::Foreground,
+    ));
+    c.now += Duration::from_millis(100);
+    assert_eq!(
+        c.driver.navigator.step(c.now, fake_forwarder),
+        Step::HandedOff
+    );
+    c.paint(B);
+    c.click(Input::Native(
+        Target::Channel(ME + 70, Some(0)),
+        Native::MenuShortcut,
+    ));
+    assert!(c.session().tabs.pending.is_none());
+    let trace = messages.lock().unwrap().join("\n");
+    assert_eq!(trace.matches("navigation confirmed (").count(), 2);
+    assert_eq!(
+        trace.matches("menu shortcut navigation confirmed").count(),
+        1
+    );
+    assert!(trace.contains("menu shortcut destination unavailable"));
+}
+
+#[test]
 fn active_menu_click_respects_capacity_and_exact_modifiers() {
     use super::super::Native;
     use crate::ui::channel_tabs::{LIMIT, bar::MenuClick};
@@ -943,9 +1012,9 @@ fn active_menu_click_respects_capacity_and_exact_modifiers() {
         s.tabs.book.insert(a, i as usize, false).unwrap();
     }
     let before = s.tabs.book.clone();
-    assert!(
-        s.native(B, Some(SERVER), Native::Foreground, &cached)
-            .is_none()
+    assert_eq!(
+        s.native(B, Some(SERVER), Native::Foreground, &cached),
+        super::super::session::NativeOutcome::NoSlot
     );
     assert_eq!(s.tabs.book, before);
     assert!(s.tabs.pending.is_none());

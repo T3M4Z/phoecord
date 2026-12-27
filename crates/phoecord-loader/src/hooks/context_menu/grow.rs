@@ -178,7 +178,7 @@ pub(super) fn insert_finished(state: &State, menu: &Menu, vec: usize) -> Result<
     {
         return Err(Skip::NoUserBuild);
     }
-    insert_at_anchor(state, menu, vec)
+    insert_at_anchor(state, menu, vec, None)
 }
 
 /// The element ids only a DM row's menu holds (Stable 2.0.101989, #1136): its Vec is told by them
@@ -219,11 +219,14 @@ fn insert_dm(state: &State, index: usize, vec: usize) -> bool {
             .then(|| menu.shape.id_of(record).map(str::to_owned))
             .flatten()
     });
-    if !is_dm_row(ids) || !super::take_dm_target() {
+    if !is_dm_row(ids) {
         return false;
     }
+    let Some(dm_channel) = super::take_dm_target() else {
+        return false;
+    };
     super::USER_PENDING.store(false, Ordering::Relaxed);
-    match insert_at_anchor(state, menu, vec) {
+    match insert_at_anchor(state, menu, vec, Some(dm_channel)) {
         Ok(()) => {
             if DM_SAID.fetch_add(1, Ordering::Relaxed) < 3 {
                 (state.log)(&format!(
@@ -242,7 +245,12 @@ fn insert_dm(state: &State, index: usize, vec: usize) -> bool {
 static DM_SAID: AtomicUsize = AtomicUsize::new(0);
 
 /// [`insert_finished`] past the user menu's build check.
-fn insert_at_anchor(state: &State, menu: &Menu, vec: usize) -> Result<(), Skip> {
+fn insert_at_anchor(
+    state: &State,
+    menu: &Menu,
+    vec: usize,
+    dm_channel: Option<u64>,
+) -> Result<(), Skip> {
     let Some(grow) = &menu.grow else {
         return Err(Skip::NotGrow);
     };
@@ -256,7 +264,7 @@ fn insert_at_anchor(state: &State, menu: &Menu, vec: usize) -> Result<(), Skip> 
     }) else {
         return Err(Skip::NoAnchor);
     };
-    super::append_from(state, menu, vec, Some(anchor));
+    super::append_from(state, menu, vec, Some(anchor), dm_channel);
     let after = mem.word(vec + 0x10).unwrap_or(len);
     let n = after.saturating_sub(len);
     if n > 0 && after > anchor + 1 {

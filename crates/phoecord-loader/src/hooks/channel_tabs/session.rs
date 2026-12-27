@@ -41,6 +41,15 @@ pub(super) enum Target {
     Chat(Route),
 }
 
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NativeOutcome {
+    Request(Route),
+    DestinationUnavailable,
+    NoSlot,
+    NoNewRequest,
+}
+
 pub(super) struct Session {
     // Confirmed origin and the route still occupying that exact slot.
     // The latter can differ after manual same-tab navigation.
@@ -275,31 +284,37 @@ impl Session {
         guild: Option<u64>,
         action: super::Native,
         lookup: &Lookup<'_>,
-    ) -> Option<Route> {
+    ) -> NativeOutcome {
         use super::Native::*;
         use crate::ui::channel_tabs::Destination;
         self.notice = Some("channel-tabs-unavailable");
         if channel == 0 {
-            return None;
+            return NativeOutcome::DestinationUnavailable;
         }
-        let data = lookup(channel, guild)?;
+        let Some(data) = lookup(channel, guild) else {
+            return NativeOutcome::DestinationUnavailable;
+        };
         let route = Route {
             channel,
             guild: data.guild,
         };
         if !route.valid() || guild.is_some_and(|g| g != route.guild.unwrap_or(0)) {
-            return None;
+            return NativeOutcome::DestinationUnavailable;
         }
         self.notice = None;
         self.data.insert(route, data);
         match action {
             Background => self.background(channel, route.guild, lookup),
-            Foreground => {
+            Foreground | MenuShortcut => {
                 self.notice = Some("channel-tabs-full");
                 // Reuse before checking capacity. Only select once Phoenix
                 // confirms the requested pane, just like a regular tab press.
-                let slot = self.tabs.background(route)?;
-                return self.press(Control::Edit(Action::Select(slot)));
+                let Some(slot) = self.tabs.background(route) else {
+                    return NativeOutcome::NoSlot;
+                };
+                return self
+                    .press(Control::Edit(Action::Select(slot)))
+                    .map_or(NativeOutcome::NoNewRequest, NativeOutcome::Request);
             }
             Favorite => {
                 self.tabs.book.save_copies(&[route], None, u8::MAX);
@@ -307,7 +322,7 @@ impl Session {
             Group(i) => self.tabs.save_route(route, Destination::Existing(i)),
             Create(name) => self.tabs.save_route(route, Destination::New(&name)),
         }
-        None
+        NativeOutcome::NoNewRequest
     }
 
     pub fn refresh_one(&mut self, route: Route, lookup: &Lookup<'_>) -> bool {

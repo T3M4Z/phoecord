@@ -49,7 +49,7 @@ fn command(exe: &Path, route: Route) -> io::Result<Command> {
 #[derive(Default)]
 pub struct Navigator {
     queued: Option<(Route, Instant)>,
-    deadline: Option<Instant>,
+    handed_off: Option<(Route, Instant)>,
     children: Vec<Child>,
 }
 
@@ -63,7 +63,7 @@ pub enum Step {
 impl Navigator {
     pub fn request(&mut self, route: Route, now: Instant) {
         self.queued = Some((route, now + COALESCE));
-        self.deadline = None;
+        self.handed_off = None;
     }
 
     /// Sleep until a handoff or timeout is due. Also wake for account
@@ -72,19 +72,19 @@ impl Navigator {
         let poll = Duration::from_secs(1);
         self.queued
             .map(|(_, when)| when)
-            .or(self.deadline)
+            .or(self.handed_off.map(|(_, when)| when))
             .map_or(poll, |when| when.saturating_duration_since(now).min(poll))
     }
 
     /// Only a route that was actually handed to the client can be counted
     /// as a confirmed command in the optional integration diagnostics.
-    pub fn handed_off(&self) -> bool {
-        self.deadline.is_some()
+    pub fn handed_off(&self) -> Option<Route> {
+        self.handed_off.map(|(route, _)| route)
     }
 
     pub fn cancel(&mut self) {
         self.queued = None;
-        self.deadline = None;
+        self.handed_off = None;
     }
 
     /// A successful spawn is not confirmation of a switch. Only the pane
@@ -95,10 +95,14 @@ impl Navigator {
         })
     }
 
-    fn step(&mut self, now: Instant, spawn: impl FnOnce(Route) -> io::Result<Child>) -> Step {
+    pub(crate) fn step(
+        &mut self,
+        now: Instant,
+        spawn: impl FnOnce(Route) -> io::Result<Child>,
+    ) -> Step {
         self.children
             .retain_mut(|child| !matches!(child.try_wait(), Ok(Some(_))));
-        if self.deadline.is_some_and(|end| now >= end) {
+        if self.handed_off.is_some_and(|(_, end)| now >= end) {
             self.cancel();
             return Step::Failed;
         }
@@ -115,7 +119,7 @@ impl Navigator {
         match spawn(route) {
             Ok(child) => {
                 self.children.push(child);
-                self.deadline = Some(now + TIMEOUT);
+                self.handed_off = Some((route, now + TIMEOUT));
                 Step::HandedOff
             }
             Err(_) => Step::Failed,
@@ -196,12 +200,12 @@ test "$#" = 1 && test -z "$LD_PRELOAD" && printf %s "$1" > "$RECEIPT"
                     .spawn()),
                 Step::HandedOff
             );
-            assert!(nav.handed_off());
+            assert_eq!(nav.handed_off(), Some(route));
             assert!(nav.children[0].wait().unwrap().success());
             assert_eq!(std::fs::read_to_string(&receipt).unwrap(), route.link());
             assert_eq!(nav.step(start + TIMEOUT, |_| panic!()), Step::Failed);
             assert!(nav.children.is_empty());
-            assert!(!nav.handed_off());
+            assert_eq!(nav.handed_off(), None);
             assert_eq!(
                 nav.step(start + TIMEOUT + TIMEOUT, |_| panic!()),
                 Step::Waiting
