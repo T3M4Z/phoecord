@@ -10,19 +10,19 @@ Before upgrading, exit Phoenix completely and back up `config.toml` and `plugins
 
 ## Сборка для проверки меню Windows
 
-Версия для проверки меню ЛС и Ctrl + ЛКМ — `1.0.0-rc.18+gd7372836e215`. Windows CI собрал EXE и DLL и сверил их контрольные суммы. [Архив сборки](https://github.com/T3M4Z/phoecord/actions/runs/51989758246/artifacts/17929108732) · [Запуск CI](https://github.com/T3M4Z/phoecord/actions/runs/51989758246)
+Сборка `1.0.0-rc.18+g3001f6ed6fbb` передаёт выбранный чат из меню ЛС и записывает отдельное подтверждение перехода по Ctrl + ЛКМ. Windows CI собрал EXE и DLL. Windows PowerShell 5.1 проверил SHA-256 ZIP и обоих извлечённых файлов. [Архив сборки](https://github.com/T3M4Z/phoecord/actions/runs/52107979780/artifacts/17976188532) · [Тесты Windows](https://github.com/T3M4Z/phoecord/actions/runs/52107979780) · [Проверка ZIP](https://github.com/T3M4Z/phoecord/actions/runs/52110843559)
 
-1. Скачайте ZIP из раздела Artifacts и обновите сценарий. Сохраните ZIP целиком. [RC18.cmd v7](https://raw.githubusercontent.com/T3M4Z/phoecord/e5d86ef5c0fc2186a916e54d576eb0e0fc423734/scripts/RC18.cmd)
+1. Скачайте ZIP из раздела Artifacts и обновите сценарий. Сохраните ZIP целиком. [RC18.cmd v8](https://raw.githubusercontent.com/T3M4Z/phoecord/d8b5b2a5ed343737cba0afa4f9a2676083eab78f/scripts/RC18.cmd)
 2. Запустите RC18.cmd, выберите **4** и укажите скачанный ZIP в диалоге. Сценарий сверит SHA-256 архива с метаданными GitHub Actions, распакует EXE и DLL в отдельный каталог и перезапустит Phoenix.
-3. Проверьте команду ChannelTabs в меню канала и ЛС. Нажмите Ctrl + ЛКМ по самому пункту ChannelTabs. Отдельно укажите в сценарии видимость пункта и фактический переход. Сохраните отчёт со строкой `ChannelTabs build = 1.0.0-rc.18+gd7372836e215`.
+3. Нажмите Ctrl + ЛКМ по самому пункту ChannelTabs в меню другого текстового канала, затем другого ЛС. Проверьте, открылся ли выбранный чат. В сценарии отдельно укажите видимость пункта и фактический переход. Сохраните отчёт со строкой `ChannelTabs build = 1.0.0-rc.18+g3001f6ed6fbb`.
 
-Если проверка остановится, строка `Compatibility ZIP result` покажет причину. Отчёт включает размер и SHA-256 файла, если файл удалось прочитать.
+При включённой диагностике `menu shortcut navigation confirmed` отмечает открытие выбранного чата после жеста. Если проверка остановится, строка `Compatibility ZIP result` покажет причину. Отчёт включает размер и SHA-256 файла, если файл удалось прочитать.
 
 Режим 4 сверяет SHA-256 архива и извлекает EXE и DLL. Режим перезапуска проверен на тестовых процессах.
 
 ## Быстрая проверка Windows
 
-[Скачать RC18.cmd](https://raw.githubusercontent.com/T3M4Z/phoecord/e5d86ef5c0fc2186a916e54d576eb0e0fc423734/scripts/RC18.cmd) · [Исходный код](../../scripts/RC18.cmd)
+[Скачать RC18.cmd](https://raw.githubusercontent.com/T3M4Z/phoecord/d8b5b2a5ed343737cba0afa4f9a2676083eab78f/scripts/RC18.cmd) · [Исходный код](../../scripts/RC18.cmd)
 
 Сохраните файл с расширением .cmd и откройте двойным щелчком. Нужен Windows PowerShell. Python не требуется.
 
