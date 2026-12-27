@@ -16,8 +16,8 @@ $exeHash = '12a855233ce17fdff7210c8fbe411e4086834b1f4c7d5ab7cee4adb3dd256c6b'
 $dllHash = 'b7095c17773af1c8f96004724f80e38218de8753a9baf827e5dfbe5ec16022e6'
 $officialExeHash = $exeHash
 $compatArchive = 'rc18-menu-compat-windows-x86_64.zip'
-$compatArchiveHash = '62498f16eef16a677d91e4ae95b29b908013d08d663d755db15f8363a9f44f69'
-$compatCommit = 'd7372836e2152e694f4c53a5312cf78429079bf2'
+$compatArchiveHash = '1cca0b3496d431e2240b512cb9af7a0c9c4592db8a51fd8974c04fd3d9143cba'
+$compatCommit = '3001f6ed6fbb9f71b0538ed865672f35ceba0a08'
 $session = (Get-Process -Id $PID).SessionId
 $buildLine = '^channel tabs: build (1\.0\.0-rc\.18\+g[0-9a-f]{12})$'
 
@@ -344,7 +344,7 @@ $choice = Read-Host 'Выберите 1, 2, 3 или 4'
 if ($choice -notin '1','2','3','4') { return }
 [void][IO.Directory]::CreateDirectory($store)
 $out = Join-Path $store ('RC18-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.txt')
-$report = @('ChannelTabs RC18 / report v7','Missing markers are unknown. Menu rows include all plugins.')
+$report = @('ChannelTabs RC18 / report v8','Missing markers are unknown. Menu rows include all plugins.')
 $stage = 'initial checks'
 $verification = [ordered]@{}
 try {
