@@ -16,6 +16,7 @@ use phoecord_plugins::channel_tabs::{
 };
 use phoecord_transport::config::{Config, snake_of};
 use std::borrow::Cow;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
@@ -216,8 +217,8 @@ pub fn nodes(
         .collect()
 }
 
-/// When the file was written, and the bar it had.
-type Kept = (Option<SystemTime>, Option<Bar>);
+/// The config's modification time and length, and the bar it had.
+type Kept = (Option<(SystemTime, u64)>, Option<Bar>);
 
 /// Follows a `config.toml`; without one there is no bar.
 #[derive(Default)]
@@ -240,13 +241,20 @@ impl Follower {
         config.is_some_and(|c| c.is_enabled(PLUGIN_ID))
     }
 
-    /// The bar now; the file is read only after it was written. A file that does not read keeps
-    /// the last bar.
+    /// The last readable config while the file exists.
     pub fn look(&self) -> Option<Bar> {
         let path = self.path.as_ref()?;
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let stamp = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-        if stamp != kept.0
+        let metadata = match std::fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                *kept = Kept::default();
+                return None;
+            }
+            Err(_) => return kept.1.clone(),
+        };
+        let stamp = metadata.modified().ok().map(|time| (time, metadata.len()));
+        if (stamp.is_none() || stamp != kept.0)
             && let Ok(config) = Config::load(path)
         {
             *kept = (stamp, bar_of(&config));
@@ -297,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn a_written_file_changes_the_bar_and_a_broken_one_keeps_it() {
+    fn the_bar_follows_writes_and_removal_and_keeps_the_last_readable_config() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         let write = |text: &str, secs: u64| {
@@ -316,6 +324,12 @@ mod tests {
         assert_eq!(bar.look(), Some(ungrouped(&["1/2/a"])));
         write(&on.replace("1/2/a", "1/3/b"), 3_000);
         assert_eq!(bar.look(), Some(ungrouped(&["1/3/b"])));
+        write(&on.replace("1/2/a", "1/4/Longer name"), 3_000);
+        assert_eq!(bar.look(), Some(ungrouped(&["1/4/Longer name"])));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(bar.look(), None);
+        write(&on.replace("1/2/a", "1/5/Another one"), 3_000);
+        assert_eq!(bar.look(), Some(ungrouped(&["1/5/Another one"])));
     }
 
     #[test]

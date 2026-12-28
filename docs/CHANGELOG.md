@@ -21,6 +21,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - The scrolling ChannelTabs bookmark bar shows the full names of groups, so imported subgroups with the same parent remain distinguishable.
 - The terminal plugin-list import preserves unrelated edits made while it waits for confirmation. Both the terminal and the PhoeCord window ask for a new review if applying the list would overwrite a recent edit to an imported setting.
 - Starring or unstarring a channel preserves the other bookmarks as entered, including pasted Discord URLs.
+- The bookmark bar clears when its config file is removed and notices a changed file length on filesystems with coarse timestamps.
 
 ## [1.6.13] - 2026-12-28
 
