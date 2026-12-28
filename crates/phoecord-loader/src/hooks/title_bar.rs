@@ -236,7 +236,7 @@ impl TitleButtons {
             && !buttons.is_empty()
             && buttons.iter().all(|b| b.icon_path().is_some())
             && crate::hooks::collapsible_ui::title_button(PANELS_KEY).is_none()
-            && (self.own_line.load(Ordering::Acquire) || self.bookmark_nodes().is_empty());
+            && (self.own_line.load(Ordering::Acquire) || self.bookmark_nodes(false).is_empty());
         if icons {
             PLACE_OF_ICONS
         } else if self.tabs {
@@ -349,7 +349,7 @@ impl TitleButtons {
             .chain(buttons.iter().enumerate().map(|(i, b)| node(i, b)))
             .chain(
                 (!self.own_line.load(Ordering::Acquire))
-                    .then(|| self.bookmark_nodes())
+                    .then(|| self.bookmark_nodes(false))
                     .into_iter()
                     .flatten(),
             )
@@ -359,13 +359,13 @@ impl TitleButtons {
     /// The bar's buttons, for its line under the title bar; empty while it has none.
     fn line(&self) -> Vec<Node> {
         if self.own_line.load(Ordering::Acquire) {
-            self.bookmark_nodes()
+            self.bookmark_nodes(true)
         } else {
             Vec::new()
         }
     }
 
-    fn bookmark_nodes(&self) -> Vec<Node> {
+    fn bookmark_nodes(&self, full_group_names: bool) -> Vec<Node> {
         let state = self
             .bookmarks
             .read()
@@ -376,6 +376,7 @@ impl TitleButtons {
                 state.selected_group.as_deref(),
                 (self.shown)(),
                 BOOKMARK_KEYS + state.key_offset(),
+                full_group_names,
             )
         })
     }
@@ -1007,7 +1008,7 @@ mod tests {
         assert!(!at.from_left, "Discord's tabs are on the left");
         assert!(TitleButtons::new(None, || None).place().from_left);
         let keys: Vec<_> = buttons
-            .bookmark_nodes()
+            .bookmark_nodes(false)
             .iter()
             .flat_map(Node::presses)
             .map(|press| press.key)
@@ -1026,7 +1027,7 @@ mod tests {
             assert_eq!(click, MenuClick::TitleBar { channel_id });
         }
         buttons.press(group);
-        assert_eq!(buttons.bookmark_nodes().len(), 3);
+        assert_eq!(buttons.bookmark_nodes(false).len(), 3);
         buttons.press(channel);
         buttons.press(dm);
         let (plugin, entry, click) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -1041,7 +1042,7 @@ mod tests {
             )
         );
         buttons.press(group);
-        assert_eq!(buttons.bookmark_nodes().len(), 4);
+        assert_eq!(buttons.bookmark_nodes(false).len(), 4);
 
         // The channel moved to the other position. An event from the old draw cannot open the DM.
         std::fs::write(
@@ -1058,7 +1059,7 @@ mod tests {
         buttons.refresh();
         buttons.press(channel);
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
-        let updated_channel = buttons.bookmark_nodes()[3].presses()[0].key;
+        let updated_channel = buttons.bookmark_nodes(false)[3].presses()[0].key;
         buttons.press(updated_channel);
         let (_, _, click) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(

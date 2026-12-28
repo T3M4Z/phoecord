@@ -14,6 +14,7 @@ use phoecord_plugins::channel_tabs::{
     group_channel,
 };
 use phoecord_transport::config::{Config, snake_of};
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
@@ -148,9 +149,35 @@ fn label(name: &str) -> String {
     format!("{}\u{2026}", cut.trim_end())
 }
 
+/// Keep both ends of a long group path when it must fit in the title bar.
+fn group_label(name: &str, full: bool) -> Cow<'_, str> {
+    let len = name.chars().count();
+    if full || len <= LABEL {
+        return Cow::Borrowed(name);
+    }
+    let suffix = LABEL / 2;
+    let prefix = LABEL - suffix - 1;
+    let head_end = name.char_indices().nth(prefix).map_or(0, |(at, _)| at);
+    let tail_start = name
+        .char_indices()
+        .nth(len - suffix)
+        .map_or(0, |(at, _)| at);
+    Cow::Owned(format!(
+        "{}…{}",
+        name[..head_end].trim_end(),
+        name[tail_start..].trim_start()
+    ))
+}
+
 /// The bar's buttons with `shown` on screen; the clicks are `first` for the star and the places
-/// after it for the bookmarks.
-pub fn nodes(bar: &Bar, selected: Option<&str>, shown: Option<u64>, first: usize) -> Vec<Node> {
+/// after it for the bookmarks. The scrolling line has room for full group names.
+pub fn nodes(
+    bar: &Bar,
+    selected: Option<&str>,
+    shown: Option<u64>,
+    first: usize,
+    full_group_names: bool,
+) -> Vec<Node> {
     let is_shown = |b: &Bookmark| Some(b.channel) == shown;
     let star = if bar.bookmarks.iter().any(is_shown) {
         "\u{2605}"
@@ -177,7 +204,11 @@ pub fn nodes(bar: &Bar, selected: Option<&str>, shown: Option<u64>, first: usize
     std::iter::once(button(star.into(), Tone::Text, 0))
         .chain(bar.groups.iter().enumerate().map(|(i, group)| {
             let active = Some(group.name.as_str()) == selected;
-            let text = format!("{} {}", if active { "▾" } else { "▸" }, label(&group.name));
+            let text = format!(
+                "{} {}",
+                if active { "▾" } else { "▸" },
+                group_label(&group.name, full_group_names)
+            );
             button(
                 text,
                 if active { Tone::Accent } else { Tone::Text },
@@ -298,7 +329,7 @@ mod tests {
     fn the_star_and_the_bookmark_say_what_is_on_screen() {
         let bar = ungrouped(&["1/2/general", "@me/3/a very long name of a channel"]);
         let texts = |shown| -> Vec<String> {
-            nodes(&bar, None, shown, 0)
+            nodes(&bar, None, shown, 0, true)
                 .iter()
                 .flat_map(Node::texts)
                 .map(str::to_owned)
@@ -315,7 +346,7 @@ mod tests {
     #[test]
     fn each_button_has_a_key_and_each_bookmark_has_a_channel() {
         let bar = ungrouped(&["1/2/a", "1/3/b"]);
-        let nodes = nodes(&bar, None, None, 40);
+        let nodes = nodes(&bar, None, None, 40, true);
         let keys: Vec<usize> = nodes
             .iter()
             .flat_map(Node::presses)
@@ -340,7 +371,7 @@ mod tests {
         ))
         .unwrap();
         let keys = |group| {
-            nodes(&bar, group, None, 0)
+            nodes(&bar, group, None, 0, true)
                 .iter()
                 .flat_map(Node::presses)
                 .map(|p| p.key)
@@ -353,5 +384,36 @@ mod tests {
         assert_eq!(keys(None), [0, GROUP_KEYS, GROUP_KEYS + 1, 1, 2, 3]);
         assert_eq!(bar.channel_at(3, Some("DMs")), Some(4));
         assert_eq!(bar.channel_at(1, Some("DMs")), None);
+    }
+
+    #[test]
+    fn nested_group_names_remain_distinguishable() {
+        let bar = bar_of(&config(r#"
+            [plugins.channel_tabs]
+            enabled = true
+            bookmarkGroups = ["Длинное название проекта / Design = 2", "Длинное название проекта / Releases = 3"]
+        "#)).unwrap();
+        let labels = |full| {
+            nodes(&bar, None, None, 0, full)
+                .iter()
+                .flat_map(Node::texts)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            &labels(true)[1..],
+            [
+                "▸ Длинное название проекта / Design",
+                "▸ Длинное название проекта / Releases",
+            ]
+        );
+        let short = labels(false);
+        assert!(short[1].ends_with("Design"));
+        assert!(short[2].ends_with("Releases"));
+        assert!(
+            short[1..]
+                .iter()
+                .all(|text| text.chars().count() <= LABEL + 2)
+        );
     }
 }

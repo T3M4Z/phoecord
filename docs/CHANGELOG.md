@@ -14,6 +14,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 ### Fixed
 
 - ChannelTabs opens bookmarks by channel ID. When bookmark settings reload, clicks on the previous bar are ignored until the updated bar is drawn.
+- The scrolling ChannelTabs bookmark bar shows the full names of groups, so imported subgroups with the same parent remain distinguishable.
 
 ## [1.6.12] - 2026-12-28
 
