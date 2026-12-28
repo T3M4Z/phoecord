@@ -27,7 +27,9 @@ Enter an existing group's full name as **Group to show on startup** if you want 
 
 ## Bring bookmarks over from RC18
 
-With Python 3.11 or later, give the migration tool one RC18 version 9 session or export JSON and the current PhoeCord config. It prints bookmark settings for review and leaves both input files intact.
+In RC18, open the ChannelTabs hub and choose **Export workspace data**. The export is saved as `<account>.export.json` in `plugins/channel_tabs` under the old PhoeCord data directory. An existing `<account>.json` session from that directory works too. Run `phoecord paths` from the current installation to locate the destination `config.toml`.
+
+With Python 3.11 or later, give the migration tool the version 9 JSON and the current config. It prints bookmark settings for review and leaves both input files intact.
 
 ```sh
 python scripts/migrate_channel_tabs_rc18.py rc18.export.json --config config.toml --include-tabs
