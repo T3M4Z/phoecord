@@ -9,6 +9,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - ChannelTabs can filter the bookmark bar by named groups. Each group lists channel IDs in display order. The bar supports up to 96 bookmarks.
 - When migrating RC18 bookmarks, each parent group includes its subgroups' bookmarks in their original order.
 - ChannelTabs accepts copied Discord links in bookmark and group settings. A message link bookmarks its channel.
+- The ChannelTabs RC18 converter can generate a file for PhoeCord's existing plugin-list import, with a preview of the bookmark changes.
 
 ### Fixed
 

@@ -167,6 +167,11 @@ def main():
     parser.add_argument("session", type=Path, help="RC18 session or export JSON")
     parser.add_argument("--config", type=Path, help="Current PhoeCord config.toml to merge from")
     parser.add_argument("--include-tabs", action="store_true", help="Save old tabs as bookmarks")
+    parser.add_argument(
+        "--plugin-list", action="store_true",
+        help="Print a file for PhoeCord's plugin-list import instead of two config settings",
+    )
+    parser.add_argument("--output", type=Path, help="Write UTF-8 output to a new file")
     args = parser.parse_args()
     try:
         with args.session.open("rb") as file:
@@ -179,10 +184,19 @@ def main():
             with args.config.open("rb") as file:
                 existing = tomllib.load(file).get("plugins", {}).get("channel_tabs", {})
         values = convert(session, existing, args.include_tabs)
-        sys.stdout.reconfigure(encoding="utf-8")
+        lines = []
+        if args.plugin_list:
+            lines.extend(["phoecord_plugins = 1", "", "[plugins.channel_tabs]"])
         for key, items in values.items():
             literal = json.dumps(items, ensure_ascii=False).replace("\x7f", r"\u007f")
-            print(f"{key} = {literal}")
+            lines.append(f"{key} = {literal}")
+        text = "\n".join(lines) + "\n"
+        if args.output is None:
+            sys.stdout.reconfigure(encoding="utf-8")
+            sys.stdout.write(text)
+        else:
+            with args.output.open("x", encoding="utf-8") as file:
+                file.write(text)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         parser.exit(1, f"Could not convert ChannelTabs settings: {error}\n")
 

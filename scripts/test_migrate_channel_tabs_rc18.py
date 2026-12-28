@@ -43,6 +43,20 @@ class Migration(unittest.TestCase):
                 check=True, capture_output=True, encoding="utf-8",
             )
             settings = tomllib.loads(result.stdout)
+            output = Path(directory) / "channel-tabs-import.toml"
+            command = [
+                sys.executable, str(tool), str(export), "--config", str(config),
+                "--include-tabs", "--plugin-list", "--output", str(output),
+            ]
+            subprocess.run(command, check=True, capture_output=True)
+            saved = output.read_text(encoding="utf-8")
+            self.assertEqual(tomllib.loads(saved), {
+                "phoecord_plugins": 1,
+                "plugins": {"channel_tabs": settings},
+            })
+            retry = subprocess.run(command, capture_output=True)
+            self.assertNotEqual(retry.returncode, 0)
+            self.assertEqual(output.read_text(encoding="utf-8"), saved)
         self.assertEqual(settings["bookmarks"], [
             "https://discord.com/channels/1/2 | Keep this name", "@me/3", "1/5", "@me/4",
         ])

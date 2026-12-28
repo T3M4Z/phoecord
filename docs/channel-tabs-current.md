@@ -30,6 +30,13 @@ python scripts/migrate_channel_tabs_rc18.py rc18.export.json --config config.tom
 
 Back up the current config, then replace the `bookmarks` and `bookmarkGroups` rows under `[plugins.channel_tabs]` with the printed settings. If the file uses `bookmark_groups`, replace that row with `bookmarkGroups`. Existing bookmark names and groups are kept. Each parent group includes the bookmarks from its subgroups in their original order. Subgroups can also be opened separately under their full path. Imported bookmarks use channel IDs as labels until renamed.
 
+You can also import the settings through PhoeCord. Generate a plugin-list file against the config you plan to import into, then use **Import list** on the Plugins page or the CLI command below. PhoeCord previews the changes before saving and keeps the plugin's current enabled state and bookmark bar preference.
+
+```sh
+python scripts/migrate_channel_tabs_rc18.py rc18.export.json --config config.toml --include-tabs --plugin-list --output channel-tabs-import.toml
+phoecord plugins import channel-tabs-import.toml
+```
+
 The optional `--include-tabs` flag saves RC18 tab destinations as bookmark groups by workspace. Open those destinations from the bar to rebuild a tab session in Phoenix. The old selected tab, pinned and minimized state, scroll positions, drafts, shortcut settings and group appearance stay in RC18. Use an export from your own account, since the current bookmark settings are shared by the installation. If the merged data exceeds the bar's limits, the converter exits without printing settings.
 
 ## Check in Windows Phoenix
