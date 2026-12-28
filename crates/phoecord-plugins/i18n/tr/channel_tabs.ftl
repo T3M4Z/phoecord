@@ -5,6 +5,13 @@ channel_tabs-no-channel = Önce bir kanal ya da direkt mesaj aç.
 channel_tabs-full = En fazla { $max } yer imi sığar. Önce birini kaldır.
 channel_tabs-not-saved = Yer imi kaydedilmedi: { $error }
 channel_tabs-not-opened = Yer imi açılmadı: { $error }
+channel_tabs-groups-title = Yer imi grupları
+channel_tabs-bookmark-first = Kanalı bir gruba eklemeden önce yıldızla işaretle.
+channel_tabs-groups-empty = Önce ChannelTabs ayarlarında bir yer imi grubu oluştur ve ad ver.
+channel_tabs-groups-instructions = Bu yer imini eklemek veya kaldırmak için bir gruba tıkla. Vurgulanan gruplar bu yer imini zaten içeriyor.
+channel_tabs-groups-not-saved = Grup değiştirilemedi. Grubun ve yer iminin hâlâ var olduğunu ve grupta yer olduğunu kontrol et.
+channel_tabs-groups-no-window = Yer imi grubu düzenleyicisi açılamadı. Grupları ChannelTabs ayarlarından düzenleyebilirsin.
+channel_tabs-close = Kapat
 
 # Ayar etiketleri
 setting-channel-tabs-bookmark-bar = Yer imi çubuğunu göster

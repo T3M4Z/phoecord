@@ -1,6 +1,6 @@
 # ChannelTabs on current PhoeCord
 
-This integration includes upstream PhoeCord [v1.6.12](https://github.com/Nanda070/phoecord/releases/tag/v1.6.12). The existing `channel_tabs` plugin enables Phoenix's own channel tabs and draws a bookmark bar. Phoenix handles tab clicks, scroll positions and drafts.
+This integration includes upstream PhoeCord [v1.6.13](https://github.com/Nanda070/phoecord/releases/tag/v1.6.13). The existing `channel_tabs` plugin enables Phoenix's own channel tabs and draws a bookmark bar. Phoenix handles tab clicks, scroll positions and drafts.
 
 Windows builds of this branch use the upstream installer workflow. Before each build, CI resolves the latest stable release from `Nanda070/phoecord` and checks that its release commit is an ancestor of the build. When a new release is available, update the integration branch to that tag and run the checks with the integration changes in place. Before packaging, CI tests ChannelTabs and imports a converted RC18 file with the built CLI in an isolated profile.
 
@@ -49,3 +49,4 @@ The optional `--include-tabs` flag saves RC18 tab destinations as bookmark group
 1. Enable ChannelTabs and restart Phoenix. Ctrl-click a server channel and a direct message. Switch between their tabs and confirm each keeps its own draft.
 2. Select an imported parent group. Confirm its direct bookmarks and the bookmarks in its subgroups appear in order. Select a subgroup to see its bookmarks separately.
 3. Open a bookmark in each group and confirm it leads to the expected channel or DM. Click the selected group again to show all bookmarks.
+4. Open a starred channel or DM and click **Bookmark groups**. Add it to a group, then remove it. Confirm the group changes and the bookmark remains in the full list.

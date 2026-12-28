@@ -5,6 +5,13 @@ channel_tabs-no-channel = Primero abre un canal o un mensaje directo.
 channel_tabs-full = Caben { $max } marcadores. Quita uno primero.
 channel_tabs-not-saved = No se guardó el marcador: { $error }
 channel_tabs-not-opened = No se abrió el marcador: { $error }
+channel_tabs-groups-title = Grupos de marcadores
+channel_tabs-bookmark-first = Marca el canal con la estrella antes de añadirlo a un grupo.
+channel_tabs-groups-empty = Crea primero un grupo de marcadores con nombre en los ajustes de ChannelTabs.
+channel_tabs-groups-instructions = Haz clic en un grupo para añadir o quitar este marcador. Los grupos resaltados ya lo incluyen.
+channel_tabs-groups-not-saved = No se pudo editar el grupo. Comprueba que el grupo y el marcador aún existen y que queda espacio en el grupo.
+channel_tabs-groups-no-window = No se pudo abrir el editor de grupos. Puedes editar los grupos en los ajustes de ChannelTabs.
+channel_tabs-close = Cerrar
 
 # Etiquetas de los ajustes
 setting-channel-tabs-bookmark-bar = Mostrar la barra de marcadores
