@@ -10,6 +10,7 @@ on:
       - 'Cargo.*'
       - 'crates/**'
       - 'scripts/package/**'
+      - 'scripts/*migrate_channel_tabs_rc18.py'
 
 permissions:
   contents: read
@@ -40,6 +41,8 @@ jobs:
             exit 1
           fi
           echo "Based on upstream PhoeCord $tag ($upstream)."
+      - name: Test RC18 bookmark migration
+        run: python3 -B scripts/test_migrate_channel_tabs_rc18.py
 
   windows:
     name: Build and verify Windows installer

@@ -1,7 +1,33 @@
 # ChannelTabs on current PhoeCord
 
-This integration branch starts at upstream PhoeCord [v1.6.7](https://github.com/Nanda070/phoecord/releases/tag/v1.6.7). The upstream `channel_tabs` plugin enables Phoenix's own channel tabs and draws a separate bookmark bar. Its plugin ID stays `channel_tabs`.
+This integration includes upstream PhoeCord [v1.6.11](https://github.com/Nanda070/phoecord/releases/tag/v1.6.11). The existing `channel_tabs` plugin enables Phoenix's own channel tabs and draws a bookmark bar. Phoenix handles tab clicks, scroll positions and drafts.
 
 Windows builds of this branch use the upstream installer workflow. Before each build, CI resolves the latest stable release from `Nanda070/phoecord` and checks that its release commit is an ancestor of the build. When a new release is available, update the integration branch to that tag and run the checks with the integration changes in place. The build runs the ChannelTabs and bookmark bar tests before packaging.
 
 The [RC18 acceptance record](https://github.com/T3M4Z/phoecord/blob/feat/channel-tabs-rc18/docs/channel-tabs-rc18/INTEGRATION-RU.md) covers the separate tab strip on PhoeCord 1.4.0. Its final v9 report showed both menu entries and a failed Ctrl-click. The native tabs and their row clicks use Phoenix's implementation.
+
+## Bookmark groups
+
+Edit **Bookmark groups** in ChannelTabs settings. Each row has a name and a list of IDs from the existing bookmarks. Click a group name on the bar to show its bookmarks in group order. Click it again to see every bookmark.
+
+```toml
+[plugins.channel_tabs]
+enabled = true
+bookmarkBar = true
+bookmarks = ["101/201/General", "101/202/Releases", "@me/203/Friend"]
+bookmarkGroups = ["Work = 202, 201", "Direct messages = 203"]
+```
+
+The config supports up to 96 bookmarks and 32 groups. Membership follows the channel ID, so editing a bookmark name or moving it in the main list preserves its membership. A newly starred bookmark appears in the full list and joins a group when its ID is added to that group's setting.
+
+## Bring bookmarks over from RC18
+
+With Python 3.11 or later, give the migration tool one RC18 version 9 session or export JSON and the current PhoeCord config. It prints two settings for review and leaves both input files intact.
+
+```sh
+python scripts/migrate_channel_tabs_rc18.py rc18.export.json --config config.toml --include-tabs
+```
+
+Back up the current config, then replace the `bookmarks` and `bookmarkGroups` rows under `[plugins.channel_tabs]` with the printed settings. If the file uses `bookmark_groups`, replace that row with `bookmarkGroups`. Existing bookmark names and groups are kept. Nested RC18 groups become named groups using their full paths. Imported bookmarks use channel IDs as labels until renamed.
+
+The optional `--include-tabs` flag saves RC18 tab destinations as bookmark groups by workspace. Open those destinations from the bar to rebuild a tab session in Phoenix. The old selected tab, pinned and minimized state, scroll positions, drafts, shortcut settings and group appearance stay in RC18. Use an export from your own account, since the current bookmark settings are shared by the installation. If the merged data exceeds the bar's limits, the converter exits without printing settings.
