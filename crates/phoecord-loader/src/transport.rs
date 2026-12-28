@@ -309,6 +309,11 @@ impl InProcessTransport {
         self.hooks.engine().menu_items()
     }
 
+    /// The parts of Discord's window the plugins hide.
+    pub fn hidden_parts(&self) -> Vec<String> {
+        self.hooks.engine().hidden_parts()
+    }
+
     /// A click on a plugin's menu entry: runs it and delivers what it queues.
     pub fn menu_action(
         &self,

@@ -13,7 +13,7 @@
 //! Newer desktop builds also pass `&mut App` to `img` after the string, which
 //! it looks a global up in, so callers have to pass one.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::{arm64::Insn, image::Image};
 
@@ -27,7 +27,8 @@ use crate::{
 
 /// Callers passing `img(&str)` an asset path, 26 to 30 on Windows, Linux and
 /// macOS builds so far; 6 on Canary 2.0.101987, which moved the rest to an
-/// `img(&str, cx)` that builds the element one call further down.
+/// `img(&str, cx)` that builds the element one call further down. Counted over
+/// all copies of it ([`joined_copies`]): 5 on Canary 2.0.102250.
 const MIN_PATH_SITES: usize = 5;
 
 /// Callers of `img(&str)` that move the `Img` into `into_any_element`: 3 on
@@ -69,7 +70,11 @@ pub fn img_builders(ix: &Index<'_>, interactivity: usize) -> Found<ImgBuilders> 
     let isa = ix.isa;
     let out = isa.slot().ok_or("no return slot register")?;
     let ptr = isa.slot_arg(0).ok_or("no first argument register")?;
-    let (new, callers) = img_new(ix, interactivity)?;
+    let ImgNew {
+        new,
+        copies,
+        callers,
+    } = img_new(ix, interactivity)?;
 
     // `into_any_element` copies the element into its frame and hands the copy
     // on, where a style setter copies it straight into its result.
@@ -143,7 +148,7 @@ pub fn img_builders(ix: &Index<'_>, interactivity: usize) -> Found<ImgBuilders> 
                 return;
             }
             match (regs[usize::from(out)], regs[usize::from(ptr)]) {
-                (Val::Stack(slot), _) if callee == new => held.push(slot),
+                (Val::Stack(slot), _) if copies.contains(&callee) => held.push(slot),
                 (Val::Stack(slot), Val::Stack(from)) if held.contains(&from) => held.push(slot),
                 // On x86 the return slot is also `self`, so only arm64's `x8`
                 // tells a new object built into a held slot from a method on it.
@@ -425,24 +430,36 @@ fn x86_bytes_read_reg(code: &[u8], ip: u64, reg: Reg) -> bool {
         })
 }
 
+/// Whether the `size` bytes at `target` are the path of a bundled picture.
+pub(crate) fn asset_path(ix: &Index<'_>, target: usize, size: u64) -> bool {
+    let Ok(size) = usize::try_from(size) else {
+        return false;
+    };
+    (5..=MAX_PATH).contains(&size)
+        && ix.image.read(target, size).is_some_and(|path| {
+            (path.ends_with(b".svg") || path.ends_with(b".png"))
+                && path
+                    .iter()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"/._-".contains(byte))
+        })
+}
+
+/// What [`img_new`] finds.
+struct ImgNew {
+    /// `img(&str)`, the copy of it most functions call.
+    new: usize,
+    /// Every copy of it, `new` among them.
+    copies: Vec<usize>,
+    /// The functions passing any of them an asset path.
+    callers: Vec<usize>,
+}
+
 /// `img(&str)` and the functions passing it an asset path.
-fn img_new(ix: &Index<'_>, interactivity: usize) -> Found<(usize, Vec<usize>)> {
+fn img_new(ix: &Index<'_>, interactivity: usize) -> Found<ImgNew> {
     let isa = ix.isa;
     let ptr = isa.slot_arg(0).ok_or("no first argument register")?;
     let len = isa.slot_arg(1).ok_or("no second argument register")?;
-    let asset_path = |target: usize, size: u64| {
-        let Ok(size) = usize::try_from(size) else {
-            return false;
-        };
-        (5..=MAX_PATH).contains(&size)
-            && ix.image.read(target, size).is_some_and(|path| {
-                (path.ends_with(b".svg") || path.ends_with(b".png"))
-                    && path
-                        .iter()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"/._-".contains(byte))
-            })
-    };
-    let mut path_sites = HashMap::<usize, Vec<usize>>::new();
+    let mut path_sites = BTreeMap::<usize, Vec<usize>>::new();
     for needle in [&b".svg"[..], b".png"] {
         for func in ix.literal(needle).iter() {
             let steps = func.flat_steps();
@@ -450,7 +467,7 @@ fn img_new(ix: &Index<'_>, interactivity: usize) -> Found<(usize, Vec<usize>)> {
                 if let Op::Call(callee) = step.op
                     && let (Val::Addr(target), Val::Imm(size)) =
                         (regs[usize::from(ptr)], regs[usize::from(len)])
-                    && asset_path(target, size)
+                    && asset_path(ix, target, size)
                 {
                     path_sites.entry(callee).or_default().push(func.start);
                 }
@@ -465,18 +482,46 @@ fn img_new(ix: &Index<'_>, interactivity: usize) -> Found<(usize, Vec<usize>)> {
             })
         })
     };
-    let builders = path_sites
-        .into_iter()
-        .map(|(callee, mut callers)| {
-            callers.sort_unstable();
-            callers.dedup();
-            (callee, callers)
-        })
-        .filter(|(callee, callers)| {
-            callers.len() >= MIN_PATH_SITES && copies_interactivity(*callee)
-        })
-        .map(|(callee, callers)| (callers.len(), (callee, callers)));
+    path_sites.retain(|&callee, callers| {
+        callers.sort_unstable();
+        callers.dedup();
+        copies_interactivity(callee)
+    });
+    let builders = joined_copies(path_sites, |first, second| {
+        super::rows::same_code(ix, first, second)
+    })
+    .into_iter()
+    .filter(|found| found.callers.len() >= MIN_PATH_SITES)
+    .map(|found| (found.callers.len(), found));
     super::busiest("the element builder that takes asset paths", builders)
+}
+
+/// The builders of `sites` (each with the functions calling it) with the copies of one function
+/// taken for one: Canary 2.0.102250 links `img(&str)` twice on every system, instruction for instruction and with
+/// the same callees, and splits its few callers between the two.
+fn joined_copies(
+    sites: BTreeMap<usize, Vec<usize>>,
+    same: impl Fn(usize, usize) -> bool,
+) -> Vec<ImgNew> {
+    let mut ranked = sites.into_iter().collect::<Vec<_>>();
+    // Stable, so of two copies called as often the lower address stands for both.
+    ranked.sort_by_key(|(_, callers)| std::cmp::Reverse(callers.len()));
+    let mut found = Vec::<ImgNew>::new();
+    for (callee, callers) in ranked {
+        if let Some(first) = found.iter_mut().find(|first| same(first.new, callee)) {
+            first.copies.push(callee);
+            first.callers.extend(callers);
+            first.callers.sort_unstable();
+            first.callers.dedup();
+        } else {
+            found.push(ImgNew {
+                new: callee,
+                copies: vec![callee],
+                callers,
+            });
+        }
+    }
+    found
 }
 
 /// The type name the image element's `into_any_element` loads (#438).
@@ -494,7 +539,10 @@ pub fn image_into_any(ix: &Index<'_>) -> Found<(usize, usize)> {
 mod tests {
     use crate::arm64::Insn;
 
-    use super::{inline_state, moved_to, reads_before_writing, square_setter, x86_bytes_read_reg};
+    use super::{
+        inline_state, joined_copies, moved_to, reads_before_writing, square_setter,
+        x86_bytes_read_reg,
+    };
     use crate::index::{
         Isa, Native, Op, Step, Value,
         flow::{self, Val},
@@ -586,6 +634,29 @@ mod tests {
         assert!(!square_setter(&setter, 0x560, 0x420));
         setter[4] = store(3, 0x1f0);
         assert!(!square_setter(&setter, 0x560, 0x410));
+    }
+
+    #[test]
+    fn the_callers_of_two_copies_of_one_builder_are_counted_together() {
+        // The builders at 10h and 30h are one function linked twice, 20h is another.
+        let sites = [
+            (0x10, vec![1, 2]),
+            (0x20, vec![3, 4, 5, 6]),
+            (0x30, vec![2, 7, 8]),
+        ];
+        let same = |first: usize, second: usize| first + second == 0x40;
+        let found = joined_copies(sites.into(), same);
+        let found = found
+            .iter()
+            .map(|f| (f.new, &f.copies[..], &f.callers[..]))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            [
+                (0x20, &[0x20][..], &[3, 4, 5, 6][..]),
+                (0x30, &[0x30, 0x10][..], &[1, 2, 7, 8][..]),
+            ]
+        );
     }
 
     #[test]

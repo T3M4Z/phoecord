@@ -41,6 +41,10 @@ pub type Sink = Arc<dyn Fn(String) + Send + Sync>;
 /// to run one. [`crate::Proxy`] is the real one; set it with [`set_ui`] before [`spawn`].
 pub trait UiHost: Send + Sync {
     fn menu_items(&self) -> Vec<ipc::MenuItem>;
+    /// The parts of Discord's window the plugins hide.
+    fn hidden_parts(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// The account the gateway's `READY` named.
     fn account_id(&self) -> Option<u64> {
         None
@@ -416,6 +420,12 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     break format!("write failed: {e}");
                 }
             }
+            Msg::PartsGet { id } => {
+                let parts = UI.get().map(|ui| ui.hidden_parts()).unwrap_or_default();
+                if let Err(e) = reply_to(&mut writer, &Msg::PartsHidden { id, parts }) {
+                    break format!("write failed: {e}");
+                }
+            }
             Msg::MenuGet { id } => {
                 let items = UI.get().map(|ui| ui.menu_items()).unwrap_or_default();
                 if let Err(e) = reply_to(&mut writer, &Msg::MenuItems { id, items }) {
@@ -650,6 +660,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
                 }
             }
             Msg::MenuItems { .. }
+            | Msg::PartsHidden { .. }
             | Msg::PluginsList { .. }
             | Msg::AccountValue { .. }
             | Msg::NamesValue { .. }
@@ -1953,6 +1964,9 @@ mod tests {
                 .push(format!("{plugin}/{entry} {} {ch} {m}", c.menu));
             Ok(())
         }
+        fn hidden_parts(&self) -> Vec<String> {
+            vec!["gif".into()]
+        }
         fn plugins(&self) -> Vec<ipc::PluginInfo> {
             vec![ipc::PluginInfo {
                 id: "view_raw".into(),
@@ -1984,6 +1998,7 @@ mod tests {
             script(&[
                 Msg::MenuGet { id: 3 },
                 Msg::PluginsGet { id: 4 },
+                Msg::PartsGet { id: 5 },
                 ipc::menu_action(
                     "view_raw",
                     "view_raw",
@@ -2009,6 +2024,10 @@ mod tests {
                     id: 4,
                     plugins: fake.plugins(),
                     more: false
+                },
+                Msg::PartsHidden {
+                    id: 5,
+                    parts: vec!["gif".into()]
                 }
             ]
         );

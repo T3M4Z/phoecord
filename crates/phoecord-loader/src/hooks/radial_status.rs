@@ -563,6 +563,123 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for SharedBubble<M> {
     }
 }
 
+/// The status bubble's tail where the bubble is no component of its own (Canary 2.0.102250 and
+/// later, so [`BubbleHook`] has no render to run after): one function, `box(&mut props, cx) ->
+/// node` (sigs' `status_bubble_box`), makes the bubble's box with the small circles as children
+/// placed outside of it. The detour lets it run and gives the node it returns the clip the older
+/// builds' hook puts around the bubble: what lies outside of the box is not drawn. The style is
+/// reached through the client's own `style_mut`, the call every node style setter starts with,
+/// which StaffTags uses too (`hooks::member_nodes`). Nothing is made, taken or dropped: the
+/// arguments go on as they came, and the one node comes back.
+///
+/// The client makes the bubble of its other profile views with the same function, so they lose
+/// the circles too.
+pub mod bubble_box {
+    use crate::hook::{HookError, HookSet};
+    use crate::hooks::guard::{Breaker, LogFn};
+    use crate::hooks::style::{self, Style};
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// `box(&mut props, cx) -> node`, the client's boxed node.
+    type BoxFn = unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) -> *mut c_void;
+    /// `style_mut(&mut node) -> *mut StyleRefinement`.
+    pub(super) type StyleMutFn = unsafe extern "C" fn(*mut *mut c_void) -> *mut u8;
+
+    struct State {
+        original: BoxFn,
+        style_mut: StyleMutFn,
+        log: LogFn,
+        breaker: Breaker,
+        said: AtomicBool,
+    }
+
+    static STATE: OnceLock<State> = OnceLock::new();
+
+    /// Adds the detour over the box builder at `target` to `set` (installed with the set).
+    ///
+    /// # Safety
+    /// `target` and `style_mut` must be the functions the structural locators found in this
+    /// image (`status_bubble_box`, the member nodes' `style`), with the signatures of [`BoxFn`]
+    /// and [`StyleMutFn`], and the style's layout must be confirmed on it (`element_layout`).
+    pub unsafe fn prepare(
+        set: &mut HookSet,
+        target: usize,
+        style_mut: usize,
+        log: LogFn,
+    ) -> Result<(), HookError> {
+        if STATE.get().is_some() {
+            return Err(HookError::Detour("status bubble already prepared".into()));
+        }
+        // SAFETY: forwarded from the caller's contract; the detour has the signature and ABI of
+        // the function it replaces.
+        let hook = unsafe { set.add(target as *const (), detour as BoxFn as *const ()) }?;
+        // SAFETY: the trampoline runs the original with its own signature; `style_mut` is the
+        // client's function of that signature.
+        let state = unsafe {
+            State {
+                original: std::mem::transmute::<*const (), BoxFn>(hook.original()),
+                style_mut: std::mem::transmute::<usize, StyleMutFn>(style_mut),
+                log,
+                breaker: Breaker::new("status_bubble_box"),
+                said: AtomicBool::new(false),
+            }
+        };
+        let _ = STATE.set(state);
+        Ok(())
+    }
+
+    /// Lets nothing outside of `node` be drawn. `false` when it has an overflow of its own, which
+    /// stays.
+    ///
+    /// # Safety
+    /// `node` holds a live node of the client that only the caller has, `style_mut` is its
+    /// function, and the style has the layout `style::write` asks for.
+    pub(super) unsafe fn clip(node: &mut *mut c_void, style_mut: StyleMutFn) -> bool {
+        if node.is_null() {
+            return false;
+        }
+        let clip = Style {
+            clip: true,
+            ..Style::default()
+        };
+        // SAFETY: the caller's contract; the style belongs to the node and is written before
+        // anything else sees it.
+        unsafe {
+            let into = style_mut(node);
+            !into.is_null() && style::write(into, &clip)
+        }
+    }
+
+    unsafe extern "C-unwind" fn detour(props: *mut c_void, cx: *mut c_void) -> *mut c_void {
+        let Some(state) = STATE.get() else {
+            // The set is enabled after `prepare` has filled the state.
+            return std::ptr::null_mut();
+        };
+        // SAFETY: the client's own call, passed on unchanged.
+        let mut node = unsafe { (state.original)(props, cx) };
+        state.breaker.guard(
+            &state.log,
+            || (),
+            || {
+                // SAFETY: the node the client has just made and hands to its caller, on the
+                // thread that builds the tree.
+                let clipped = unsafe { clip(&mut node, state.style_mut) };
+                if !state.said.swap(true, Ordering::AcqRel) {
+                    (state.log)(if clipped {
+                        "radial status: the status bubble's tail hidden (its box clips, \
+                         status_bubble_box)"
+                    } else {
+                        "radial status: the status bubble's tail stays (its box took no clip)"
+                    });
+                }
+            },
+        );
+        node
+    }
+}
+
 /// The status dots drawn beside an avatar rather than by it (a profile's header, the DM rows, the
 /// member list's nodes on Stable 2.0.101321): each takes its place and size from one function,
 /// `metrics(out: &mut [f32; 5], size: u8, bool, bool) -> out` (sigs' `status_dot_metrics`): its
@@ -676,6 +793,51 @@ mod tests {
     use phoecord_plugins::radial_status::Tone;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn a_status_bubbles_box_clips_and_keeps_its_node() {
+        use std::ffi::c_void;
+
+        #[repr(C, align(8))]
+        #[derive(Clone, PartialEq, Debug)]
+        struct Refinement([u8; 0x280]);
+
+        fn unset() -> Refinement {
+            let mut style = Refinement([0; 0x280]);
+            // SAFETY: a zeroed style of the size `write` asks for.
+            unsafe { crate::hooks::style::stand_in::unset(style.0.as_mut_ptr()) };
+            style
+        }
+        /// The stand-in node is its own style.
+        unsafe extern "C" fn style_of(node: *mut *mut c_void) -> *mut u8 {
+            // SAFETY: the test hands in a pointer to its own node.
+            unsafe { (*node).cast() }
+        }
+        unsafe extern "C" fn no_style(_: *mut *mut c_void) -> *mut u8 {
+            std::ptr::null_mut()
+        }
+
+        let mut want = unset();
+        let style = Style {
+            clip: true,
+            ..Style::default()
+        };
+        // SAFETY: a style of the size and state `write` asks for.
+        assert!(unsafe { crate::hooks::style::write(want.0.as_mut_ptr(), &style) });
+        let mut made = unset();
+        let at: *mut c_void = made.0.as_mut_ptr().cast();
+        let mut node = at;
+        // SAFETY: `node` points at the stand-in style, which `style_of` hands out.
+        unsafe {
+            assert!(bubble_box::clip(&mut node, style_of));
+            assert_eq!((node, &made), (at, &want));
+            // An overflow the box already has stays; no style and no node are left alone.
+            assert!(!bubble_box::clip(&mut node, style_of));
+            assert!(!bubble_box::clip(&mut node, no_style));
+            assert!(!bubble_box::clip(&mut std::ptr::null_mut(), style_of));
+        }
+        assert_eq!(made, want);
+    }
 
     const LINK: &str = "https://cdn.discordapp.com/avatars/715548813896581222/a_0f9e.webp?size=40";
     const STATE: usize = 0x1000;

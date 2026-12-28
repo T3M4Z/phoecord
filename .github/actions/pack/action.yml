@@ -19,6 +19,12 @@ inputs:
   macos-sign-password:
     description: The password of macos-sign-p12
     default: ""
+  rpm-signing-key:
+    description: The armored OpenPGP private key for the .rpm (scripts/sign-rpm.sh); empty leaves it unsigned, and fails on a tag
+    default: ""
+  rpm-signing-passphrase:
+    description: The passphrase of rpm-signing-key
+    default: ""
 runs:
   using: composite
   steps:
@@ -98,6 +104,17 @@ runs:
         if rpm -qpR target/packages/*.rpm | grep -E '^lib(c|m|dl|log|android)\.so\('; then
           echo "::error::the .rpm asks for Android's libraries"; exit 1
         fi
+    # Before anything reads the file's bytes: the test install and SHA256SUMS below, and the
+    # release's own SHA256SUMS. The key is in this step's environment only.
+    - name: Sign the .rpm
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        RPM_SIGNING_KEY: ${{ inputs.rpm-signing-key }}
+        RPM_SIGNING_PASSPHRASE: ${{ inputs.rpm-signing-passphrase }}
+      run: |
+        command -v rpmsign >/dev/null || sudo apt-get install -y rpm
+        bash scripts/sign-rpm.sh target/packages/*.rpm
     - name: Check the loader is in the setup
       if: runner.os == 'Windows'
       shell: bash

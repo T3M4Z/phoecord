@@ -297,7 +297,8 @@ impl Effect {
         if hidden.has(Part::MessageButtons) {
             hide(
                 "#composer-scroller #gift, #composer-scroller #gif, #composer-scroller #sticker, \
-                 #composer-scroller #emoji, #composer-scroller #apps, #phoecord-chat-bar-buttons",
+                 #composer-scroller #emoji, #composer-scroller #apps, #phoecord-chat-bar-buttons, \
+                 #composer-scroller GiftIcon > div",
             );
         }
         if hidden.has(Part::TitleButtons) {

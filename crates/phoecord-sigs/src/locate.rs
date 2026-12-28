@@ -167,6 +167,8 @@ pub mod sounds;
 pub mod spotify;
 pub mod staff;
 #[cfg(desktop_locators)]
+pub mod status_bubble;
+#[cfg(desktop_locators)]
 pub mod sticker;
 #[cfg(desktop_locators)]
 pub mod stream;

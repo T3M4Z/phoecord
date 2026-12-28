@@ -127,6 +127,10 @@ pub fn confirm(c: &Candidate, ui: Ui<'_>) -> Confirm {
             strong: asks::is_strong(r),
         })
         .collect();
+    can.extend(c.asks.hide.iter().map(|h| Line {
+        text: hide_text(ui, h),
+        strong: false,
+    }));
     if can.is_empty() {
         can.push(Line {
             text: ui("gui-asks-can-nothing", &[]),
@@ -202,6 +206,7 @@ pub fn add_origin(
     let rights = new.asks.rights.iter();
     out.extend(rights.map(|r| line(right_text(ui, r), true)));
     out.extend(new.asks.fetch.iter().map(|h| line(plain(h), true)));
+    out.extend(new.asks.hide.iter().map(|h| line(hide_text(ui, h), true)));
 }
 
 /// The name of a place a package is from.
@@ -220,6 +225,11 @@ pub(super) fn right_text(ui: Ui<'_>, name: &str) -> String {
     let key = asks::right_key(name);
     let text = ui(&key, &[]);
     if text == key { name.to_string() } else { text }
+}
+
+/// The words for a part a package hides.
+fn hide_text(ui: Ui<'_>, name: &str) -> String {
+    ui(&asks::hide_key(name), &[("name", &plain(name))])
 }
 
 /// What the user is asked before package `id` (shown as `name`) is removed.
@@ -417,6 +427,38 @@ fetch = ["api.example.com"]
     }
 
     #[test]
+    fn the_dialog_says_what_a_package_hides_and_what_an_update_hides_more() {
+        let (t, s) = fixture();
+        let toml = |version: &str, hide: &str| {
+            format!(
+                "id = \"quiet\"\nname = \"Quiet\"\nversion = \"{version}\"\napi = 1\nhide = [{hide}]\n"
+            )
+        };
+        let c = staged(&s, t.path(), &toml("0.1.0", "\"gift\""));
+        let d = confirm(&c, &ui);
+        let can: Vec<&str> = d.can.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(can, ["gui-hide-gift{name=gift}"]);
+        s.commit(&c).unwrap();
+
+        std::fs::remove_dir_all(t.path().join("src-pkg")).unwrap();
+        let c = staged(&s, t.path(), &toml("0.2.0", "\"gift\", \"wardrobe\""));
+        let mut d = confirm(&c, &ui);
+        add_origin(&mut d, &s, &[], &c, &ui);
+        let said: Vec<(&str, bool)> = d
+            .origin
+            .iter()
+            .map(|l| (l.text.as_str(), l.strong))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("gui-source-new", true),
+                ("gui-hide-unknown{name=wardrobe}", true)
+            ]
+        );
+    }
+
+    #[test]
     fn install_switches_on_and_an_update_says_what_it_replaces() {
         let (t, s) = fixture();
         let c = staged(&s, t.path(), TOML);
@@ -530,6 +572,12 @@ fetch = ["api.example.com"]
             "gui-asks-can",
             "gui-asks-can-nothing",
             "gui-asks-connects",
+            "gui-hide-gift",
+            "gui-hide-gif",
+            "gui-hide-stickers",
+            "gui-hide-emoji",
+            "gui-hide-apps",
+            "gui-hide-unknown",
             "gui-event-rest-request",
             "gui-event-rest-response",
             "gui-event-dispatch",

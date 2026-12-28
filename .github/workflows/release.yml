@@ -4,8 +4,9 @@ name: Release
 # the native installers (.exe, .dmg, .deb, .rpm), the Windows zip and the command-line archives; then
 # this workflow writes SHA256SUMS over every file and leaves a draft GitHub release. The owner then
 # signs SHA256SUMS with the offline minisign key and publishes it (scripts/sign-release.ps1, audit A1
-# of 2.4.6); installed copies pick up only signed releases as an automatic update (2.4.5). No code
-# signing; CI uses only GITHUB_TOKEN and never sees the signing key.
+# of 2.4.6); installed copies pick up only signed releases as an automatic update (2.4.5). CI never
+# sees that key. It has two keys of its own, for the files themselves: the Mac app's certificate
+# and the .rpm's OpenPGP key (scripts/sign-rpm.sh, before SHA256SUMS; a tag fails without it).
 # `workflow_dispatch` with dry_run builds and checksums but publishes nothing.
 # A push to main (code, not docs or the site) runs the same build without publishing: it keeps the
 # Rust caches of package.yml warm on main, where a tag run can restore them
@@ -73,6 +74,15 @@ jobs:
               echo "::warning::crates/phoecord-installer/$key has no key yet"
             fi
           done
+      - name: The .rpm's public key is in the tree
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          # Told before the builds; scripts/sign-rpm.sh signs the .rpm and checks it against this file.
+          if [ ! -s packaging/phoecord-rpm.asc ]; then
+            echo "::error::packaging/phoecord-rpm.asc is missing: commit the public key before tagging (docs/RUNBOOK.md)"
+            exit 1
+          fi
 
   installers:
     name: installers
@@ -81,6 +91,8 @@ jobs:
     secrets:
       MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
       MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+      RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
+      RPM_SIGNING_PASSPHRASE: ${{ secrets.RPM_SIGNING_PASSPHRASE }}
 
   # Flow is a download of its own (docs/BYPASS-FLOW.md): nothing of it may be in the other files, and
   # what Windows Defender says about all of them is in the log.
@@ -176,7 +188,7 @@ jobs:
           - **Windows:** `PhoeCord_<version>_x64-setup.exe`.
           - **Mac with Apple Silicon (M1 and newer):** `PhoeCord_<version>_aarch64.dmg`. Intel Macs: build from source, no release build (since 0.10.1).
           - **Debian, Ubuntu, Mint:** `PhoeCord_<version>_amd64.deb` (`sudo apt install ./PhoeCord_<version>_amd64.deb`).
-          - **Fedora, openSUSE:** `PhoeCord_<version>_x86_64.rpm` (`sudo dnf install ./PhoeCord_<version>_x86_64.rpm`).
+          - **Fedora, openSUSE:** `PhoeCord_<version>_x86_64.rpm` (`sudo rpm --import https://phoecord.dev/phoecord-rpm.asc` once, then `sudo dnf install ./PhoeCord_<version>_x86_64.rpm`). Without the key: `sudo rpm -U --nosignature ./PhoeCord_<version>_x86_64.rpm`.
           - `phoecord-*` archives: the command-line tool, for advanced users and other Linux distributions. Most people want the installer above.
           - `phoecord-<version>-windows-x86_64.zip`: for PhoeCord Portable's launcher, not for people.
           - `phoecord-flow-<version>.zip`: fetched by PhoeCord itself when the experimental Flow is switched on, not for people.

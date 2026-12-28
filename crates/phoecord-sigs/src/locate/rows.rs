@@ -1225,9 +1225,12 @@ fn loaders<'ix>(ix: &'ix Index<'_>, anchors: &[usize]) -> Vec<Func<'ix>> {
     funcs
 }
 
-/// Whether x86 functions `first` and `second` run the same instructions up
-/// to their first `ret`. ELF builds keep a copy of `Div::child` per crate.
+/// Whether functions `first` and `second` run the same instructions up to
+/// their first `ret`. ELF builds keep a copy of `Div::child` per crate.
 pub(crate) fn same_code(ix: &Index<'_>, first: usize, second: usize) -> bool {
+    if ix.isa == Isa::Aarch64 {
+        return same_code_arm64(ix, first, second);
+    }
     let body = |start: usize| {
         let func = ix.func(start).ok()?;
         let steps = func.head(0x100);
@@ -1244,6 +1247,26 @@ pub(crate) fn same_code(ix: &Index<'_>, first: usize, second: usize) -> bool {
     };
     matches!(ix.isa, Isa::X86_64 { .. })
         && body(first).is_some_and(|steps| Some(steps) == body(second))
+}
+
+/// [`same_code`] on arm64: the same words, but for what an instruction reaches relative to itself,
+/// which has to be the same address.
+fn same_code_arm64(ix: &Index<'_>, first: usize, second: usize) -> bool {
+    let body = |start: usize| {
+        let func = ix.func(start).ok()?;
+        let steps = func.head(0x100);
+        let end = steps.iter().position(|step| step.op == Op::Ret)?;
+        let local = func.start..func.end;
+        steps[..end]
+            .iter()
+            .map(|step| match step.op {
+                Op::Call(_) | Op::Addr { .. } | Op::Global { .. } => Some((step.op, 0)),
+                Op::Jump(target) if !local.contains(&target) => Some((step.op, 0)),
+                _ => Some((Op::Other, ix.image.read_u32(step.at)?)),
+            })
+            .collect::<Option<Vec<_>>>()
+    };
+    body(first).is_some_and(|steps| Some(steps) == body(second))
 }
 
 fn decode(ix: &Index<'_>, step: &Step) -> Option<Instruction> {
@@ -1366,5 +1389,37 @@ mod tests {
         let mut apart = asked(Mnemonic::Je, 0x40);
         apart.swap(1, 2);
         assert_eq!(asked_before(&apart, 3), None);
+    }
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::same_code;
+    use crate::index::test_image::{BASE, arm64_functions};
+
+    /// `mov x2, #0x4f8; bl <callee>; cbz x0, +8; nop; ret` at word `at`.
+    fn body(at: u32, callee: u32) -> [u32; 5] {
+        let by = callee.wrapping_sub(at + 1) & 0x03FF_FFFF;
+        [
+            0xD280_9F02,
+            0x9400_0000 | by,
+            0xB400_0040,
+            0xD503_201F,
+            0xD65F_03C0,
+        ]
+    }
+
+    #[test]
+    fn arm64_copies_call_the_same_functions() {
+        // Three functions: the first two call the one at word 15, the third the one at 25.
+        let mut words = [body(0, 15), body(5, 15), body(10, 25)].concat();
+        words.extend([0xD503_201F; 9]);
+        words.push(0xD65F_03C0);
+        words.extend([0xD503_201F; 9]);
+        words.push(0xD65F_03C0);
+        arm64_functions(&words, &[0, 5, 10, 15, 25], |ix| {
+            assert!(same_code(ix, BASE, BASE + 5 * 4));
+            assert!(!same_code(ix, BASE, BASE + 10 * 4));
+        });
     }
 }

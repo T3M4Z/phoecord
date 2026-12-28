@@ -59,7 +59,7 @@ iced-x86 = { version = "1.21", default-features = false, features = ["std", "dec
 retour = { version = "0.3", default-features = false, optional = true }
 # The animated background's own Direct3D device and composition tree (`backdrop::layer`): the
 # interfaces only, the libraries' functions are looked up at run time.
-windows = { version = "0.61", features = [
+windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
@@ -70,7 +70,7 @@ windows = { version = "0.61", features = [
     "Win32_Graphics_Direct2D_Common",
     "Win32_Security",
 ], optional = true }
-windows-numerics = { version = "0.2", optional = true }
+windows-numerics = { version = "0.3", optional = true }
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     # `MultiByteToWideChar`: an ANSI environment block a portable client passes on.

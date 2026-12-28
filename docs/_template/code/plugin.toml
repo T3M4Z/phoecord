@@ -25,6 +25,9 @@ rights = ["kv", "notify"]
 # Outside hosts for the `fetch` right ("*.example.com" matches exactly one more label).
 # fetch = ["api.example.com"]
 
+# Parts of Discord hidden while the plugin is on: gift, gif, stickers, emoji, apps.
+# hide = ["gift"]
+
 # Message context menu entries (Phoenix). List "ui:menu_action" in `events` to receive the clicks.
 # [[menu]]
 # id = "example_action"          # snake_case, unique in the plugin

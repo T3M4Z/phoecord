@@ -339,17 +339,19 @@ fn field_gate(ix: &Index<'_>, steps: &[Step], publish_at: usize) -> Option<Found
         .iter()
         .take_while(|step| !flow::calls(step))
         .collect::<Vec<_>>();
-    let (at, offset) = window
+    let (at, offset, size) = window
         .iter()
         .enumerate()
         .find_map(|(at, step)| match step.op {
-            Op::Load { base, offset, .. } if !x86 && in_frame(base) => Some((at, offset)),
+            Op::Load {
+                base, offset, size, ..
+            } if !x86 && in_frame(base) => Some((at, offset, size)),
             Op::CmpMem {
                 base,
                 offset,
                 size: 1,
                 value: 0,
-            } if x86 && in_frame(base) => Some((at, offset)),
+            } if x86 && in_frame(base) => Some((at, offset, 1)),
             _ => None,
         })?;
     let branch = if x86 {
@@ -364,22 +366,15 @@ fn field_gate(ix: &Index<'_>, steps: &[Step], publish_at: usize) -> Option<Found
     let stores = steps
         .iter()
         .enumerate()
-        .filter(|(_, step)| {
-            matches!(step.op, Op::Store { base, offset: stored, .. }
-            if in_frame(base) && stored == offset)
-        })
+        .filter_map(|(at, step)| Some((at, step, slot_store(step, in_frame, offset, size)?)))
         .collect::<Vec<_>>();
-    let [(store_at, store)] = stores[..] else {
+    let [(store_at, store, value)] = stores[..] else {
         return Some(Err(format!(
             "the sidebar handle flag at sp+{offset:#x} has {} stores",
             stores.len()
         )));
     };
-    let Op::Store {
-        value: Value::Reg(held),
-        ..
-    } = store.op
-    else {
+    let Value::Reg(held) = value else {
         return Some(Err(format!(
             "the sidebar handle flag store {:#x} keeps no register",
             store.at
@@ -403,6 +398,38 @@ fn field_gate(ix: &Index<'_>, steps: &[Step], publish_at: usize) -> Option<Found
     // `mov wN, #1`.
     let set = 0x5280_0020 | u32::from(held);
     Some(CodePatch::at(ix, load.at, &set.to_le_bytes()))
+}
+
+/// What `step` stores in the frame slot at `offset`, alone or as one of a pair of values as large as
+/// the `size` bytes the slot is read by: macOS Canary 2.0.102242 stores the handle's flag together
+/// with the one beside it. The prologue saves its registers in larger pairs, before the frame is set.
+fn slot_store(
+    step: &Step,
+    in_frame: impl Fn(Reg) -> bool,
+    offset: isize,
+    size: u8,
+) -> Option<Value> {
+    match step.op {
+        Op::Store {
+            value,
+            base,
+            offset: stored,
+            ..
+        } if in_frame(base) && stored == offset => Some(value),
+        Op::StorePair {
+            values: [first, second],
+            base,
+            offset: stored,
+            size: each,
+        } if in_frame(base) && each == size => {
+            if stored == offset {
+                Some(Value::Reg(first))
+            } else {
+                (stored + isize::from(each) == offset).then_some(Value::Reg(second))
+            }
+        }
+        _ => None,
+    }
 }
 
 /// Sends the x86 test `cmp byte [flag], 0` and its branch down the covered
@@ -1462,5 +1489,44 @@ pub(super) mod tests {
         assert_eq!(read(&setter(0x50, 0xBA)), (None, vec![0x78]));
         // mov ecx, 0x78: no length in the third argument.
         assert_eq!(read(&setter(0x48, 0xB9)), (None, vec![]));
+    }
+}
+
+#[cfg(test)]
+mod pair_tests {
+    use super::field_gate;
+    use crate::index::test_image::{BASE, arm64};
+
+    #[test]
+    fn the_handles_flag_is_found_in_a_pair_of_stores() {
+        const NOP: u32 = 0xD503_201F;
+        let words = |pair: u32| {
+            [
+                0xA907_57F6, // stp x22, x21, [sp, #0x70], which the frame moves away from
+                0xD110_03FF, // sub sp, sp, #0x400
+                0x3946_7029, // ldrb w9, [x1, #0x19c]
+                0x3946_7428, // ldrb w8, [x1, #0x19d]
+                pair,
+                0x9400_0008, // bl publish
+                0xB940_7BE8, // ldr w8, [sp, #0x78]
+                0x3400_0048, // cbz w8, +8
+                NOP,
+                NOP,
+                NOP,
+                NOP,
+                0xD65F_03C0, // ret
+            ]
+        };
+        let gate = |pair: u32| {
+            arm64(&words(pair), |ix| {
+                let steps = ix.func(BASE).unwrap().steps();
+                field_gate(ix, &steps, BASE + 5 * 4).map(|gate| gate.map(|patch| patch.site))
+            })
+        };
+        // stp w8, w9, [sp, #0x74] keeps w9 in the slot, stp w8, w9, [sp, #0x78] w8.
+        assert_eq!(gate(0x290E_A7E8), Some(Ok(BASE + 2 * 4)));
+        assert_eq!(gate(0x290F_27E8), Some(Ok(BASE + 3 * 4)));
+        // stp w8, w9, [sp, #0x80]: nothing is kept there.
+        assert!(gate(0x2910_27E8).unwrap().is_err());
     }
 }

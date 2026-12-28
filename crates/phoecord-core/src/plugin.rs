@@ -64,6 +64,49 @@ pub enum Layer {
     Ui,
 }
 
+/// A part of Discord's window a plugin may ask to hide ([`Manifest::hide`]). Plugins know the
+/// names only: what is hidden for a name is the loader's business, so that a new Discord build
+/// breaks no plugin. A name, once here, stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum HidePart {
+    /// The Nitro gift button at the message box.
+    Gift,
+    /// The GIF button there.
+    Gif,
+    /// The sticker button there.
+    Stickers,
+    /// The emoji button there.
+    Emoji,
+    /// The apps button there.
+    Apps,
+}
+
+impl HidePart {
+    pub const ALL: [HidePart; 5] = [
+        HidePart::Gift,
+        HidePart::Gif,
+        HidePart::Stickers,
+        HidePart::Emoji,
+        HidePart::Apps,
+    ];
+
+    /// The name a plugin writes.
+    pub fn name(self) -> &'static str {
+        match self {
+            HidePart::Gift => "gift",
+            HidePart::Gif => "gif",
+            HidePart::Stickers => "stickers",
+            HidePart::Emoji => "emoji",
+            HidePart::Apps => "apps",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<HidePart> {
+        HidePart::ALL.into_iter().find(|p| p.name() == name)
+    }
+}
+
 /// What a plugin is, as read from its `plugin.toml` (or declared in code by built-in plugins).
 ///
 /// Built with [`Manifest::new`]; set the other public fields afterwards.
@@ -84,6 +127,10 @@ pub struct Manifest {
     /// Outside hosts `Host::fetch` may call: exact host names (no scheme or port), or a pattern
     /// `*.example.com` that matches exactly one more DNS label (see [`fetch_host_matches`]).
     pub fetch: Vec<String>,
+    /// Parts of Discord's window that are hidden while the plugin runs, by name ([`HidePart`]).
+    /// A name this version does not know is kept (a newer one may) and hides nothing. WASM
+    /// packages write `hide = [...]` in `plugin.toml`.
+    pub hide: Vec<String>,
     /// Entries the plugin adds to Phoenix's context menus (tasks 2.3.5, 2.3.11), each in the menu
     /// its [`MenuEntry::menu`] names. Clicking one delivers that menu's `UiEvent` (see
     /// [`MenuKind`]) with its [`MenuEntry::id`]. WASM packages declare them as `[[menu]]` in
@@ -118,6 +165,7 @@ impl Manifest {
             layers: vec![Layer::Network],
             api: API_VERSION,
             fetch: Vec::new(),
+            hide: Vec::new(),
             menu: Vec::new(),
             settings: Vec::new(),
             frames: Vec::new(),

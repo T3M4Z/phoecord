@@ -339,6 +339,9 @@ pub mod pending_redraw;
 #[cfg(feature = "dll")]
 pub mod picture_feed;
 pub mod plain_folder_icon;
+/// The parts of Discord's window that plugins hide, by element rules of PhoeCord's own.
+#[cfg(all(native_hooks, feature = "dll"))]
+pub mod plugin_parts;
 pub mod portable;
 /// Programs of the PC that a portable client starts (the browser) get the PC's own folders.
 #[cfg(windows)]

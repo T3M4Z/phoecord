@@ -664,7 +664,7 @@ pub fn prepare_linux_views(
     spotify_player_surface(&mut hooks, scan, base, log);
     panel_buttons_surface(&mut hooks, scan, base, log);
     avatar_surface(&mut hooks, scan, base, log);
-    radial_status_surface(&mut hooks, scan, base, log);
+    radial_status_surface(&mut hooks, Some(&mut *set), scan, base, log);
     role_button_surface(&mut hooks, scan, base, log);
     role_dots_surface(&mut hooks, scan, base, log);
     media_buttons_surface(&mut hooks, scan, base, log);
@@ -1717,9 +1717,11 @@ pub fn avatar_surface(
 /// start and the element and style functions are found; it hooks every closure that renders
 /// `Avatar` (`radial_status::VIEWS`: the `RefCell` one ViewIcons hooks and the two plain-cell
 /// ones the lists draw through on Windows Stable 2.0.101321). Without the avatar's status byte
-/// the ring is drawn and the client's dot stays.
+/// the ring is drawn and the client's dot stays. `set` is the hook set the caller holds and
+/// installs (Linux); without one the detours go into the global set at once.
 pub fn radial_status_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    set: Option<&mut crate::hook::HookSet>,
     scan: &crate::hooks::found::Scan<'_>,
     base: usize,
     log: &Logger,
@@ -1771,20 +1773,87 @@ pub fn radial_status_surface(
     let out: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
     radial_status_dots(base, log, out.clone());
-    log.log(
-        "radial status: the status bubble's tail is hidden on status_bubble_render and \
-         status_bubble_render_2",
-    );
-    // SAFETY: the builders are the client's own, and `add_bubble` puts the hook on the bubble's
-    // render closures only (sigs' `status_bubble_closures`); it writes only the element of the
-    // render it runs after.
-    unsafe {
-        radial_status::add_bubble(hooks, crate::hooks::ProcessMemory, builders, out.clone());
+    if !radial_status_bubble_box(set, base, log, out.clone()) {
+        log.log(
+            "radial status: the status bubble's tail is hidden on status_bubble_render and \
+             status_bubble_render_2",
+        );
+        // SAFETY: the builders are the client's own, and `add_bubble` puts the hook on the
+        // bubble's render closures only (sigs' `status_bubble_closures`); it writes only the
+        // element of the render it runs after.
+        unsafe {
+            radial_status::add_bubble(hooks, crate::hooks::ProcessMemory, builders, out.clone());
+        }
     }
     // SAFETY: the builders are the client's own, `add` puts the hook on `Avatar`'s render
     // closures only, and its writes go to the status byte of the avatar being rendered.
     unsafe {
         radial_status::add(hooks, crate::hooks::ProcessMemory, builders, status_at, out);
+    }
+}
+
+/// RadialStatus's hiding of the status bubble's tail where the bubble is no component (Canary
+/// 2.0.102250 and later): a detour over the builder of its box (sigs' `status_bubble_box`). On
+/// every build that has the component's render that one is hooked instead, and nothing is done
+/// here. The caller has the style's layout confirmed (`element_layout`). Returns whether the
+/// detour is in place.
+fn radial_status_bubble_box(
+    set: Option<&mut crate::hook::HookSet>,
+    base: usize,
+    log: &Logger,
+    out: crate::hooks::guard::LogFn,
+) -> bool {
+    let Some(found) = crate::structural::current() else {
+        return false;
+    };
+    if let Some(Ok(_)) = found.rva("status_bubble_render") {
+        return false;
+    }
+    let Some(Ok(target)) = found.rva("status_bubble_box") else {
+        return false;
+    };
+    let style_mut = crate::structural::layouts()
+        .and_then(|layouts| layouts.member_nodes.as_ref().ok())
+        .and_then(|nodes| nodes.style);
+    let Some(style_mut) = style_mut else {
+        log.log("radial status: the status bubble's box is found, but not the node style");
+        return false;
+    };
+    // SAFETY: both are the unique matches of their structural locators in this image, x86-64
+    // only: the box's builder was seen to take two arguments, and `style_mut` is the function the
+    // member rows' nodes are styled with.
+    let prepare = |set: &mut crate::hook::HookSet| unsafe {
+        crate::hooks::radial_status::bubble_box::prepare(
+            set,
+            base + target as usize,
+            base + style_mut,
+            out,
+        )
+    };
+    let added = match set {
+        Some(set) => prepare(set),
+        None => match crate::hook::global().lock() {
+            Ok(mut set) => set.install_new(prepare),
+            Err(_) => {
+                log.log("radial status: the status bubble's box not hooked (hook set poisoned)");
+                return false;
+            }
+        },
+    };
+    match added {
+        Ok(()) => {
+            log.log(&format!(
+                "radial status: the status bubble's tail is hidden on status_bubble_box (rva \
+                 {target:#x})"
+            ));
+            true
+        }
+        Err(e) => {
+            log.log(&format!(
+                "radial status: the status bubble's box not hooked ({e})"
+            ));
+            false
+        }
     }
 }
 

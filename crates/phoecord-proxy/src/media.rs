@@ -105,7 +105,7 @@ impl Spotify {
             Status::Paused => false,
             _ => return Ok(None),
         };
-        let track = self.session.TryGetMediaPropertiesAsync()?.get()?;
+        let track = self.session.TryGetMediaPropertiesAsync()?.join()?;
         Ok(Some((track.Title()?.to_string_lossy(), plays)))
     }
 }
@@ -120,7 +120,7 @@ impl Drop for Spotify {
 fn listen(timers: &Timers) -> Result<()> {
     let player = shared_player();
     let (news, heard) = channel();
-    let sessions = Sessions::RequestAsync()?.get()?;
+    let sessions = Sessions::RequestAsync()?.join()?;
     let of = news.clone();
     sessions.SessionsChanged(&TypedEventHandler::new(move |_, _| {
         let _ = of.send(News::Sessions);

@@ -192,6 +192,23 @@ export const PAGE: TPage = {
           `Для настроек, таймеров, лога и переводов права не нужны. Подробнее: [rights.md](${DOCS}/plugins/rights.md).`,
           `Ayarlar, zamanlayıcılar, günlük ve çeviriler izin istemez. Daha fazlası: [rights.md](${DOCS}/plugins/rights.md).`,
         ] },
+        { p: [
+          "A plugin can also hide parts of Discord while it is on. It only names them, with no code and no right: `hide = [\"gift\", \"apps\"]` in `plugin.toml`, or `@hide gift, apps` in a `.js` file. The install window says what is hidden, and an update that hides more asks first.",
+          "Плагин может и прятать части Discord, пока он включён. Он только называет их, без кода и без права: `hide = [\"gift\", \"apps\"]` в `plugin.toml` или `@hide gift, apps` в файле `.js`. Окно установки говорит, что будет скрыто, а обновление, которое скрывает больше, сначала спрашивает.",
+          "Bir eklenti, açıkken Discord'un bazı parçalarını da gizleyebilir. Yalnızca adlarını yazar, kod ve izin gerekmez: `plugin.toml` dosyasında `hide = [\"gift\", \"apps\"]` veya `.js` dosyasında `@hide gift, apps`. Kurulum penceresi neyin gizleneceğini söyler; daha fazlasını gizleyen bir güncelleme önce sorar.",
+        ] },
+        { table: { head: [["Name", "Имя", "Ad"], ["What it hides", "Что скрывает", "Neyi gizler"]], rows: [
+          ["`gift`", ["The Nitro gift button at the message box", "Кнопку подарка Nitro у поля сообщения", "Mesaj kutusundaki Nitro hediye düğmesini"]],
+          ["`gif`", ["The GIF button", "Кнопку GIF", "GIF düğmesini"]],
+          ["`stickers`", ["The sticker button", "Кнопку стикеров", "Çıkartma düğmesini"]],
+          ["`emoji`", ["The emoji button", "Кнопку эмодзи", "Emoji düğmesini"]],
+          ["`apps`", ["The apps button", "Кнопку приложений", "Uygulamalar düğmesini"]],
+        ] } },
+        { p: [
+          "It works on Windows, Linux and macOS on Apple Silicon. Where it can not, the plugin runs and the log says so. A name your user's PhoeCord does not know is left out and the rest runs. PhoeCord 1.6.11 and earlier do not install a plugin with `hide`.",
+          "Работает на Windows, Linux и macOS на Apple Silicon. Где не получается, плагин всё равно работает, а в лог пишется об этом. Имя, которого не знает PhoeCord пользователя, пропускается, остальное работает. PhoeCord 1.6.11 и старше плагин с `hide` не установит.",
+          "Windows, Linux ve Apple Silicon üzerinde macOS'ta çalışır. Yapılamadığı yerde eklenti yine çalışır ve bu günlüğe yazılır. Kullanıcının PhoeCord'unun bilmediği bir ad atlanır, gerisi çalışır. PhoeCord 1.6.11 ve öncesi `hide` içeren bir eklentiyi kurmaz.",
+        ] },
         { ul: [
           [
             "Time: 50 ms soft limit with strikes, 1 s hard limit per event. A plugin that hits its limit or panics is disabled and the log names it.",

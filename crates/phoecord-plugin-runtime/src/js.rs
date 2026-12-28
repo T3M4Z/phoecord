@@ -11,6 +11,7 @@
 //!  * @author someone
 //!  * @events MESSAGE_CREATE, rest_request:POST /channels/{id}/messages
 //!  * @rights kv
+//!  * @hide gift, apps
 //!  * @setting shout = { kind = "bool", default = false, label = "Shout" }
 //!  */
 //! export default { onEvent(event, host) { host.log(event.payload.content.length) } }
@@ -42,6 +43,7 @@ const LISTS: &[(&str, &str)] = &[
     ("events", "events"),
     ("rights", "rights"),
     ("fetch", "fetch"),
+    ("hide", "hide"),
     ("layers", "layers"),
 ];
 /// Tags with one `key = { ... }` table: a `[[setting]]` or `[[menu]]` of `plugin.toml`.
@@ -562,6 +564,20 @@ mod tests {
         assert_eq!(m.settings[0].default, Val::Str("a".into()));
         assert_eq!(m.settings[1].kind, SettingKind::Bool);
         assert_eq!(m.menu[0].id, "copy");
+    }
+
+    #[test]
+    fn hide_names_parts_and_keeps_the_ones_it_does_not_know() {
+        let p = parse("/** @name A @hide gift, apps\n * @hide gift wardrobe */").unwrap();
+        assert_eq!(p.manifest.hide, ["gift", "apps", "wardrobe"]);
+        assert!(parse("/** @name A */").unwrap().manifest.hide.is_empty());
+    }
+
+    #[test]
+    fn the_example_that_hides_buttons_reads() {
+        let p = parse(include_str!("../../../examples/hide-buttons-js/plugin.js")).unwrap();
+        assert_eq!(p.manifest.hide, ["gift", "apps"]);
+        assert!(p.rights.is_empty());
     }
 
     #[test]

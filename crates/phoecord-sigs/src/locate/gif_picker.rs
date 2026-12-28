@@ -20,8 +20,10 @@ pub struct GifPicker {
     /// `fn(out: &mut AnyElement, picker, window, cx) -> out`, the whole picker.
     pub render: usize,
     /// `fn(out: &mut Div, div, ..) -> out`, returning the finished row around
-    /// the search input.
-    pub search_bar: usize,
+    /// the search input. `None` where the render builds that row itself (Canary
+    /// 2.0.102250).
+    #[serde(default)]
+    pub search_bar: Option<usize>,
     /// The render's `Div::child(out, header, row)` adding the row that holds
     /// the search input (and the back arrow in a category or search), where
     /// buttons go after the input. Found on builds that add the bar's children
@@ -334,14 +336,44 @@ fn hot_calls(ix: &Index<'_>, func: &Func<'_>) -> usize {
         .count()
 }
 
+/// The key of the search input's text in favorites mode, which only the picker's
+/// render loads together with the input's id.
+const FAVORITES_KEY: &[u8] = b"SEARCH_FAVORITE_GIFS";
+
+/// The one loader of the search input's id that also loads [`FAVORITES_KEY`].
+/// The other loaders of the id are favorites mode's page, the tiles, whose ids
+/// start with it, and the input's own keys (Canary 2.0.102250). The other
+/// loader of the key is the list of all texts.
+fn render_by_text<'a>(ix: &'a Index<'a>) -> Found<Func<'a>> {
+    let texts = ix.literal(FAVORITES_KEY);
+    let texts = texts.iter().map(|func| func.start).collect::<Vec<_>>();
+    ix.literal(b"gif-search")
+        .filter(|func| texts.contains(&func.start))
+        .one("GIF picker render")
+}
+
 pub fn gif_picker(ix: &Index<'_>) -> Found<GifPicker> {
     // Later builds load `gif-search` in a second function and prefix the
     // literals of the back, play, hover and preview ids with it.
-    let render = ix
+    let by_bar = ix
         .literal(b"gif-search")
         .filter(|func| search_bar(ix, func).is_ok())
         .one("GIF picker render")
-        .or_else(|_| ix.literal(b"gif-search").one("GIF picker render"))?;
+        .or_else(|_| ix.literal(b"gif-search").one("GIF picker render"));
+    let render = match by_bar {
+        Ok(render) => render,
+        // The row around the input has no builder of its own to tell the
+        // render by, nor to report.
+        Err(why) => {
+            let render =
+                render_by_text(ix).map_err(|text| format!("{why}; by its text: {text}"))?;
+            return Ok(GifPicker {
+                render: render.start,
+                search_bar: None,
+                header_row: None,
+            });
+        }
+    };
     let (search_bar, steps) = search_bar(ix, &render)?;
     let header_row = if steps {
         Some(header_row(ix, &render, search_bar)?)
@@ -350,7 +382,7 @@ pub fn gif_picker(ix: &Index<'_>) -> Found<GifPicker> {
     };
     Ok(GifPicker {
         render: render.start,
-        search_bar,
+        search_bar: Some(search_bar),
         header_row,
     })
 }
@@ -375,4 +407,62 @@ pub fn gif_send(ix: &Index<'_>) -> Found<usize> {
         })?;
     let update = span.callers().one("GIF send update")?;
     update.callers().one("GIF send").map(|func| func.start)
+}
+
+#[cfg(all(test, desktop_locators))]
+mod tests {
+    use super::*;
+    use crate::{
+        image::{Format, Segment, test_eh_frame},
+        index::test_image::{BASE, image},
+    };
+
+    /// The render found in a made-up program whose functions, 20h bytes apart,
+    /// load these literals each.
+    fn render(loads: &[&[usize]]) -> Found<(usize, Option<usize>)> {
+        const EH: usize = BASE + 0x1000;
+        const TEXT: usize = BASE + 0x2000;
+        const TEXTS: &[u8] = b"gif-search\0\0\0\0\0\0SEARCH_FAVORITE_GIFS\0";
+        let mut code = vec![0xcc; loads.len() * 0x20];
+        let mut ranges = Vec::new();
+        for (func, texts) in loads.iter().enumerate() {
+            let mut at = func * 0x20;
+            let start = BASE + at;
+            for text in *texts {
+                // lea rax, [rip + text]
+                let by = u32::try_from(TEXT + text - (BASE + at + 7)).unwrap();
+                code[at..at + 3].copy_from_slice(&[0x48, 0x8d, 0x05]);
+                code[at + 3..at + 7].copy_from_slice(&by.to_le_bytes());
+                at += 7;
+            }
+            code[at] = 0xc3; // ret
+            ranges.push((start, BASE + at + 1, None));
+        }
+        let mut img = image(Format::Elf, code);
+        for (addr, bytes) in [(EH, test_eh_frame(EH, &ranges)), (TEXT, TEXTS.to_vec())] {
+            img.segments.push(Segment {
+                addr,
+                bytes: bytes.into(),
+                executable: false,
+                writable: false,
+            });
+        }
+        img.eh_frame_hdr = Some(EH);
+        let ix = Index::new(&img, Isa::X86_64 { win64: true });
+        gif_picker(&ix).map(|found| (found.render - BASE, found.search_bar))
+    }
+
+    #[test]
+    fn a_render_without_a_bar_builder_is_told_by_its_search_text() {
+        const ID: usize = 0;
+        const KEY: usize = 0x10;
+        // The tiles, the render, the list of all texts, another loader of the id.
+        assert_eq!(
+            render(&[&[ID], &[ID, KEY], &[KEY], &[ID]]),
+            Ok((0x20, None))
+        );
+        // No function, or two, with both.
+        assert!(render(&[&[ID], &[KEY], &[ID]]).is_err());
+        assert!(render(&[&[ID, KEY], &[KEY], &[ID, KEY]]).is_err());
+    }
 }

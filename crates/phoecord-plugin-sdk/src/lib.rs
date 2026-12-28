@@ -18,7 +18,8 @@
 //! ```
 //!
 //! The full example is `examples/hello-plugin`. The guest only reaches the outside world through
-//! [`host`]; what it may call is set by the `rights` of its `plugin.toml`.
+//! [`host`]; what it may call is set by the `rights` of its `plugin.toml`. Hiding parts of
+//! Discord needs no code at all: `hide = ["gift", "apps"]` in the same file.
 //!
 //! It deliberately does not depend on `phoecord-core`: guests must build without the host's deps.
 //!

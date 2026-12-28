@@ -17,3 +17,5 @@ site/dist/
 
 # The patcher and libpcl.so for the page /android (site/scripts/android.mjs)
 site/public/android/
+# Copied from packaging/ by pages.yml.
+site/public/phoecord-rpm.asc

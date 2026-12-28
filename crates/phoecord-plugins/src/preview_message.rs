@@ -11,7 +11,8 @@
 //! nothing is sent to Discord). The loader reads the draft from the client's memory (Windows x64,
 //! `hooks::draft`) and hands it over as a field of the window [`DRAFT`], which is never drawn.
 //! With an empty message box, or where the draft is not read, the button opens a window with a
-//! field to paste or type the message in; it shows in the channel you last typed in or opened.
+//! field to paste or type the message in; it shows in the channel the button was pressed in, or,
+//! where that is not known, the one you last typed in or loaded.
 //! Each signed-in account has its own channel and author. Not ported: the draft's uploads, and
 //! the button hiding while the input is empty.
 
@@ -97,6 +98,9 @@ impl PreviewMessage {
 
     fn open(&self, host: &mut dyn Host) {
         self.state().text.clear();
+        if let Some(channel) = crate::jump_to_top::on_screen() {
+            self.state().channels.insert(account(host), channel);
+        }
         let title = host.t("preview-message", &[]);
         let window = Modal::new(WINDOW, title.clone())
             .with(ModalItem::Muted(host.t("preview-message-hint", &[])))

@@ -17,6 +17,26 @@
 //! list. PinDMs sets `force` on the first such call after a change of its categories, so the
 //! list takes the new order at once, as it does after a real change of the DM data.
 //!
+//! `dm_list_row_height` is `(row, section state, rows) -> f32`, the height the sync gives a row it
+//! hands the virtual list, before the zoom: a top row's own, a DM row's, or the space after the
+//! last one. The list goes by these heights until it has drawn a row; then by the drawn one's.
+//! PinDMs adds its header line's to a category's first DM.
+//!
+//! `dm_list_row` is `(out, state, section, row, section state, window, cx) -> out`: it draws one
+//! row of the list, any of the kinds above, and leaves its `AnyElement` in `out`. PinDMs puts its
+//! header line above that whole element, so the drawn height has it too.
+//!
+//! `dm_list_scroll_to` is `(offset: f64, view: f64, some: bool, dm, rows above) -> f64`: the
+//! offset that shows the DM just selected. It takes every DM for one height, so PinDMs adds its
+//! header lines above that DM. Canary 2.0.102242 adds a sixth argument, a byte: whether the
+//! column has a block above the DMs that takes room only once it is scrolled far enough. The
+//! offset given and the offset answered then count that room, and the hook does too.
+//!
+//! `window_view_stack` is an offset, not a function: where a `Window` keeps the pointer of its
+//! stack of views being drawn (`Vec<EntityId>`, the length in the next word). Its last one while
+//! a row is drawn is the view that holds the DM list's rows, which the client draws again only
+//! when that view is dirty. All four are Windows only for now ([`crate::check`]).
+//!
 //! `rail_items_clone` has no structural locator yet: nothing tells the rail's item copy from the
 //! other `to_vec`s of 0x48-byte items (about 600 on 0.1.0.2498 and 2.0.x).
 
@@ -42,10 +62,205 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
         .as_ref()
         .map_err(Clone::clone)
         .and_then(|&ids| dm_list_sync(ix, ids));
+    // Both are told by the sync, the step's callee that reads the ids.
+    let of_sync = |find: fn(&Index<'_>, usize, &Func<'_>) -> Found<usize>| {
+        let (ids, step) = (ids.clone()?, sync.clone()?);
+        let syncs = ix.func(step)?.calls();
+        let syncs = syncs
+            .into_iter()
+            .filter(|&callee| calls_of(ix, callee, ids) >= SYNC_IDS_CALLS)
+            .collect::<Vec<_>>();
+        find(ix, ids, &ix.func(crate::only(syncs, "dm list sync")?)?)
+    };
+    let height = of_sync(|ix, _, sync| dm_list_row_height(ix, sync));
+    let scroll = of_sync(dm_list_scroll_to);
+    let row = ids.clone().and_then(|ids| dm_list_row(ix, ids));
     vec![
         ("dm_list_ids".to_owned(), ids.map(rva)),
         ("dm_list_sync".to_owned(), sync.map(rva)),
+        ("dm_list_row_height".to_owned(), height.map(rva)),
+        ("dm_list_row".to_owned(), row.map(rva)),
+        ("window_view_stack".to_owned(), window_view_stack(ix)),
+        ("dm_list_scroll_to".to_owned(), scroll.map(rva)),
     ]
+}
+
+/// How many times the function at `caller` calls `callee`.
+fn calls_of(ix: &Index<'_>, caller: usize, callee: usize) -> usize {
+    ix.func(caller)
+        .map_or(0, |f| f.calls().iter().filter(|&&c| c == callee).count())
+}
+
+/// The client's file whose element notes the view it is drawn in.
+const CACHED_VIEWS: &str = "discord_cached_views.rs";
+/// The smallest offset taken for a field of a `Window`, whose first ones are other lists'.
+const WINDOW_FIELD: isize = 0x1000;
+
+/// Where a `Window` keeps its stack of views being drawn: every read of a list's last id in
+/// [`CACHED_VIEWS`]'s functions agrees on it.
+fn window_view_stack(ix: &Index<'_>) -> Found<usize> {
+    let funcs = ix.source(CACHED_VIEWS);
+    let mut found = funcs
+        .iter()
+        .flat_map(|func| last_reads(&func.steps()))
+        .filter(|&offset| offset >= WINDOW_FIELD)
+        .filter_map(|offset| usize::try_from(offset).ok())
+        .collect::<Vec<_>>();
+    found.sort_unstable();
+    found.dedup();
+    crate::only(found, "window view stack")
+}
+
+/// The fields `steps` read the last word of a `Vec` through: `mov n, [w + at + 8]; test n, n;
+/// je; mov p, [w + at]; mov r, [p + n * 8 - 8]`.
+fn last_reads(steps: &[Step]) -> Vec<isize> {
+    let read = |five: &[Step]| match (five[0].op, five[3].op, five[4].op) {
+        (
+            Op::Load {
+                reg: len,
+                base: list,
+                offset: len_at,
+                size: 8,
+            },
+            Op::Load {
+                reg: ptr,
+                base: same,
+                offset,
+                size: 8,
+            },
+            Op::LoadIndexed {
+                base,
+                index,
+                scale: 8,
+                offset: -8,
+                size: 8,
+                ..
+            },
+        ) => {
+            (same == list && base == ptr && index == len && len_at == offset + 8).then_some(offset)
+        }
+        _ => None,
+    };
+    steps.windows(5).filter_map(read).collect()
+}
+
+/// The function that draws a row of the list: the loader of `dm-item` that reads the ids.
+fn dm_list_row(ix: &Index<'_>, ids: usize) -> Found<usize> {
+    let drawn = ix.literal(DM_ITEM);
+    let found = drawn
+        .iter()
+        .map(|f| f.start)
+        .filter(|&at| calls_of(ix, at, ids) > 0)
+        .collect();
+    crate::only(found, "dm list row")
+}
+
+/// The largest `dm_list_row_height`.
+const ROW_HEIGHT: usize = 0x80;
+/// How many calls below the sync the row heights are asked for: it collects the row specs, which
+/// extends a `Vec`, which asks for each row's height.
+const HEIGHT_DEPTH: usize = 3;
+/// The largest `dm_list_scroll_to`.
+const SCROLL_TO: usize = 0x200;
+/// How many times `dm_list_scroll_to` reads the zoom: for the row's height and both margins, and,
+/// since Canary 2.0.102242, for the block above the DMs in the offset given and the one answered.
+const SCROLL_ZOOMS: [usize; 2] = [3, 5];
+
+/// What the functions that draw a DM row (the loaders of `dm-item`) call.
+fn row_callees(ix: &Index<'_>) -> Vec<usize> {
+    let mut callees = ix
+        .literal(DM_ITEM)
+        .iter()
+        .flat_map(Func::calls)
+        .collect::<Vec<_>>();
+    callees.sort_unstable();
+    callees.dedup();
+    callees
+}
+
+/// Among the functions up to [`HEIGHT_DEPTH`] calls below `sync`, the small one with one call
+/// site that reads its second argument (the section's state: a word and, right after it, a byte)
+/// and calls only the two functions the drawn rows take their heights from too: a top row's and
+/// a DM row's.
+fn dm_list_row_height(ix: &Index<'_>, sync: &Func<'_>) -> Found<usize> {
+    let drawn = row_callees(ix);
+    let mut seen = vec![sync.start];
+    let mut level = vec![sync.start];
+    for _ in 0..HEIGHT_DEPTH {
+        let mut below = level
+            .iter()
+            .filter_map(|&at| ix.func(at).ok())
+            .flat_map(|f| f.calls())
+            .filter(|at| !seen.contains(at))
+            .collect::<Vec<_>>();
+        below.sort_unstable();
+        below.dedup();
+        seen.extend(&below);
+        level = below;
+    }
+    let found = seen
+        .into_iter()
+        .filter(|&at| ix.func(at).is_ok_and(|f| height_shape(ix, &f, &drawn)))
+        .collect();
+    crate::only(found, "dm list row height")
+}
+
+/// Whether `func` has `dm_list_row_height`'s shape (see [`dm_list_row_height`]).
+fn height_shape(ix: &Index<'_>, func: &Func<'_>, drawn: &[usize]) -> bool {
+    if func.size() > ROW_HEIGHT {
+        return false;
+    }
+    let mut calls = func.calls();
+    calls.sort_unstable();
+    calls.dedup();
+    if calls.len() != 2 || !calls.iter().all(|c| drawn.contains(c)) {
+        return false;
+    }
+    let Some(state) = ix.isa.arg(1) else {
+        return false;
+    };
+    let reads = |size: u8| {
+        func.steps()
+            .into_iter()
+            .filter_map(|step| match step.op {
+                Op::Load {
+                    base,
+                    offset,
+                    size: s,
+                    ..
+                } if base == state && s == size => Some(offset),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let bytes = reads(1);
+    reads(8).iter().any(|at| bytes.contains(&(at + 8))) && ix.call_sites(func.start).len() == 1
+}
+
+/// The function called once, by the sync's callee that reads the ids again (it follows the
+/// selected DM), that calls nothing but the zoom's reader, one of [`SCROLL_ZOOMS`] times; a
+/// drawn DM row reads the zoom too.
+fn dm_list_scroll_to(ix: &Index<'_>, ids: usize, sync: &Func<'_>) -> Found<usize> {
+    let drawn = row_callees(ix);
+    let mut found = sync
+        .calls()
+        .into_iter()
+        .filter(|&at| calls_of(ix, at, ids) >= 2)
+        .filter_map(|at| ix.func(at).ok())
+        .flat_map(|follow| follow.calls())
+        .filter(|&at| {
+            ix.func(at).is_ok_and(|f| {
+                let calls = f.calls();
+                f.size() <= SCROLL_TO
+                    && SCROLL_ZOOMS.contains(&calls.len())
+                    && calls.iter().all(|c| *c == calls[0])
+                    && drawn.contains(&calls[0])
+            }) && ix.call_sites(at).len() == 1
+        })
+        .collect::<Vec<_>>();
+    found.sort_unstable();
+    found.dedup();
+    crate::only(found, "dm list scroll to")
 }
 
 /// How many times the section's sync calls `dm_list_ids` (the row count, the shown range, the
@@ -340,5 +555,126 @@ mod tests {
         assert!(step(0x68, &[]).is_err());
         // mov byte [rsp+2Fh], 0: the slot no longer holds the flag.
         assert!(step(0x60, &[0xc6, 0x44, 0x24, 0x2f, 0x00]).is_err());
+    }
+
+    /// A made-up program around the DM list's sync, each function at `BASE` plus its place. The
+    /// row heights read the state's byte `after` bytes past its word; the scroll reads the zoom
+    /// `zooms` times.
+    fn rows(after: u8, zooms: usize, read: impl Fn(&Index<'_>)) {
+        const EH: usize = BASE + 0x1000;
+        const TEXT: usize = BASE + 0x2000;
+        let [row, sync, ids, top, dm, zoom] = [0, 0x40, 0x80, 0x90, 0xa0, 0xb0];
+        let [collect, height, follow, scroll] = [0xc0, 0xd0, 0x100, 0x120];
+        let code_of = |at: usize, head: &[u8], calls: &[usize]| {
+            let mut code = head.to_vec();
+            for to in calls {
+                let next = at + code.len() + 5;
+                code.push(0xe8);
+                code.extend((*to as i32 - next as i32).to_le_bytes());
+            }
+            code.push(0xc3);
+            (at, code)
+        };
+        // lea rax, [rip + "dm-item"]
+        let mut item = vec![0x48, 0x8d, 0x05];
+        item.extend(u32::try_from(TEXT - BASE - row - 7).unwrap().to_le_bytes());
+        let state = [
+            0x48,
+            0x8b,
+            0x42,
+            0x10, // mov rax, [rdx+10h]
+            0x44,
+            0x0f,
+            0xb6,
+            0x4a,
+            0x10 + after, // movzx r9d, byte [rdx+10h+after]
+        ];
+        let funcs = [
+            code_of(row, &item, &[ids, top, dm, zoom]),
+            code_of(sync, &[], &[ids, ids, ids, collect, follow]),
+            code_of(ids, &[], &[]),
+            code_of(top, &[], &[]),
+            code_of(dm, &[], &[]),
+            code_of(zoom, &[], &[]),
+            code_of(collect, &[], &[height]),
+            code_of(height, &state, &[top, dm]),
+            code_of(follow, &[], &[ids, ids, scroll]),
+            code_of(scroll, &[], &vec![zoom; zooms]),
+        ];
+        let mut code = vec![0xcc; 0x180];
+        for (at, bytes) in &funcs {
+            code[*at..at + bytes.len()].copy_from_slice(bytes);
+        }
+        let ranges = funcs.map(|(at, bytes)| (BASE + at, BASE + at + bytes.len(), None));
+        let mut img = image(Format::Elf, code);
+        for (addr, bytes) in [
+            (EH, test_eh_frame(EH, &ranges)),
+            (TEXT, b"dm-item\0".to_vec()),
+        ] {
+            img.segments.push(Segment {
+                addr,
+                bytes: bytes.into(),
+                executable: false,
+                writable: false,
+            });
+        }
+        img.eh_frame_hdr = Some(EH);
+        read(&Index::new(&img, Isa::X86_64 { win64: true }));
+    }
+
+    #[test]
+    fn a_window_field_is_told_by_the_read_of_its_last_word() {
+        let read = |len_at: u8| {
+            let code = [
+                0x48, 0x8b, 0x8b, len_at, 0x2e, 0x00, 0x00, // mov rcx, [rbx+2e??h]
+                0x48, 0x85, 0xc9, // test rcx, rcx
+                0x74, 0x0d, // je the ret
+                0x48, 0x8b, 0x93, 0x38, 0x2e, 0x00, 0x00, // mov rdx, [rbx+2e38h]
+                0x48, 0x8b, 0x4c, 0xca, 0xf8, // mov rcx, [rdx+rcx*8-8]
+                0x90, // nop
+                0xc3, // ret
+            ];
+            const EH: usize = BASE + 0x1000;
+            let ranges = [(BASE, BASE + code.len(), None)];
+            let mut img = image(Format::Elf, code.to_vec());
+            img.segments.push(Segment {
+                addr: EH,
+                bytes: test_eh_frame(EH, &ranges).into(),
+                executable: false,
+                writable: false,
+            });
+            img.eh_frame_hdr = Some(EH);
+            let ix = Index::new(&img, Isa::X86_64 { win64: true });
+            last_reads(&ix.func(BASE).unwrap().steps())
+        };
+        assert_eq!(read(0x40), [0x2e38]);
+        // The length of another list.
+        assert_eq!(read(0x50), []);
+    }
+
+    #[test]
+    fn the_row_height_and_the_scroll_are_told_by_the_sync() {
+        let found = |ix: &Index<'_>| {
+            let (ids, sync) = (BASE + 0x80, ix.func(BASE + 0x40).unwrap());
+            (
+                dm_list_row_height(ix, &sync),
+                dm_list_scroll_to(ix, ids, &sync),
+                dm_list_row(ix, ids),
+            )
+        };
+        // Three reads of the zoom, or five with the block above the DMs.
+        for zooms in SCROLL_ZOOMS {
+            rows(8, zooms, |ix| {
+                let at = [0xd0, 0x120, 0].map(|at| Ok(BASE + at));
+                let [height, scroll, row] = at;
+                assert_eq!(found(ix), (height, scroll, row));
+            });
+        }
+        rows(8, 4, |ix| assert!(found(ix).1.is_err()));
+        // A byte elsewhere in the state, and a function that reads the zoom twice.
+        rows(9, 2, |ix| {
+            let (height, scroll, _) = found(ix);
+            assert!(height.is_err() && scroll.is_err());
+        });
     }
 }

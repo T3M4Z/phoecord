@@ -795,6 +795,10 @@ impl ipc::UiHost for Proxy {
         })
     }
 
+    fn hidden_parts(&self) -> Vec<String> {
+        self.engine.hidden_parts()
+    }
+
     fn menu_items(&self) -> Vec<phoecord_loader::ipc::MenuItem> {
         self.engine
             .menu_items()

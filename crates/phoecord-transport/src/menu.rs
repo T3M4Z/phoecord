@@ -129,6 +129,13 @@ impl Engine {
         self.shared.strings.t(plugin, &lang, key, &[])
     }
 
+    /// The names of the parts of Discord's window that the plugins running now hide
+    /// ([`HidePart::name`](phoecord_core::HidePart)). The loader asks, as it does for the menus.
+    pub fn hidden_parts(&self) -> Vec<String> {
+        let parts = self.chain.hidden_parts();
+        parts.into_iter().map(|p| p.name().to_string()).collect()
+    }
+
     /// The menu entries of every plugin that runs now (enabled and not crashed), in chain order.
     pub fn menu_items(&self) -> Vec<MenuItem> {
         let cfg = self.cfg();

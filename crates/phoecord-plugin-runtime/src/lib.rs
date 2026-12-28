@@ -9,7 +9,9 @@ mod secrets;
 pub mod wasm;
 pub mod watch;
 
-use phoecord_core::{ChainHost, Event, EventKind, Host, Manifest, Plugin, UiEvent, Val, Verdict};
+use phoecord_core::{
+    ChainHost, Event, EventKind, HidePart, Host, Manifest, Plugin, UiEvent, Val, Verdict,
+};
 use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, RwLock};
@@ -296,6 +298,22 @@ impl Chain {
             .map(|p| p.manifest().id.clone())
             .filter(|id| !stopped.contains(id))
             .collect()
+    }
+
+    /// The parts of Discord's window that a plugin running now hides ([`Manifest::hide`]), each
+    /// once, in [`HidePart`]'s order. Names this version does not know are left out.
+    pub fn hidden_parts(&self) -> Vec<HidePart> {
+        let stopped = self.stopped_packages();
+        let mut parts: Vec<HidePart> = self
+            .active()
+            .iter()
+            .filter(|p| !stopped.contains(&p.manifest().id))
+            .flat_map(|p| p.manifest().hide.iter())
+            .filter_map(|name| HidePart::from_name(name))
+            .collect();
+        parts.sort();
+        parts.dedup();
+        parts
     }
 
     /// Ids of plugins disabled for the session after a panic or a package's fault.

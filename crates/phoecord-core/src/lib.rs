@@ -22,8 +22,8 @@ pub use modal::{
     ModalTile,
 };
 pub use plugin::{
-    ChainHost, Event, EventKind, FilePart, FrameScript, Host, HostResponse, LOCAL_DELETE_EVENT,
-    Layer, Manifest, MenuEntry, MenuKind, MenuWhen, MessageCommand, Plugin, SettingKind,
-    SettingSpec, TIMER_EVENT, UiEvent, Verdict,
+    ChainHost, Event, EventKind, FilePart, FrameScript, HidePart, Host, HostResponse,
+    LOCAL_DELETE_EVENT, Layer, Manifest, MenuEntry, MenuKind, MenuWhen, MessageCommand, Plugin,
+    SettingKind, SettingSpec, TIMER_EVENT, UiEvent, Verdict,
 };
 pub use val::Val;

@@ -305,10 +305,12 @@ pub enum Owner {
     CollapsibleUi,
     /// ChannelTabs' bar of bookmarks.
     Bookmarks,
+    /// What plugins hide ([`crate::hooks::plugin_parts`]).
+    PluginParts,
 }
 
 impl Owner {
-    const COUNT: usize = 2;
+    const COUNT: usize = 3;
 }
 
 /// Puts `owner`'s rules over the theme's, whatever theme is or comes in effect, and takes

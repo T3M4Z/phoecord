@@ -8,6 +8,29 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 - ChannelTabs can filter the bookmark bar by named groups. Each group lists channel IDs in display order. The bar supports up to 96 bookmarks.
 
+## [1.6.12] - 2026-12-28
+
+### Added
+
+- Plugins can hide parts of Discord while they are on: the gift, GIF, sticker, emoji and apps buttons at the message box. A plugin names them (`hide = ["gift", "apps"]` in `plugin.toml`, `@hide gift, apps` in a `.js` file), the install window says which, an update that hides more asks first, and they come back without a restart when the plugin goes off (Windows, Linux, macOS on Apple Silicon; not on Android) (#1571).
+
+### Changed
+
+- Linux: the release's `.rpm` is signed with PhoeCord's OpenPGP key, so `dnf install` accepts it where rpm asks for a signature: import `https://phoecord.dev/phoecord-rpm.asc` once. The `.deb` is as before.
+- PinDMs on Windows: the header of an open category is a line of its own above the category's first DM, with the whole name, as in Vencord. It was a small label over that DM's row. Where Discord's list is not found (Linux, macOS, a build that changed) the label stays (#1526).
+- The common catalog holds the source of its plugins: a plugin comes in by a pull request with its code, and GitHub Actions builds the file people install from what was read. The list keeps its format, PhoeCord itself does not change. Asked for by callmejaf (#1559).
+
+### Fixed
+
+- CollapsibleUI (Windows): hiding the message box's buttons takes the gift button too. On Discord 2.0.102170 it has no ID and stayed, unless PhoeCord had buttons of its own there.
+- Linux: the PhoeCord window can install an update of the `.rpm` again where rpm refuses packages without an OpenPGP signature (rpm 6's default). PhoeCord checks the file with its own signature first, as before.
+- JumpToTop (Windows, Linux) and PreviewMessage's window (Linux): the button by the chat input is for the channel on screen. A channel you had opened before is shown again without a request, and the message only you see then went to the channel loaded last.
+- Discord Canary 2.0.102250 (Windows, Linux): Discord's icon and picture builders are found again, and with them the server folder grid, the element styles, a theme's own icons and rules, and so is the GIF picker, for its provider buttons and BetterGifPicker. Checked in the files of the builds only, not in a running client (#1563, #1564).
+- RadialStatus on Discord Canary 2.0.102250 and later (Windows, Linux x64): the small circles of a profile's custom status bubble are hidden again. Discord builds the bubble another way there, so PhoeCord cuts them off in the function that makes the bubble's box. Checked in the files of 2.0.102250 and 2.0.102253 only, not in a running client (#1563, #1564).
+- Discord Canary 2.0.102253 (Windows, Linux): the text fields on PhoeCord's own pages and windows are found again. So are the fade of a deleted message, for NoAnimations, and, on Windows, the drag of a stream's volume slider, for VolumeBooster. Checked in the files of the builds only, not in a running client.
+- Discord Canary 2.0.102242 to 2.0.102253 (macOS): the message rows and their colors, the friend request counts and NoPendingCount, AlwaysAnimate, the channel list's width, the picture builder with the server folder grid and the element styles, the stream quality and your own deleted messages are found again. NoPendingCount also covers a second copy of the Home button's badge these builds have. Checked in the files of the builds only.
+- PinDMs on Windows, Discord Canary 2.0.102242 and later: scrolling to a DM just selected counts the header lines above it again. Discord's function for it also counts a block above the DMs now, and so does PhoeCord. Not looked at live yet.
+
 ## [1.6.11] - 2026-12-28
 
 ### Added

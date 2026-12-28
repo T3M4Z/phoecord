@@ -2,6 +2,7 @@
 //! the PhoeCord settings tab in Phoenix (2.3.3), so the two never disagree.
 
 use crate::store::Asks;
+use phoecord_core::HidePart;
 use phoecord_core::plugin::fetch_host_matches;
 
 /// Rights that act as the user on Discord: the dialogs mark them as a warning.
@@ -17,6 +18,15 @@ pub fn right_key(name: &str) -> String {
     format!("gui-right-{}", name.replace('_', "-"))
 }
 
+/// The string key for a part a package hides (`hide` in `plugin.toml`). The string takes
+/// `{ $name }`, which only the one for a part this PhoeCord does not know shows.
+pub fn hide_key(name: &str) -> String {
+    match HidePart::from_name(name) {
+        Some(part) => format!("gui-hide-{}", part.name()),
+        None => "gui-hide-unknown".into(),
+    }
+}
+
 /// `text` without control characters and the ones that reorder or hide text. What a list or a
 /// package says about itself is shown through this: a terminal would act on an escape sequence.
 pub fn plain(text: &str) -> String {
@@ -30,7 +40,7 @@ pub fn plain(text: &str) -> String {
 
 /// What `new` asks for that `old` did not: an update with any of it is not installed without the
 /// user's yes. An event is old when the same pattern was there, or one for its whole kind; a host
-/// when it, or a `*.` pattern over it, was there.
+/// when it, or a `*.` pattern over it, was there; a part it hides when it did before.
 pub fn added(old: &Asks, new: &Asks) -> Asks {
     let whole_kind = |e: &str| {
         let kind = e.split(':').next().unwrap_or(e);
@@ -61,6 +71,12 @@ pub fn added(old: &Asks, new: &Asks) -> Asks {
                 !old_hosts.contains(&h)
                     && (h.starts_with("*.") || !old_hosts.iter().any(|o| fetch_host_matches(o, &h)))
             })
+            .cloned()
+            .collect(),
+        hide: new
+            .hide
+            .iter()
+            .filter(|p| !old.hide.contains(p))
             .cloned()
             .collect(),
     }
@@ -108,6 +124,23 @@ mod tests {
         assert_eq!(event_text("ui", t), "ui: <gui-event-all>");
         assert_eq!(right_key("emit_send"), "gui-right-emit-send");
         assert!(is_strong("rest") && is_strong("emit_send") && !is_strong("kv"));
+        assert_eq!(hide_key("gift"), "gui-hide-gift");
+        assert_eq!(hide_key("wardrobe"), "gui-hide-unknown");
+    }
+
+    #[test]
+    fn an_update_that_hides_more_is_new_and_one_that_hides_less_is_not() {
+        let hides = |parts: &[&str]| Asks {
+            hide: parts.iter().map(ToString::to_string).collect(),
+            ..Asks::default()
+        };
+        let old = hides(&["gift", "gif"]);
+        assert!(added(&old, &hides(&["gif"])).is_empty());
+        assert_eq!(
+            added(&old, &hides(&["gif", "apps", "wardrobe"])).hide,
+            ["apps", "wardrobe"]
+        );
+        assert_eq!(added(&Asks::default(), &old).hide, ["gift", "gif"]);
     }
 
     #[test]
@@ -118,6 +151,7 @@ mod tests {
                 events: own(events),
                 rights: own(rights),
                 fetch: own(fetch),
+                hide: Vec::new(),
             }
         };
         let old = asks(

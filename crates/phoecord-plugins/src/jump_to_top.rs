@@ -6,8 +6,9 @@
 //! (nothing is older), which shows the channel from its first message. Forum posts get no button.
 //!
 //! Here (task P.60) Phoenix's header toolbar and its jump are not reachable, so "Jump to Top" is
-//! a button over the chat input (for the channel you last typed in or opened) and an entry of the
-//! channel menu. It asks Discord for the channel's first message and shows, in that channel, a
+//! a button over the chat input and an entry of the channel menu. The button is for the channel on
+//! screen, which the loader tells ([`set_shown_channel`]); where it does not (macOS), for the one
+//! last typed in or loaded: a channel opened before is shown again without a request. It asks Discord for the channel's first message and shows, in that channel, a
 //! local message only you see with the link to it (`https://discord.com/channels/…`); clicking
 //! the link is the client's own jump to a message. Not ported: the header button and the jump
 //! without a click on a link.
@@ -17,7 +18,7 @@ use phoecord_core::plugin::HostResponse;
 use phoecord_core::{
     Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, UiEvent, Val, Verdict,
 };
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 const PLUGIN_ID: &str = "jump_to_top";
 /// The button over the chat input.
@@ -25,7 +26,23 @@ const BUTTON: &str = "jump_to_top";
 /// The channel menu entry.
 const MENU: &str = "jump_to_top_channel";
 
-/// The channel of `GET /channels/{id}/messages` or `POST /channels/{id}/typing`: the one shown.
+/// The channel on screen where the button was pressed; `None` while that is not known.
+pub type ShownChannel = fn() -> Option<u64>;
+
+static SHOWN_CHANNEL: OnceLock<ShownChannel> = OnceLock::new();
+
+/// Said once: how to ask which channel is on screen.
+pub fn set_shown_channel(shown: ShownChannel) {
+    let _ = SHOWN_CHANNEL.set(shown);
+}
+
+/// The channel on screen, as [`set_shown_channel`] was told (PreviewMessage's window asks too).
+pub(crate) fn on_screen() -> Option<u64> {
+    SHOWN_CHANNEL.get().and_then(|shown| shown())
+}
+
+/// The channel of `GET /channels/{id}/messages` or `POST /channels/{id}/typing`: most likely the
+/// one shown.
 pub fn channel_of(method: &str, route: &str) -> Option<u64> {
     let path = route.split('?').next().unwrap_or(route);
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
@@ -45,8 +62,10 @@ pub fn message_link(guild: Option<u64>, channel: u64, id: u64) -> String {
 
 pub struct JumpToTop {
     manifest: Manifest,
-    /// The channel last typed in or opened.
-    shown: Mutex<Option<u64>>,
+    /// The channel last typed in or loaded.
+    guessed: Mutex<Option<u64>>,
+    /// The channel on screen, when not as was said ([`set_shown_channel`]); for tests.
+    shown: Option<ShownChannel>,
 }
 
 impl JumpToTop {
@@ -70,12 +89,19 @@ impl JumpToTop {
         ];
         JumpToTop {
             manifest: m,
-            shown: Mutex::new(None),
+            guessed: Mutex::new(None),
+            shown: None,
         }
     }
 
-    fn shown(&self) -> std::sync::MutexGuard<'_, Option<u64>> {
-        self.shown.lock().unwrap_or_else(|e| e.into_inner())
+    fn guessed(&self) -> std::sync::MutexGuard<'_, Option<u64>> {
+        self.guessed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn channel(&self) -> Option<u64> {
+        self.shown
+            .map_or_else(on_screen, |shown| shown())
+            .or_else(|| *self.guessed())
     }
 
     /// The id of `channel`'s first message: Discord's oldest after id 0, else the channel's own
@@ -141,12 +167,11 @@ impl Plugin for JumpToTop {
         match event {
             Event::RestRequest { method, route, .. } => {
                 if let Some(c) = channel_of(method, route) {
-                    *self.shown() = Some(c);
+                    *self.guessed() = Some(c);
                 }
             }
             Event::Ui(UiEvent::ChatBarAction { entry: BUTTON }) => {
-                let channel = *self.shown();
-                self.jump(host, channel, None);
+                self.jump(host, self.channel(), None);
             }
             Event::Ui(UiEvent::ChannelMenuAction {
                 entry: MENU,
@@ -206,6 +231,37 @@ mod tests {
                 .str_at(&["d", "content"])
                 .unwrap()
                 .contains("https://discord.com/channels/9/5/77")
+        );
+    }
+
+    #[test]
+    fn a_channel_shown_again_without_a_request_is_the_buttons() {
+        let mut p = JumpToTop::new();
+        let press = |p: &JumpToTop| {
+            let mut host = Rec::default();
+            p.on_event(
+                &mut host,
+                Event::RestRequest {
+                    method: "GET",
+                    route: "/channels/5/messages?limit=50",
+                    body: None,
+                },
+            );
+            p.on_event(
+                &mut host,
+                Event::Ui(UiEvent::ChatBarAction { entry: BUTTON }),
+            );
+            host.dispatched[0]
+                .str_at(&["d", "channel_id"])
+                .map(str::to_owned)
+        };
+        p.shown = Some(|| Some(6));
+        assert_eq!(press(&p).as_deref(), Some("6"));
+        p.shown = Some(|| None);
+        assert_eq!(
+            press(&p).as_deref(),
+            Some("5"),
+            "not known: the last one loaded"
         );
     }
 

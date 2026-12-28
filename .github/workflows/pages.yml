@@ -12,6 +12,7 @@ on:
     branches: [main]
     paths:
       - "site/**"
+      - "packaging/phoecord-rpm.asc"
       - "docs/PLUGINS.md"
       - "crates/phoecord-android-patcher/**"
       - "crates/phoecord-android-web/**"
@@ -24,6 +25,7 @@ on:
   pull_request:
     paths:
       - "site/**"
+      - "packaging/phoecord-rpm.asc"
       - "docs/PLUGINS.md"
       - "crates/phoecord-android-patcher/**"
       - "crates/phoecord-android-web/**"
@@ -80,6 +82,10 @@ jobs:
         env:
           CC_wasm32_unknown_unknown: clang
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # https://phoecord.dev/phoecord-rpm.asc, the key users import for the .rpm.
+      - run: |
+          if [ -s ../packaging/phoecord-rpm.asc ]; then cp ../packaging/phoecord-rpm.asc public/
+          else echo "::warning::packaging/phoecord-rpm.asc is missing: /phoecord-rpm.asc is not on the site"; fi
       - run: npm run build
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

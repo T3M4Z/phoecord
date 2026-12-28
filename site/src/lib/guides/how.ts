@@ -827,14 +827,14 @@ const HOW: InThree<Guide>[] = [
     slug: "share-a-plugin",
     title: ["How to share a PhoeCord plugin", "Как поделиться плагином для PhoeCord", "PhoeCord eklentisi nasıl paylaşılır?"],
     description: [
-      "Put your plugin into PhoeCord's catalog: a release on GitHub, one button on Discord, a review of the code. How updates work and how a plugin gets built in.",
-      "Как добавить плагин в каталог PhoeCord: релиз на GitHub, одна кнопка в Discord и проверка кода. Как выходят обновления и как плагин становится встроенным.",
-      "Eklentini PhoeCord kataloğuna ekle: GitHub'da bir sürüm, Discord'da bir düğme ve kod incelemesi. Güncellemeler ve yerleşik eklenti olmak nasıl işler.",
+      "Put your plugin into PhoeCord's catalog: the code on GitHub, one button on Discord, a review. How updates work and how a plugin gets built in.",
+      "Как добавить плагин в каталог PhoeCord: код на GitHub, одна кнопка в Discord и проверка. Как выходят обновления и как плагин становится встроенным.",
+      "Eklentini PhoeCord kataloğuna ekle: GitHub'da kod, Discord'da bir düğme ve inceleme. Güncellemeler ve yerleşik eklenti olmak nasıl işler.",
     ],
     lead: [
-      "One catalog for everybody's plugins. You keep the code in your own repository, PhoeCord installs it from there.",
-      "Один каталог для плагинов от всех. Код остаётся в вашем репозитории, PhoeCord ставит плагин оттуда.",
-      "Herkesin eklentileri için tek katalog. Kod kendi deponda kalır, PhoeCord eklentiyi oradan kurar.",
+      "One catalog for everybody's plugins. A copy of your code goes into it, and GitHub builds from that copy what people install: exactly the code that was read.",
+      "Один каталог для плагинов от всех. В него попадает копия вашего кода, и GitHub собирает плагин именно из неё: люди ставят ровно то, что мы прочитали.",
+      "Herkesin eklentileri için tek katalog. Kodunun bir kopyası kataloğa girer ve GitHub eklentiyi o kopyadan derler: herkes tam olarak okunan kodu kurar.",
     ],
     sections: [
       {
@@ -842,7 +842,7 @@ const HOW: InThree<Guide>[] = [
         blocks: [
           { ul: [
             ["A plugin that works on your computer. How to write one: [plugin development](/wiki/plugin-dev).", "Плагин, который работает у вас. Как его написать: [разработка плагинов](/wiki/plugin-dev).", "Bilgisayarında çalışan bir eklenti. Nasıl yazılır: [eklenti geliştirme](/wiki/plugin-dev)."],
-            ["A public repository on GitHub with its code and a licence.", "Открытый репозиторий на GitHub с кодом и лицензией.", "GitHub'da kodu ve lisansı olan herkese açık bir depo."],
+            ["A public repository on GitHub with its code, a `README.md` and a `LICENSE`.", "Открытый репозиторий на GitHub с кодом, `README.md` и `LICENSE`.", "GitHub'da kodu, `README.md` ve `LICENSE` dosyası olan herkese açık bir depo."],
             ["Only the rights the plugin needs. Everybody sees them before installing.", "Только те права, которые плагину нужны. Их видит каждый перед установкой.", "Yalnızca eklentinin ihtiyaç duyduğu izinler. Herkes kurmadan önce onları görür."],
           ] },
         ],
@@ -852,16 +852,15 @@ const HOW: InThree<Guide>[] = [
         howto: true,
         blocks: [
           { ol: [
-            ["Pack it: a `.zip` with `plugin.toml`, `plugin.wasm` and `i18n/`, or a single `.js` file.", "Упакуйте плагин: `.zip` с `plugin.toml`, `plugin.wasm` и `i18n/` или один файл `.js`.", "Paketle: içinde `plugin.toml`, `plugin.wasm` ve `i18n/` olan bir `.zip` veya tek bir `.js` dosyası."],
-            ["On GitHub open **Releases**, make a new release and put that file into it.", "На GitHub откройте **Releases**, создайте релиз и приложите к нему этот файл.", "GitHub'da **Releases** bölümünü aç, yeni bir sürüm oluştur ve bu dosyayı ekle."],
+            ["Put the code on GitHub: one `.js` file, or `plugin.toml` with the source beside it. In Rust commit `Cargo.lock` too, in TypeScript `package-lock.json`. You don't have to build anything.", "Выложите код на GitHub: один файл `.js` или `plugin.toml` с исходниками рядом. Для Rust добавьте и `Cargo.lock`, для TypeScript `package-lock.json`. Собирать ничего не нужно.", "Kodu GitHub'a koy: tek bir `.js` dosyası veya yanında kaynak kodu olan `plugin.toml`. Rust için `Cargo.lock`, TypeScript için `package-lock.json` dosyasını da ekle. Hiçbir şey derlemen gerekmez."],
             ["On [PhoeCord's Discord](https://discord.gg/cheterin) go to **#plugins** and press **Add a plugin**.", "В [Discord PhoeCord](https://discord.gg/cheterin) зайдите в **#plugins** и нажмите **Add a plugin**.", "[PhoeCord'un Discord sunucusunda](https://discord.gg/cheterin) **#plugins** kanalına gir ve **Add a plugin** düğmesine bas."],
-            ["Paste the link to the repository. The bot shows what it found: the name, the version and the rights.", "Вставьте ссылку на репозиторий. Бот покажет, что нашёл: название, версию и права.", "Deponun bağlantısını yapıştır. Bot ne bulduğunu gösterir: ad, sürüm ve izinler."],
+            ["Paste the link to the repository, or to one folder in it. The bot shows what it found: the name, the version and the rights.", "Вставьте ссылку на репозиторий или на папку в нём. Бот покажет, что нашёл: название, версию и права.", "Deponun veya içindeki bir klasörün bağlantısını yapıştır. Bot ne bulduğunu gösterir: ad, sürüm ve izinler."],
             ["Press **Send it**. The team reads the code, and then the plugin is in the catalog and has its own post in **#unofficial-plugins**.", "Нажмите **Send it**. Команда прочитает код, после этого плагин появится в каталоге и получит свой пост в **#unofficial-plugins**.", "**Send it** düğmesine bas. Ekip kodu okur; ardından eklenti katalogda yer alır ve **#unofficial-plugins** içinde kendi gönderisi olur."],
           ] },
           { p: [
-            "Without Discord: open a pull request in [phoecord-plugins](https://github.com/phoecord/phoecord-plugins).",
-            "Без Discord: откройте pull request в [phoecord-plugins](https://github.com/phoecord/phoecord-plugins).",
-            "Discord olmadan: [phoecord-plugins](https://github.com/phoecord/phoecord-plugins) deposunda bir pull request aç.",
+            "Without Discord: open a pull request with the folder `plugins/<id>/` in [phoecord-plugins](https://github.com/phoecord/phoecord-plugins).",
+            "Без Discord: откройте pull request с папкой `plugins/<id>/` в [phoecord-plugins](https://github.com/phoecord/phoecord-plugins).",
+            "Discord olmadan: [phoecord-plugins](https://github.com/phoecord/phoecord-plugins) deposunda `plugins/<id>/` klasörüyle bir pull request aç.",
           ] },
         ],
       },
@@ -869,9 +868,9 @@ const HOW: InThree<Guide>[] = [
         title: ["New versions", "Новые версии", "Yeni sürümler"],
         blocks: [
           { p: [
-            "Raise `version` and make a new release. The bot finds it within a few hours. After the review people get it with the other plugin updates. A version that asks for more rights is asked about separately.",
-            "Увеличьте `version` и сделайте новый релиз. Бот найдёт его за несколько часов. После проверки люди получат его вместе с другими обновлениями плагинов. Если версия просит больше прав, PhoeCord спросит о ней отдельно.",
-            "`version` değerini yükselt ve yeni bir sürüm yayımla. Bot onu birkaç saat içinde bulur. İncelemeden sonra herkes onu diğer eklenti güncellemeleriyle alır. Daha fazla izin isteyen bir sürüm ayrıca sorulur.",
+            "Raise `version` on GitHub, and make a release if you use them. The bot finds it within a few hours. After the review people get it with the other plugin updates. A version that asks for more rights is asked about separately.",
+            "Увеличьте `version` на GitHub, а если делаете релизы, выпустите новый. Бот найдёт его за несколько часов. После проверки люди получат его вместе с другими обновлениями плагинов. Если версия просит больше прав, PhoeCord спросит о ней отдельно.",
+            "GitHub'da `version` değerini yükselt; sürüm yayımlıyorsan yenisini de yayımla. Bot onu birkaç saat içinde bulur. İncelemeden sonra herkes onu diğer eklenti güncellemeleriyle alır. Daha fazla izin isteyen bir sürüm ayrıca sorulur.",
           ] },
         ],
       },
@@ -898,9 +897,9 @@ const HOW: InThree<Guide>[] = [
       {
         q: ["Is a checked plugin safe?", "Проверенный плагин безопасен?", "Kontrol edilmiş bir eklenti güvenli mi?"],
         a: [
-          "Somebody of the team read the code of that version, and the plugin runs in a sandbox with only the rights it names. That is not a guarantee: look at the rights before you install.",
-          "Кто-то из команды прочитал код этой версии, и плагин работает в песочнице только с теми правами, которые назвал. Это не гарантия: смотрите на права перед установкой.",
-          "Ekipten biri o sürümün kodunu okudu ve eklenti yalnızca belirttiği izinlerle korumalı alanda çalışır. Bu bir garanti değildir: kurmadan önce izinlere bak.",
+          "Somebody of the team read the code of that version, GitHub built the file from it, and the plugin runs in a sandbox with only the rights it names. That is not a guarantee: look at the rights before you install.",
+          "Кто-то из команды прочитал код этой версии, GitHub собрал из него файл, и плагин работает в песочнице только с теми правами, которые назвал. Это не гарантия: смотрите на права перед установкой.",
+          "Ekipten biri o sürümün kodunu okudu, GitHub dosyayı ondan derledi ve eklenti yalnızca belirttiği izinlerle korumalı alanda çalışır. Bu bir garanti değildir: kurmadan önce izinlere bak.",
         ],
       },
       {

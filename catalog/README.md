@@ -21,7 +21,7 @@ In the installer window the same list is on the Plugins tab, under "Catalog". `P
 - Updates come only from the list a package was installed from.
 - An update that asks for a new right, event or host is never installed without a question of its own. The same holds for an update of a checked version to an unchecked one.
 
-A list does **not** make a plugin safe by itself. In the common catalog an entry with `"checked": true` says that somebody of the PhoeCord team read the code of that version. Every other entry, and everything from a source of your own, is shown as not checked.
+A list does **not** make a plugin safe by itself. In the common catalog the source of every plugin is in the repository itself: somebody of the PhoeCord team read it (`"checked": true`), and GitHub Actions built the file from it. Everything from a source of your own is shown as not checked.
 
 ## A source of your own
 

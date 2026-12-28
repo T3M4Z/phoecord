@@ -107,7 +107,13 @@ fn was_in(windows: &ModalRelay, client: Pid) -> bool {
 
 /// A click in the chat bar of `client`, which then showed `channel`.
 pub(crate) fn clicked(client: Pid, channel: u64) {
+    phoecord_plugins::jump_to_top::set_shown_channel(clicked_in);
     channels().clicked(client, channel);
+}
+
+/// The channel on screen in the client whose click is handled now (JumpToTop's button).
+fn clicked_in() -> Option<u64> {
+    channels().of(ipc::served_client())
 }
 
 /// The channel on screen in the client whose click is handled now, else in the one the recording

@@ -9,6 +9,10 @@
 //! Since Canary 2.0.102245 `MessageArrival` is gone: a function of its own takes the finished row
 //! and wraps it in an element named `message-arrival-row`. It asks the same check first and gives
 //! the row back as it is when that says true.
+//!
+//! Since Canary 2.0.102253 the deleted row's render builds its parts with Leyline's elements, which
+//! keep no source line, so nothing in it names `row_motion` any more. It still names the row's
+//! `shield` element and asks the check first.
 
 use crate::{
     Found,
@@ -18,6 +22,12 @@ use crate::{
 
 /// The element id of an arriving row, from Canary 2.0.102245 on.
 const ARRIVAL_ROW: &[u8] = b"message-arrival-row";
+
+/// The name the element over a deleted row gets its id from. Other elements have the same name,
+/// but only the deleted row's render asks the instant-motion check too. The wrapper of an element
+/// on its way out asks it as well and names a `{}/exit-shield`, so only a load of the name itself
+/// counts, not of a longer text around it.
+const DELETED_SHIELD: &[u8] = b"shield";
 
 /// Upper bound on the instant-motion check's size (22 bytes on Linux x86-64, 30 bytes on
 /// Windows x86-64).
@@ -72,10 +82,23 @@ pub fn message_fade(ix: &Index<'_>) -> Found<MessageFade> {
             .collect(),
         "message arrival's instant motion check",
     )?;
+    let asks = |func: &Func<'_>| func.calls().contains(&instant);
     let deletion = ix
         .source("chat/row_motion.rs")
-        .filter(|func| func.calls().contains(&instant))
-        .one("deleted message row render")?;
+        .filter(asks)
+        .one("deleted message row render")
+        .or_else(|e| {
+            let mut rows = ix
+                .text(DELETED_SHIELD)
+                .into_iter()
+                .flat_map(|name| ix.loaders(name..name + 1))
+                .filter(asks)
+                .collect::<Vec<_>>();
+            rows.sort_unstable_by_key(|func| func.start);
+            rows.dedup_by_key(|func| func.start);
+            crate::one("deleted message row render by its shield", &rows)
+                .map_err(|new| format!("{e}; {new}"))
+        })?;
     Ok(MessageFade {
         arrival: call_site(ix, &arrival, instant, "message arrival")?,
         deletion: call_site(ix, &deletion, instant, "deleted message row")?,
@@ -213,6 +236,58 @@ fn is_instant_check_arm64(ix: &Index<'_>, start: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(desktop_locators)]
+    use crate::index::test_image::{BASE, DATA, call, rip, x86_functions};
+
+    /// The deleted row's render of Canary 2.0.102253 names no source file: it is the one function
+    /// that names the `shield` and asks the arrival's check.
+    #[cfg(desktop_locators)]
+    #[test]
+    fn a_deleted_row_with_no_source_line_is_told_by_its_shield() {
+        const CHECK: usize = BASE + 0x400;
+        const OTHER: usize = BASE + 0x500;
+        const SHIELD: usize = DATA + 0x40;
+        /// `{}/exit-shield`, which the wrapper of an element on its way out names.
+        const EXIT: usize = DATA + 0x80;
+        // `call asks; test al, al; je +0; lea rsi, [name]; ret`.
+        let row = |at: usize, asks: usize, name: usize| {
+            let mut code = call(BASE + at, asks);
+            code.extend([0x84, 0xc0, 0x74, 0x00]);
+            code.extend(rip(&[0x48, 0x8d, 0x35], BASE + at + code.len(), name));
+            code.push(0xc3);
+            (at, code)
+        };
+        let found = |second: usize| {
+            // `push rax; call global; movzx eax, byte [rax+8]; pop rcx; ret`.
+            let mut check = vec![0x50];
+            check.extend(call(CHECK + 1, BASE + 0x600));
+            check.extend([0x0f, 0xb6, 0x40, 0x08, 0x59, 0xc3]);
+            let functions = [
+                row(0, CHECK, DATA),
+                row(0x100, CHECK, SHIELD),
+                row(0x200, second, SHIELD),
+                row(0x300, CHECK, EXIT),
+                (CHECK - BASE, check),
+                (OTHER - BASE, vec![0xc3]),
+                (0x600, vec![0xc3]),
+            ];
+            let mut data = ARRIVAL_ROW.to_vec();
+            data.resize(SHIELD - DATA, 0);
+            data.extend(DELETED_SHIELD);
+            data.resize(EXIT - DATA, 0);
+            data.extend(b"{}/exit-shield");
+            x86_functions(&functions, &data, message_fade)
+        };
+        assert_eq!(
+            found(OTHER),
+            Ok(MessageFade {
+                arrival: BASE,
+                deletion: BASE + 0x100
+            })
+        );
+        // Two rows that both ask are not told apart.
+        assert!(found(CHECK).is_err());
+    }
 
     #[test]
     fn a_call_across_a_cache_line_is_answered_at_the_test_after_it() {

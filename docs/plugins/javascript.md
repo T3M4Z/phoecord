@@ -35,6 +35,7 @@ The first comment of the file says what `plugin.toml` says for other packages, w
 | `@events` | `events` | commas or spaces. `MESSAGE_CREATE` is short for `dispatch:MESSAGE_CREATE`; the other [filters](events.md) are written in full: `rest_request:POST /channels/{id}/messages` |
 | `@rights` | `rights` | the nine [rights](rights.md), none by default |
 | `@fetch` | `fetch` | outside hosts, with the `fetch` right |
+| `@hide` | `hide` | [parts of Discord](rights.md#hide-parts-of-discord) hidden while the plugin is on, e.g. `@hide gift, apps` |
 | `@layers`, `@api` | the same | default `network` and `1` |
 | `@setting` | `[[setting]]` | `@setting shout = { kind = "bool", default = false, label = "Shout" }`, on one line. The label may be plain text: one file has no translations |
 | `@menu` | `[[menu]]` | `@menu copy = { label = "Copy it" }`; add `ui:menu_action` to `@events` |

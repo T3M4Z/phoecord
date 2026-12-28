@@ -10,6 +10,8 @@
 
 use std::collections::HashMap;
 
+use iced_x86::{Decoder, DecoderOptions, Instruction};
+
 use crate::{
     Found,
     image::Format,
@@ -113,6 +115,7 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
             }),
         );
     }
+    put("status_bubble_box", status_bubble_box(ix));
     for (at, name) in ["avatar_render_3", "avatar_render_4"]
         .into_iter()
         .enumerate()
@@ -1481,6 +1484,10 @@ fn handed_reads(ix: &Index<'_>, value: usize, reads: &[usize], ret: Reg, state: 
 /// The copy of `cx.new(FieldState::new)` (`element_input_new`) a small page helper calls first,
 /// building the entity in its frame with the app it loads from its fourth argument. The copies
 /// are the functions of the same size calling the same functions as `text_fields`' own.
+///
+/// Canary 2.0.102253 inlines that helper into its page. The helper only ever chose among copies of
+/// one function, so where there is none and every copy is the same code with the same constants
+/// ([`same_build`]), the one `text_fields` found is taken.
 fn input_new(ix: &Index<'_>, fields: &TextFields) -> Found<usize> {
     let model = ix.func(fields.cx_new_single)?;
     let calls = model.calls();
@@ -1541,7 +1548,76 @@ fn input_new(ix: &Index<'_>, fields: &TextFields) -> Found<usize> {
     if found.is_empty() && ix.isa == Isa::Aarch64 && ix.image.format == Format::MachO {
         return Ok(fields.cx_new_single);
     }
+    let same = |&copy: &usize| same_build(ix, fields.cx_new_single, copy);
+    if found.is_empty() && !copies.is_empty() && copies.iter().all(same) {
+        return Ok(fields.cx_new_single);
+    }
     one("cx.new(FieldState::new) behind a page helper", &found)
+}
+
+/// Whether the x86-64 functions `first` and `second` are one function compiled twice: up to their
+/// first `ret` the same instructions with the same operands and callees, where a constant read
+/// through `[rip + d]` may lie at two addresses when its bytes are the same. The `TypeId` of what
+/// `cx.new` makes is such a constant, so two that make different entities are not the same.
+fn same_build(ix: &Index<'_>, first: usize, second: usize) -> bool {
+    /// More than `cx.new(FieldState::new)` has before its `ret` (125 on Windows 2.0.102253).
+    const MOST: usize = 0x100;
+    if !matches!(ix.isa, Isa::X86_64 { .. }) {
+        return false;
+    }
+    let body = |start: usize| {
+        let func = ix.func(start).ok()?;
+        let mut steps = func.head(MOST);
+        let end = steps.iter().position(|step| step.op == Op::Ret)?;
+        steps.truncate(end);
+        Some((func.start..func.end, steps))
+    };
+    let (Some((one, ones)), Some((two, twos))) = (body(first), body(second)) else {
+        return false;
+    };
+    // Where a jump inside the function goes, from its start.
+    let inside = |step: &Step, code: &std::ops::Range<usize>| match step.op {
+        Op::Branch(to) | Op::Jump(to) if code.contains(&to) => Some(to - code.start),
+        _ => None,
+    };
+    let decode = |step: &Step| {
+        let code = ix.image.read(step.at, usize::from(step.len))?;
+        let insn = Decoder::with_ip(64, code, step.at as u64, DecoderOptions::NONE).decode();
+        (!insn.is_invalid()).then_some(insn)
+    };
+    let constant = |insn: &Instruction| {
+        let at = usize::try_from(insn.ip_rel_memory_address()).ok()?;
+        let fixed = ix
+            .image
+            .segments
+            .iter()
+            .any(|s| !s.writable && (s.addr..s.addr + s.bytes.len()).contains(&at));
+        fixed
+            .then(|| ix.image.read(at, insn.memory_size().size()))
+            .flatten()
+            .filter(|bytes| !bytes.is_empty())
+    };
+    ones.len() == twos.len()
+        && ones.iter().zip(&twos).all(|(a, b)| {
+            if let (Some(a), Some(b)) = (inside(a, &one), inside(b, &two)) {
+                return a == b;
+            }
+            if let (Op::Call(a), Op::Call(b)) = (a.op, b.op) {
+                return a == b;
+            }
+            let (Some(a), Some(mut b)) = (decode(a), decode(b)) else {
+                return false;
+            };
+            if a == b {
+                return true;
+            }
+            if !a.is_ip_rel_memory_operand() || !b.is_ip_rel_memory_operand() {
+                return false;
+            }
+            let same_bytes = constant(&a).is_some_and(|bytes| Some(bytes) == constant(&b));
+            b.set_memory_displacement64(a.memory_displacement64());
+            same_bytes && a == b
+        })
 }
 
 /// `mana_gpui::components::avatar::Avatar` as `hooks::avatar` reads it in its cell
@@ -1592,8 +1668,15 @@ const STATUS_BUBBLE: &str = "discord_desktop_profile::nav::profile::status_bubbl
 /// `call_mut` is small (it takes the component out of the cell, renders it and turns the element
 /// into an `AnyElement`). Two on Stable 2.0.101321 (`0x14118dce0`, `0x1411b6650`), in address
 /// order.
+///
+/// Canary 2.0.102250 has no such component: plain functions with other arguments build the
+/// bubble, so there is no render of this shape to hook and none is reported. RadialStatus hooks
+/// the bubble's box there ([`status_bubble_box`]).
 pub fn status_bubble_closures(ix: &Index<'_>) -> Found<Vec<usize>> {
     let image = ix.image;
+    if ix.text(STATUS_BUBBLE.as_bytes()).is_empty() {
+        return Err("the status bubble is no component on this build".to_owned());
+    }
     let mut closures = Vec::new();
     // 2.0.x pools names without a NUL (the bubble's is followed by the next one's letters), so a
     // hit is not told from a longer name by what follows it: the closures' shape is the check.
@@ -1626,6 +1709,19 @@ pub fn status_bubble_closures(ix: &Index<'_>) -> Found<Vec<usize>> {
         return Err(format!("status bubble render closures: {closures:x?}"));
     }
     Ok(closures)
+}
+
+/// The builder of the status bubble's box (`status_bubble_box`), `(&mut props, cx) -> node`, on a
+/// build where the bubble is no component ([`locate::status_bubble::status_bubble_box`]). The hook
+/// on it writes the box's style through the client's node `style_mut`, so a build without that one
+/// has nothing for it either.
+pub fn status_bubble_box(ix: &Index<'_>) -> Found<usize> {
+    let func = locate::status_bubble::status_bubble_box(ix)?;
+    locate::header::message_header(ix)
+        .and_then(|header| locate::header::node_text(ix, &header))
+        .and_then(|text| locate::header::node_style(ix, &text))
+        .map_err(|e| format!("the status bubble's box needs the node style: {e}"))?;
+    Ok(func)
 }
 
 /// The source of `mana_gpui::components::avatar_status`, the status dot.
@@ -2000,6 +2096,36 @@ fn pane_submit_step(ix: &Index<'_>, add: usize) -> Found<usize> {
 mod tests {
     use super::*;
     use crate::file::BinaryFile;
+    use crate::index::test_image::{BASE, DATA, call, rip, x86_functions};
+
+    /// A `cx.new` compiled twice reads its entity's `TypeId` at two addresses; two that read
+    /// different ones make different entities.
+    #[test]
+    fn two_builds_of_one_function_have_the_same_constants_and_calls() {
+        const MADE: usize = BASE + 0x400;
+        const OTHER: usize = BASE + 0x500;
+        let new = |at: usize, id: usize, calls: usize| {
+            let mut code = rip(&[0x0f, 0x10, 0x05], BASE + at, id); // movups xmm0, [id]
+            code.extend([0x48, 0x85, 0xc0, 0x74, 0x05]); // test rax, rax; je +5
+            code.extend(call(BASE + at + code.len(), calls));
+            code.push(0xc3);
+            (at, code)
+        };
+        let same = |second: usize, calls: usize| {
+            let functions = [
+                new(0, DATA, MADE),
+                new(0x100, second, calls),
+                (MADE - BASE, vec![0xc3]),
+                (OTHER - BASE, vec![0xc3]),
+            ];
+            let data = [[7u8; 16], [7; 16], [8; 16]].concat();
+            x86_functions(&functions, &data, |ix| same_build(ix, BASE, BASE + 0x100))
+        };
+        assert!(same(DATA, MADE));
+        assert!(same(DATA + 16, MADE));
+        assert!(!same(DATA + 32, MADE));
+        assert!(!same(DATA, OTHER));
+    }
 
     /// On real Windows builds (`PHOECORD_PHOENIX_EXE`, separated like `PATH`; client binaries never
     /// go into the repository): `value` and its read are found as a pair, `value` compares the tag

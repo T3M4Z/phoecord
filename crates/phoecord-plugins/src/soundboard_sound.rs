@@ -9,13 +9,11 @@
 use opus_pure::{MAX_PACKET_SAMPLES, OggOpusReader, Trim};
 use std::io::Cursor;
 use symphonia::core::{
-    audio::{AudioBufferRef, SampleBuffer},
-    codecs::{CODEC_TYPE_NULL, DecoderOptions},
+    codecs::audio::AudioDecoderOptions,
     errors::Error,
-    formats::FormatOptions,
+    formats::{FormatOptions, TrackType, probe::Hint},
     io::MediaSourceStream,
     meta::MetadataOptions,
-    probe::Hint,
 };
 
 /// The rate of the samples.
@@ -126,40 +124,40 @@ fn decode_opus(file: &[u8], max: usize) -> Result<Vec<[f32; 2]>, String> {
 fn decode_other(file: &[u8], max: usize) -> Result<(Vec<[f32; 2]>, u32), String> {
     let source = MediaSourceStream::new(Box::new(Cursor::new(file.to_vec())), Default::default());
     let mut format = symphonia::default::get_probe()
-        .format(
+        .probe(
             &Hint::new(),
             source,
-            &FormatOptions {
-                enable_gapless: true,
-                ..Default::default()
-            },
-            &MetadataOptions::default(),
+            FormatOptions::default(),
+            MetadataOptions::default(),
         )
-        .map_err(|e| e.to_string())?
-        .format;
+        .map_err(|e| e.to_string())?;
     let track = format
-        .tracks()
-        .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .first_track_known_codec(TrackType::Audio)
         .ok_or("the file has no sound")?;
     let id = track.id;
+    let params = track
+        .codec_params
+        .as_ref()
+        .and_then(|params| params.audio())
+        .ok_or("the file has no sound")?;
+    // The silence an encoder adds at both ends is left out.
     let mut decoder = symphonia::default::get_codecs()
-        .make(&track.codec_params, &DecoderOptions::default())
+        .make_audio_decoder(params, &AudioDecoderOptions::default().gapless(true))
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     let mut rate = None;
     let mut last_error = None;
     loop {
         let packet = match format.next_packet() {
-            Ok(packet) => packet,
-            // The end of the file is an I/O error here.
-            Err(Error::IoError(_) | Error::ResetRequired) => break,
+            Ok(Some(packet)) => packet,
+            // A file cut off in the middle ends with an I/O error.
+            Ok(None) | Err(Error::IoError(_) | Error::ResetRequired) => break,
             Err(e) => return Err(e.to_string()),
         };
-        if packet.track_id() != id {
+        if packet.track_id != id {
             continue;
         }
-        let decoded: AudioBufferRef<'_> = match decoder.decode(&packet) {
+        let decoded = match decoder.decode(&packet) {
             Ok(decoded) => decoded,
             // One broken packet is skipped, as players do.
             Err(e @ (Error::DecodeError(_) | Error::IoError(_))) => {
@@ -168,14 +166,14 @@ fn decode_other(file: &[u8], max: usize) -> Result<(Vec<[f32; 2]>, u32), String>
             }
             Err(e) => return Err(e.to_string()),
         };
-        let spec = *decoded.spec();
-        if !RATES.contains(&spec.rate) || *rate.get_or_insert(spec.rate) != spec.rate {
-            return Err(format!("the sound has a rate of {} Hz", spec.rate));
+        let (hz, channels) = (decoded.spec().rate(), decoded.spec().channels().count());
+        if !RATES.contains(&hz) || *rate.get_or_insert(hz) != hz {
+            return Err(format!("the sound has a rate of {hz} Hz"));
         }
-        let mut samples = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
-        samples.copy_interleaved_ref(decoded);
-        stereo(samples.samples(), spec.channels.count(), &mut out);
-        if out.len() as u64 * u64::from(RATE) > (max as u64 + 1) * u64::from(spec.rate) {
+        let mut samples = Vec::<f32>::new();
+        decoded.copy_to_vec_interleaved(&mut samples);
+        stereo(&samples, channels, &mut out);
+        if out.len() as u64 * u64::from(RATE) > (max as u64 + 1) * u64::from(hz) {
             return Err(too_long(max));
         }
     }

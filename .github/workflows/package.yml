@@ -21,6 +21,9 @@ on:
       - "scripts/package/**"
       - "!scripts/package/README.md"
       - "scripts/android-clang.sh"
+      - "scripts/sign-rpm.sh"
+      - "scripts/test-sign-rpm.sh"
+      - "packaging/phoecord-rpm.asc"
       - "crates/phoecord-plugin-runtime/build.rs"
       - "crates/phoecord-plugin-runtime/js-engine/**"
       - "crates/phoecord-installer-gui/Cargo.toml"
@@ -36,6 +39,10 @@ on:
       MACOS_SIGN_P12:
         required: false
       MACOS_SIGN_PASSWORD:
+        required: false
+      RPM_SIGNING_KEY:
+        required: false
+      RPM_SIGNING_PASSPHRASE:
         required: false
 
 permissions:
@@ -244,6 +251,28 @@ jobs:
           # Given to the Mac's job only.
           macos-sign-p12: ${{ matrix.name == 'macos-aarch64' && secrets.MACOS_SIGN_P12 || '' }}
           macos-sign-password: ${{ matrix.name == 'macos-aarch64' && secrets.MACOS_SIGN_PASSWORD || '' }}
+          # Given to the Linux job only, and only on a tag or on main: a pull request or a branch
+          # builds an unsigned .rpm.
+          rpm-signing-key: ${{ matrix.name == 'linux-x86_64' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main') && secrets.RPM_SIGNING_KEY || '' }}
+          rpm-signing-passphrase: ${{ matrix.name == 'linux-x86_64' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main') && secrets.RPM_SIGNING_PASSPHRASE || '' }}
+
+  # The signing script, on the .rpm just built, with keys made in the job: proven on every change of
+  # how the packages are made, with no secret. Not on main or a tag, where the .rpm may be signed.
+  sign-rpm-test:
+    name: the .rpm can be signed (throwaway key)
+    needs: package
+    if: github.ref_type != 'tag' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: phoecord-installers-ubuntu-22.04
+          path: built-rpm
+      - name: Sign, check and install it in Fedora
+        run: |
+          command -v rpmsign >/dev/null || sudo apt-get install -y rpm
+          bash scripts/test-sign-rpm.sh built-rpm/*.rpm
 
   # PhoeCord Flow, a download of its own (docs/BYPASS.md). No cache: a small program that runs
   # elevated, built while the others build.

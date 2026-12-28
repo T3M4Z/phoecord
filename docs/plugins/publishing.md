@@ -49,6 +49,7 @@ events = [
 ]
 rights = []
 fetch = []
+hide = []                      # parts of Discord, e.g. ["gift", "apps"]
 
 [[menu]]
 id = "copy_raw"
@@ -75,6 +76,7 @@ label = "setting-mode"
 | `events` | no, default none | What you may see; filter syntax in [Events](events.md). With none, nothing is delivered |
 | `rights` | no, default none | Which `Host` calls you may make; [Rights](rights.md). An unknown name fails to load |
 | `fetch` | no | Outside hosts for the `fetch` right: `"api.example.com"` or `"*.example.com"` (exactly one more label). Needs `rights = ["fetch", …]` too |
+| `hide` | no | Parts of Discord's window hidden while the plugin is on: `gift`, `gif`, `stickers`, `emoji`, `apps` ([Rights](rights.md#hide-parts-of-discord)). No right and no code goes with it |
 | `[[menu]]` | no | One table per message context-menu entry (Phoenix, task 2.3.5): `id` (`snake_case`, unique in the plugin), `label` (a key of your `i18n/<lang>.ftl`, not empty) optionally `icon` (a client icon name: the entry's icon, and since 1.0.3 the face of a `chat_bar` or `server_list` button, the label then being its tooltip), optionally `when` (a message entry shown only on messages that fit, 1.0.3: [Events](events.md#menu_action)) and optionally `kind`: `message` (default), `user`, `channel` or `server` (task 2.3.11), `chat_bar` for a button over the chat input (task 2.3.15, event `ui:chat_bar_action`), `server_list` for a button under Home in the server list (task 2.4.24, event `ui:server_list_action`), `title_bar` for a button in the window's title bar (#541, event `ui:title_bar_action`; built-in plugins only switch it on for now), `settings_page` for a page of your plugin in PhoeCord's settings section (event `ui:settings_page_action`; built-in plugins only for now), or `shortcut` for a key in the chat whose `id` names it, such as `ctrl_up` (task 2.3.15, event `ui:shortcut_action`). Also list `"ui:menu_action"` in `events` to receive the clicks ([Events](events.md#menu_action)) |
 | `[[setting]]` | no | One table per setting shown in PhoeCord's settings, in this order: `key` (the config key, unique in the plugin), `kind` (`bool`, `number`, `text`, `choice` or `list`, a list of strings), `default` (must fit the kind), `label` (a key of your `i18n/<lang>.ftl`) and, for a `choice`, `options` (strings or numbers, the default is one of them). It only describes the setting: `setting(key)` answers `None` until the user has set it, so fall back to the same default in your code |
 
@@ -82,7 +84,7 @@ Things that are **not** in `plugin.toml`:
 
 - **No `[i18n]` table.** Strings are `i18n/<lang>.ftl` files next to the manifest ([Localization](localization.md)). `name` and `description` are English; they are not translated.
 - **No `[settings]` table.** Each setting is a `[[setting]]` table (above). What the user chose is stored under `[plugins.<id>]` in `config.toml`, not in the package.
-- **No WIT `manifest` fields for `fetch` or `menu`.** The WIT `manifest` record is frozen (`id`, `name`, `version`, `description`, `authors`, `vencord`, `layers`, `api`); the rest comes from `plugin.toml`, which also wins over what your `manifest()` returns.
+- **No WIT `manifest` fields for `fetch`, `hide` or `menu`.** The WIT `manifest` record is frozen (`id`, `name`, `version`, `description`, `authors`, `vencord`, `layers`, `api`); the rest comes from `plugin.toml`, which also wins over what your `manifest()` returns.
 
 ## Versioning
 
@@ -134,7 +136,7 @@ Every install shows what the plugin sees and can do and asks first ([Rights](rig
 
 ### Getting into the catalog
 
-The catalog is [phoecord/phoecord-plugins](https://github.com/phoecord/phoecord-plugins): one list for everybody, built into PhoeCord. How to add your plugin, step by step: [phoecord.dev/guides/share-a-plugin](https://phoecord.dev/guides/share-a-plugin). The rules and the check are in the README of that repository.
+The catalog is [phoecord/phoecord-plugins](https://github.com/phoecord/phoecord-plugins): one list for everybody, built into PhoeCord. It holds the source of every plugin in `plugins/<id>/`, and GitHub Actions builds from it the file people install, so you don't publish a zip for it: commit the lock file (`Cargo.lock` or `package-lock.json`), a `README.md` and a `LICENSE`. How to add your plugin, step by step: [phoecord.dev/guides/share-a-plugin](https://phoecord.dev/guides/share-a-plugin). The rules and the check are in the README of that repository.
 
 ### A source of your own
 
@@ -163,7 +165,7 @@ For plugins you share with friends, or try before they go into the catalog, publ
 - The link and every `download` are `https://`, without a user name or password in them, after redirects too.
 - A user adds the link with `phoecord source add <link> [--name <name>]`, in Discord with "Manage sources" on the Catalog page, or in the window on the Catalog tab, under "Your own sources". A list can say what it is called with a top-level `"name"` (at most 64 characters); a name the user gave goes first. At most 20 sources.
 - PhoeCord shows that it has not checked your source or your plugin, at the list and at every install.
-- To release an update, raise `version`, `download` and `sha256`. Users press Refresh and Update all, or run `phoecord update`. A version that asks for a new right, event or `fetch` host is asked for by itself.
+- To release an update, raise `version`, `download` and `sha256`. Users press Refresh and Update all, or run `phoecord update`. A version that asks for a new right, event or `fetch` host, or hides a new part, is asked for by itself.
 - Do not use the id of a plugin of another list you care about: a user can have only one package with an id.
 
 ## Licensing

@@ -18,6 +18,8 @@
 //! | `ui.event` | loader → proxy | `name`, `payload` (any JSON); `menu_action`: see [`menu_action`] |
 //! | `menu.get` | loader → proxy | `id` |
 //! | `menu.items` | proxy → loader | `id`, `items` ([`MenuItem`]: `plugin`, `entry`, `label`) |
+//! | `parts.get` | loader → proxy | `id` |
+//! | `parts.hidden` | proxy → loader | `id`, `parts` (names of the parts the plugins hide) |
 //! | `plugins.get` | loader → proxy | `id` |
 //! | `modal.poll` | loader → proxy | `id`; the proxy answers when it has something, or after a while |
 //! | `avatars.sub` | loader → proxy | subscribe to the avatar hashes of users mentioned in channel history |
@@ -118,6 +120,13 @@ pub enum Msg {
     /// The proxy's answer to `menu.get`: the entries of the plugins that run now.
     #[serde(rename = "menu.items")]
     MenuItems { id: u64, items: Vec<MenuItem> },
+    /// Ask which parts of Discord's window the plugins hide.
+    #[serde(rename = "parts.get")]
+    PartsGet { id: u64 },
+    /// The proxy's answer to `parts.get`: the names of `phoecord_core::HidePart`, those of every
+    /// plugin that runs now.
+    #[serde(rename = "parts.hidden")]
+    PartsHidden { id: u64, parts: Vec<String> },
     /// Wait for the next window a plugin of the proxy opens or closes: on the proxy transport
     /// the plugins run in the proxy, and only the loader can draw.
     #[serde(rename = "modal.poll")]
@@ -2392,6 +2401,11 @@ mod tests {
                 payload: json!({"tab": 3, "list": [1, 2]}),
             },
             menu_action("view_raw", "view_raw", &message_click(11, 50)),
+            Msg::PartsGet { id: 5 },
+            Msg::PartsHidden {
+                id: 5,
+                parts: vec!["gift".into()],
+            },
             Msg::MenuGet { id: 7 },
             Msg::MenuItems {
                 id: 7,

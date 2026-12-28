@@ -13,7 +13,10 @@
 //! immediate, `mov r64, 0x40000000_3F800000` (the minimum `1.0` and the maximum `2.0`), and
 //! that instruction is the value ([`packed_avatar_zoom`]).
 
-use crate::{Found, index::Index};
+use crate::{
+    Found,
+    index::{Func, Index},
+};
 use iced_x86::{Code, Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
 use std::collections::HashMap;
 
@@ -30,6 +33,10 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
         }
     };
     let one = |sites: Vec<usize>, what: &str| crate::one(what, &sites);
+    let keys = one(ceiling.matching(stream_keys), "stream slider keys");
+    let drag = one(ceiling.matching(stream_drag), "stream slider drag").or_else(|shape| {
+        drag_beside_keys(ix, &ceiling, &keys).map_err(|calls| format!("{shape}; {calls}"))
+    });
     let found = [
         // The user's clamp comes before the stream's in the voice store's code.
         (
@@ -48,18 +55,12 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
             "volume_menu_slider_call",
             one(ceiling.matching(menu_slider), "volume menu slider"),
         ),
-        (
-            "volume_stream_slider_drag",
-            one(ceiling.matching(stream_drag), "stream slider drag"),
-        ),
+        ("volume_stream_slider_drag", drag),
         (
             "volume_stream_slider_fill",
             one(ceiling.matching(stream_fill), "stream slider fill"),
         ),
-        (
-            "volume_stream_slider_keys",
-            one(ceiling.matching(stream_keys), "stream slider keys"),
-        ),
+        ("volume_stream_slider_keys", keys),
         (
             "avatar_crop_zoom_slider_call",
             one(
@@ -264,6 +265,56 @@ fn stream_drag(code: &[Instruction], at: usize) -> bool {
     windows || linux
 }
 
+/// The stream volume slider's drag by what becomes of the value, for Canary 2.0.102253, whose drag
+/// is a listener that holds the stream and the client itself and so looks neither up before the
+/// `mulss`. The dragged part of the track times the maximum goes to the function that turns the
+/// slider's measure into a volume, and the volume to the one that sets the stream's. The slider's
+/// keys end in the same two calls, which no other use of the ceiling does.
+fn drag_beside_keys(ix: &Index<'_>, ceiling: &Loads, keys: &Found<usize>) -> Found<usize> {
+    let keys = ix
+        .function(keys.clone()?)
+        .ok_or("the stream slider's keys are in no function")?;
+    let set = keys.calls();
+    let mut found = ceiling
+        .sites
+        .iter()
+        .filter(|(code, at)| hands_product_on(code, *at))
+        .map(|(code, at)| code[*at].ip() as usize)
+        .filter(|&site| {
+            ix.function(site)
+                .is_some_and(|func| set.windows(2).any(|two| two == calls_after(&func, site)))
+        })
+        .collect::<Vec<_>>();
+    found.sort_unstable();
+    found.dedup();
+    crate::one("stream slider drag by the keys' calls", &found)
+}
+
+/// The functions the two calls after `site` in `func` go to.
+fn calls_after(func: &Func<'_>, site: usize) -> Vec<usize> {
+    func.calls_at()
+        .into_iter()
+        .filter(|&(at, _)| at > site)
+        .take(2)
+        .map(|(_, callee)| callee)
+        .collect()
+}
+
+/// Whether the instruction at `at` is `mulss v, [..]` and the call right after it takes the
+/// product: `v` is `xmm0`, or `movaps xmm0, v` stands between them.
+fn hands_product_on(code: &[Instruction], at: usize) -> bool {
+    if code[at].mnemonic() != Mnemonic::Mulss {
+        return false;
+    }
+    let product = code[at].op0_register();
+    if product == Register::XMM0 {
+        return is(code, at, 1, Mnemonic::Call);
+    }
+    is(code, at, 1, Mnemonic::Movaps)
+        && near(code, at, 1).and_then(regs) == Some((Register::XMM0, product))
+        && is(code, at, 2, Mnemonic::Call)
+}
+
 /// The stream volume slider's fill: `ucomiss; ... cmovb; ... divss xmm0, [200]; movaps v, xmm0`.
 /// Linux builds keep the result on the stack instead: `movss [rsp+..], xmm0`.
 fn stream_fill(code: &[Instruction], at: usize) -> bool {
@@ -351,6 +402,80 @@ fn packs_zoom(insn: &Instruction) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::index::test_image::{BASE, DATA, call, rip, x86_functions};
+
+    /// The drag as Canary 2.0.102253 has it, `mulss xmm0, [200]` and two calls, told by the keys,
+    /// which end in the same two.
+    #[test]
+    fn the_drag_ends_in_the_calls_the_keys_end_in() {
+        const VOLUME: usize = BASE + 0x400;
+        const SET: usize = BASE + 0x500;
+        const OTHER: usize = BASE + 0x600;
+        const MAX: usize = DATA + 4;
+        let code = |at: usize, parts: &[(&[u8], Option<usize>)]| {
+            let mut code = Vec::new();
+            for &(bytes, to) in parts {
+                match to {
+                    Some(to) => code.extend(rip(bytes, BASE + at + code.len(), to)),
+                    None => code.extend(bytes),
+                }
+            }
+            code.push(0xc3);
+            (at, code)
+        };
+        const CALL: &[u8] = &[0xe8];
+        const MULSS_XMM0: &[u8] = &[0xf3, 0x0f, 0x59, 0x05];
+        let keys = code(
+            0,
+            &[
+                (&[0x48, 0x83, 0xff, 0x02, 0x75, 0x12], None), // cmp rdi, 2; jne +12h
+                (&[0xf3, 0x0f, 0x58, 0x35], Some(DATA)),       // addss xmm6, [10]
+                (&[0xf3, 0x0f, 0x5d, 0x35], Some(MAX)),        // minss xmm6, [200]
+                (&[0xeb, 0x00], None),                         // jmp +0
+                (&[0x0f, 0x28, 0xc6], None),                   // movaps xmm0, xmm6
+                (CALL, Some(VOLUME)),
+                (CALL, Some(SET)),
+            ],
+        );
+        let drag = |at: usize, set: usize| {
+            code(
+                at,
+                &[
+                    (MULSS_XMM0, Some(MAX)),
+                    (CALL, Some(VOLUME)),
+                    (CALL, Some(set)),
+                ],
+            )
+        };
+        let found = |second: usize| {
+            let mut functions = vec![keys.clone(), drag(0x100, SET), drag(0x200, second)];
+            functions.extend([VOLUME, SET, OTHER].map(|at| (at - BASE, vec![0xc3])));
+            let data = [10.0f32, 200.0].map(f32::to_le_bytes).concat();
+            x86_functions(&functions, &data, |ix| {
+                let ceiling = Loads::of(ix, 200.0);
+                assert_eq!(ceiling.matching(stream_drag), []);
+                let keys = crate::one("keys", &ceiling.matching(stream_keys));
+                assert_eq!(keys, Ok(BASE + 14));
+                drag_beside_keys(ix, &ceiling, &keys)
+            })
+        };
+        assert_eq!(found(OTHER), Ok(BASE + 0x100));
+        assert!(found(SET).is_err());
+        // The product has to be what the call takes.
+        let taken = |code: &[u8]| {
+            let mut decoder = Decoder::with_ip(64, code, 0, DecoderOptions::NONE);
+            hands_product_on(&decoder.iter().collect::<Vec<_>>(), 0)
+        };
+        let mulss_xmm6 = [0xf3, 0x0f, 0x59, 0x35, 0, 0, 0, 0];
+        let call = call(0, 0x100);
+        assert!(taken(
+            &[&mulss_xmm6[..], &[0x0f, 0x28, 0xc6], &call].concat()
+        ));
+        assert!(!taken(
+            &[&mulss_xmm6[..], &[0x0f, 0x28, 0xc7], &call].concat()
+        ));
+        assert!(!taken(&[&mulss_xmm6[..], &call].concat()));
+    }
 
     #[test]
     fn the_packed_range_is_one_then_two() {

@@ -20,6 +20,9 @@
 //! rights = ["notify"]          # which `Host` methods it may call (see `wasm::Right`)
 //! fetch = ["api.example.com"]  # outside hosts `Host::fetch` may call (needs the `fetch` right);
 //!                               # "*.example.com" matches exactly one more label
+//! hide = ["gift", "apps"]       # parts of Discord hidden while the plugin is on
+//!                               # (`phoecord_core::HidePart`); a name this PhoeCord does not
+//!                               # know is reported and hides nothing
 //!
 //! # Context menu entries on Phoenix: clicking one sends `ui:menu_action` (message menu) or
 //! # `ui:user_menu_action` / `ui:channel_menu_action` / `ui:server_menu_action` with its `id`.
@@ -69,8 +72,8 @@
 use crate::wasm::{Setup, WasmPlugin, WasmRuntime};
 use phoecord_core::plugin::API_VERSION;
 use phoecord_core::{
-    Event, EventKind, Host, Layer, Manifest, MenuEntry, MenuKind, MenuWhen, Plugin, SettingKind,
-    SettingSpec, Val, Verdict,
+    Event, EventKind, HidePart, Host, Layer, Manifest, MenuEntry, MenuKind, MenuWhen, Plugin,
+    SettingKind, SettingSpec, Val, Verdict,
 };
 use phoecord_i18n::PluginStrings;
 use serde::Deserialize;
@@ -104,6 +107,9 @@ struct RawManifest {
     /// Outside hosts `Host::fetch` may call, e.g. `["translate.googleapis.com"]`.
     #[serde(default)]
     fetch: Vec<String>,
+    /// Parts of Discord's window to hide, e.g. `["gift", "gif"]`.
+    #[serde(default)]
+    hide: Vec<String>,
     /// `[[menu]]` tables: message context menu entries.
     #[serde(default)]
     menu: Vec<RawMenuEntry>,
@@ -208,6 +214,18 @@ impl PackageManifest {
             .iter()
             .map(|h| valid_fetch_host(h))
             .collect::<Result<Vec<_>, _>>()?;
+        let mut hide: Vec<String> = Vec::new();
+        for part in raw.hide {
+            // Only the shape is checked: a part a newer PhoeCord knows must not stop the plugin.
+            if !valid_id(&part) {
+                return Err(format!(
+                    "hide: {part:?} is not the name of a part (like \"gift\")"
+                ));
+            }
+            if !hide.contains(&part) {
+                hide.push(part);
+            }
+        }
         let mut menu: Vec<MenuEntry> = Vec::new();
         for entry in raw.menu {
             if !valid_id(&entry.id) {
@@ -288,6 +306,7 @@ impl PackageManifest {
                 m.layers = layers;
                 m.api = raw.api;
                 m.fetch = fetch;
+                m.hide = hide;
                 m.menu = menu;
                 m.settings = settings;
                 m
@@ -832,6 +851,25 @@ impl PackagePlugin {
     }
 }
 
+/// The log line for the parts `manifest` asks to hide that this PhoeCord does not know.
+fn unknown_parts(manifest: &Manifest) -> Option<String> {
+    let unknown: Vec<&str> = manifest
+        .hide
+        .iter()
+        .map(String::as_str)
+        .filter(|name| HidePart::from_name(name).is_none())
+        .collect();
+    (!unknown.is_empty()).then(|| {
+        let known = HidePart::ALL.map(HidePart::name).join(", ");
+        format!(
+            "plugin {}: this PhoeCord cannot hide {} (it can: {known}); the rest of the plugin \
+             runs",
+            manifest.id,
+            unknown.join(", ")
+        )
+    })
+}
+
 fn not_reloaded(id: &str, why: &str) -> String {
     format!(
         "plugin {id} was changed on disk but not reloaded (the old version keeps running): {why}"
@@ -1012,6 +1050,7 @@ impl PackageSet {
                     match PackagePlugin::open(&self.runtime, dir, self.strings.clone(), Js::Later) {
                         Ok(new) => {
                             logs.push(format!("plugin {name} reloaded"));
+                            logs.extend(unknown_parts(new.manifest()));
                             next.push(self.adopt(name, new));
                             continue;
                         }
@@ -1038,6 +1077,7 @@ impl PackageSet {
                 Ok(p) => {
                     self.failed.remove(name);
                     logs.push(format!("plugin {name} loaded from {}", dir.display()));
+                    logs.extend(unknown_parts(p.manifest()));
                     next.push(self.adopt(name, p));
                 }
                 Err(e) => {

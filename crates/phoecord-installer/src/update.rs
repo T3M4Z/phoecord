@@ -1050,7 +1050,12 @@ pub fn plan(
             let args = if *kind == Kind::Deb {
                 vec!["dpkg".to_string(), "-i".into(), file]
             } else {
-                vec!["rpm".to_string(), "-U".into(), "--replacepkgs".into(), file]
+                // The .rpm has no OpenPGP signature, and rpm 6 refuses such a package by default.
+                // The file was checked against the signed `SHA256SUMS` just before this; rpm
+                // still checks the package's own digests.
+                ["rpm", "-U", "--replacepkgs", "--nosignature", &file]
+                    .map(String::from)
+                    .to_vec()
             };
             vec![
                 Action::Run {
@@ -2371,7 +2376,12 @@ mod tests {
             }
         );
         let r = plan(&Kind::Rpm, file, Who::Window, win, true).unwrap();
-        assert!(matches!(&r[0], Action::Run { args, .. } if args[0] == "rpm"));
+        let file_arg = file.display().to_string();
+        assert!(matches!(
+            &r[0],
+            Action::Run { args, .. }
+                if *args == ["rpm", "-U", "--replacepkgs", "--nosignature", &file_arg]
+        ));
         assert_eq!(plan(&Kind::Deb, file, Who::Proxy, win, true), None);
         assert_eq!(plan(&Kind::Portable, file, Who::Window, win, true), None);
 

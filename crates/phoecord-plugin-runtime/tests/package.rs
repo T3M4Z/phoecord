@@ -1,7 +1,7 @@
 mod common;
 
 use common::{TempDir, write_package};
-use phoecord_core::{EventKind, Plugin, Val};
+use phoecord_core::{EventKind, HidePart, Plugin, Val};
 use phoecord_plugin_runtime::package::{PackagePlugin, load_dir};
 use phoecord_plugin_runtime::{Chain, NullHost, Outcome};
 use std::time::Duration;
@@ -243,6 +243,70 @@ mod live {
         // Enabling still works across both segments.
         chain.set_enabled(["free".to_string()]);
         assert_eq!(chain.enabled_ids(), vec!["free"]);
+    }
+
+    #[test]
+    fn a_part_is_hidden_while_a_running_plugin_hides_it() {
+        use phoecord_core::{Host, Manifest, Verdict};
+        struct Own(Manifest);
+        impl Plugin for Own {
+            fn manifest(&self) -> &Manifest {
+                &self.0
+            }
+            fn wants(&self, _: &EventKind) -> bool {
+                false
+            }
+            fn on_event(&self, _: &mut dyn Host, _: phoecord_core::Event<'_>) -> Verdict {
+                Verdict::Pass
+            }
+        }
+        let mut own = Manifest::new("own", "own", "0", "");
+        own.hide = vec!["gift".into()];
+        let root = TempDir::new();
+        write_package(&root.0, "one", 1, "hide = [\"apps\", \"gift\"]");
+        write_package(
+            &root.0,
+            "two",
+            1,
+            "hide = [\"gif\", \"apps\", \"wardrobe\"]",
+        );
+        // A package from before the key.
+        write_package(&root.0, "old", 1, "events = [\"dispatch\"]");
+        let chain = Chain::new(vec![Box::new(Own(own)) as Box<dyn Plugin>]);
+        let mut set = PackageSet::new(common::runtime(), root.0.clone());
+        let logs = set.sync(&chain);
+        assert_eq!(chain.ids(), ["own", "old", "one", "two"], "{logs:?}");
+        let said: Vec<&String> = logs.iter().filter(|l| l.contains("cannot hide")).collect();
+        assert!(
+            said.len() == 1 && said[0].contains("two") && said[0].contains("wardrobe"),
+            "{logs:?}"
+        );
+        use HidePart::{Apps, Gif, Gift};
+        let on = |ids: &[&str]| {
+            chain.set_enabled(ids.iter().map(|i| (*i).to_string()));
+            chain.hidden_parts()
+        };
+        assert_eq!(on(&["own", "old", "one", "two"]), [Gift, Gif, Apps]);
+        assert_eq!(on(&["one", "two"]), [Gift, Gif, Apps]);
+        assert_eq!(on(&["own", "two"]), [Gift, Gif, Apps]);
+        assert_eq!(on(&["own", "old"]), [Gift]);
+        assert_eq!(on(&["two"]), [Gif, Apps]);
+        assert_eq!(on(&["old"]), []);
+        // A removed package gives its parts back.
+        chain.set_enabled(["one".to_string()]);
+        std::fs::remove_dir_all(root.0.join("one")).unwrap();
+        set.sync(&chain);
+        assert_eq!(chain.hidden_parts(), []);
+    }
+
+    #[test]
+    fn a_hide_name_of_a_wrong_shape_is_refused() {
+        let root = TempDir::new();
+        write_package(&root.0, "bad", 1, "hide = [\"Gift button\"]");
+        let chain = Chain::default();
+        let mut set = PackageSet::new(common::runtime(), root.0.clone());
+        let logs = set.sync(&chain);
+        assert!(logs[0].contains("is not the name of a part"), "{logs:?}");
     }
 
     /// What a package update or an author's edit changes in `plugin.toml` counts at once, not

@@ -317,6 +317,11 @@ const WINDOWS_ONLY: &[&str] = &[
     "mark_shape",
     "mark_at_rest",
     "on_mobile",
+    // PinDMs' header line above a category's first DM (`hooks::lists`).
+    "dm_list_row_height",
+    "dm_list_row",
+    "dm_list_scroll_to",
+    "window_view_stack",
 ];
 const MACOS_ONLY: &[&str] = &["access_gate", "access_enforced"];
 /// Plugin targets of Linux only (NoMiddleClickPaste's primary selection): elsewhere, and on a
@@ -363,7 +368,11 @@ pub fn runtime(image: &Image<'_>, targets: &Targets) -> Runtime {
         let inlined = name == "settings_sidebar_list"
             && found.is_err()
             && targets.layouts.sidebar_list_call.is_ok();
-        if OPTIONAL_TABLE.contains(&name.as_str()) || inlined || elsewhere(name, abi, elf) {
+        if OPTIONAL_TABLE.contains(&name.as_str())
+            || inlined
+            || elsewhere(name, abi, elf)
+            || other_bubble(name, &targets.table)
+        {
             optional.push(line);
         } else {
             required.push(line);
@@ -406,6 +415,21 @@ pub fn runtime(image: &Image<'_>, targets: &Targets) -> Runtime {
             .map_err(Clone::clone),
     ));
     Runtime { required, optional }
+}
+
+/// Whether `name` is the way to the status bubble that this build does without. RadialStatus hides
+/// the bubble's small circles on the render of its component (`status_bubble_render`), or, where
+/// Discord has no such component any more (Canary 2.0.102250), on the function that makes its box
+/// (`status_bubble_box`). A build needs one of the two: with neither found the render is the one
+/// counted as missed.
+fn other_bubble(name: &str, table: &[(String, Found<usize>)]) -> bool {
+    let found = |name: &str| table.iter().any(|(n, r)| n == name && r.is_ok());
+    let by_box = !found("status_bubble_render") && found("status_bubble_box");
+    match name {
+        "status_bubble_render" => by_box,
+        "status_bubble_box" => !by_box,
+        _ => false,
+    }
 }
 
 /// Takes the lines of another platform's targets out of `lines`, which count as needed: they are
@@ -589,6 +613,30 @@ mod runtime_tests {
             assert!(!elsewhere(name, x86::Abi::SysV, true));
         }
         assert!(!elsewhere("tray_icon", x86::Abi::Win64, false));
+    }
+
+    #[test]
+    fn a_build_needs_one_way_to_the_status_bubble() {
+        let needed = |render: bool, by_box: bool| {
+            let row = |name: &str, ok: bool| {
+                let found = if ok { Ok(1) } else { Err("none".to_owned()) };
+                (name.to_owned(), found)
+            };
+            let table = [
+                row("status_bubble_render", render),
+                row("status_bubble_box", by_box),
+            ];
+            let names = table.iter().map(|(name, _)| name.as_str());
+            names
+                .filter(|name| !other_bubble(name, &table))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(needed(true, false), ["status_bubble_render"]);
+        assert_eq!(needed(false, true), ["status_bubble_box"]);
+        // Neither: one is missed, not two.
+        assert_eq!(needed(false, false), ["status_bubble_render"]);
+        assert!(!other_bubble("avatar_render", &[]));
     }
 
     #[test]

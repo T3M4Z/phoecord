@@ -115,6 +115,33 @@ In Rust these are `phoecord::host::<name>` with `-` as `_` (`host::kv_get`, `hos
 - `append-data(file, line) -> result<_, string>`: append one line (plus a newline) to `plugins/<id>/<file>`. `file` is a bare file name: no `/`, `\` or `:`, no dot or space at the end, and not one of the package's own files (`plugin.toml`, `plugin.wasm`, `kv.json`, `.catalog.json`, `i18n`); anything else is an error. It is the only way a plugin writes a file; there is no read-back, and the host enforces no size cap, so rotate or limit what you write.
 - The user shown: "Save files in its own folder".
 
+## `hide`: parts of Discord
+
+A plugin can take parts of Discord's window away while it is on. It is a list of its own, beside `rights` as `fetch` is, and the list is the whole permission: there is no name for it in `rights`, and no call from your code.
+
+```toml
+hide = ["gift", "apps"]
+```
+
+In a `.js` plugin: `@hide gift, apps`.
+
+| Name | What goes |
+|:---|:---|
+| `gift` | the Nitro gift button at the message box |
+| `gif` | the GIF button there |
+| `stickers` | the sticker button there |
+| `emoji` | the emoji button there |
+| `apps` | the apps button there |
+
+- **While the plugin is on.** Switched on or off, installed or removed, it counts within a couple of seconds, without a restart. A part is back when no running plugin hides it and no setting of PhoeCord's own does (HideComposerButtons, CollapsibleUI).
+- **A name you write, never an element or a function**, so a new Discord build does not break the plugin.
+- **A name this PhoeCord does not know** (one from a newer version) is left out: the install dialog and the log say so, and the rest of the plugin runs. A name that is not `snake_case` is a mistake and the package does not load.
+- **Where it works:** Windows x64, Linux x64 and macOS on Apple Silicon, wherever PhoeCord's element rules run. Elsewhere, and on a Discord build where they are off, the plugin runs and `loader.log` says once that nothing is hidden. Plugin packages do not run on Android.
+- **What the user sees:** one line per part before the install ("Hide the gift button at the message box"), and an update that hides more asks again.
+- A PhoeCord from before `hide` (1.6.11 and earlier) refuses a `plugin.toml` with it (`unknown field`), and a `.js` file with `@hide` (`unknown tag`).
+
+An example: [`examples/hide-buttons-js`](../../examples/hide-buttons-js/plugin.js).
+
 ## Limits on the guest
 
 Defaults of `WasmLimits` in `wasm.rs`; they apply to every WASM plugin.

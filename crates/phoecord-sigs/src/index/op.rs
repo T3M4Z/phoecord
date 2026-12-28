@@ -861,7 +861,8 @@ fn x86(
     reason = "one arm per instruction form, each value bounded by the encoding before the cast"
 )]
 fn aarch64(code: &[u8], pc: usize, steps: &mut Vec<Step>) {
-    // The last `adrp` each register got, by step index, and its page.
+    // The last `adrp` each register got, by step index, and its page, until
+    // something else is written to it.
     let mut pages = [(usize::MAX, 0usize); 32];
     // The constant each register holds since its last write, for the `movk`s
     // building a wider one on top of a `mov`.
@@ -1005,6 +1006,10 @@ fn aarch64(code: &[u8], pc: usize, steps: &mut Vec<Step>) {
         for (reg, value) in held.iter_mut().enumerate() {
             if writes & 1 << reg != 0 {
                 *value = None;
+                // The page is gone with it: an `add` to what is there now is a field's address.
+                if !matches!(insn, Insn::Adrp { .. }) {
+                    pages[reg] = (usize::MAX, 0);
+                }
             }
         }
         if let Op::Imm { reg, value } = op

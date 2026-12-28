@@ -9,3 +9,5 @@ api = 1
 events = ["dispatch:MESSAGE_CREATE"]
 # `log` needs no right, and the plugin calls nothing else.
 rights = []
+# Parts of Discord to hide while the plugin is on: gift, gif, stickers, emoji, apps.
+# hide = ["gift"]

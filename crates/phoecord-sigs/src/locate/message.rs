@@ -144,7 +144,9 @@ pub(crate) fn frame(ix: &Index<'_>, steps: &[Step]) -> Vec<Reg> {
     regs
 }
 
-/// The field whose address is formed last before a load of `templates`.
+/// The field whose address is formed last before a load of `templates`. An
+/// address in the frame is none, also where it takes two steps: a slot past
+/// the first page is `add x8, sp, #0x1000; add x8, x8, #n` on arm64.
 fn formatted(ix: &Index<'_>, steps: &[Step], templates: &[usize]) -> Option<usize> {
     let frame = frame(ix, steps);
     steps
@@ -156,16 +158,33 @@ fn formatted(ix: &Index<'_>, steps: &[Step], templates: &[usize]) -> Option<usiz
         .find_map(|(at, _)| {
             steps[at.saturating_sub(ARG_REACH)..at]
                 .iter()
+                .enumerate()
                 .rev()
-                .find_map(|step| match step.op {
+                .find_map(|(near, step)| match step.op {
                     Op::Offset { base, offset, .. }
-                        if !frame.contains(&base) && FIELD.contains(&offset) =>
+                        if !frame.contains(&base)
+                            && FIELD.contains(&offset)
+                            && !frame_address(
+                                &frame,
+                                &steps[..at.saturating_sub(ARG_REACH) + near],
+                                base,
+                            ) =>
                     {
                         usize::try_from(offset).ok()
                     }
                     _ => None,
                 })
         })
+}
+
+/// Whether `reg` holds an address in the frame after `steps`, taken off one of the `frame`
+/// registers by the last step that wrote it.
+fn frame_address(frame: &[Reg], steps: &[Step], reg: Reg) -> bool {
+    steps
+        .iter()
+        .rev()
+        .find(|step| step.writes & (1 << reg) != 0)
+        .is_some_and(|step| matches!(step.op, Op::Offset { base, .. } if frame.contains(&base)))
 }
 
 /// `(rc, value)` from a head that loads `row.rc` and takes `value` past the
@@ -841,5 +860,31 @@ mod tests {
         assert_eq!(id_load(WIN64, &steps(&plain), rcx), Some(0x1f8));
         // Only pointers: the first load, as before.
         assert_eq!(id_load(WIN64, &steps(&HEAD_101652[..24]), rcx), Some(0x228));
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::formatted;
+    use crate::index::test_image::{BASE, arm64};
+
+    #[test]
+    fn a_slot_past_the_first_page_of_the_frame_is_no_field() {
+        // add x3, sp, #0x1000; add x3, x3, #0x100; adr x0, template; ret
+        const SLOT: [u32; 2] = [0x9140_07E3, 0x9104_0063];
+        // add x8, x21, #0x1e8
+        const FIELD: u32 = 0x9107_A2A8;
+        let read = |words: &[u32]| {
+            let template = BASE + 0x100;
+            let at = u32::try_from(0x100 - 4 * words.len()).unwrap();
+            let mut words = words.to_vec();
+            words.extend([0x1000_0000 | (at / 4) << 5, 0xD65F_03C0]);
+            arm64(&words, |ix| {
+                formatted(ix, &ix.func(BASE).unwrap().steps(), &[template])
+            })
+        };
+        assert_eq!(read(&SLOT), None);
+        assert_eq!(read(&[FIELD]), Some(0x1E8));
+        assert_eq!(read(&[FIELD, SLOT[0], SLOT[1]]), Some(0x1E8));
     }
 }

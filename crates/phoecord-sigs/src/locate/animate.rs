@@ -31,12 +31,13 @@
 //! name their actions (`set-gif`, `set-anim-emoji`), and each row reads its setting's default
 //! through a helper calling the getter. Since Canary 2.0.102200 the accessibility page draws the
 //! GIF and emoji rows with one function told which of the two it is ([`shared_row_getters`]).
-//! x86-64 only (Windows and Linux).
+//! That function is read on x86-64 and, a little differently compiled, on arm64
+//! ([`shared_row_arm64`]).
 
 use crate::{
     Found,
-    arm64::Insn,
-    index::{Func, Index, Isa, Native, Op},
+    arm64::{Insn, cond},
+    index::{Func, Index, Isa, Native, Op, Reg, Step, Value},
     locate::CodePatch,
 };
 
@@ -276,10 +277,19 @@ const CHOICE: usize = 8;
 /// function of its own, loading [`STICKER_ROW`]; its one sticker-shaped callee is the getter.
 fn shared_row_getters(ix: &Index<'_>) -> Found<Getters> {
     use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
-    if !matches!(ix.isa, Isa::X86_64 { .. }) {
-        return Err("the row drawing GIFs and emoji is read on x86-64 only".into());
-    }
     let row = ix.literal(EMOJI_ROW).one("the GIF and emoji row")?;
+    if ix.isa == Isa::Aarch64 {
+        let (emoji, gifs) = shared_row_arm64(ix, &row)?;
+        let stickers = sticker_callee(ix, &ix.literal(STICKER_ROW).one("the sticker row")?)?;
+        return Ok(Getters {
+            emoji,
+            gifs,
+            stickers,
+        });
+    }
+    if !matches!(ix.isa, Isa::X86_64 { .. }) {
+        return Err("the row drawing GIFs and emoji is read on x86-64 and arm64 only".into());
+    }
     let (gif_ids, emoji_ids) = (ix.literal_bases(GIF_ROW), ix.literal_bases(EMOJI_ROW));
     let code = ix
         .image
@@ -423,6 +433,220 @@ fn shared_row_getters(ix: &Index<'_>) -> Found<Getters> {
         gifs,
         stickers,
     })
+}
+
+/// The emoji and the GIF getter that `row` chooses between on arm64 (macOS Canary 2.0.102242):
+///
+/// ```text
+/// tbz  w20, #0, gifs          ; the emoji row?
+/// add  x0, settings, #field
+/// bl   animate_emoji
+/// b    next
+/// gifs:
+/// add  x0, settings, #field
+/// bl   gif_auto_play
+/// next:
+/// ...
+/// cmp  w20, #0                ; the same bool, maybe back from its stack slot
+/// ...
+/// csel x22, emoji_id, gif_id, ne
+/// ```
+///
+/// As on x86-64, which getter is which comes from the ids alone.
+fn shared_row_arm64(ix: &Index<'_>, row: &Func<'_>) -> Found<(usize, usize)> {
+    let (gif_ids, emoji_ids) = (ix.literal_bases(GIF_ROW), ix.literal_bases(EMOJI_ROW));
+    let steps = row.steps();
+    let getter_after = |at: usize| {
+        let callee = steps
+            .get(at..)?
+            .iter()
+            .take(2)
+            .find_map(|step| match step.op {
+                Op::Call(target) => row.through_outlined(target),
+                _ => None,
+            })?;
+        let func = ix.func(callee).ok()?;
+        (getter_kind(ix, &func) == Some(Getter::Bool)).then_some(callee)
+    };
+
+    // The getter read with the bool set, the one read with it clear, and where the bool is.
+    let mut choices = Vec::new();
+    for (at, step) in steps.iter().enumerate() {
+        let (flag, nonzero, target) = match step.native {
+            Native::Arm64(Insn::Tbz {
+                rt,
+                bit: 0,
+                nonzero,
+                target,
+            })
+            | Native::Arm64(Insn::Cbz {
+                rt,
+                nonzero,
+                target,
+            }) => (rt, nonzero, target),
+            _ => continue,
+        };
+        let Ok(taken) = steps.binary_search_by_key(&target, |step| step.at) else {
+            continue;
+        };
+        let (Some(next), Some(taken)) = (getter_after(at + 1), getter_after(taken)) else {
+            continue;
+        };
+        choices.push(if nonzero {
+            (taken, next, flag, at)
+        } else {
+            (next, taken, flag, at)
+        });
+    }
+    let &[(set, clear, flag, chosen)] = &choices[..] else {
+        return Err(format!(
+            "{row:?} chooses between two getters {} times",
+            choices.len()
+        ));
+    };
+    if set == clear {
+        return Err(format!("the GIF and emoji rows read one getter {set:#x}"));
+    }
+
+    // Whether the row picks the emoji id (`true`) or the GIF id with the bool set, at each place
+    // it picks one.
+    let mut set_is_emoji = Vec::new();
+    for (at, step) in steps.iter().enumerate() {
+        let Native::Arm64(Insn::Other(word)) = step.native else {
+            continue;
+        };
+        let Some((yes, no, when)) = csel(word) else {
+            continue;
+        };
+        let near = &steps[at.saturating_sub(CHOICE)..at];
+        let id = |reg: Reg| {
+            let load = near.iter().rev().find(|step| step.writes & 1 << reg != 0)?;
+            let Op::Addr { target, .. } = load.op else {
+                return None;
+            };
+            match (gif_ids.contains(&target), emoji_ids.contains(&target)) {
+                (true, false) => Some(false),
+                (false, true) => Some(true),
+                _ => None,
+            }
+        };
+        let (Some(yes), Some(no)) = (id(yes), id(no)) else {
+            continue;
+        };
+        let tested = near
+            .iter()
+            .rposition(|step| sets_flags(ix, step))
+            .map(|back| at - near.len() + back)
+            .filter(|&test| match steps[test].op {
+                Op::Cmp { reg, value: 0 } => holds_flag(ix.isa, &steps, reg, test, flag, chosen),
+                _ => false,
+            });
+        if yes == no || tested.is_none() {
+            return Err(format!("{row:?} picks its id by something else at {at}"));
+        }
+        // `ne`: the bool is set.
+        set_is_emoji.push(match when {
+            cond::NE => yes,
+            cond::EQ => no,
+            _ => return Err(format!("{row:?} picks its id by condition {when}")),
+        });
+    }
+    set_is_emoji.sort_unstable();
+    set_is_emoji.dedup();
+    Ok(if crate::one("the row's id", &set_is_emoji)? {
+        (set, clear)
+    } else {
+        (clear, set)
+    })
+}
+
+/// `(rn, rm, cond)` of a 64-bit `csel rd, rn, rm, cond`: `rn` where `cond` holds.
+fn csel(word: u32) -> Option<(Reg, Reg, u8)> {
+    let field = |shift: u32, mask: u32| (word >> shift & mask) as u8;
+    (word & 0xFFE0_0C00 == 0x9A80_0000).then(|| (field(5, 31), field(16, 31), field(12, 15)))
+}
+
+/// Whether `step` may change the flags a `csel` after it reads: a compare or any other arm64
+/// instruction with an `s` form, a conditional or floating-point compare, or a call.
+fn sets_flags(ix: &Index<'_>, step: &Step) -> bool {
+    let Some(word) = ix.image.read_u32(step.at) else {
+        return true;
+    };
+    crate::index::flow::calls(step)
+        // adds, subs: immediate, shifted or extended register.
+        || word & 0x3F00_0000 == 0x3100_0000
+        || word & 0x3F00_0000 == 0x2B00_0000
+        // ands: immediate; ands, bics: shifted register.
+        || word & 0x7F80_0000 == 0x7200_0000
+        || word & 0x7F00_0000 == 0x6A00_0000
+        // adcs, sbcs, ccmn, ccmp.
+        || word & 0x3FE0_0000 == 0x3A00_0000
+        || word & 0x3FE0_0000 == 0x3A40_0000
+        // fcmp, fccmp.
+        || word & 0xFF20_FC07 == 0x1E20_2000
+        || word & 0xFF20_0C00 == 0x1E20_0400
+}
+
+/// Whether `reg` at step `at` holds the bool `flag` held at step `chosen`: it is that register,
+/// left alone since, or a copy of it, moved or read back from the slot it was spilled to.
+fn holds_flag(isa: Isa, steps: &[Step], reg: Reg, at: usize, flag: Reg, chosen: usize) -> bool {
+    let Some(last) = steps[..at].iter().rposition(|step| {
+        step.writes & 1 << reg != 0
+            || isa.caller_saved() & 1 << reg != 0 && crate::index::flow::calls(step)
+    }) else {
+        return false;
+    };
+    if last < chosen {
+        return reg == flag;
+    }
+    let slot = match steps[last].op {
+        Op::Move { src, .. } => return holds_flag(isa, steps, src, last, flag, chosen),
+        Op::Load {
+            base, offset, size, ..
+        } if base == isa.sp() => (offset, size),
+        Op::LoadPair {
+            regs: [first, _],
+            base,
+            offset,
+            size,
+        } if base == isa.sp() => {
+            let by = if first == reg { 0 } else { isize::from(size) };
+            (offset + by, size)
+        }
+        _ => return false,
+    };
+    // What the last store to that slot put there.
+    steps[..last]
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(store, step)| {
+            let value = match step.op {
+                Op::Store {
+                    value: Value::Reg(value),
+                    base,
+                    offset,
+                    size,
+                } if base == isa.sp() && (offset, size) == slot => value,
+                Op::StorePair {
+                    values: [first, second],
+                    base,
+                    offset,
+                    size,
+                } if base == isa.sp() && size == slot.1 => {
+                    if offset == slot.0 {
+                        first
+                    } else if offset + isize::from(size) == slot.0 {
+                        second
+                    } else {
+                        return None;
+                    }
+                }
+                _ => return None,
+            };
+            Some(holds_flag(isa, steps, value, store, flag, chosen))
+        })
+        == Some(true)
 }
 
 /// The patch making `func` answer at once with `answer`, refused when a branch of it lands in the
@@ -919,5 +1143,111 @@ mod tests {
         let ix = gate_index([0x08, 0xD0]);
         assert!(hover_gate(ix).is_err());
         assert!(hover_patch(ix).is_err());
+    }
+}
+
+#[cfg(test)]
+mod arm64_tests {
+    use std::borrow::Cow;
+
+    use super::*;
+    use crate::{
+        image::Segment,
+        index::test_image::{BASE, arm64_image},
+    };
+
+    const NOP: u32 = 0xD503_201F;
+    const RET: u32 = 0xD65F_03C0;
+    const IDS: usize = BASE + 0x1000;
+    /// Where each made-up function starts, in words.
+    const GIFS: usize = 0;
+    const EMOJI: usize = 10;
+    const STICKERS: usize = 20;
+    const ROW: usize = 30;
+    const STICKER: usize = 50;
+
+    /// What [`getters`] finds in macOS Canary 2.0.102242's rows. `jump` is the jump over the first
+    /// getter, `when` the condition the emoji id is picked by, `slot` where the bool is read from.
+    fn found(jump: u32, when: u32, slot: u32) -> Found<Getters> {
+        let bl = |at: usize, to: usize| 0x9400_0000 | (to.wrapping_sub(at) as u32 & 0x03FF_FFFF);
+        let adr = |at: usize, reg: u32, to: usize| {
+            let by = (to - BASE - 4 * at) as u32;
+            0x1000_0000 | (by & 3) << 29 | by >> 2 << 5 | reg
+        };
+        let mut words = vec![NOP; 60];
+        let mut put = |at: usize, code: &[u32]| words[at..at + code.len()].copy_from_slice(code);
+        // ldr x8, [x0, #0x18]; ...; cmp w8, #0; cset w0, ne; ret
+        for at in [GIFS, EMOJI] {
+            put(at, &[0xF940_0C08, NOP, NOP, NOP, NOP, NOP, NOP]);
+            put(at + 7, &[0x7100_011F, 0x1A9F_07E0, RET]);
+        }
+        // ldr x8, [x0, #0x18]; cmp w8, #1; cmp w8, #2; ...; ret
+        put(STICKERS, &[0xF940_0C08, 0x7100_051F, 0x7100_091F]);
+        put(STICKERS + 9, &[RET]);
+        let gif_id = IDS;
+        let emoji_id = IDS + GIF_ROW.len() + 1;
+        let sticker_id = emoji_id + EMOJI_ROW.len() + 1;
+        let row = [
+            0x3941_4014, // ldrb w20, [x0, #0x50]
+            jump,        // to the second getter
+            bl(ROW + 2, EMOJI),
+            0x1400_0002, // b +8
+            bl(ROW + 4, GIFS),
+            0xB900_13F4, // str w20, [sp, #0x10]
+            0x5280_0054, // mov w20, #2
+            slot,        // ldr w20, [sp, #slot]
+            0x7100_029F, // cmp w20, #0
+            adr(ROW + 9, 8, gif_id),
+            adr(ROW + 10, 9, emoji_id),
+            0x9A88_0136 | when << 12, // csel x22, x9, x8, when
+            RET,
+        ];
+        put(ROW, &row);
+        put(
+            STICKER,
+            &[adr(STICKER, 0, sticker_id), bl(STICKER + 1, STICKERS), RET],
+        );
+        let mut image = arm64_image(&words, &[GIFS, EMOJI, STICKERS, ROW, STICKER]);
+        let ids = [GIF_ROW, EMOJI_ROW, STICKER_ROW].map(|id| [id, b"\0"].concat());
+        image.segments.push(Segment {
+            addr: IDS,
+            bytes: Cow::Owned(ids.concat()),
+            executable: false,
+            writable: false,
+        });
+        getters(&Index::new(&image, Isa::Aarch64))
+    }
+
+    const TBZ: u32 = 0x3600_0074; // tbz w20, #0, +12
+    const TBNZ: u32 = 0x3700_0074;
+    const NE: u32 = 1;
+    const EQ: u32 = 0;
+    const SLOT: u32 = 0xB940_13F4; // ldr w20, [sp, #0x10]
+
+    #[test]
+    fn the_arm64_row_is_told_apart_by_its_id() {
+        let at = |word: usize| BASE + 4 * word;
+        let as_built = Ok(Getters {
+            emoji: at(EMOJI),
+            gifs: at(GIFS),
+            stickers: at(STICKERS),
+        });
+        let swapped = Ok(Getters {
+            emoji: at(GIFS),
+            gifs: at(EMOJI),
+            stickers: at(STICKERS),
+        });
+        assert_eq!(found(TBZ, NE, SLOT), as_built);
+        assert_eq!(found(TBNZ, EQ, SLOT), as_built);
+        assert_eq!(found(TBNZ, NE, SLOT), swapped);
+        assert_eq!(found(TBZ, EQ, SLOT), swapped);
+    }
+
+    #[test]
+    fn an_arm64_id_picked_by_another_bool_says_nothing() {
+        // The bool is read back from [sp, #0x14], where nobody put it.
+        assert!(found(TBZ, NE, 0xB940_17F4).is_err());
+        // It is not read back at all: w20 holds the 2 put there meanwhile.
+        assert!(found(TBZ, NE, NOP).is_err());
     }
 }

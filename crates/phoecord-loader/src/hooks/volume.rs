@@ -195,19 +195,24 @@ pub unsafe fn set_packed_max(image: Range<usize>, at: usize, max: f32) -> Result
 }
 
 /// [`lift`] for places that only make sense together: if one fails, those already patched are
-/// put back and nothing changes.
+/// put back and nothing changes. Each comes with the opcodes its instruction may start with.
 ///
 /// # Safety
-/// [`lift`]'s contract for every `(address, opcode)`.
+/// [`lift`]'s contract for every address with each of its opcodes.
 pub unsafe fn lift_all(
     image: Range<usize>,
-    places: &[(usize, [u8; 4])],
+    places: &[(usize, &[[u8; 4]])],
     slot: &Slot,
 ) -> Result<(), PatchError> {
     let mut done = Vec::new();
-    for &(at, opcode) in places {
-        // SAFETY: forwarded from the caller's contract.
-        match unsafe { lift(image.clone(), at, opcode, slot) } {
+    for &(at, opcodes) in places {
+        let lifted = opcodes
+            .iter()
+            // SAFETY: forwarded from the caller's contract; another opcode is tried only where the
+            // one before was not there, which changes nothing.
+            .map(|&opcode| unsafe { lift(image.clone(), at, opcode, slot) })
+            .find(|lifted| !matches!(lifted, Err(PatchError::UnexpectedCode)));
+        match lifted.unwrap_or(Err(PatchError::UnexpectedCode)) {
             Ok(lifted) => done.push(lifted),
             Err(e) => {
                 for lifted in done {
@@ -359,11 +364,23 @@ mod tests {
         let slot = Slot::near(page, 1000.0).unwrap();
         let image = page..page + 0x1000;
         // SAFETY: the stand-in page is the image; only this thread calls it.
-        let failed = unsafe { lift_all(image.clone(), &[(load, LOAD), (load + 1, LOAD)], &slot) };
+        let failed = unsafe {
+            lift_all(
+                image.clone(),
+                &[(load, &[LOAD]), (load + 1, &[LOAD])],
+                &slot,
+            )
+        };
+        assert_eq!(failed, Err(PatchError::UnexpectedCode));
+        assert_eq!(call(page), 200.0);
+        // The instruction is one of the forms the place may have, not the first.
+        const OTHER: [u8; 4] = [0xF3, 0x0F, 0x10, 0x05];
+        // SAFETY: as above.
+        let failed = unsafe { lift_all(image.clone(), &[(load, &[OTHER])], &slot) };
         assert_eq!(failed, Err(PatchError::UnexpectedCode));
         assert_eq!(call(page), 200.0);
         // SAFETY: as above.
-        unsafe { lift_all(image, &[(load, LOAD)], &slot) }.unwrap();
+        unsafe { lift_all(image, &[(load, &[OTHER, LOAD])], &slot) }.unwrap();
         assert_eq!(call(page), 1000.0);
     }
 

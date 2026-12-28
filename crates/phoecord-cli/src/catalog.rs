@@ -125,6 +125,11 @@ fn right_line(l: &Localizer, right: &str) -> String {
     plain(&format!("{text} ({right})"))
 }
 
+fn hide_line(l: &Localizer, part: &str) -> String {
+    let key = phoecord_catalog::asks::hide_key(part);
+    plain(&tf(l, &key, &[("name", &plain(part))]))
+}
+
 /// What the package asks for, one line each, as the window's confirm dialog says it.
 fn describe(l: &Localizer, c: &Candidate, shown: &Shown) -> Vec<String> {
     let m = &c.manifest.manifest;
@@ -172,11 +177,14 @@ fn describe(l: &Localizer, c: &Candidate, shown: &Shown) -> Vec<String> {
         out.push(format!("    - {}", event_line(l, e)));
     }
     out.push(format!("  {}", l.t("cli-install-can")));
-    if c.asks.rights.is_empty() {
+    if c.asks.rights.is_empty() && c.asks.hide.is_empty() {
         out.push(format!("    - {}", l.t("gui-asks-can-nothing")));
     }
     for r in &c.asks.rights {
         out.push(format!("    - {}", right_line(l, r)));
+    }
+    for h in &c.asks.hide {
+        out.push(format!("    - {}", hide_line(l, h)));
     }
     if !c.asks.fetch.is_empty() {
         out.push(format!("  {}", l.t("cli-install-connects")));
@@ -201,6 +209,11 @@ fn describe(l: &Localizer, c: &Candidate, shown: &Shown) -> Vec<String> {
                 .map(|r| format!("    - {}", right_line(l, r))),
         );
         out.extend(asks.fetch.iter().map(|h| format!("    - {}", plain(h))));
+        out.extend(
+            asks.hide
+                .iter()
+                .map(|h| format!("    - {}", hide_line(l, h))),
+        );
     }
     out
 }

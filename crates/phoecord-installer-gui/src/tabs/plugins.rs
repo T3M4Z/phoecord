@@ -652,6 +652,10 @@ impl App {
         for h in &new.asks.fetch {
             self.ask_line(ui, icon::GLOBE, &words::plain(h), color::WARN);
         }
+        for h in &new.asks.hide {
+            let text = self.hide_text(h);
+            self.ask_line(ui, icon::WARNING, &text, color::WARN);
+        }
     }
 
     /// What a plugin will see and may do, in plain words.
@@ -683,7 +687,7 @@ impl App {
             color::TEXT,
         );
         ui.add_space(theme::S1);
-        if asks.rights.is_empty() {
+        if asks.rights.is_empty() && asks.hide.is_empty() {
             self.ask_line(
                 ui,
                 icon::SHIELD_CHECK,
@@ -702,6 +706,10 @@ impl App {
                 &text,
                 if strong { color::WARN } else { color::MUTED },
             );
+        }
+        for h in &asks.hide {
+            let text = self.hide_text(h);
+            self.ask_line(ui, icon::CHECK, &text, color::MUTED);
         }
         if !asks.fetch.is_empty() {
             ui.add_space(theme::S3);
@@ -737,6 +745,12 @@ impl App {
                 },
             );
         });
+    }
+
+    /// The words for a part a package hides.
+    fn hide_text(&self, part: &str) -> String {
+        let name = words::plain(part);
+        self.tr.f(&words::hide_key(part), &[("name", &name)])
     }
 
     fn tr_opt(&self, key: &str) -> Option<String> {

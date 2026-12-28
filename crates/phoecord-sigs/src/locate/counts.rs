@@ -2,8 +2,9 @@
 
 use crate::{
     Found,
+    arm64::Insn,
     index::{
-        Func, Index, Isa, Op, Reg, Step, Value,
+        Func, Funcs, Index, Isa, Native, Op, Reg, Step, Value,
         flow::{self, Val},
     },
     locate::{CodePatch, entry_hookable, regs_of, stack_arity},
@@ -58,13 +59,19 @@ const ZERO_X86: [u8; 4] = [0x31, 0xC0, 0xC3, 0x90];
 /// (each calls the relationship tally and runs the same loop), so there every copy gets its own
 /// patch: the saturating sum that ends the count, `csel xD, xA, xK, lo` with `xK` = `u32::MAX`,
 /// becomes `mov xD, #0` ([`saturation_arm64`]). The counter first, then the Home count and badge
-/// that do not call it.
+/// that do not call it, and the functions the badge is built into.
 pub fn friend_requests_patches(ix: &Index<'_>) -> Found<Vec<CodePatch>> {
     let found = pending_counts(ix)?;
-    let homes = [
+    let badge = home_badge(ix, &found)?;
+    let mut homes = vec![
         ("Home count", home_count(ix, &found)?),
-        ("Home badge", home_badge(ix, &found)?),
+        ("Home badge", badge),
     ];
+    homes.extend(
+        home_badge_copies(ix, &found, badge.func)?
+            .into_iter()
+            .map(|copy| ("Home badge's copy", copy)),
+    );
     match ix.isa {
         #[cfg(desktop_locators)]
         Isa::X86_64 { .. } => {
@@ -427,17 +434,9 @@ fn home(
         func: func.start,
         friend_requests: how,
     };
-    let counter = ix.func(friend_requests)?;
-    if let Some(first) = called_tallies(ix, &counter).first() {
-        let sources = counter.calls();
-        return first
-            .callers()
-            .filter(|func| {
-                let calls = func.calls();
-                func.start != friend_requests
-                    && sources.iter().all(|source| calls.contains(source))
-                    && tallied(func)
-            })
+    if let Some(adding) = tallies_added(ix, friend_requests)? {
+        return adding
+            .filter(tallied)
             .one(what)
             .map(|func| home(func, FriendRequests::Tallied));
     }
@@ -459,6 +458,19 @@ fn home(
                 .map(|func| home(func, FriendRequests::Called))
                 .map_err(|_| err)
         })
+}
+
+/// The other functions calling everything the friend requests count at `friend_requests` calls,
+/// where that adds up relationship tallies.
+fn tallies_added<'ix>(ix: &'ix Index<'ix>, friend_requests: usize) -> Found<Option<Funcs<'ix>>> {
+    let counter = ix.func(friend_requests)?;
+    let sources = counter.calls();
+    Ok(called_tallies(ix, &counter).first().map(|first| {
+        first.callers().filter(|func| {
+            let calls = func.calls();
+            func.start != friend_requests && sources.iter().all(|source| calls.contains(source))
+        })
+    }))
 }
 
 /// What `func` calls while its first argument register still holds the store
@@ -504,15 +516,39 @@ fn reads_arg(ix: &Index<'_>, func: &Func<'_>, index: usize) -> bool {
 /// State 2 is a count, state 1 an unread dot. The badge is the caller of the
 /// game friend requests count which returns a count beside its state. It shares
 /// [`home_count`]'s friend requests but not its message requests.
+///
+/// macOS Canary 2.0.102242 also builds it into a function that first works out when the badge
+/// changes next, through its third argument ([`home_badge_copies`]): the badge itself takes the
+/// store and nothing third.
 pub fn home_badge(ix: &Index<'_>, found: &PendingCounts) -> Found<Home> {
+    let copied = tallies_added(ix, found.friend_requests)?
+        .is_some_and(|adding| adding.filter(|func| returns_badge(ix, func)).len() > 1);
     home(
         ix,
         found.friend_requests,
         "Home badge",
         |func| returns_badge(ix, func),
         |func| returns_badge(ix, func) && !reads_arg(ix, func, 2),
-        |func| returns_badge(ix, func),
+        |func| returns_badge(ix, func) && !(copied && reads_arg(ix, func, 2)),
     )
+}
+
+/// The functions the badge at `badge` is also built into, which add up the tallies themselves and
+/// return the badge like it.
+fn home_badge_copies(ix: &Index<'_>, found: &PendingCounts, badge: usize) -> Found<Vec<Home>> {
+    Ok(tallies_added(ix, found.friend_requests)?
+        .into_iter()
+        .flat_map(|adding| {
+            adding
+                .filter(|func| func.start != badge && returns_badge(ix, func))
+                .iter()
+                .map(|func| Home {
+                    func: func.start,
+                    friend_requests: FriendRequests::Tallied,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect())
 }
 
 /// The tally words the Friends page reads, `out[0..=4]`.
@@ -587,17 +623,32 @@ fn tallies_reached(ix: &Index<'_>, roots: &[Func<'_>]) -> Vec<usize> {
         .chain(near.iter().copied())
         .filter_map(|callee| ix.func(callee).ok())
         .collect::<Vec<_>>();
-    let tallies = tallies_among(ix, &reached);
+    let mut tallies = tallies_among(ix, &reached);
     if !tallies.is_empty() {
+        // macOS Canary 2.0.102242 builds one tally into its wrapper, where it is found here, and
+        // not the other.
+        tallies.extend(
+            memoized(ix, reached.iter().copied())
+                .filter(|&(wrapper, tally)| wrapper == tally)
+                .map(|(wrapper, _)| wrapper),
+        );
+        tallies.sort_unstable();
+        tallies.dedup();
         return tallies;
     }
     // Canary 2.0.102037 memoizes each tally in a small wrapper: the tally is one call further.
-    let unwrapped = reached
-        .iter()
-        .filter_map(|func| wrapped_tally(ix, func))
-        .filter_map(|tally| ix.func(tally).ok())
+    let unwrapped = memoized(ix, reached.iter().copied())
+        .filter_map(|(_, tally)| ix.func(tally).ok())
         .collect::<Vec<_>>();
     tallies_among(ix, &unwrapped)
+}
+
+/// The memoizing wrappers among `funcs`, each with its [`wrapped_tally`].
+fn memoized<'a>(
+    ix: &'a Index<'a>,
+    funcs: impl Iterator<Item = Func<'a>> + 'a,
+) -> impl Iterator<Item = (usize, usize)> + 'a {
+    funcs.filter_map(|func| Some((func.start, wrapped_tally(ix, &func)?)))
 }
 
 /// The tallies among `reached`: those that sort the relationship types, or else those that
@@ -661,8 +712,15 @@ fn called_tallies<'ix>(ix: &'ix Index<'ix>, counter: &Func<'_>) -> Vec<Func<'ix>
 
 /// Whether `func` tallies the relationships by type into the words the Friends page reads.
 fn is_tally(ix: &Index<'_>, func: &Func<'_>) -> bool {
+    ix.isa
+        .slot()
+        .is_some_and(|slot| tallies_into(ix, func, slot))
+}
+
+/// [`is_tally`], with the counts' address in `out` as `func` opens.
+fn tallies_into(ix: &Index<'_>, func: &Func<'_>, out: Reg) -> bool {
     (sorts_relationships(func) || switches_relationships(func))
-        && filled_words(ix, func) & TAB_WORDS == TAB_WORDS
+        && words_filled_through(ix, func, out) & TAB_WORDS == TAB_WORDS
 }
 
 /// The largest memoizing wrapper of a tally (Canary 2.0.102037's are 0x183 and 0x1a6 bytes).
@@ -671,14 +729,25 @@ const TALLY_WRAPPER: usize = 0x400;
 /// The one tally `func` calls when `func` is a small wrapper and no tally itself: Canary
 /// 2.0.102037 keeps each tally's last result in a cache cell and calls the tally on a miss,
 /// copying its words into its own return slot.
+///
+/// The wrapper itself where the tally takes the counts' address as its first argument (macOS
+/// Canary 2.0.102242, whose tally only the wrapper calls): arm64 returns through a register of its
+/// own, so the wrapper is then the one with the signature of a tally.
 fn wrapped_tally(ix: &Index<'_>, func: &Func<'_>) -> Option<usize> {
     if func.size() > TALLY_WRAPPER || is_tally(ix, func) {
         return None;
     }
+    let first = ix.isa.arg(0).filter(|&first| ix.isa.slot() != Some(first));
     let mut tallies = func
         .calls()
         .into_iter()
-        .filter(|&callee| ix.func(callee).is_ok_and(|tally| is_tally(ix, &tally)))
+        .filter_map(|callee| {
+            let tally = ix.func(callee).ok()?;
+            if is_tally(ix, &tally) {
+                return Some(callee);
+            }
+            (tallies_into(ix, &tally, first?)).then_some(func.start)
+        })
         .collect::<Vec<_>>();
     tallies.sort_unstable();
     tallies.dedup();
@@ -721,9 +790,13 @@ fn switches_relationships(func: &Func<'_>) -> bool {
 /// The words of the counts `func` returns through a slot that it writes, as a
 /// bit per word.
 fn filled_words(ix: &Index<'_>, func: &Func<'_>) -> u8 {
-    let Some(slot) = ix.isa.slot() else {
-        return 0;
-    };
+    ix.isa
+        .slot()
+        .map_or(0, |slot| words_filled_through(ix, func, slot))
+}
+
+/// [`filled_words`], through the address `out` holds as `func` opens.
+fn words_filled_through(ix: &Index<'_>, func: &Func<'_>, out: Reg) -> u8 {
     let mut words = 0_u8;
     let mut fill = |offset: isize| {
         if offset % 8 == 0
@@ -732,7 +805,7 @@ fn filled_words(ix: &Index<'_>, func: &Func<'_>) -> u8 {
             words |= 1 << word;
         }
     };
-    flow::follow(ix.isa, &func.steps(), slot, |step, holds| match step.op {
+    flow::follow(ix.isa, &func.steps(), out, |step, holds| match step.op {
         Op::Store {
             base,
             offset,
@@ -748,9 +821,31 @@ fn filled_words(ix: &Index<'_>, func: &Func<'_>) -> u8 {
             fill(offset);
             fill(offset + 8);
         }
-        _ => {}
+        _ => {
+            if let Native::Arm64(Insn::Other(word)) = step.native
+                && let Some((base, offset, size)) = vector_store(word)
+                && holds(base)
+            {
+                (offset..offset + size).step_by(8).for_each(&mut fill);
+            }
+        }
     });
     words
+}
+
+/// `(base, offset, size)` of arm64's `str qN, [base, #offset]` or `stp qN, qM, [base, #offset]`,
+/// which clear the counts a tally never adds to.
+fn vector_store(word: u32) -> Option<(Reg, isize, isize)> {
+    let base = Reg::try_from(word >> 5 & 0x1F).ok()?;
+    match word & 0xFFC0_0000 {
+        0x3D80_0000 => Some((base, isize::try_from(word >> 10 & 0xFFF).ok()? * 16, 16)),
+        0xAD00_0000 => {
+            let units = isize::try_from(word >> 15 & 0x7F).ok()?;
+            let units = if units >= 0x40 { units - 0x80 } else { units };
+            Some((base, units * 16, 32))
+        }
+        _ => None,
+    }
 }
 
 /// The function loading the UI id `id`, and the site and callee of the call
@@ -1009,6 +1104,42 @@ fn same_code(ix: &Index<'_>, first: usize, second: usize, constants: bool) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::index::test_image::{BASE, arm64_functions};
+
+    #[test]
+    fn vector_stores_clear_counts_too() {
+        // str q0, [x19, #0x10]; stp q0, q0, [x19, #0x20]; stp q0, q1, [x8, #-0x20]
+        assert_eq!(vector_store(0x3D80_0660), Some((19, 0x10, 16)));
+        assert_eq!(vector_store(0xAD01_0260), Some((19, 0x20, 32)));
+        assert_eq!(vector_store(0xAD3F_0500), Some((8, -0x20, 32)));
+        // ldr q0, [x19, #0x10]
+        assert_eq!(vector_store(0x3DC0_0660), None);
+    }
+
+    #[test]
+    fn a_tally_only_its_wrapper_can_call_is_hooked_at_the_wrapper() {
+        // A wrapper calling a tally that writes its counts through register `out`.
+        let found = |out: u32| {
+            let mut words = vec![0x9400_0002, 0xD65F_03C0]; // bl tally; ret
+            words.extend([
+                0xA900_0801 | out << 5, // stp x1, x2, [out]
+                0xA901_0801 | out << 5, // stp x1, x2, [out, #0x10]
+                0xF900_1001 | out << 5, // str x1, [out, #0x20]
+                0x7100_0D3F,            // cmp w9, #3
+                0x7100_113F,            // cmp w9, #4
+                0xD503_201F,
+                0xD503_201F,
+                0xD503_201F,
+                0xD65F_03C0,
+            ]);
+            arm64_functions(&words, &[0, 2], |ix| {
+                wrapped_tally(ix, &ix.func(BASE).unwrap())
+            })
+        };
+        assert_eq!(found(8), Some(BASE + 2 * 4));
+        assert_eq!(found(0), Some(BASE));
+        assert_eq!(found(3), None);
+    }
 
     /// The Home count's end on macOS 2.0.101321, at 0x109535328.
     const HOME_END: [u32; 5] = [
