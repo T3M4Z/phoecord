@@ -1895,6 +1895,7 @@ cli-plist-read = tidak bisa membaca { $path }
 cli-plist-write = tidak bisa menulis { $path }
 cli-plist-confirm = Terapkan perubahan ini?
 cli-plist-needs-yes = Tidak ada terminal untuk bertanya. Baca perubahan di atas, lalu jalankan perintah lagi dengan --yes.
+cli-plist-changed-since-review = Pengaturan plugin berubah saat menunggu konfirmasi. Jalankan impor lagi untuk meninjau perubahan terbaru.
 cli-plist-declined = Tidak ada yang diubah.
 cli-plist-done = Menerapkan perubahan ke { $count } plugin.
 gui-plugins-export = Ekspor daftar

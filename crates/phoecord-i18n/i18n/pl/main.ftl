@@ -1905,6 +1905,7 @@ cli-plist-read = nie można odczytać { $path }
 cli-plist-write = nie można zapisać { $path }
 cli-plist-confirm = Zastosować te zmiany?
 cli-plist-needs-yes = Nie ma terminala, w którym można zapytać. Przeczytaj zmiany powyżej i uruchom polecenie ponownie z --yes.
+cli-plist-changed-since-review = Ustawienia wtyczek zmieniły się podczas oczekiwania na potwierdzenie. Uruchom import ponownie, aby sprawdzić aktualną listę zmian.
 cli-plist-declined = Nic nie zmieniono.
 cli-plist-done = Zastosowano zmiany we wtyczkach: { $count }.
 gui-plugins-export = Eksportuj listę

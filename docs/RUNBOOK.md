@@ -259,6 +259,10 @@ Commit `packaging/phoecord-rpm.asc`, and keep the private key and its revocation
 | "rpmsign failed" | The passphrase does not fit the key, or the secret is not the armored private key |
 | "is not signed by the key in …" | The public file and the secret are of different keys (or the file was not exported again after a change) |
 
+### Terminal plugin-list import reports that settings changed during confirmation
+
+Run `phoecord plugins import <file>` again to review the updated list of changes. PhoeCord stops before saving when the current changes differ from the preview you confirmed.
+
 ## 3g. New Phoenix builds in CI (`Discord build watch`)
 
 `.github/workflows/discord-watch.yml` (2.4.30) runs every 30 minutes and by hand. It asks Discord's Phoenix manifest for the newest Stable and Canary build for Windows x64, Linux x64 and macOS arm64 and runs `phoecord sigs` on any build it has not checked before (a macOS build is held to the names in `signatures/macos-needed.txt`, found on a build that works, as many hooks have no arm64 locator; refresh the file with `python scripts/discord_watch.py needed SIGS_OUTPUT VERSION`). Missed locators open one issue per build and platform (edited or reopened only when the result changes); each Windows and Linux result is posted to #discord-builds (webhook secret `DISCORD_BUILDS_WEBHOOK`; the channel and its webhook were made by the owner's bot, 2026-12-15); `recheck` and `ref` inputs check seen builds again after a fix (section 3h, "The build watch"); a Stable build with every locator and a signature table opens a PR that points `signatures/discord.json` at it. The builds are never committed or uploaded.

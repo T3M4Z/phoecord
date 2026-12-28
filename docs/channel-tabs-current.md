@@ -42,6 +42,8 @@ python scripts/migrate_channel_tabs_rc18.py rc18.export.json --config config.tom
 phoecord plugins import channel-tabs-import.toml
 ```
 
+If the terminal import reports that settings changed during confirmation, run it again to review the updated changes.
+
 The optional `--include-tabs` flag saves RC18 tab destinations as bookmark groups by workspace. Use `--start-with-tabs` instead if you also want to select the active RC18 workspace's group when the new bookmark bar opens. Open those destinations from the bar to rebuild a tab session in Phoenix. The old selected tab, pinned and minimized state, scroll positions, drafts, shortcut settings and group appearance stay in RC18. Use an export from your own account, since the current bookmark settings are shared by the installation. If the merged data exceeds the bar's limits, the converter exits without printing settings.
 
 ## Check in Windows Phoenix

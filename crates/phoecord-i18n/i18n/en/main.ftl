@@ -1890,6 +1890,7 @@ cli-plist-read = cannot read { $path }
 cli-plist-write = cannot write { $path }
 cli-plist-confirm = Apply these changes?
 cli-plist-needs-yes = There is no terminal to ask in. Read the changes above, then run the command again with --yes.
+cli-plist-changed-since-review = Plugin settings changed during confirmation. Run the import again to review the updated changes.
 cli-plist-declined = Nothing changed.
 cli-plist-done = Applied the changes to { $count } plugins.
 gui-plugins-export = Export list

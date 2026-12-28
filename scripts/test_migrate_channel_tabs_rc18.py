@@ -3,9 +3,11 @@
 import json
 import os
 from pathlib import Path
+import select
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 
@@ -197,6 +199,66 @@ class Migration(unittest.TestCase):
             "bookmarkGroups": ["Work = 4", "Work (2) = 2"],
             "bookmarkGroupOnStart": "Work (2)",
         })
+
+    @unittest.skipUnless(PHOECORD_CLI and os.name == "posix", "requires the real CLI and a terminal")
+    def test_import_reads_settings_again_after_interactive_confirmation(self):
+        import pty
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "config.toml"
+            plugin_list = root / "channel-tabs-import.toml"
+            plugin_list.write_text(
+                'phoecord_plugins = 1\n[plugins.channel_tabs]\nbookmarkGroups = ["Work = 2"]\n',
+                encoding="utf-8",
+            )
+            command = [Path(PHOECORD_CLI).resolve(), "--lang", "en", "plugins", "import", plugin_list]
+            env = {**os.environ, "PHOECORD_CONFIG": str(config), "PHOECORD_DATA": str(root / "data")}
+            for group in ("Old = 2", "Edited = 2", "Work = 2"):
+                with self.subTest(group=group):
+                    config.write_text(
+                        '[plugins.channel_tabs]\nbookmarkGroups = ["Old = 2"]\n',
+                        encoding="utf-8",
+                    )
+                    updated = (
+                        f'[plugins.channel_tabs]\nbookmarkGroups = ["{group}"]\n'
+                        '[plugins.clear_urls]\nenabled = true\n'
+                    ).encode("utf-8")
+                    terminal, stdin = pty.openpty()
+                    try:
+                        with subprocess.Popen(command, env=env, stdin=stdin, stdout=subprocess.PIPE,
+                                              stderr=subprocess.STDOUT) as process:
+                            try:
+                                output = b""
+                                deadline = time.monotonic() + 10
+                                while b"[y/N]" not in output:
+                                    remaining = max(0, deadline - time.monotonic())
+                                    readable, _, _ = select.select([process.stdout], [], [], remaining)
+                                    self.assertTrue(readable, output)
+                                    chunk = os.read(process.stdout.fileno(), 4096)
+                                    self.assertTrue(chunk, output)
+                                    output += chunk
+                                config.write_bytes(updated)
+                                os.write(terminal, b"y\n")
+                                rest, _ = process.communicate(timeout=10)
+                            finally:
+                                if process.poll() is None:
+                                    process.kill()
+                    finally:
+                        os.close(terminal)
+                        os.close(stdin)
+                    output += rest
+                    if group == "Edited = 2":
+                        self.assertNotEqual(process.returncode, 0, output)
+                        self.assertIn(b"Plugin settings changed during confirmation", output)
+                    else:
+                        self.assertEqual(process.returncode, 0, output)
+                    if group == "Old = 2":
+                        plugins = tomllib.loads(config.read_text(encoding="utf-8"))["plugins"]
+                        self.assertEqual(plugins["channel_tabs"]["bookmarkGroups"], ["Work = 2"])
+                        self.assertTrue(plugins["clear_urls"]["enabled"])
+                    else:
+                        self.assertEqual(config.read_bytes(), updated)
 
 
 if __name__ == "__main__":

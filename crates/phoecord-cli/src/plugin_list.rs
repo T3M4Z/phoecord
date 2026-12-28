@@ -98,6 +98,16 @@ pub fn import(
             println!("{}", l.t("cli-plist-declined"));
             return Ok(());
         }
+        // Settings can change while the confirmation prompt is open.
+        cfg = Config::load(&paths.config)?;
+        let current = plugin_list::plan(&text, &cfg, &known(paths, builtin))?;
+        if current.is_empty() {
+            println!("{}", l.t("plist-nothing"));
+            return Ok(());
+        }
+        if current.changes != plan.changes {
+            bail!("{}", l.t("cli-plist-changed-since-review"));
+        }
     }
     plugin_list::apply(&mut cfg, &plan)?;
     cfg.save(&paths.config)?;
