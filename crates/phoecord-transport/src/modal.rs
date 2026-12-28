@@ -153,10 +153,9 @@ impl Engine {
                     }
                 })
             }
-            UiEvent::ModalClosed { reason, .. } => {
-                if reason != CloseReason::Replaced {
-                    self.bookmark_group_names.take(editor);
-                }
+            UiEvent::ModalClosed { .. } => {
+                // Replacement can resend the outgoing field, but the new window is empty.
+                self.bookmark_group_names.take(editor);
                 None
             }
             _ => None,
@@ -425,17 +424,20 @@ mod tests {
         };
         field(&other_modal, "Another channel");
         assert!(create().is_err());
-        field(&modal, "Discarded");
-        engine
-            .modal_event(
-                PLUGIN_ID,
-                UiEvent::ModalClosed {
-                    modal: &modal,
-                    reason: CloseReason::Escape,
-                },
-            )
-            .unwrap();
-        assert!(create().is_err());
+        for reason in [CloseReason::Escape, CloseReason::Replaced] {
+            // The loader also sends the old field when it replaces a window.
+            field(&modal, "Discarded");
+            engine
+                .modal_event(
+                    PLUGIN_ID,
+                    UiEvent::ModalClosed {
+                        modal: &modal,
+                        reason,
+                    },
+                )
+                .unwrap();
+            assert!(create().is_err());
+        }
         for _ in 0..2 {
             field(&modal, "  Work = Проект  ");
             create().unwrap();
