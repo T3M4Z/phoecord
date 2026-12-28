@@ -482,6 +482,19 @@ impl Shared {
         self.persist_inner(edit, |_| {})
     }
 
+    /// Save a plugin setting and publish the same snapshot before releasing the config lock.
+    pub(crate) fn persist_plugin_settings(
+        &self,
+        edit: impl FnOnce(&mut Config) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.persist_inner(edit, |updated| {
+            if let Some(live) = &self.live_config {
+                *live.write().unwrap() = Arc::new(updated.clone());
+            }
+        })
+        .map(drop)
+    }
+
     fn persist_inner(
         &self,
         edit: impl FnOnce(&mut Config) -> Result<(), String>,
@@ -1004,19 +1017,10 @@ impl Host for ProxyHost<'_> {
         let value = crate::config::toml_of(&value)
             .ok_or_else(|| format!("{key}: not a value a setting can hold"))?;
         let plugin = self.plugin.clone();
-        self.shared.persist_inner(
-            |cfg| {
-                cfg.set_plugin_setting(&plugin, key, value)
-                    .map_err(|e| format!("{e:#}"))
-            },
-            |updated| {
-                // Update live_config under config_lock so concurrent saves cannot leave an older snapshot.
-                if let Some(live) = &self.shared.live_config {
-                    *live.write().unwrap() = Arc::new(updated.clone());
-                }
-            },
-        )?;
-        Ok(())
+        self.shared.persist_plugin_settings(|cfg| {
+            cfg.set_plugin_setting(&plugin, key, value)
+                .map_err(|e| format!("{e:#}"))
+        })
     }
 
     fn guild_emojis(&self, guild_id: u64) -> Vec<u64> {

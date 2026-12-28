@@ -83,7 +83,7 @@ impl Engine {
         };
         // Compute the change against the file under the same lock as other plugin settings.
         // The modal only carries the affected group and channel, so edits to other rows survive.
-        let saved = self.shared.persist(|cfg| {
+        self.shared.persist_plugin_settings(|cfg| {
             if !cfg.is_enabled(PLUGIN_ID) {
                 return Err("ChannelTabs is disabled".into());
             }
@@ -116,9 +116,7 @@ impl Engine {
                     .map_err(|error| error.to_string())?;
             }
             Ok(())
-        })?;
-        self.apply(saved);
-        Ok(())
+        })
     }
 
     /// A click on a message's row for `plugin` alone, as [`Engine::modal_event`]. The event names
@@ -277,6 +275,22 @@ mod tests {
                 "an unrecognized row"
             ])
         );
+
+        // Two windows can change different groups before either has a chance to redraw.
+        std::thread::scope(|scope| {
+            scope.spawn(|| apply("add:Work").unwrap());
+            scope.spawn(|| apply("add:Other").unwrap());
+        });
+        let saved = Config::load(&config_path).unwrap();
+        assert_eq!(
+            saved.plugins[PLUGIN_ID][BOOKMARK_GROUPS],
+            toml::Value::from(vec![
+                "Work = discord://-/channels/@me/3, 2",
+                "Other = 99, 2",
+                "an unrecognized row",
+            ])
+        );
+        assert_eq!(engine.cfg().plugins[PLUGIN_ID], saved.plugins[PLUGIN_ID]);
     }
 
     #[test]
