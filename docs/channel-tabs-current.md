@@ -16,19 +16,22 @@ enabled = true
 bookmarkBar = true
 bookmarks = ["101/201/General", "https://discord.com/channels/101/202 | Releases", "@me/203/Friend"]
 bookmarkGroups = ["Work = https://discord.com/channels/101/202, 201", "Direct messages = 203"]
+bookmarkGroupOnStart = "Work"
 ```
 
 The config supports up to 96 bookmarks and 32 groups. Membership follows the channel ID, so editing a bookmark name or moving it in the main list preserves its membership. A newly starred bookmark appears in the full list and joins a group when its ID is added to that group's setting.
 
+Enter an existing group's full name as **Group to show on startup** if you want to open the bar on that group. Leave it blank to show all bookmarks. You can still change the filter at any time on the bar.
+
 ## Bring bookmarks over from RC18
 
-With Python 3.11 or later, give the migration tool one RC18 version 9 session or export JSON and the current PhoeCord config. It prints two settings for review and leaves both input files intact.
+With Python 3.11 or later, give the migration tool one RC18 version 9 session or export JSON and the current PhoeCord config. It prints bookmark settings for review and leaves both input files intact.
 
 ```sh
 python scripts/migrate_channel_tabs_rc18.py rc18.export.json --config config.toml --include-tabs
 ```
 
-Back up the current config, then replace the `bookmarks` and `bookmarkGroups` rows under `[plugins.channel_tabs]` with the printed settings. If the file uses `bookmark_groups`, replace that row with `bookmarkGroups`. Existing bookmark names and groups are kept. Each parent group includes the bookmarks from its subgroups in their original order. Subgroups can also be opened separately under their full path. Imported bookmarks use channel IDs as labels until renamed.
+Back up the current config, then replace the corresponding rows under `[plugins.channel_tabs]` with the printed settings. If the file uses `bookmark_groups`, replace that row with `bookmarkGroups`. Existing bookmark names, groups and order are kept. New bookmarks are appended in their display order from RC18. Each parent group includes the bookmarks from its subgroups in their original order. Subgroups can also be opened separately under their full path. Imported bookmarks use channel IDs as labels until renamed.
 
 You can also import the settings through PhoeCord. Generate a plugin-list file against the config you plan to import into, then use **Import list** on the Plugins page or the CLI command below. PhoeCord previews the changes before saving and keeps the plugin's current enabled state and bookmark bar preference.
 
@@ -37,7 +40,7 @@ python scripts/migrate_channel_tabs_rc18.py rc18.export.json --config config.tom
 phoecord plugins import channel-tabs-import.toml
 ```
 
-The optional `--include-tabs` flag saves RC18 tab destinations as bookmark groups by workspace. Open those destinations from the bar to rebuild a tab session in Phoenix. The old selected tab, pinned and minimized state, scroll positions, drafts, shortcut settings and group appearance stay in RC18. Use an export from your own account, since the current bookmark settings are shared by the installation. If the merged data exceeds the bar's limits, the converter exits without printing settings.
+The optional `--include-tabs` flag saves RC18 tab destinations as bookmark groups by workspace. Use `--start-with-tabs` instead if you also want to select the active RC18 workspace's group when the new bookmark bar opens. Open those destinations from the bar to rebuild a tab session in Phoenix. The old selected tab, pinned and minimized state, scroll positions, drafts, shortcut settings and group appearance stay in RC18. Use an export from your own account, since the current bookmark settings are shared by the installation. If the merged data exceeds the bar's limits, the converter exits without printing settings.
 
 ## Check in Windows Phoenix
 

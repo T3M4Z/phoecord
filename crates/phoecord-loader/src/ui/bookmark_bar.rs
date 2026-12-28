@@ -10,8 +10,8 @@
 
 use crate::ui::kit::{Node, Press, Tone};
 use phoecord_plugins::channel_tabs::{
-    BAR, BOOKMARK_GROUPS, BOOKMARKS, Bookmark, MAX_BOOKMARKS, PLUGIN_ID, bookmarks_of,
-    group_channel,
+    BAR, BOOKMARK_GROUPS, BOOKMARKS, Bookmark, GROUP_ON_START, MAX_BOOKMARKS, PLUGIN_ID,
+    bookmarks_of, group_channel,
 };
 use phoecord_transport::config::{Config, snake_of};
 use std::borrow::Cow;
@@ -50,6 +50,7 @@ struct Group {
 pub struct Bar {
     bookmarks: Vec<Bookmark>,
     groups: Vec<Group>,
+    initial_group: Option<String>,
 }
 
 impl Bar {
@@ -60,6 +61,10 @@ impl Bar {
 
     pub fn has_group(&self, name: &str) -> bool {
         self.groups.iter().any(|group| group.name == name)
+    }
+
+    pub fn initial_group(&self) -> Option<&str> {
+        self.initial_group.as_deref()
     }
 
     /// Keep each bookmark's click key tied to its place in the full list, even
@@ -135,9 +140,15 @@ pub fn bar_of(config: &Config) -> Option<Bar> {
             break;
         }
     }
+    let initial_group = get(GROUP_ON_START)
+        .and_then(toml::Value::as_str)
+        .map(str::trim)
+        .filter(|name| groups.iter().any(|group| group.name == *name))
+        .map(str::to_owned);
     Some(Bar {
         bookmarks: bookmarks_of(texts(BOOKMARKS)),
         groups,
+        initial_group,
     })
 }
 
@@ -273,7 +284,7 @@ mod tests {
     fn ungrouped(texts: &[&str]) -> Bar {
         Bar {
             bookmarks: bookmarks_of(texts.iter().copied()),
-            groups: Vec::new(),
+            ..Bar::default()
         }
     }
 

@@ -159,7 +159,7 @@ jobs:
         run: |
           cargo test --locked -p phoecord-plugins --lib channel_tabs
           cargo test --locked -p phoecord-loader --lib ui::bookmark_bar
-          cargo test --locked -p phoecord-loader --lib hooks::title_bar::tests::a_click_reaches
+          cargo test --locked -p phoecord-loader --lib hooks::title_bar::tests
       - name: Build
         run: cargo build --release --locked -p phoecord-installer-gui -p phoecord-cli -p phoecord-loader ${{ matrix.targets }}
         env:

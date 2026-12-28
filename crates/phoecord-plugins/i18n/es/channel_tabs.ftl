@@ -10,3 +10,4 @@ channel_tabs-not-opened = No se abrió el marcador: { $error }
 setting-channel-tabs-bookmark-bar = Mostrar la barra de marcadores
 setting-channel-tabs-bookmarks = Un marcador por línea. Pega un enlace de Discord y añade | Nombre si quieres. También puedes usar servidor/canal/nombre (@me para un mensaje directo).
 setting-channel-tabs-bookmark-groups = En cada línea, indica el nombre del grupo, el signo = y los enlaces o IDs de canal separados por comas. Haz clic en un grupo para filtrar la barra y vuelve a hacer clic para mostrar todos los marcadores.
+setting-channel-tabs-bookmark-start = Grupo que se muestra al iniciar. Déjalo vacío para mostrar todos los marcadores.

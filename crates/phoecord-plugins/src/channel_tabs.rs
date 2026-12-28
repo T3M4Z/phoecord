@@ -18,7 +18,7 @@
 //! `Host::open_link_in_client`.
 //!
 //! `[plugins.channel_tabs]`, off by default; `bookmarkBar`, on; `bookmarks` and
-//! `bookmarkGroups`, empty.
+//! `bookmarkGroups`, empty. `bookmarkGroupOnStart` can select an existing group on startup.
 
 use crate::experiment_data::{self as data, Overrides, Seen};
 use crate::state::dispatch_data_mut;
@@ -39,6 +39,8 @@ const WITH_TABS: i64 = 1;
 pub const BOOKMARKS: &str = "bookmarks";
 /// The setting with named lists of channel IDs for the bookmark bar.
 pub const BOOKMARK_GROUPS: &str = "bookmarkGroups";
+/// The group to select when the bookmark bar opens.
+pub const GROUP_ON_START: &str = "bookmarkGroupOnStart";
 /// The setting that shows the bar.
 pub const BAR: &str = "bookmarkBar";
 /// The most bookmarks kept.

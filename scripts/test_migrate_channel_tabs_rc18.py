@@ -85,6 +85,36 @@ class Migration(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid bookmark reference"):
             convert(session, {}, False)
 
+    def test_import_the_edited_bookmark_order_and_append_unlisted_roots(self):
+        source = {
+            "version": 9,
+            "favorites": [{"guild": 1, "channel": n} for n in (2, 3, 4)],
+            "groups": [{"name": "Design", "members": [{"Bookmark": 1}]}],
+            "order": [{"Bookmark": 2}, {"Divider": 2}, {"Group": 0}],
+        }
+        settings = convert(source, {}, False)
+        self.assertEqual(settings["bookmarks"], ["1/4", "1/3", "1/2"])
+        self.assertEqual(settings["bookmarkGroups"], ["Design = 3"])
+
+    def test_select_the_active_workspace_group_after_resolving_a_name_collision(self):
+        source = {
+            "version": 9,
+            "current": 1,
+            "desk": {"name": "Work"},
+            "tabs": [{"route": {"guild": 1, "channel": 2}}],
+            "others": [{"style": {"name": "Chat"}, "tabs": [{"route": {"guild": None, "channel": 3}}]}],
+        }
+        existing = {
+            "bookmarks": ["@me/4/Friend"],
+            "bookmarkGroups": ["Work = 4"],
+            "bookmarkGroupOnStart": "Work",
+        }
+        self.assertNotIn("bookmarkGroupOnStart", convert(source, existing, True))
+        converted = convert(source, existing, False, start_with_tabs=True)
+        self.assertEqual(converted["bookmarkGroupOnStart"], "Work (2)")
+        self.assertEqual(converted["bookmarkGroups"], ["Work = 4", "Work (2) = 2", "Chat = 3"])
+        self.assertEqual(convert(source, converted, False, start_with_tabs=True), converted)
+
     def test_refuse_a_cycle_in_nested_groups(self):
         session = {
             "version": 9,

@@ -10,3 +10,4 @@ channel_tabs-not-opened = The bookmark was not opened: { $error }
 setting-channel-tabs-bookmark-bar = Show the bar of bookmarks
 setting-channel-tabs-bookmarks = Bookmarks, one per entry. Paste a Discord link and optionally add | Name, or use server/channel/name (@me for a direct message).
 setting-channel-tabs-bookmark-groups = For each bookmark group, enter its name followed by = and a comma-separated list of channel links or IDs. Click a group to filter the bar, and click it again to show all bookmarks.
+setting-channel-tabs-bookmark-start = Group to show on startup. Leave blank to show all bookmarks.

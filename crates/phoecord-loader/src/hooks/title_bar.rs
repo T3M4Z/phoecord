@@ -179,6 +179,25 @@ impl BookmarkState {
     fn key_offset(&self) -> usize {
         self.generation * bookmark_bar::CLICK_SLOTS
     }
+
+    fn update(&mut self, bar: Option<bookmark_bar::Bar>) -> bool {
+        if self.bar == bar {
+            return false;
+        }
+        let next_default = bar.as_ref().and_then(bookmark_bar::Bar::initial_group);
+        let default_changed =
+            self.bar.as_ref().and_then(bookmark_bar::Bar::initial_group) != next_default;
+        let selected_removed = self
+            .selected_group
+            .as_deref()
+            .is_some_and(|group| bar.as_ref().is_none_or(|bar| !bar.has_group(group)));
+        if default_changed || selected_removed {
+            self.selected_group = next_default.map(str::to_owned);
+        }
+        self.generation = (self.generation + 1) % BOOKMARK_GENERATIONS;
+        self.bar = bar;
+        true
+    }
 }
 
 /// What the buttons read and do.
@@ -284,23 +303,10 @@ impl TitleButtons {
         if self.log.is_some() {
             self.make_room(bar.is_some());
         }
-        let mut kept = self
-            .bookmarks
+        self.bookmarks
             .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        let new = kept.bar != bar;
-        if new {
-            kept.generation = (kept.generation + 1) % BOOKMARK_GENERATIONS;
-        }
-        if kept
-            .selected_group
-            .as_deref()
-            .is_some_and(|group| bar.as_ref().is_none_or(|bar| !bar.has_group(group)))
-        {
-            kept.selected_group = None;
-        }
-        kept.bar = bar;
-        new
+            .unwrap_or_else(PoisonError::into_inner)
+            .update(bar)
     }
 
     /// Puts the bar's rules in effect or takes them away. Never on the UI thread.
@@ -948,6 +954,32 @@ mod tests {
         let lines = lines.lock().unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].starts_with("title bar buttons: off"), "{lines:?}");
+    }
+
+    #[test]
+    fn the_startup_group_is_selected_without_discarding_a_later_choice() {
+        let config = r#"
+            [plugins.channel_tabs]
+            enabled = true
+            bookmarks = ["1/2/general", "@me/3/friend"]
+            bookmarkGroups = ["Work = 2", "DMs = 3"]
+            bookmark_group_on_start = "DMs"
+        "#;
+        let bar = |text: &str| bookmark_bar::bar_of(&toml::from_str(text).unwrap());
+        let mut state = BookmarkState::default();
+        assert!(state.update(bar(config)));
+        assert_eq!(state.selected_group.as_deref(), Some("DMs"));
+
+        state.selected_group = None; // The user selected all bookmarks.
+        assert!(state.update(bar(&config.replace("general", "releases"))));
+        assert_eq!(state.selected_group, None);
+
+        state.selected_group = Some("Work".into());
+        assert!(state.update(bar(&config.replace(r#""Work = 2", "#, ""))));
+        assert_eq!(state.selected_group.as_deref(), Some("DMs"));
+
+        assert!(state.update(bar(&config.replace(r#"= "DMs""#, r#"= "Unknown""#))));
+        assert_eq!(state.selected_group, None);
     }
 
     #[test]

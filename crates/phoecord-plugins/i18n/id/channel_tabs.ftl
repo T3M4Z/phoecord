@@ -10,3 +10,4 @@ channel_tabs-not-opened = Bookmark tidak dapat dibuka: { $error }
 setting-channel-tabs-bookmark-bar = Tampilkan bilah bookmark
 setting-channel-tabs-bookmarks = Satu bookmark per baris. Tempel tautan Discord dan tambahkan | Nama jika diinginkan. Format server/channel/nama juga bisa digunakan (@me untuk DM).
 setting-channel-tabs-bookmark-groups = Di setiap baris, masukkan nama grup, tanda =, lalu daftar tautan atau ID channel yang dipisahkan dengan koma. Klik grup untuk memfilter bilah dan klik lagi untuk menampilkan semua bookmark.
+setting-channel-tabs-bookmark-start = Grup yang ditampilkan saat mulai. Kosongkan untuk menampilkan semua bookmark.

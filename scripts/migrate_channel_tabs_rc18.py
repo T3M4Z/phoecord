@@ -50,7 +50,7 @@ def channel_from_link(text):
     return None
 
 
-def convert(session, existing, include_tabs):
+def convert(session, existing, include_tabs, start_with_tabs=False):
     if session.get("version") != 9:
         raise ValueError("Expected a version 9 session from RC18.")
 
@@ -100,19 +100,25 @@ def convert(session, existing, include_tabs):
             if capped not in membership:
                 break
             if membership[capped] == ordered_ids:
-                return
+                return capped
             index += 1
             suffix = f" ({index})"
         membership[capped] = ordered_ids
         ids = ", ".join(map(str, ordered_ids))
         groups.append(f"{capped} = {ids}")
+        return capped
 
-    favorites = [save(route) for route in session.get("favorites", [])]
+    favorites = session.get("favorites", [])
     folders = session.get("groups", [])
     if len(folders) > MAX_GROUPS:
         raise ValueError(f"The RC18 session exceeds the bar's capacity of {MAX_GROUPS} groups.")
     visited = set()
     flattened = []
+
+    def save_favorite(slot):
+        if type(slot) is not int or not 0 <= slot < len(favorites):
+            raise ValueError("Invalid bookmark reference in the RC18 session.")
+        return save(favorites[slot])
 
     def visit(index, parent):
         if type(index) is not int or not 0 <= index < len(folders) or index in visited:
@@ -124,10 +130,7 @@ def convert(session, existing, include_tabs):
         flattened.append((name, members))
         for item in folder["members"]:
             if "Bookmark" in item:
-                slot = item["Bookmark"]
-                if type(slot) is not int or not 0 <= slot < len(favorites):
-                    raise ValueError("Invalid bookmark reference in the RC18 session.")
-                members.append(favorites[slot])
+                members.append(save_favorite(item["Bookmark"]))
             elif "Group" in item:
                 members.extend(visit(item["Group"], [*parent, folder["name"]]))
         return members
@@ -135,6 +138,8 @@ def convert(session, existing, include_tabs):
     for item in session.get("order", []):
         if "Group" in item:
             visit(item["Group"], [])
+        elif "Bookmark" in item:
+            save_favorite(item["Bookmark"])
     children = {
         item["Group"] for folder in folders for item in folder["members"] if "Group" in item
     }
@@ -143,23 +148,34 @@ def convert(session, existing, include_tabs):
             visit(index, [])
     if len(visited) != len(folders):
         raise ValueError("The RC18 session contains groups outside its ordered tree.")
+    for route in favorites:
+        save(route)
     for name, members in flattened:
         add_group(name, members)
 
-    if include_tabs:
+    startup_group = None
+    if start_with_tabs and not session["tabs"]:
+        raise ValueError("The active RC18 workspace has no tabs to show at startup.")
+    if include_tabs or start_with_tabs:
         spaces = [(session.get("desk", {}), session["tabs"])]
         spaces.extend((space["style"], space["tabs"]) for space in session.get("others", []))
-        for style, tabs in spaces:
+        # RC18 stores the active workspace's tabs at the top level, even when its index is later.
+        for index, (style, tabs) in enumerate(spaces):
             if tabs:
                 name = style.get("name") or "Open tabs"
-                add_group(name, [save(tab["route"]) for tab in tabs])
+                group = add_group(name, [save(tab["route"]) for tab in tabs])
+                if index == 0 and start_with_tabs:
+                    startup_group = group
 
     if len(channels) > MAX_BOOKMARKS or len(membership) > MAX_GROUPS:
         raise ValueError(
             f"The result exceeds the bar's capacity of {MAX_BOOKMARKS} bookmarks "
             f"or {MAX_GROUPS} groups. No settings were generated."
         )
-    return {"bookmarks": bookmarks, "bookmarkGroups": groups}
+    settings = {"bookmarks": bookmarks, "bookmarkGroups": groups}
+    if startup_group is not None:
+        settings["bookmarkGroupOnStart"] = startup_group
+    return settings
 
 
 def main():
@@ -167,6 +183,10 @@ def main():
     parser.add_argument("session", type=Path, help="RC18 session or export JSON")
     parser.add_argument("--config", type=Path, help="Current PhoeCord config.toml to merge from")
     parser.add_argument("--include-tabs", action="store_true", help="Save old tabs as bookmarks")
+    parser.add_argument(
+        "--start-with-tabs", action="store_true",
+        help="Save old tabs and select the active workspace's group when the bookmark bar opens",
+    )
     parser.add_argument(
         "--plugin-list", action="store_true",
         help="Print a file for PhoeCord's plugin-list import instead of two config settings",
@@ -183,7 +203,7 @@ def main():
         if args.config is not None:
             with args.config.open("rb") as file:
                 existing = tomllib.load(file).get("plugins", {}).get("channel_tabs", {})
-        values = convert(session, existing, args.include_tabs)
+        values = convert(session, existing, args.include_tabs, args.start_with_tabs)
         lines = []
         if args.plugin_list:
             lines.extend(["phoecord_plugins = 1", "", "[plugins.channel_tabs]"])
