@@ -17,7 +17,8 @@
 //! as the title bar entry [`entry_of`] its place and opens the channel with
 //! `Host::open_link_in_client`.
 //!
-//! `[plugins.channel_tabs]`, off by default; `bookmarkBar`, on; `bookmarks`, empty.
+//! `[plugins.channel_tabs]`, off by default; `bookmarkBar`, on; `bookmarks` and
+//! `bookmarkGroups`, empty.
 
 use crate::experiment_data::{self as data, Overrides, Seen};
 use crate::state::dispatch_data_mut;
@@ -35,10 +36,12 @@ const WITH_TABS: i64 = 1;
 
 /// The setting with the bookmarks.
 pub const BOOKMARKS: &str = "bookmarks";
+/// The setting with named lists of channel IDs for the bookmark bar.
+pub const BOOKMARK_GROUPS: &str = "bookmarkGroups";
 /// The setting that shows the bar.
 pub const BAR: &str = "bookmarkBar";
 /// The most bookmarks kept.
-pub const MAX_BOOKMARKS: usize = 20;
+pub const MAX_BOOKMARKS: usize = 96;
 /// The longest name kept, in characters.
 const MAX_NAME: usize = 100;
 
@@ -468,7 +471,9 @@ mod tests {
         let all = bookmarks_of(["1/2/a", "nonsense", "1/2/b", "@me/3/c"]);
         let names: Vec<&str> = all.iter().map(|b| b.name.as_str()).collect();
         assert_eq!(names, ["a", "c"]);
-        let many: Vec<String> = (1..=50).map(|i| format!("1/{i}/n")).collect();
+        let many: Vec<String> = (1..=MAX_BOOKMARKS + 1)
+            .map(|i| format!("1/{i}/n"))
+            .collect();
         let all = bookmarks_of(many.iter().map(String::as_str));
         assert_eq!(all.len(), MAX_BOOKMARKS);
     }
@@ -516,7 +521,7 @@ mod tests {
     fn nothing_is_written_when_discord_does_not_answer_or_the_bar_is_full() {
         let mut h = Rec::default();
         click(&mut h, TOGGLE, Some(3));
-        let many: Vec<String> = (1..=20).map(|i| format!("1/{i}/n")).collect();
+        let many: Vec<String> = (1..=MAX_BOOKMARKS).map(|i| format!("1/{i}/n")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         h = h.with(BOOKMARKS, kept(&many));
         click(&mut h, TOGGLE, Some(300));

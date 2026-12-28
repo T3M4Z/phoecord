@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- ChannelTabs can filter the bookmark bar by named groups. Each group lists channel IDs in display order. The bar supports up to 96 bookmarks.
+
 ## [1.6.11] - 2026-12-28
 
 ### Added

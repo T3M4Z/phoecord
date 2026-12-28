@@ -166,13 +166,19 @@ pub fn node(index: usize, b: &Button) -> Node {
 /// The channel shown now, when the loader knows it.
 pub type Shown = fn() -> Option<u64>;
 
+#[derive(Default)]
+struct BookmarkState {
+    bar: Option<bookmark_bar::Bar>,
+    selected_group: Option<String>,
+}
+
 /// What the buttons read and do.
 pub struct TitleButtons {
     sink: Option<Arc<dyn MenuSink>>,
     shown: Shown,
     buttons: RwLock<Vec<Button>>,
     /// ChannelTabs' bookmarks; `None` while it draws no bar.
-    bookmarks: RwLock<Option<Vec<channel_tabs::Bookmark>>>,
+    bookmarks: RwLock<BookmarkState>,
     config: bookmark_bar::Follower,
     /// Discord's tabs were turned on at start: they need the row's usual place.
     tabs: bool,
@@ -273,8 +279,15 @@ impl TitleButtons {
             .bookmarks
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        let new = *kept != bar;
-        *kept = bar;
+        let new = kept.bar != bar;
+        if kept
+            .selected_group
+            .as_deref()
+            .is_some_and(|group| bar.as_ref().is_none_or(|bar| !bar.has_group(group)))
+        {
+            kept.selected_group = None;
+        }
+        kept.bar = bar;
         new
     }
 
@@ -341,26 +354,42 @@ impl TitleButtons {
     }
 
     fn bookmark_nodes(&self) -> Vec<Node> {
-        let bar = self
+        let state = self
             .bookmarks
             .read()
             .unwrap_or_else(PoisonError::into_inner);
-        bar.as_ref().map_or_else(Vec::new, |bar| {
-            bookmark_bar::nodes(bar, (self.shown)(), BOOKMARK_KEYS)
+        state.bar.as_ref().map_or_else(Vec::new, |bar| {
+            bookmark_bar::nodes(
+                bar,
+                state.selected_group.as_deref(),
+                (self.shown)(),
+                BOOKMARK_KEYS,
+            )
         })
     }
 
-    /// A click on the bookmark bar: the plugin opens the channel, or keeps the one on screen.
+    /// Group buttons filter this bar locally. The plugin handles the star and the channel links.
     fn press_bookmark(self: &Arc<Self>, key: usize) {
-        // The star is key 0, so there is one more button than there are bookmarks.
-        let last = self
-            .bookmarks
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .map(Vec::len);
-        if last.is_none_or(|last| key > last) {
-            return;
+        {
+            let mut state = self
+                .bookmarks
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(bar) = state.bar.as_ref() else {
+                return;
+            };
+            if let Some(group) = bar.group_at(key) {
+                state.selected_group =
+                    (state.selected_group.as_deref() != Some(group)).then(|| group.to_owned());
+                drop(state);
+                if self.log.is_some() {
+                    element_rules::refresh::want_frame();
+                }
+                return;
+            }
+            if !bar.can_press(key, state.selected_group.as_deref()) {
+                return;
+            }
         }
         let (Some(entry), Some(sink)) = (bookmark_bar::entry(key), self.sink.clone()) else {
             return;
@@ -932,10 +961,15 @@ mod tests {
         buttons.press(9);
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
 
-        // With a bar: the star, a bookmark, and nothing past the last one.
+        // A group switches the visible bookmarks without sending a plugin click.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        let text = "[plugins.channel_tabs]\nenabled = true\nbookmarks = [\"1/2/a\"]\n";
+        let text = r#"
+            [plugins.channel_tabs]
+            enabled = true
+            bookmarks = ["1/2/a", "@me/3/b"]
+            bookmarkGroups = ["DMs = 3"]
+        "#;
         std::fs::write(&path, text).unwrap();
         let (tx, rx) = mpsc::channel();
         let sink: Arc<dyn MenuSink> = Arc::new(Spy(Mutex::new(tx)));
@@ -944,8 +978,8 @@ mod tests {
         buttons.refresh();
         assert_eq!(
             buttons.now().len(),
-            4,
-            "two buttons, the star and a bookmark"
+            6,
+            "two title buttons, the star, the group and two bookmarks"
         );
         let at = buttons.place();
         assert!(!at.from_left, "Discord's tabs are on the left");
@@ -959,7 +993,19 @@ mod tests {
             let (plugin, entry, _) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
             assert_eq!((plugin.as_str(), entry), (channel_tabs::PLUGIN_ID, id));
         }
+        let group = buttons.bookmark_nodes()[1].presses()[0].key;
+        buttons.press(group);
+        assert_eq!(buttons.bookmark_nodes().len(), 3);
+        buttons.press(BOOKMARK_KEYS + 1);
         buttons.press(BOOKMARK_KEYS + 2);
+        let (plugin, entry, _) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            (plugin.as_str(), entry),
+            (channel_tabs::PLUGIN_ID, channel_tabs::entry_of(1))
+        );
+        buttons.press(group);
+        assert_eq!(buttons.bookmark_nodes().len(), 4);
+        buttons.press(BOOKMARK_KEYS + 3);
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
     }
 }

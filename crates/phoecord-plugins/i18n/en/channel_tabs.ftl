@@ -9,3 +9,4 @@ channel_tabs-not-opened = The bookmark was not opened: { $error }
 # Settings tab labels
 setting-channel-tabs-bookmark-bar = Show the bar of bookmarks
 setting-channel-tabs-bookmarks = Bookmarks, one per entry: server/channel/name (@me instead of the server for a direct message). The order and the names are yours to change
+setting-channel-tabs-bookmark-groups = Bookmark groups, one per entry: name = channel ID, channel ID. Click a group in the bar to filter, and click it again to show all bookmarks.

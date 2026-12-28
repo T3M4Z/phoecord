@@ -157,6 +157,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 Val::List(Vec::new()),
                 "setting-channel-tabs-bookmarks",
             ),
+            SettingSpec::new(
+                channel_tabs::BOOKMARK_GROUPS,
+                SettingKind::List,
+                Val::List(Vec::new()),
+                "setting-channel-tabs-bookmark-groups",
+            ),
         ],
         "better_folders" => vec![
             SettingSpec::new(
