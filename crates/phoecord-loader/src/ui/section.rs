@@ -1,4 +1,4 @@
-//! What the four pages of PhoeCord's settings section show, and what a click on them does (task
+//! What the pages of PhoeCord's settings section show, and what a click on them does (task
 //! 2.3.24), as plain data. The models are [`super::phoecord_page`], [`super::plugins_page`],
 //! [`super::themes_page`] and [`super::backup`]; this module lays each out as a tree of [`Node`]s
 //! after Vencord's pages, which `hooks::section_draw` turns into the client's elements, and keeps
@@ -17,9 +17,12 @@
 //! Layouts adapted from Vencord's `src/components/settings/tabs/plugins` and `PluginModal`
 //! (GPL-3.0-or-later, <https://github.com/Vendicated/Vencord>); only the arrangement is taken.
 //!
+//! **Catalog (4.5.10):** the community catalog is a page of its own beside Plugins ([`catalog`]).
+//!
 //! **Text fields:** where the client's text input is located a [`Node::Field`] is one; elsewhere
 //! it is drawn as its value, and the search not at all. What is typed goes to [`State::typed`].
 
+pub mod catalog;
 mod languages;
 pub(super) mod text_replace;
 
@@ -46,6 +49,9 @@ use crate::theme::looks;
 use phoecord_core::Layer;
 use phoecord_core::{Modal as Modal_, ModalItem, SettingKind, Val};
 use phoecord_transport::config::Config;
+
+pub mod sources;
+use sources::{Seen, Sources};
 
 /// The most characters of a description a plugin card shows: about two lines at the card's
 /// width, as Vencord's cards clamp it. The modal shows all of it.
@@ -134,6 +140,7 @@ pub const KEYS: &[&str] = &[
 pub enum SectionPage {
     PhoeCord,
     Plugins,
+    Catalog,
     Themes,
     Backup,
     /// The Experiments plugin's window as a page.
@@ -177,6 +184,8 @@ pub struct Button {
 pub enum FieldId {
     LanguageSearch(String),
     Search,
+    /// The search of the catalog.
+    CatalogSearch,
     Upstream,
     /// A text, number or list setting; a list is one item per line.
     Setting {
@@ -195,12 +204,22 @@ pub enum FieldId {
     QuickCss,
     /// The link an icon pack is installed from.
     IconPackLink,
+    /// The links of the plugin sources to add.
+    SourceLinks,
+    /// The sources window's search.
+    SourceSearch,
+    /// The search over a source's plugins.
+    SourceFind,
 }
 
 impl FieldId {
     /// How many lines the field shows, for one that holds more than one.
     pub fn lines(&self) -> Option<u8> {
-        matches!(self, FieldId::QuickCss).then_some(12)
+        match self {
+            FieldId::QuickCss => Some(12),
+            FieldId::SourceLinks => Some(5),
+            _ => None,
+        }
     }
 }
 
@@ -226,6 +245,8 @@ impl CardIcon {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginTile {
     pub name: String,
+    /// The green tick: built in, or read by PhoeCord's team.
+    pub verified: bool,
     pub on: bool,
     /// The switch.
     pub enable: Press,
@@ -237,6 +258,8 @@ pub struct PluginTile {
     pub open: Press,
     /// At most [`CARD_DESCRIPTION`] characters.
     pub description: String,
+    /// Where it is from: built in, or its source.
+    pub from: String,
     /// The plugin stopped after an error.
     pub alert: Option<String>,
 }
@@ -252,6 +275,24 @@ pub struct Modal {
     pub children: Vec<Node>,
 }
 
+/// A slim row of a [`Node::List`]: a round badge, a title with a line under it, then a note and
+/// buttons at the end.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ListRow {
+    /// Its first letter is on the badge, and gives the badge its colour.
+    pub badge: String,
+    pub title: String,
+    /// The green tick after the title.
+    pub verified: bool,
+    pub subtitle: String,
+    pub note: String,
+    /// A click on the row, beside its buttons; the row then has a "›".
+    pub press: Option<Press>,
+    pub buttons: Vec<Button>,
+    /// A click on the bin at the end; `None` draws none.
+    pub delete: Option<Press>,
+}
+
 /// One thing on a page, in drawing order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Node {
@@ -259,6 +300,15 @@ pub enum Node {
     Title(String),
     /// The title of a part of the page.
     Heading(String),
+    /// The top of a catalog plugin's card: the green tick, its name, and the icon that opens its
+    /// window.
+    Listed {
+        name: String,
+        verified: bool,
+        open: Press,
+    },
+    /// Rows under each other with a line between them.
+    List(Vec<ListRow>),
     Text(String),
     /// Secondary text.
     Muted(String),
@@ -393,6 +443,42 @@ pub enum Press {
         key: String,
     },
     Install,
+    /// "Open the catalog", beside the count of updates on the Plugins page.
+    OpenCatalog,
+    /// Read the lists again.
+    CatalogRefresh,
+    CatalogUpdateAll,
+    /// Install or update the entry `id` of the list `source` (`None`: the official one).
+    CatalogInstall {
+        id: String,
+        source: Option<String>,
+    },
+    /// "Manage sources": opens the window, or goes back to its list.
+    Sources,
+    /// Opens the form for new sources.
+    SourceNew,
+    /// Adds those of the typed links that can be.
+    SourceAdd,
+    /// Puts the links of a file into the form.
+    SourceImport,
+    /// Shows the links to give to somebody.
+    SourceExport,
+    SourceCopy,
+    SourceSave,
+    /// The plugins of every source.
+    SourceAll,
+    /// Those of the source with this link; `None` is the official catalog.
+    SourceOpen(Option<String>),
+    /// Opens what a list says of its plugin.
+    SourcePlugin {
+        id: String,
+        source: Option<String>,
+    },
+    /// A source's bin: asks on its row.
+    SourceDelete(String),
+    SourceKeep,
+    /// Removes the source with this link.
+    SourceRemove(String),
     AskRemove {
         id: String,
         name: String,
@@ -487,6 +573,22 @@ pub enum Effect {
         path: String,
     },
     Install,
+    /// Show the Catalog page.
+    OpenCatalog,
+    /// Read the lists again.
+    CatalogLoad,
+    CatalogUpdateAll,
+    CatalogInstall {
+        id: String,
+        source: Option<String>,
+    },
+    SourceAdd(Vec<String>),
+    SourceImport,
+    /// Copy this text.
+    SourceCopy(String),
+    /// Save this text as a file.
+    SourceSave(String),
+    SourceRemove(String),
     /// A favourite added or taken away: the host keeps them.
     Favorite(String),
     /// A chat bar button switched on or off: the host keeps which are off.
@@ -556,6 +658,7 @@ pub struct State {
     text_replace: text_replace::Editor,
     page: Option<SectionPage>,
     pub view: plugins_page::View,
+    pub catalog: catalog::Catalog,
     /// The filter's list is open.
     pub filter_open: bool,
     /// The tags filter's list is open.
@@ -570,6 +673,7 @@ pub struct State {
     pub buttons_open: bool,
     /// The chat bar buttons that modal lists, each with whether it is shown.
     pub buttons: Vec<(ChatButton, bool)>,
+    pub sources: Sources,
     pub pending: Option<Pending>,
     pub notice: Option<Notice>,
     /// This is a safe start and the user picked nothing yet.
@@ -595,6 +699,7 @@ impl State {
             self.text_replace = Default::default();
             self.open = None;
             self.buttons_open = false;
+            self.sources.close();
             self.filter_open = false;
             self.tags_open = false;
             self.schedule_menu = None;
@@ -614,7 +719,10 @@ impl State {
 
     /// Whether a modal is open: a plugin's, or a confirm step.
     pub fn modal_open(&self) -> bool {
-        self.open.is_some() || self.buttons_open || self.pending.is_some()
+        self.open.is_some()
+            || self.buttons_open
+            || self.sources.at.is_some()
+            || self.pending.is_some()
     }
 
     /// Escape, or the page left while a modal was open: closes it. Whether one was.
@@ -624,6 +732,7 @@ impl State {
         self.text_replace = Default::default();
         self.open = None;
         self.buttons_open = false;
+        self.sources.close();
         self.pending = None;
         was
     }
@@ -642,6 +751,21 @@ impl State {
             // Beside the switch's own entry, which goes when the plugin is switched back.
             self.restart.insert(format!("{plugin}/settings"));
         }
+    }
+
+    /// The sources window's state beside `local` and the lists.
+    fn seen<'a>(&'a self, local: &'a catalog::Local) -> Seen<'a> {
+        Seen {
+            state: &self.sources,
+            catalog: &self.catalog,
+            local,
+        }
+    }
+
+    /// A source was added: the fields it was typed in start empty again.
+    pub fn source_added(&mut self) {
+        self.sources.added();
+        self.opening += 1;
     }
 
     pub fn tell(&mut self, failed: bool, lines: Vec<String>) {
@@ -727,6 +851,63 @@ impl State {
                 self.buttons_open = true;
                 return None;
             }
+            Press::Sources => {
+                self.open = None;
+                self.text_replace = Default::default();
+                if self.sources.at.is_none() {
+                    self.opening += 1;
+                }
+                self.sources.show(sources::At::List);
+                return None;
+            }
+            Press::SourceNew => {
+                self.opening += 1;
+                self.sources.links.clear();
+                self.sources.show(sources::At::Add);
+                return None;
+            }
+            Press::SourceAll => {
+                self.opening += 1;
+                self.sources.show(sources::At::All);
+                return None;
+            }
+            Press::SourceOpen(link) => {
+                self.opening += 1;
+                self.open = None;
+                self.text_replace = Default::default();
+                self.sources.show(sources::At::One(link.clone()));
+                return None;
+            }
+            Press::SourcePlugin { id, source } => {
+                self.opening += 1;
+                self.open = None;
+                self.text_replace = Default::default();
+                self.sources.show_plugin(id, source.as_deref());
+                return None;
+            }
+            Press::SourceDelete(link) => {
+                self.sources.deleting = Some(link.clone());
+                return None;
+            }
+            Press::SourceKeep => {
+                self.sources.deleting = None;
+                return None;
+            }
+            Press::SourceAdd => {
+                let links = self.sources.ready();
+                if links.is_empty() {
+                    return None;
+                }
+                Effect::SourceAdd(links)
+            }
+            Press::SourceImport => Effect::SourceImport,
+            Press::SourceExport => {
+                self.sources.show(sources::At::Export);
+                return None;
+            }
+            Press::SourceCopy => Effect::SourceCopy(self.sources.shared()),
+            Press::SourceSave => Effect::SourceSave(self.sources.shared()),
+            Press::SourceRemove(link) => Effect::SourceRemove(link.clone()),
             Press::ShowButton(id) => Effect::ShowButton {
                 id: id.clone(),
                 shown: on,
@@ -776,6 +957,7 @@ impl State {
                 self.open = None;
                 self.text_replace = Default::default();
                 self.buttons_open = false;
+                self.sources.close();
                 return None;
             }
             Press::Enable(plugin) => {
@@ -814,6 +996,13 @@ impl State {
                 text: text.clone(),
             },
             Press::Install => Effect::Install,
+            Press::OpenCatalog => Effect::OpenCatalog,
+            Press::CatalogRefresh => Effect::CatalogLoad,
+            Press::CatalogUpdateAll => Effect::CatalogUpdateAll,
+            Press::CatalogInstall { id, source } => Effect::CatalogInstall {
+                id: id.clone(),
+                source: source.clone(),
+            },
             Press::AskRemove { id, name } => {
                 self.pending = Some(Pending::Remove {
                     id: id.clone(),
@@ -903,6 +1092,10 @@ impl State {
                 self.open = None;
                 return None;
             }
+            FieldId::CatalogSearch => {
+                self.catalog.query = text.to_string();
+                return None;
+            }
             FieldId::Window { plugin, field } => {
                 self.window_typed
                     .insert((plugin.clone(), field.clone()), text.to_string());
@@ -914,6 +1107,18 @@ impl State {
             }
             FieldId::IconPackLink => {
                 self.icon_link = text.to_string();
+                return None;
+            }
+            FieldId::SourceFind => {
+                self.sources.find = text.to_string();
+                return None;
+            }
+            FieldId::SourceLinks => {
+                self.sources.links = text.to_string();
+                return None;
+            }
+            FieldId::SourceSearch => {
+                self.sources.query = text.to_string();
                 return None;
             }
             FieldId::QuickCss => Effect::QuickCss(text.to_string()),
@@ -1360,28 +1565,43 @@ pub fn phoecord(state: &State, config: &Config, ui: Ui<'_>) -> Vec<Node> {
 }
 
 /// The Plugins page. `loaded` is false while the proxy has not said which plugins there are.
-pub fn plugins(state: &State, src: &Source<'_>, loaded: bool, ui: Ui<'_>) -> Vec<Node> {
+/// `local`: what is installed and what the catalog offers for it.
+pub fn plugins(
+    state: &State,
+    src: &Source<'_>,
+    loaded: bool,
+    local: &catalog::Local,
+    ui: Ui<'_>,
+) -> Vec<Node> {
     let plain = |key: &str| ui(key, &[]);
     let page = plugins_page::page(src, &state.view);
     let mut out = top(state, page.title, page.subtitle, ui);
     if !state.restart.is_empty() {
-        out.push(Node::Restart {
-            title: plain("phoenix-section-restart-required"),
-            body: plain("phoenix-section-restart-apply"),
-            button: Button {
-                label: plain("phoenix-pc-restart"),
-                tone: ButtonTone::Primary,
-                press: Press::RestartNow,
-            },
-        });
+        out.push(restart_card(ui));
     }
     let mut manage = vec![
         Node::Heading(plain("phoenix-plugins-manage")),
         Node::Muted(plain("phoenix-plugins-manage-icons")),
         Node::Muted(plain("phoenix-plugins-manage-cog")),
     ];
+    if !local.updates.is_empty() {
+        let count = local.updates.len().to_string();
+        out.push(card(vec![
+            Node::Text(ui("gui-catalog-updates", &[("count", &count)])),
+            Node::Buttons(vec![button(
+                plain("gui-catalog-title"),
+                ButtonTone::Primary,
+                Press::OpenCatalog,
+            )]),
+        ]));
+    }
     let mut buttons = vec![
         button(page.install_label, ButtonTone::Primary, Press::Install),
+        button(
+            plain("phoenix-sources-manage"),
+            ButtonTone::Plain,
+            Press::Sources,
+        ),
         button(
             plain("phoenix-plugins-ui-elements"),
             ButtonTone::Plain,
@@ -1470,16 +1690,59 @@ pub fn plugins(state: &State, src: &Source<'_>, loaded: bool, ui: Ui<'_>) -> Vec
         out.push(Node::Muted(plain("phoenix-section-loading")));
         return out;
     }
+    let seen = state.seen(local);
     if let Some(empty) = page.empty {
         out.push(Node::Muted(empty));
     } else {
-        out.extend(pairs(page.cards.iter().map(plugin_tile).collect()));
+        let tile = |c: &Card| {
+            let from = seen.from(&c.id, c.package, ui);
+            plugin_tile(c, seen.verified(&c.id, c.package), from)
+        };
+        out.extend(pairs(page.cards.iter().map(tile).collect()));
     }
-    out.extend(plugin_modal(state, src, &page.remove_label, ui));
+    out.extend(plugin_modal(state, src, seen, &page.remove_label, ui));
+    if state.pending.is_some() {
+        return out;
+    }
     if state.buttons_open {
         out.push(buttons_modal(&state.buttons, ui));
+    } else if let Some(at) = &state.sources.at {
+        out.push(seen.modal(at, state.notice.as_ref(), ui));
     }
     out
+}
+
+/// The Catalog page (4.5.10).
+pub fn catalog_page(state: &State, local: &catalog::Local, ui: Ui<'_>) -> Vec<Node> {
+    let plain = |key: &str| ui(key, &[]);
+    let mut out = top(
+        state,
+        plain("gui-catalog-title"),
+        plain("gui-catalog-sub"),
+        ui,
+    );
+    if !state.restart.is_empty() {
+        out.push(restart_card(ui));
+    }
+    out.extend(catalog::nodes(&state.catalog, local, ui));
+    if let Some(at) = &state.sources.at {
+        out.push(state.seen(local).modal(at, state.notice.as_ref(), ui));
+    }
+    out
+}
+
+/// "Restart required!" over the top of a page.
+fn restart_card(ui: Ui<'_>) -> Node {
+    let plain = |key: &str| ui(key, &[]);
+    Node::Restart {
+        title: plain("phoenix-section-restart-required"),
+        body: plain("phoenix-section-restart-apply"),
+        button: Button {
+            label: plain("phoenix-pc-restart"),
+            tone: ButtonTone::Primary,
+            press: Press::RestartNow,
+        },
+    }
 }
 
 /// The ids of the plugins that are on, whatever the search and the filter show.
@@ -1510,9 +1773,10 @@ fn all_off_modal(src: &Source<'_>, ui: Ui<'_>) -> Node {
     )
 }
 
-fn plugin_tile(c: &Card) -> Node {
+fn plugin_tile(c: &Card, verified: bool, from: String) -> Node {
     Node::Plugin(PluginTile {
         name: c.name.clone(),
+        verified,
         on: c.enabled,
         enable: Press::Enable(c.id.clone()),
         favorite: c.favorite,
@@ -1524,13 +1788,20 @@ fn plugin_tile(c: &Card) -> Node {
         },
         open: Press::Cog(c.id.clone()),
         description: clamp(&c.description, CARD_DESCRIPTION),
+        from,
         alert: c.crashed.clone(),
     })
 }
 
 /// The modal of the Plugins page, if one is open: a confirm step first, else the open plugin's.
 /// A plugin left out by the search or the filter keeps its modal.
-fn plugin_modal(state: &State, src: &Source<'_>, remove_label: &str, ui: Ui<'_>) -> Option<Node> {
+fn plugin_modal(
+    state: &State,
+    src: &Source<'_>,
+    seen: Seen<'_>,
+    remove_label: &str,
+    ui: Ui<'_>,
+) -> Option<Node> {
     match &state.pending {
         Some(Pending::Restart) => return Some(restart_modal(ui)),
         Some(Pending::AllOff) => return Some(all_off_modal(src, ui)),
@@ -1555,6 +1826,7 @@ fn plugin_modal(state: &State, src: &Source<'_>, remove_label: &str, ui: Ui<'_>)
         &state.languages,
         &state.text_replace,
         src.config,
+        seen,
     ))
 }
 
@@ -1591,6 +1863,7 @@ fn settings_modal(
     languages: &languages::Picker,
     text_replace: &text_replace::Editor,
     config: &Config,
+    seen: Seen<'_>,
 ) -> Node {
     let plain = |key: &str| ui(key, &[]);
     let mut children = vec![Node::Text(dialog.description.clone())];
@@ -1611,6 +1884,7 @@ fn settings_modal(
         children.push(Node::Chips(tags));
     }
     children.push(Node::Muted(dialog.byline.clone()));
+    children.extend(seen.of_plugin(&dialog.id, dialog.package, ui));
     if !dialog.authors.is_empty() {
         children.push(Node::Heading(plain("phoenix-plugins-authors")));
         children.push(Node::People(dialog.authors.clone()));
@@ -1751,14 +2025,29 @@ fn settings_modal(
         children.push(Node::NoInput(plain("phoenix-section-read-only")));
     }
     if dialog.package {
-        children.push(Node::Buttons(vec![button(
+        let mut buttons = Vec::new();
+        if let Some(update) = seen
+            .update(&dialog.id)
+            .filter(|_| seen.catalog.job.is_none())
+        {
+            buttons.push(button(
+                ui("gui-catalog-update", &[("version", &update.entry.version)]),
+                ButtonTone::Primary,
+                Press::CatalogInstall {
+                    id: dialog.id.clone(),
+                    source: update.origin.link().map(str::to_string),
+                },
+            ));
+        }
+        buttons.push(button(
             remove_label.to_string(),
             ButtonTone::Danger,
             Press::AskRemove {
                 id: dialog.id.clone(),
                 name: dialog.name.clone(),
             },
-        )]));
+        ));
+        children.push(Node::Buttons(buttons));
     }
     // Vencord's website and source icons, as labelled buttons: the plugin's page on PhoeCord's
     // own site (named as in `docs/PLUGINS.md`: Vencord's name for a port, else its own), and the
@@ -2287,7 +2576,15 @@ pub fn presses(nodes: &[Node]) -> Vec<&Press> {
                 out.extend(presses(children));
             }
             Node::Columns(children) => out.extend(presses(children)),
+            Node::List(rows) => {
+                for row in rows {
+                    out.extend(&row.press);
+                    out.extend(row.buttons.iter().map(|b| &b.press));
+                    out.extend(&row.delete);
+                }
+            }
             Node::Plugin(tile) => out.extend([&tile.enable, &tile.star, &tile.open]),
+            Node::Listed { open, .. } => out.push(open),
             Node::Dropdown {
                 toggle,
                 options,

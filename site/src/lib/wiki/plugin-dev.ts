@@ -233,9 +233,9 @@ export const PAGE: TPage = {
             "Kullanıcılar `phoecord install <id>` (katalog) veya `phoecord install <https://...zip>` ile kurar; `phoecord catalog` neler olduğunu listeler, `phoecord update` günceller.",
           ],
           [
-            "Community catalog: `catalog/plugins.json` in the repository. The review checks the rights you ask for.",
-            "Каталог сообщества: `catalog/plugins.json` в репозитории. При проверке смотрят на запрошенные права.",
-            "Topluluk kataloğu: depodaki `catalog/plugins.json`. İncelemede istediğin izinlere bakılır.",
+            "Community catalog: [phoecord-plugins](https://github.com/phoecord/phoecord-plugins). How to get in: [sharing a plugin](/guides/share-a-plugin).",
+            "Каталог сообщества: [phoecord-plugins](https://github.com/phoecord/phoecord-plugins). Как туда попасть: [как поделиться плагином](/guides/share-a-plugin).",
+            "Topluluk kataloğu: [phoecord-plugins](https://github.com/phoecord/phoecord-plugins). Nasıl girilir: [eklenti paylaşmak](/guides/share-a-plugin).",
           ],
           [
             "Licence: your plugin may be any licence; the SDK, `wit/` and templates are MIT.",

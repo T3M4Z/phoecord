@@ -292,7 +292,7 @@ mod tests {
     use crate::hooks::settings_sidebar::CARRIER;
 
     fn name(p: PhoeCordPage) -> Option<&'static str> {
-        Some(["Main", "Plugins", "Themes", "Backup"][p as usize])
+        Some(["Main", "Plugins", "Catalog", "Themes", "Backup"][p as usize])
     }
 
     #[test]

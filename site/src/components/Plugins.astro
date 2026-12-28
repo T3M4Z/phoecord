@@ -1,9 +1,8 @@
 ---
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { t, type Lang } from "../i18n";
+import { communityPlugins } from "../lib/community";
+import { guidePath } from "../lib/guides";
 import { loadPlugins, releaseOf, releasesOf, type Layer, type Section, type Status } from "../lib/plugins";
-import { REPO } from "../lib/release";
 import PluginCard from "./PluginCard.astro";
 
 interface Props { lang: Lang }
@@ -45,9 +44,7 @@ const planned = plugins.filter((p) => p.status === "planned").length;
 const statusGroup = groups[0];
 const panelGroups = groups.slice(1);
 
-// Third-party WASM plugins from the catalog (empty until the first community plugin is listed).
-interface CatalogEntry { id: string; name?: string; description?: string; repository?: string }
-const catalog = JSON.parse(readFileSync(resolve(process.cwd(), "../catalog/plugins.json"), "utf8")) as { plugins: CatalogEntry[] };
+const community = await communityPlugins();
 ---
 <section class="page-head">
   <div class="wrap">
@@ -136,15 +133,15 @@ const catalog = JSON.parse(readFileSync(resolve(process.cwd(), "../catalog/plugi
 
     <section class="psec">
       <h2>{s.community}</h2>
-      {catalog.plugins.length === 0 ? (
-        <p class="muted">{s.communityEmpty} <a href={`${REPO}/tree/main/docs/plugins`}>{s.writeOne} →</a></p>
+      {community.length === 0 ? (
+        <p class="muted">{s.communityEmpty} <a href={`${guidePath(lang, "share-a-plugin")}/`}>{s.writeOne} →</a></p>
       ) : (
         <div class="plugin-grid">
-          {catalog.plugins.map((c) => (
+          {community.map((c) => (
             <article class="plugin">
-              <h3>{c.name ?? c.id}</h3>
-              {c.description && <p>{c.description}</p>}
-              {c.repository && <a href={c.repository} rel="noopener">{c.repository.replace(/^https?:\/\//, "")}</a>}
+              <h3>{c.name}</h3>
+              <p>{c.description}</p>
+              <a href={c.repo} rel="noopener">{c.repo.replace("https://", "")}</a>
             </article>
           ))}
         </div>

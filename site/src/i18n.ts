@@ -135,8 +135,8 @@ const en = {
       edit: "Edit on GitHub",
     },
     community: "Community plugins",
-    communityEmpty: "No community plugins in the catalog yet. Write one: the guide is in the repository.",
-    writeOne: "Plugin author guide",
+    communityEmpty: "No community plugins in the catalog yet. Yours can be the first.",
+    writeOne: "How to share a plugin",
   },
   downloadPage: {
     title: "Download",
@@ -337,8 +337,8 @@ const ru: typeof en = {
       edit: "Изменить на GitHub",
     },
     community: "Плагины сообщества",
-    communityEmpty: "В каталоге пока нет плагинов сообщества. Напишите свой: руководство есть в репозитории.",
-    writeOne: "Руководство для авторов",
+    communityEmpty: "В каталоге пока нет плагинов сообщества. Ваш может стать первым.",
+    writeOne: "Как поделиться плагином",
   },
   downloadPage: {
     title: "Скачать",
@@ -539,8 +539,8 @@ const tr: typeof en = {
       edit: "GitHub'da düzenle",
     },
     community: "Topluluk eklentileri",
-    communityEmpty: "Katalogda henüz topluluk eklentisi yok. Sen bir tane yaz: rehberi depoda.",
-    writeOne: "Eklenti yazma rehberi",
+    communityEmpty: "Katalogda henüz topluluk eklentisi yok. İlki seninki olabilir.",
+    writeOne: "Eklenti nasıl paylaşılır",
   },
   downloadPage: {
     title: "İndir",

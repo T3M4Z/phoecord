@@ -1,11 +1,12 @@
-name: Discord build watch (Android)
+name: Discord build watch (phones)
 
-# Task 5.4.6: the version of Discord in the Play Store, twice an hour. A version not seen before gets
-# one issue, "Discord build <version> (Android): ...", and one post in #discord-apk-builds through the
-# DISCORD_APK_BUILDS_WEBHOOK secret. The issue is also the memory: a version that has one is not
-# reported again. When somebody closes it as completed, the channel is told that PhoeCord works.
-# By hand with an answer in the channel: `gh workflow run android-watch.yml -f recheck=true`.
-# Why no locators are counted as in discord-watch.yml: see scripts/android_watch.py.
+# Task 5.4.6: the version of Discord in the Play Store and in the App Store, twice an hour. A version
+# not seen before gets one issue, "Discord build <version> (Android): ..." or "(iPhone): ...", and one
+# post in #discord-apk-builds through the DISCORD_APK_BUILDS_WEBHOOK secret. The issue is also the
+# memory: a version that has one is not reported again. When somebody closes it as completed, the
+# channel is told that PhoeCord works.
+# By hand with an answer in the channel: `gh workflow run mobile-watch.yml -f recheck=true`.
+# Why no locators are counted as in discord-watch.yml: see scripts/mobile_watch.py.
 
 on:
   schedule:
@@ -13,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       recheck:
-        description: "Read the Play Store and post the version again, also one reported before"
+        description: "Read both stores and post the versions again, also one reported before"
         type: boolean
         default: false
   issues:
@@ -24,7 +25,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: android-watch
+  group: mobile-watch
   cancel-in-progress: false
 
 env:
@@ -35,18 +36,24 @@ jobs:
   watch:
     if: github.event_name != 'issues'
     runs-on: ubuntu-latest
+    strategy:
+      # One store that does not answer does not stop the other.
+      fail-fast: false
+      matrix:
+        platform: [android, ios]
     steps:
       - uses: actions/checkout@v7
-      - run: python -I scripts/test_android_watch.py
+      - run: python -I scripts/test_mobile_watch.py
       - name: Report a new version
         env:
           GH_TOKEN: ${{ github.token }}
           RECHECK: ${{ inputs.recheck }}
+          PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
-          version=$(python -I scripts/android_watch.py version)
-          python -I scripts/android_watch.py report "$version" > report.json
-          prefix=$(jq -r .prefix report.json) title=$(jq -r .title report.json) known=$(jq -r .tried report.json)
+          version=$(python -I scripts/mobile_watch.py version "$PLATFORM")
+          python -I scripts/mobile_watch.py report "$PLATFORM" "$version" > report.json
+          prefix=$(jq -r .prefix report.json) title=$(jq -r .title report.json) known=$(jq -r .tried report.json) name=$(jq -r .name report.json)
           # Only the bot's own issues count: anybody can open one with such a title.
           # A failed request stops the run, so nothing is reported twice.
           gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100" \
@@ -61,12 +68,12 @@ jobs:
             if [ "$known" = true ]; then gh issue close "$link" --reason completed; fi
           fi
           if [ "$known" = true ]; then
-            desc="PhoeCord was tried on it and works." kind=ok
+            desc=$(jq -r .works report.json) kind=ok
           else
             desc="PhoeCord is **not checked** on it yet: [#${link##*/}]($link)." kind=missed
           fi
-          python -I scripts/discord_watch.py post --title "$head: Stable $version (Android)" \
-            --desc "$desc" --url "$link" --kind "$kind" --workflow android-watch.yml
+          python -I scripts/discord_watch.py post --title "$head: Stable $version ($name)" \
+            --desc "$desc" --url "$link" --kind "$kind" --workflow mobile-watch.yml
 
   checked:
     if: >-
@@ -80,7 +87,8 @@ jobs:
           TITLE: ${{ github.event.issue.title }}
         run: |
           set -euo pipefail
-          version=$(python -I scripts/android_watch.py closed | jq -r .version)
+          python -I scripts/mobile_watch.py closed > closed.json
+          version=$(jq -r .version closed.json) name=$(jq -r .name closed.json)
           [ -n "$version" ] || { echo "not an issue of this watch"; exit 0; }
-          python -I scripts/discord_watch.py post --title "Checked: Stable $version (Android)" \
-            --desc "PhoeCord works on it." --kind ok --workflow android-watch.yml
+          python -I scripts/discord_watch.py post --title "Checked: Stable $version ($name)" \
+            --desc "$(jq -r .works closed.json)" --kind ok --workflow mobile-watch.yml

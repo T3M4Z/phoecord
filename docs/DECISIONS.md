@@ -318,7 +318,7 @@ Source: `docs/phase-3/ai/ledger.md`, decisions: 21.
 
 ## Phase 4. Users' wishes
 
-Source: `docs/phase-4/ai/ledger.md`, decisions: 13.
+Source: `docs/phase-4/ai/ledger.md`, decisions: 15.
 
 - Ruling: Phase 4 holds everything picked on 2026-12-25 for 1.5.12, every task owned by Nanda; new tasks are made there (owner Nanda, 2026-12-25, "все что мы щас делаем включая QA делай в phase4 исполнитель везде Я" (translated: "everything we do now, the picked ideas included, goes to phase 4, I am the owner of all of it")) — why: Phase 3 is done but for two locator tasks — risk: none
 - Ruling: safe mode is on by default and must be easy to switch off (owner Nanda, 2026-12-25, "сделай так что ыб его легко можно было выключить" (translated: "make it easy to switch off")) — why: it protects from a crash loop — risk: a false alarm turns plugins off for one start
@@ -333,6 +333,8 @@ Source: `docs/phase-4/ai/ledger.md`, decisions: 13.
 - Ruling: ShowHiddenChannels may come back in part (4.5.5) (owner Nanda, 2026-12-26, "Не возможно увидеть название каналов но можем вернуть" (translated: "The channels' names cannot be seen, but we can bring it back")) — why: rows without a name and what is still known are of use — risk: Discord may stop sending the rest too
 - Ruling: ibryew takes NoServerEmojis' `currentServer` (4.5.6), then ReadReceipts in group DMs (4.5.7) (owner Nanda, 2026-12-26, "да, дай ibryew NoServerEmojis, потом ReadReceipts" (translated: "yes, give ibryew NoServerEmojis, then ReadReceipts")) — why: ibryew asked for the next task and wrote both plugins; Linux and servers are left out for now, nobody can test the first and the guess means little in the second — risk: none known
 - Ruling: PlatformSpoofer is made, for 1.6.6, by one of the team; the coordinator gave it to meeeooooowwwwwww (4.5.8, #1506) (owner Nanda, 2026-12-27, "ну, дай этот таск кому то из тмы" (translated: "well, give this task to somebody of the team")) — why: a user asked for it in #feature-request, and meeeooooowwwwwww has no open task.
+- Ruling: the catalog is added to PhoeCord's page inside Discord too (owner Nanda, 2026-12-27, "Да добавь" (translated: "Yes, add it")) - why: people look for plugins there first - risk: none
+- Ruling: the catalog is a page of its own, not a part of Plugins, inside Discord and in the window (owner Nanda, 2026-12-27, "Может каталог делаем отдельно страницей? Не в плагинах" (translated: "Maybe we make the catalog a separate page? Not in plugins")) - why: it is where people go to look for new plugins, Plugins is for the ones they have - risk: none
 
 ## Phase 5. PhoeCord on Android
 

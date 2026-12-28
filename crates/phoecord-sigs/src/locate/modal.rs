@@ -1,6 +1,6 @@
 //! Discord's native modal overlay and GPUI's next-frame scheduler.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::arm64::Insn;
 use iced_x86::{Decoder, FlowControl, Mnemonic};
@@ -446,29 +446,49 @@ fn pushers(ix: &Index<'_>, element_into_any: usize, size: usize) -> Vec<(usize, 
         .collect()
 }
 
-/// `Div::id(out, div, id, len)`, called with `game-server-shop-carousel`.
+/// Ids Discord gives its elements, each written in one or two places. The compiler inlines
+/// `Div::id` in more places with every build, so any one of them can stop reaching it: 2.0.102247
+/// has no call with the first.
+const DIV_IDS: [&[u8]; 10] = [
+    b"game-server-shop-carousel",
+    b"channel-header-title",
+    b"clips-home-orbit-stage",
+    b"conjure-about-stage",
+    b"emoji-picker-tab-panel",
+    b"expression-inspector-pack-nitro",
+    b"guild-header-row",
+    b"shop-checkout-promotion-notice",
+    b"soundboard-picker",
+    b"sticker-picker",
+];
+
+/// `Div::id(out, div, id, len)`, the function the most of [`DIV_IDS`] are passed to.
 fn div_id(ix: &Index<'_>) -> Found<usize> {
-    const ID: &[u8] = b"game-server-shop-carousel";
     let (Some(id_arg), Some(len_arg)) = (ix.isa.slot_arg(1), ix.isa.slot_arg(2)) else {
         return Err("no argument registers".to_owned());
     };
-    let mut calls = BTreeSet::new();
-    for hit in ix.text(ID) {
-        for func in ix.loaders(hit..hit + 1) {
-            walk(ix.isa, &func.flat_steps(), |_, step, regs| {
-                if let Op::Call(callee) = step.op
-                    && regs[usize::from(id_arg)] == Val::Addr(hit)
-                    && regs[usize::from(len_arg)] == Val::Imm(ID.len() as u64)
-                {
-                    calls.insert(callee);
-                }
-            });
+    let mut taken: BTreeMap<usize, BTreeSet<&[u8]>> = BTreeMap::new();
+    for id in DIV_IDS {
+        for hit in ix.text(id) {
+            for func in ix.loaders(hit..hit + 1) {
+                walk(ix.isa, &func.flat_steps(), |_, step, regs| {
+                    if let Op::Call(callee) = step.op
+                        && regs[usize::from(id_arg)] == Val::Addr(hit)
+                        && regs[usize::from(len_arg)] == Val::Imm(id.len() as u64)
+                    {
+                        taken.entry(callee).or_default().insert(id);
+                    }
+                });
+            }
         }
     }
-    let div_id = one(
-        "Div::id call with the carousel id",
-        &calls.into_iter().collect::<Vec<_>>(),
-    )?;
+    let most = taken.values().map(BTreeSet::len).max().unwrap_or(0);
+    let best: Vec<usize> = taken
+        .iter()
+        .filter(|(_, ids)| ids.len() == most)
+        .map(|(&callee, _)| callee)
+        .collect();
+    let div_id = one("Div::id call with a known element id", &best)?;
     let checks_none = ix.func(div_id)?.steps().iter().any(|step| {
         matches!(
             step.op,

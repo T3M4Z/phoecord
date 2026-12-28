@@ -277,7 +277,7 @@ impl App {
             self.onboard_to(&ctx, TERMS);
         }
         if swap {
-            self.tr = crate::text::Tr::new(Some(to));
+            self.swap_language(&ctx, to);
         }
     }
 

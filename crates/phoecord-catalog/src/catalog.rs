@@ -6,9 +6,10 @@ use crate::net;
 use crate::store::{self, Candidate, Error, Store, Verify};
 use sha2::{Digest, Sha256};
 
-/// The index in the PhoeCord repository, as served from `main`.
+/// The common catalog, in a repository of its own, as served from `main`. PhoeCord 1.6.7 and
+/// older read `catalog/plugins.json` of the PhoeCord repository instead.
 pub const DEFAULT_URL: &str =
-    "https://raw.githubusercontent.com/Nanda070/phoecord/main/catalog/plugins.json";
+    "https://raw.githubusercontent.com/phoecord/phoecord-plugins/main/plugins.json";
 /// Overrides [`DEFAULT_URL`] (a mirror, or a test server). Plain `http://` is accepted only for
 /// this computer.
 pub const URL_ENV: &str = "PHOECORD_CATALOG_URL";
@@ -47,8 +48,14 @@ pub fn download_entry(entry: &Entry) -> Result<Vec<u8>, Error> {
 
 /// Download, hash-check and stage `entry`. The staged package must be the one the entry
 /// describes: same id and version, and no right the entry does not list. Nothing is installed
-/// until [`Store::commit`].
-pub fn stage_entry(store: &Store, entry: &Entry, verify: &Verify) -> Result<Candidate, Error> {
+/// until [`Store::commit`]. `source` is the link of the user's list the entry is from, `None`
+/// for the official one.
+pub fn stage_entry(
+    store: &Store,
+    entry: &Entry,
+    source: Option<&str>,
+    verify: &Verify,
+) -> Result<Candidate, Error> {
     let bytes = download_entry(entry)?;
     let mut c = store.stage_download(&entry.download, &bytes, verify)?;
     let m = &c.manifest;
@@ -72,12 +79,12 @@ pub fn stage_entry(store: &Store, entry: &Entry, verify: &Verify) -> Result<Cand
         store.discard(&c);
         return Err(Error::CatalogMismatch(why));
     }
-    c.from_catalog = Some(Mark::of(entry));
+    c.from_catalog = Some(Mark::of(entry, source));
     Ok(c)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::store::Store;
     use std::collections::HashMap;
@@ -87,13 +94,13 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     /// A local HTTP server: path -> body, 404 for anything else. Stops when dropped.
-    struct Fixture {
+    pub(crate) struct Fixture {
         base: String,
         routes: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     }
 
     impl Fixture {
-        fn start() -> Fixture {
+        pub(crate) fn start() -> Fixture {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
             let routes: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
@@ -127,16 +134,16 @@ mod tests {
             Fixture { base, routes }
         }
 
-        fn serve(&self, path: &str, body: Vec<u8>) {
+        pub(crate) fn serve(&self, path: &str, body: Vec<u8>) {
             self.routes.lock().unwrap().insert(path.into(), body);
         }
 
-        fn url(&self, path: &str) -> String {
+        pub(crate) fn url(&self, path: &str) -> String {
             format!("{}{path}", self.base)
         }
     }
 
-    fn toml(version: &str, rights: &str) -> String {
+    pub(crate) fn toml(version: &str, rights: &str) -> String {
         format!(
             "id = \"hello_wasm\"\nname = \"Hello\"\nversion = \"{version}\"\ndescription = \"Hi\"\nauthors = [\"Aigerim\"]\napi = 1\nrights = [{rights}]\n"
         )
@@ -152,14 +159,14 @@ mod tests {
         w.finish().unwrap().into_inner()
     }
 
-    fn package(version: &str, rights: &str) -> Vec<u8> {
+    pub(crate) fn package(version: &str, rights: &str) -> Vec<u8> {
         zip_of(&[
             ("plugin.toml", toml(version, rights).as_bytes()),
             ("plugin.wasm", version.as_bytes()),
         ])
     }
 
-    fn ok(_: &Path) -> Result<(), String> {
+    pub(crate) fn ok(_: &Path) -> Result<(), String> {
         Ok(())
     }
 
@@ -181,9 +188,12 @@ mod tests {
             download: fx.url("/hello.zip"),
             sha256: sha.unwrap_or_else(|| sha256_hex(zip)),
             rights: rights.iter().map(ToString::to_string).collect(),
+            checked: false,
+            repo: None,
         };
         let index = Index {
             schema_ref: None,
+            name: None,
             schema: 1,
             plugins: vec![entry.clone()],
         };
@@ -191,7 +201,7 @@ mod tests {
         entry
     }
 
-    fn store(t: &Path) -> Store {
+    pub(crate) fn store(t: &Path) -> Store {
         Store::new(&t.join("data"), &t.join("config.toml"))
     }
 
@@ -211,6 +221,7 @@ mod tests {
             e.download = fx.url("/hello.js");
             let index = Index {
                 schema_ref: None,
+                name: None,
                 schema: 1,
                 plugins: vec![e.clone()],
             };
@@ -221,24 +232,27 @@ mod tests {
         let e = entry(&source("notify"));
         let index = fetch_index(&fx.url("/plugins.json")).unwrap();
         assert_eq!(index.find("hello_wasm"), Some(&e));
-        let c = stage_entry(&s, &e, &ok).unwrap();
+        let c = stage_entry(&s, &e, None, &ok).unwrap();
         assert_eq!(c.asks.rights, ["notify"], "for the rights dialog");
         assert!(c.dir.join("plugin.js").is_file());
         s.commit(&c).unwrap();
 
         // Another file than the reviewed one.
         fx.serve("/hello.js", source("rest"));
-        assert_eq!(stage_entry(&s, &e, &ok).unwrap_err(), Error::HashMismatch);
+        assert_eq!(
+            stage_entry(&s, &e, None, &ok).unwrap_err(),
+            Error::HashMismatch
+        );
         // A right the entry does not list.
         let e = entry(&source("rest"));
         assert!(matches!(
-            stage_entry(&s, &e, &ok),
+            stage_entry(&s, &e, None, &ok),
             Err(Error::CatalogMismatch(_))
         ));
         let mut big = source("notify");
         big.resize(phoecord_plugin_runtime::js::MAX_JS_BYTES as usize + 1, b' ');
         assert_eq!(
-            stage_entry(&s, &entry(&big), &ok).unwrap_err(),
+            stage_entry(&s, &entry(&big), None, &ok).unwrap_err(),
             Error::TooBig
         );
     }
@@ -287,7 +301,7 @@ mod tests {
             None,
             &["notify"],
         );
-        let c = stage_entry(&s, &e, &ok).unwrap();
+        let c = stage_entry(&s, &e, None, &ok).unwrap();
         // What the confirm dialog / prompt shows.
         assert_eq!(c.asks.rights, vec!["notify"]);
         assert!(s.list().is_empty(), "nothing lands before the yes");
@@ -310,12 +324,18 @@ mod tests {
         let e = publish(&fx, "1.0.0", &good, None, &["notify"]);
         // The server now serves other bytes than the ones the index was reviewed with.
         fx.serve("/hello.zip", package("1.0.0", "\"notify\", \"rest\""));
-        assert_eq!(stage_entry(&s, &e, &ok).unwrap_err(), Error::HashMismatch);
+        assert_eq!(
+            stage_entry(&s, &e, None, &ok).unwrap_err(),
+            Error::HashMismatch
+        );
         assert!(!s.staging.exists());
         assert!(s.list().is_empty());
         // A wrong hash in the index is refused the same way.
         let e = publish(&fx, "1.0.0", &good, Some("0".repeat(64)), &["notify"]);
-        assert_eq!(stage_entry(&s, &e, &ok).unwrap_err(), Error::HashMismatch);
+        assert_eq!(
+            stage_entry(&s, &e, None, &ok).unwrap_err(),
+            Error::HashMismatch
+        );
     }
 
     #[test]
@@ -332,7 +352,7 @@ mod tests {
             &["notify"],
         );
         assert!(matches!(
-            stage_entry(&s, &e, &ok).unwrap_err(),
+            stage_entry(&s, &e, None, &ok).unwrap_err(),
             Error::CatalogMismatch(_)
         ));
         // A different version than listed.
@@ -344,7 +364,7 @@ mod tests {
             &["notify"],
         );
         assert!(matches!(
-            stage_entry(&s, &e, &ok).unwrap_err(),
+            stage_entry(&s, &e, None, &ok).unwrap_err(),
             Error::CatalogMismatch(_)
         ));
         assert!(!s.staging.exists());
@@ -362,9 +382,9 @@ mod tests {
             None,
             &["notify"],
         );
-        s.commit(&stage_entry(&s, &e, &ok).unwrap()).unwrap();
+        s.commit(&stage_entry(&s, &e, None, &ok).unwrap()).unwrap();
         let index = fetch_index(&fx.url("/plugins.json")).unwrap();
-        assert!(index.updates(&s.list()).is_empty());
+        assert!(index.updates(&s.list(), None).is_empty());
 
         let e = publish(
             &fx,
@@ -374,21 +394,21 @@ mod tests {
             &["notify"],
         );
         let index = fetch_index(&fx.url("/plugins.json")).unwrap();
-        let ups = index.updates(&s.list());
+        let ups = index.updates(&s.list(), None);
         assert_eq!(ups.len(), 1);
         assert_eq!(
             (ups[0].from.as_str(), ups[0].to.as_str()),
             ("1.0.0", "1.1.0")
         );
 
-        let c = stage_entry(&s, &e, &ok).unwrap();
+        let c = stage_entry(&s, &e, None, &ok).unwrap();
         assert_eq!(c.replaces.as_deref(), Some("1.0.0"));
         s.commit(&c).unwrap();
         assert_eq!(
             std::fs::read(s.root.join("hello_wasm/plugin.wasm")).unwrap(),
             b"1.1.0"
         );
-        assert!(index.updates(&s.list()).is_empty());
+        assert!(index.updates(&s.list(), None).is_empty());
 
         s.remove("hello_wasm").unwrap();
         assert!(s.list().is_empty());
@@ -412,7 +432,7 @@ mod tests {
             &["notify"],
         );
         let index = fetch_index(&fx.url("/plugins.json")).unwrap();
-        assert!(index.updates(&s.list()).is_empty());
+        assert!(index.updates(&s.list(), None).is_empty());
     }
 
     #[test]

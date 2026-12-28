@@ -1,0 +1,4 @@
+# Versions of Discord for iPhone that PhoeCord was seen working on, one a line, as the App Store
+# names them. `scripts/mobile_watch.py` reports any other as not checked yet.
+# 359.1: old client, iOS 18.1.1, through PhoeCord on a computer, docs/phase-5/ai/ios-facts.md
+359.1

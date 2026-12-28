@@ -22,8 +22,8 @@ use super::input::{self, Fields};
 use super::style::{Align, Border, Direction, Edges, Hsla, Justify, Length, Style};
 use super::switch::Switches;
 use crate::ui::section::{
-    Button, ButtonTone, CardTone, FieldId, Modal, Node, PluginTile, Press, has_dropdown,
-    split_modal,
+    Button, ButtonTone, CardIcon, CardTone, FieldId, ListRow, Modal, Node, PluginTile, Press,
+    has_dropdown, split_modal,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -81,6 +81,10 @@ const BLURPLE: u32 = 0x5865F2;
 const RED: u32 = 0xDA373C;
 const AMBER: u32 = 0xF0B232;
 const GREY: u32 = 0x808080;
+/// The tick of a built-in plugin and of one from the official catalog.
+const GREEN: u32 = 0x23A55A;
+/// The client's red for what deletes.
+const DELETE: u32 = 0xF57A80;
 const MUTED_TEXT: u32 = 0x949BA4;
 const ALERT_TEXT: u32 = 0xE5A50A;
 const WHITE: u32 = 0xFFFFFF;
@@ -302,6 +306,29 @@ fn pill_style() -> Style {
     }
 }
 
+/// The green tick, across.
+const TICK: f32 = 16.0;
+
+/// A small button at the end of a row or in a modal's header.
+fn row_button_style(tone: ButtonTone) -> Style {
+    Style {
+        padding: Some(Edges::xy(12.0, 5.0)),
+        text_size: Some(13.0),
+        shrink: Some(0.0),
+        ..button_style(tone)
+    }
+}
+
+/// Things beside each other on one line, `gap` apart.
+fn line_style(gap: f32) -> Style {
+    Style {
+        flex: Some(Direction::Row),
+        align: Some(Align::Center),
+        gap: Some(gap),
+        ..Style::default()
+    }
+}
+
 /// A block placed at `top`/`left` in its parent, `w` by `h`, with `style`'s looks.
 fn at(top: f32, left: f32, w: f32, h: f32, style: Style) -> Style {
     Style {
@@ -484,7 +511,11 @@ impl Draw<'_> {
             // Vencord's website and source icons sit before the X.
             let mut ends = Vec::with_capacity(links.len() + 1);
             for link in links {
-                ends.extend(self.button(&link.label, pill_style(), &link.press));
+                let style = match link.tone {
+                    ButtonTone::Primary => row_button_style(link.tone),
+                    _ => pill_style(),
+                };
+                ends.extend(self.button(&link.label, style, &link.press));
             }
             ends.extend(x);
             let ends_style = Style {
@@ -669,7 +700,16 @@ impl Draw<'_> {
             };
             let star = if tile.favorite { "★" } else { "☆" };
             let star = self.button(star, star_style, &tile.star);
-            let header: Vec<Child> = switch.into_iter().chain(star).chain(icon).collect();
+            let tick = match tile.verified {
+                true => self.tick(),
+                false => None,
+            };
+            let header: Vec<Child> = tick
+                .into_iter()
+                .chain(switch)
+                .chain(star)
+                .chain(icon)
+                .collect();
             let header = self.block(header_style, None, &header);
             let description =
                 self.text(&tile.description, text_style(Some(13.0), Some(MUTED_TEXT)));
@@ -677,6 +717,7 @@ impl Draw<'_> {
                 Some(alert) => self.text(alert, text_style(Some(13.0), Some(ALERT_TEXT))),
                 None => None,
             };
+            let from = self.text(&tile.from, text_style(Some(12.0), Some(MUTED_TEXT)));
             // At least one height for all; a longer description makes its whole row higher (the
             // row stretches both cells), so nothing is cut off.
             let style = Style {
@@ -685,7 +726,12 @@ impl Draw<'_> {
                 grow: Some(1.0),
                 ..card_style(CardTone::Plain)
             };
-            let children: Vec<Child> = header.into_iter().chain(description).chain(alert).collect();
+            let children: Vec<Child> = header
+                .into_iter()
+                .chain(description)
+                .chain(from)
+                .chain(alert)
+                .collect();
             let key = self.presses.key(&tile.open);
             let block = Block {
                 hover: Hover::Lift {
@@ -972,12 +1018,175 @@ impl Draw<'_> {
         }
     }
 
-    /// An author: a round badge with the first letter of the name, in a colour of its own, and
-    /// the name.
+    /// The green tick.
+    ///
+    /// # Safety
+    /// As [`Draw::page`].
+    unsafe fn tick(&mut self) -> Option<Child> {
+        let style = Style {
+            width: Some(Length::Px(TICK)),
+            height: Some(Length::Px(TICK)),
+            shrink: Some(0.0),
+            align: Some(Align::Center),
+            justify: Some(Justify::Center),
+            text_color: Some(Hsla::rgb(WHITE, 1.0)),
+            text_size: Some(10.0),
+            flex: Some(Direction::Row),
+            ..shape(GREEN, 1.0, TICK / 2.0)
+        };
+        // SAFETY: forwarded from the caller's contract.
+        unsafe { self.text("✓", style) }
+    }
+
+    /// Slim rows under each other, a line between two, as a phone's list. A click opens a row
+    /// anywhere but on its buttons: they lie beside the part that is clicked, not in it.
+    ///
+    /// # Safety
+    /// As [`Draw::page`].
+    unsafe fn list(&mut self, rows: &[ListRow]) -> Option<Child> {
+        // SAFETY (every call below): forwarded from the caller's contract.
+        unsafe {
+            let mut out = Vec::with_capacity(rows.len() * 2);
+            for (i, row) in rows.iter().enumerate() {
+                if i > 0 {
+                    let line = Style {
+                        height: Some(Length::Px(1.0)),
+                        shrink: Some(0.0),
+                        ..shape(GREY, 0.2, 0.0)
+                    };
+                    out.extend(self.block(line, None, &[]));
+                }
+                out.extend(self.list_row(row));
+            }
+            let style = Style {
+                border: Some(Border {
+                    width: 1.0,
+                    color: Hsla::rgb(GREY, 0.2),
+                }),
+                background: Some(Hsla::rgb(GREY, 0.08)),
+                radius: Some(RADIUS),
+                shrink: Some(0.0),
+                ..column(0.0)
+            };
+            self.block(style, None, &out)
+        }
+    }
+
+    /// # Safety
+    /// As [`Draw::page`].
+    unsafe fn list_row(&mut self, row: &ListRow) -> Option<Child> {
+        // SAFETY (every call below): forwarded from the caller's contract.
+        unsafe {
+            let badge = match row.badge.is_empty() {
+                true => None,
+                false => self.badge(&row.badge, 32.0),
+            };
+            let title = self.text(&row.title, text_style(Some(15.0), None));
+            let tick = match row.verified {
+                true => self.tick(),
+                false => None,
+            };
+            let title: Vec<Child> = title.into_iter().chain(tick).collect();
+            let title = self.block(line_style(6.0), None, &title);
+            let subtitle = self.text(&row.subtitle, text_style(Some(12.0), Some(MUTED_TEXT)));
+            let words: Vec<Child> = title.into_iter().chain(subtitle).collect();
+            let narrow = Style {
+                grow: Some(1.0),
+                shrink: Some(1.0),
+                min_width: Some(Length::Px(0.0)),
+                ..column(2.0)
+            };
+            let words = self.block(narrow, None, &words);
+            let note = self.text(
+                &row.note,
+                Style {
+                    shrink: Some(0.0),
+                    ..text_style(Some(12.0), Some(MUTED_TEXT))
+                },
+            );
+            let arrow = match row.press {
+                Some(_) => self.text("›", text_style(Some(18.0), Some(MUTED_TEXT))),
+                None => None,
+            };
+            let main: Vec<Child> = badge
+                .into_iter()
+                .chain(words)
+                .chain(note)
+                .chain(arrow)
+                .collect();
+            let main_style = Style {
+                grow: Some(1.0),
+                shrink: Some(1.0),
+                min_width: Some(Length::Px(0.0)),
+                padding: Some(Edges::xy(12.0, 9.0)),
+                radius: Some(RADIUS),
+                ..line_style(10.0)
+            };
+            let main = self.block(main_style, row.press.as_ref(), &main);
+            let mut parts = Vec::from_iter(main);
+            for b in &row.buttons {
+                parts.extend(self.button(&b.label, row_button_style(b.tone), &b.press));
+            }
+            if let Some(press) = &row.delete {
+                parts.extend(self.bin(press));
+            }
+            let style = Style {
+                padding: Some(Edges {
+                    right: match row.buttons.is_empty() && row.delete.is_none() {
+                        true => 0.0,
+                        false => 12.0,
+                    },
+                    ..Edges::all(0.0)
+                }),
+                ..line_style(6.0)
+            };
+            self.block(style, None, &parts)
+        }
+    }
+
+    /// The client's own bin, as beside its "Delete Message"; "✕" on a build without its icons.
+    ///
+    /// # Safety
+    /// As [`Draw::page`].
+    unsafe fn bin(&mut self, press: &Press) -> Option<Child> {
+        const SIZE: f32 = 18.0;
+        // SAFETY (both calls): forwarded from the caller's contract.
+        unsafe {
+            let icon = match self.builders.icon("icons/Trash.svg", SIZE, DELETE) {
+                Some(icon) => icon,
+                None => Child::Text("✕"),
+            };
+            let style = Style {
+                padding: Some(Edges::all(7.0)),
+                radius: Some(PILL),
+                shrink: Some(0.0),
+                text_color: Some(Hsla::rgb(DELETE, 1.0)),
+                pointer: true,
+                ..Style::default()
+            };
+            self.block(style, Some(press), &[icon])
+        }
+    }
+
+    /// An author: a round badge ([`Draw::badge`]) and the name.
     ///
     /// # Safety
     /// As [`Draw::page`].
     unsafe fn person(&mut self, name: &str) -> Option<Child> {
+        // SAFETY (every call below): forwarded from the caller's contract.
+        unsafe {
+            let badge = self.badge(name, 24.0);
+            let name = self.text(name, text_style(Some(13.0), None));
+            let both: Vec<Child> = badge.into_iter().chain(name).collect();
+            self.block(line_style(6.0), None, &both)
+        }
+    }
+
+    /// A round badge, `size` across, with the first letter of `name` in a colour of its own.
+    ///
+    /// # Safety
+    /// As [`Draw::page`].
+    unsafe fn badge(&mut self, name: &str, size: f32) -> Option<Child> {
         const COLOURS: [u32; 6] = [0x5865F2, 0xEB459E, 0x57F287, 0xFEE75C, 0xED4245, 0x3BA55C];
         let hash = name
             .bytes()
@@ -992,27 +1201,19 @@ impl Draw<'_> {
         unsafe {
             let letter = Child::Text(intern(&initial)?);
             let badge = Style {
-                width: Some(Length::Px(24.0)),
-                height: Some(Length::Px(24.0)),
+                width: Some(Length::Px(size)),
+                height: Some(Length::Px(size)),
+                shrink: Some(0.0),
                 align: Some(Align::Center),
                 justify: Some(Justify::Center),
                 text_color: Some(Hsla::rgb(WHITE, 1.0)),
-                text_size: Some(12.0),
+                text_size: Some(size / 2.0),
                 ..Style {
                     flex: Some(Direction::Row),
-                    ..shape(colour, 1.0, 12.0)
+                    ..shape(colour, 1.0, size / 2.0)
                 }
             };
-            let badge = self.block(badge, None, &[letter]);
-            let name = self.text(name, text_style(Some(13.0), None));
-            let style = Style {
-                flex: Some(Direction::Row),
-                align: Some(Align::Center),
-                gap: Some(6.0),
-                ..Style::default()
-            };
-            let both: Vec<Child> = badge.into_iter().chain(name).collect();
-            self.block(style, None, &both)
+            self.block(badge, None, &[letter])
         }
     }
 
@@ -1092,29 +1293,39 @@ impl Draw<'_> {
         let input = self.input.as_mut()?;
         // A key is drawn with no value (it is hidden): only the opening tells its field to let go
         // of what was typed before. TextReplace's four shared rule fields also reset on `opening`
-        // whenever the user switches the expanded rule.
+        // whenever the user switches the expanded rule. A source's fields do once it is added.
         if (value.is_empty() && matches!(id, FieldId::Setting { .. }))
             || matches!(
                 id,
                 FieldId::TextReplace(crate::ui::section::TextReplaceField::Rule(_))
+                    | FieldId::SourceLinks
+                    | FieldId::SourceSearch
+                    | FieldId::SourceFind
             )
         {
             input.fields.opened(key, input.opening);
         }
         let mut said = None;
-        // SAFETY: forwarded from the caller's contract.
-        let field = unsafe {
-            self.builders.text_input(
-                input.mem,
-                &mut *input.fields,
-                input.at,
-                key,
-                value,
-                placeholder,
-                id.lines(),
-                |text| said = Some(text.to_string()),
-            )
+        let mut draw = |lines| {
+            // SAFETY: forwarded from the caller's contract.
+            unsafe {
+                self.builders.text_input(
+                    input.mem,
+                    &mut *input.fields,
+                    input.at,
+                    key,
+                    value,
+                    placeholder,
+                    lines,
+                    |text| said = Some(text.to_string()),
+                )
+            }
         };
+        let mut field = draw(id.lines());
+        // A build without the field of several lines: links go into one line too, with spaces.
+        if field.is_none() && matches!(id, FieldId::SourceLinks) {
+            field = draw(None);
+        }
         if let Some(text) = said {
             input.typed.push((id.clone(), text));
         }
@@ -1223,6 +1434,34 @@ impl Draw<'_> {
                 unsafe { self.block(style, None, &children) }
             }
             Node::Plugin(tile) => unsafe { self.plugin(tile) },
+            Node::Listed {
+                name,
+                verified,
+                open,
+            } => unsafe {
+                let tick = if *verified { self.tick() } else { None };
+                let name = self.text(name, text_style(Some(16.0), None));
+                // The rest of the line, so that the icon is in the corner as on the other cards.
+                let grow = Style {
+                    grow: Some(1.0),
+                    shrink: Some(1.0),
+                    min_width: Some(Length::Px(0.0)),
+                    ..Style::default()
+                };
+                let name = name.and_then(|n| self.block(grow, None, &[n]));
+                let icon = Style {
+                    shrink: Some(0.0),
+                    padding: Some(Edges::xy(6.0, 2.0)),
+                    radius: Some(PILL),
+                    text_size: Some(18.0),
+                    text_color: Some(Hsla::rgb(MUTED_TEXT, 1.0)),
+                    ..Style::default()
+                };
+                let icon = self.button(CardIcon::Info.glyph(), icon, open);
+                let children: Vec<Child> = tick.into_iter().chain(name).chain(icon).collect();
+                self.block(line_style(6.0), None, &children)
+            },
+            Node::List(rows) => unsafe { self.list(rows) },
             // Drawn over the page by `page` and `modal`, never in it.
             Node::Restart { .. } => None,
             Node::Modal(_) => None,
@@ -1528,6 +1767,7 @@ mod tests {
         let tile = |name: &str, id: &str| {
             Node::Plugin(PluginTile {
                 name: name.into(),
+                verified: false,
                 on: false,
                 enable: Press::Enable(id.into()),
                 favorite: false,
@@ -1535,6 +1775,7 @@ mod tests {
                 icon: CardIcon::Settings,
                 open: Press::Cog(id.into()),
                 description: "Removes tracking".into(),
+                from: "Built in".into(),
                 alert: None,
             })
         };
@@ -1574,9 +1815,11 @@ mod tests {
                 "⚙",
                 "☆",
                 "Removes tracking",
+                "Built in",
                 "⚙",
                 "☆",
-                "Removes tracking"
+                "Removes tracking",
+                "Built in"
             ]
         );
         let rows = switches::take();

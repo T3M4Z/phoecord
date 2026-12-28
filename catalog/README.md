@@ -1,48 +1,28 @@
 # Plugin catalog
 
-`plugins.json` lists community plugins that PhoeCord can install by id:
+**The catalog lives in [phoecord/phoecord-plugins](https://github.com/phoecord/phoecord-plugins).** PhoeCord reads its `plugins.json` from the `main` branch at run time, so a merged entry is live at once. To add your plugin, follow [the guide](https://phoecord.dev/guides/share-a-plugin).
+
+`plugins.json` in this folder stays empty. PhoeCord 1.6.7 and older read it, and they cannot read the newer fields of the common catalog. Do not add entries here.
 
 ```
 phoecord catalog              # what is listed, what is installed
 phoecord install <id>         # shows what the plugin asks for, asks, installs
-phoecord update [id]          # newer versions of what you installed from here
+phoecord update [id]          # newer versions of what you installed from a list
 phoecord remove <id>
+phoecord source add <link>    # a list of your own, see below
 ```
 
-The installer window's Plugins tab has the same list under "Catalog". PhoeCord reads the file from the `main` branch of this repository at run time, so a merged entry is live at once; `PHOECORD_CATALOG_URL` points a copy of PhoeCord at a mirror.
+In the installer window the same list is on the Plugins tab, under "Catalog". `PHOECORD_CATALOG_URL` points a copy of PhoeCord at a mirror.
 
-## What the index guarantees
+## What a list guarantees
 
 - Every download is checked against the `sha256` of its entry **before it is unpacked**. A different file is refused and nothing is installed.
 - The unpacked package must have the entry's `id` and `version`, and its `plugin.toml` (or the header of its `plugin.js`) may not ask for a right the entry does not list. The user still sees the rights dialog (window) or the rights list and question (CLI).
-- Updates are offered only for packages that were installed from the catalog.
+- Updates come only from the list a package was installed from.
+- An update that asks for a new right, event or host is never installed without a question of its own. The same holds for an update of a checked version to an unchecked one.
 
-The index does **not** make a plugin safe by itself: it makes it the plugin that was reviewed. The review is the pull request below.
+A list does **not** make a plugin safe by itself. In the common catalog an entry with `"checked": true` says that somebody of the PhoeCord team read the code of that version. Every other entry, and everything from a source of your own, is shown as not checked.
 
-## Adding or updating a plugin
+## A source of your own
 
-1. Build your package: a `.zip` with `plugin.toml` and `plugin.wasm` (see [`docs/PLUGINS.md`](../docs/PLUGINS.md) and the SDK), or one [`.js` file](../docs/plugins/javascript.md), whose link must end in `.js`; it may have at most 1 MiB and is checked in the same way as a zip. Publish it as a **fixed release file** (for example a GitHub release asset), never a link to a branch: the hash must stay true.
-2. Compute the hash: `sha256sum plugin.zip` (Windows: `Get-FileHash plugin.zip -Algorithm SHA256`), lower-case hex.
-3. Open a pull request that changes only `catalog/plugins.json`: add your entry (entries are sorted by `id`) or raise `version`, `download` and `sha256` of yours.
-4. Put the source link and the build steps in the PR text. A maintainer rebuilds the package, compares the hash, reads the code and the rights, then merges. Rights that are not needed, `rest` and `emit_send` (which act as the user on Discord), and downloads from places the author may change later are the usual reasons to ask for changes.
-
-```json
-{
-  "id": "hello_wasm",
-  "name": "Hello",
-  "author": "Your name",
-  "description": "One sentence on what it does.",
-  "version": "1.0.0",
-  "download": "https://github.com/you/hello/releases/download/v1.0.0/hello_wasm.zip",
-  "sha256": "64 lower-case hex digits",
-  "rights": ["notify"]
-}
-```
-
-A PhoeCord from before `.js` plugins (1.6.3 and older) cannot run them: it shows such an entry, and says at the install that it is not a PhoeCord plugin.
-
-`rights` are the names from `plugin.toml` (`kv`, `notify`, `emit_send`, `emit_dispatch`, `guilds`, `fetch`, `rest`, `plugins`, `data`). [`plugins.schema.json`](plugins.schema.json) describes the file for editors; the real check is the `catalog_plugins_json_is_valid` test in `crates/phoecord-catalog` (it runs with `cargo test --workspace` in CI) which also checks sorting, unique ids, versions, `https://` links and known rights.
-
-## Removing an entry
-
-A plugin that turns out to be harmful is removed by a pull request that deletes its entry. Installed copies stay until the user removes them; tell users in the PR and in `docs/CHANGELOG.md` when that matters.
+Anyone can publish a list in the same format, for themselves or their friends: [how to host one](../docs/plugins/publishing.md#a-source-of-your-own). [`plugins.schema.json`](plugins.schema.json) describes the format for editors. The `catalog_plugins_json_is_valid` test in `crates/phoecord-catalog` checks the file in this folder.

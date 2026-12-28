@@ -409,6 +409,16 @@ impl App {
         Ok(())
     }
 
+    /// The language button of the first screens and the terms: the choice is kept like the one in
+    /// Settings. When it cannot be saved it still holds for this window.
+    pub(crate) fn swap_language(&mut self, ctx: &egui::Context, to: &str) {
+        self.tr = Tr::new(Some(to));
+        if let Err(e) = self.save_config(|c| c.language = Some(to.to_string())) {
+            let t = self.tr.f("gui-pkg-err-io", &[("why", &e)]);
+            self.toast(ctx, t, Tone::Danger);
+        }
+    }
+
     pub(crate) fn about_tab(&mut self, ui: &mut egui::Ui) {
         let (r, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
         theme::paint_mark(ui.painter(), r);
@@ -669,7 +679,7 @@ impl App {
                     .show(ui)
                     .clicked()
                 {
-                    self.tr = Tr::new(Some(to));
+                    self.swap_language(&ui.ctx().clone(), to);
                     self.terms_at_end = false;
                 }
             });

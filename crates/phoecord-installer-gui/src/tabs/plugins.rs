@@ -33,7 +33,6 @@ impl App {
         ui.add_space(theme::S4);
         let from_file = self.tr.t("gui-plugins-from-file");
         let from_link = self.tr.t("gui-plugins-from-link");
-        let browse = self.tr.t("gui-plugins-browse");
         let vencord = self.tr.t("gui-plugins-vencord");
         let export = self.tr.t("gui-plugins-export");
         let import = self.tr.t("gui-plugins-import");
@@ -46,7 +45,6 @@ impl App {
                 Button::new(&from_link, Kind::Secondary)
                     .icon(icon::LINK)
                     .enabled(!self.plugin_busy),
-                Button::new(&browse, Kind::Secondary).icon(icon::STOREFRONT),
                 Button::new(&vencord, Kind::Secondary).icon(icon::DOWNLOAD_SIMPLE),
                 Button::new(&export, Kind::Secondary).icon(icon::EXPORT),
                 Button::new(&import, Kind::Secondary).icon(icon::FILE_ARROW_DOWN),
@@ -69,10 +67,9 @@ impl App {
                 error: None,
                 busy: false,
             }),
-            Some(2) => self.toggle_catalog(),
-            Some(3) => self.import_from_vencord(&ctx, None),
-            Some(4) => self.export_plugin_list(&ctx),
-            Some(5) => self.import_plugin_list(&ctx),
+            Some(2) => self.import_from_vencord(&ctx, None),
+            Some(3) => self.export_plugin_list(&ctx),
+            Some(4) => self.import_plugin_list(&ctx),
             _ => {}
         }
         ui.add_space(theme::S1);
@@ -85,7 +82,7 @@ impl App {
             }),
         );
         ui.add_space(theme::S5);
-        self.catalog_section(ui);
+        self.catalog_updates_line(ui);
 
         // Search.
         let hint = format!(
@@ -125,7 +122,14 @@ impl App {
                     id: p.id.clone(),
                     name: m.manifest.name.clone(),
                     desc: m.manifest.description.clone(),
-                    meta: self.by_line(&m.manifest.version, &m.manifest.authors),
+                    meta: {
+                        let by = self.by_line(&m.manifest.version, &m.manifest.authors);
+                        if self.catalog.orphans.iter().any(|(id, _)| *id == p.id) {
+                            format!("{by} · {}", self.tr.t("gui-source-orphan-short"))
+                        } else {
+                            by
+                        }
+                    },
                     on: self.config.is_enabled(&p.id),
                     package: true,
                     problem: None,
@@ -376,11 +380,13 @@ impl App {
         match d {
             Dialog::Plugin(c) => {
                 let m = &c.manifest.manifest;
+                let name = words::plain(&m.name);
                 widgets::title(
                     ui,
-                    self.tr.f("gui-confirm-plugin-title", &[("name", &m.name)]),
+                    self.tr.f("gui-confirm-plugin-title", &[("name", &name)]),
                 );
-                widgets::caption(ui, self.by_line(&m.version, &m.authors));
+                let authors: Vec<String> = m.authors.iter().map(|a| words::plain(a)).collect();
+                widgets::caption(ui, self.by_line(&words::plain(&m.version), &authors));
                 if let Some(old) = &c.replaces {
                     widgets::caption(
                         ui,
@@ -390,8 +396,9 @@ impl App {
                 }
                 if !m.description.is_empty() {
                     ui.add_space(theme::S2);
-                    widgets::body(ui, &m.description);
+                    widgets::body(ui, words::plain(&m.description));
                 }
+                self.origin_view(ui, c, &name);
                 ui.add_space(theme::S4);
                 self.asks_view(ui, &c.asks);
                 ui.add_space(theme::S3);
@@ -583,6 +590,67 @@ impl App {
                     (None, _) => true,
                 }
             }
+        }
+    }
+
+    /// Where a staged package is from, whether the team read it, and what is new in it.
+    fn origin_view(&self, ui: &mut egui::Ui, c: &packages::Candidate, name: &str) {
+        let caption = |ui: &mut egui::Ui, text: String, col: egui::Color32| {
+            widgets::text(ui, text, theme::regular(theme::T_CAPTION), col);
+        };
+        if let Some((from, to)) = phoecord_catalog::sources::moves(&self.store, c) {
+            let (from, to) = (self.place_name(&from), self.place_name(&to));
+            let text = self.tr.f(
+                "gui-source-moved",
+                &[("name", name), ("from", &from), ("to", &to)],
+            );
+            caption(ui, text, color::WARN);
+        }
+        // A file or a link has no mark: the line under the asks covers it.
+        if let Some(mark) = &c.from_catalog {
+            ui.add_space(theme::S2);
+            if let Some(link) = &mark.source {
+                let source = self.place_name(&packages::Place::Source(link.clone()));
+                let text = self.tr.f("gui-source-from", &[("source", &source)]);
+                caption(ui, text, color::MUTED);
+            }
+            if mark.checked {
+                caption(ui, self.tr.t("gui-catalog-checked"), color::OK);
+            } else {
+                if mark.source.is_none() {
+                    caption(ui, self.tr.t("gui-catalog-unchecked"), color::WARN);
+                }
+                caption(ui, self.tr.t("gui-catalog-warning"), color::WARN);
+            }
+        }
+        let new = self.store.new_in_update(c);
+        if new.is_empty() {
+            return;
+        }
+        ui.add_space(theme::S3);
+        widgets::text(
+            ui,
+            self.tr.t("gui-source-new"),
+            theme::semibold(theme::T_CAPTION + 0.5),
+            color::TEXT,
+        );
+        ui.add_space(theme::S1);
+        if new.unchecked {
+            let text = self.tr.t("gui-source-new-unchecked");
+            self.ask_line(ui, icon::WARNING, &text, color::WARN);
+        }
+        for e in &new.asks.events {
+            let text = words::event_text(e, |k| self.tr.t(k));
+            self.ask_line(ui, icon::EYE, &text, color::WARN);
+        }
+        for r in &new.asks.rights {
+            let text = self
+                .tr_opt(&words::right_key(r))
+                .unwrap_or_else(|| r.clone());
+            self.ask_line(ui, icon::WARNING, &text, color::WARN);
+        }
+        for h in &new.asks.fetch {
+            self.ask_line(ui, icon::GLOBE, &words::plain(h), color::WARN);
         }
     }
 

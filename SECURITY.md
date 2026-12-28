@@ -82,6 +82,21 @@ One plugin keeps a sign-in of its own: if you sign in to Decor in its window, De
 
 WASM plugins run in a sandbox with no access to files, network or the process, only through the host API, and only with the `rights` their `plugin.toml` lists (none by default). A plugin sees only the events its manifest subscribes to, and in them never the token, a password or another sign-in secret: a stand-in is in its place, and Discord still gets the real one. Each event has a time limit (50 ms soft with strikes, 1 s hard) and a 32 MiB memory limit. Native plugins are code with full rights: install them only from sources you trust.
 
+## Plugin lists
+
+The catalog is one list in [phoecord/phoecord-plugins](https://github.com/phoecord/phoecord-plugins). You may also add lists of your own (`phoecord source add`).
+
+| | |
+|:---|:---|
+| **What the hash protects** | A download that differs from the one in the list is refused. In a list of your own the same person writes the file and the hash, so it protects only against a file changed on the way or behind the list's back, **not** against its author |
+| **What "checked" means** | In the common catalog only: somebody of the team read the code of that version. It is not a guarantee. A list of your own can never mark anything as checked |
+| **What a source can do** | Offer plugins and new versions of them. Its texts are shown as plain text and decide nothing. It cannot replace a plugin from another list or update it |
+| **What it cannot do without you** | Install or update anything: every change needs a click or a command. An update that asks for a new right, event or `fetch` host is asked for by itself |
+| **What a plugin from it can do** | All that its rights allow, the same as any third-party plugin (above). `rest` and `emit_send` act as you on Discord |
+| **Links** | `https://` only, after redirects too, with no user name or password. Plain `http://` only to this computer |
+
+Add a source only if you trust its author.
+
 ## Audit (task 2.4.6)
 
 Checked against code: `main` after PR #132, 2026-11-26. Scope: the CA, the proxy, the loader, the WASM sandbox, the updater. Each claim of this file was read against the code; the table lists what did not hold or deserves a note. Severity is for a single-user Windows or macOS desktop, PhoeCord's target.

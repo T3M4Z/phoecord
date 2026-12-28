@@ -24,6 +24,8 @@ use std::sync::mpsc::Receiver;
 pub enum Tab {
     Install,
     Plugins,
+    /// The community catalog.
+    Catalog,
     Themes,
     Settings,
     /// Reaching Discord on blocked networks (experimental).
@@ -34,9 +36,10 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 7] = [
+    pub const ALL: [Tab; 8] = [
         Tab::Install,
         Tab::Plugins,
+        Tab::Catalog,
         Tab::Themes,
         Tab::Settings,
         Tab::Bypass,
@@ -50,6 +53,7 @@ impl Tab {
         match self {
             Tab::Install => icon::DOWNLOAD_SIMPLE,
             Tab::Plugins => icon::PUZZLE_PIECE,
+            Tab::Catalog => icon::STOREFRONT,
             Tab::Themes => icon::PALETTE,
             Tab::Settings => icon::GEAR_SIX,
             Tab::Bypass => icon::GLOBE_HEMISPHERE_WEST,
@@ -61,6 +65,7 @@ impl Tab {
         match self {
             Tab::Install => "gui-tab-install",
             Tab::Plugins => "gui-tab-plugins",
+            Tab::Catalog => "gui-tab-catalog",
             Tab::Themes => "gui-tab-themes",
             Tab::Settings => "gui-tab-settings",
             Tab::Bypass => "gui-tab-bypass",
@@ -427,6 +432,9 @@ impl App {
             self.tab = tab;
             motion::forget(ctx, Id::new("tab-enter"));
             motion::forget(ctx, Id::new(TAB_AGE));
+            if tab == Tab::Catalog {
+                self.open_catalog();
+            }
         }
     }
 
@@ -616,11 +624,8 @@ impl App {
                         let t = self.tr.f("gui-toast-plugin-removed", &[("name", &name)]);
                         self.toast(ctx, t, Tone::Neutral);
                     }
-                    packages::Msg::Index(r) => {
-                        // The error's words are shown in the list.
-                        let r = r.map(|i| *i).map_err(|e| self.package_error(&e));
-                        self.catalog.loaded(r);
-                    }
+                    packages::Msg::Lists(lists) => self.catalog.loaded(lists, &self.packages),
+                    packages::Msg::Updated(done) => self.updated(ctx, done),
                     packages::Msg::Installed(Err(e)) | packages::Msg::Removed(Err(e)) => {
                         self.leaving.clear();
                         self.reload_plugins();
@@ -1000,6 +1005,7 @@ impl App {
                         match self.tab {
                             Tab::Install => self.install_tab(ui),
                             Tab::Plugins => self.plugins_tab(ui),
+                            Tab::Catalog => self.catalog_tab(ui),
                             Tab::Settings => self.settings_tab(ui),
                             Tab::Bypass => self.bypass_tab(ui),
                             Tab::Android => self.android_tab(ui),
@@ -1272,6 +1278,7 @@ impl eframe::App for App {
                 let area = Rect::from_min_max(pos2(side.right() + off, full.top()), full.max);
                 self.content(ui, area);
             });
+        self.ask_next_update();
         self.dialogs(ctx);
         self.drop_overlay(ctx);
         self.toasts(ctx);

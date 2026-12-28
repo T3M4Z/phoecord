@@ -64,14 +64,27 @@ export const PAGE: TPage = {
             "**Eklenti eklemek:** **{gui-plugins-from-file}** (.zip veya klasör), **{gui-plugins-from-link}** (yalnızca `https`) ya da pencereye sürükle. Kurulmadan önce hangi olayları okuduğunu, neler yapabildiğini ve hangi sitelere bağlandığını görürsün.",
           ],
           [
-            "**{gui-plugins-browse}:** plugins other people published in PhoeCord's catalog, with their updates.",
-            "**{gui-plugins-browse}:** плагины, которые другие люди опубликовали в каталоге PhoeCord, и их обновления.",
-            "**{gui-plugins-browse}:** başkalarının PhoeCord kataloğunda yayımladığı eklentiler ve güncellemeleri.",
-          ],
-          [
             "**{gui-plugins-vencord}** and **{gui-plugins-export}** / **{gui-plugins-import}:** [Moving your settings](/wiki/updates#plugin-list).",
             "**{gui-plugins-vencord}** и **{gui-plugins-export}** / **{gui-plugins-import}:** [Перенос настроек](/wiki/updates#plugin-list).",
             "**{gui-plugins-vencord}** ve **{gui-plugins-export}** / **{gui-plugins-import}:** [Ayarlarını taşımak](/wiki/updates#plugin-list).",
+          ],
+        ] },
+      ],
+    },
+    {
+      id: "tab-catalog",
+      title: "{gui-tab-catalog}",
+      blocks: [
+        { ul: [
+          [
+            "Plugins other people published in PhoeCord's catalog, each marked whether the team read its code, with a search, **{gui-catalog-update-all}** and the usual question before anything is installed. The same page is in PhoeCord's settings inside Discord.",
+            "Плагины, которые другие люди опубликовали в каталоге PhoeCord, с пометкой, читала ли команда их код, поиск, кнопка **{gui-catalog-update-all}** и обычный вопрос перед установкой. Такая же страница есть в настройках PhoeCord внутри Discord.",
+            "Başkalarının PhoeCord kataloğunda yayımladığı eklentiler; her birinde ekibin kodunu okuyup okumadığı yazar. Arama, **{gui-catalog-update-all}** düğmesi ve kurmadan önceki olağan soru da burada. Aynı sayfa Discord içindeki PhoeCord ayarlarında da vardır.",
+          ],
+          [
+            "**{gui-source-title}**, at the bottom of this tab: add the link of a list of your own, which PhoeCord does not check.",
+            "**{gui-source-title}**, внизу этой вкладки: здесь можно добавить ссылку на свой список, его PhoeCord не проверяет.",
+            "**{gui-source-title}**, bu sekmenin altında: kendi listenin bağlantısını ekleyebilirsin; PhoeCord onu denetlemez.",
           ],
         ] },
       ],

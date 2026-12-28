@@ -1,9 +1,9 @@
-//! PhoeCord's section in Phoenix's settings sidebar (task 2.3.24): a "PhoeCord" heading with four
-//! entries, from the static pass on Phoenix `0.1.0.2208` (private recon note
+//! PhoeCord's section in Phoenix's settings sidebar (task 2.3.24): a "PhoeCord" heading with its
+//! pages, from the static pass on Phoenix `0.1.0.2208` (private recon note
 //! `settings-sidebar-2.3.24-2026-12-01.md`).
 //!
 //! The sidebar's render builds a list of items and hands it to one function. A detour on that
-//! function's entry sees the finished list, and adds to its end a divider, a heading and four page
+//! function's entry sees the finished list, and adds to its end a divider, a heading and the page
 //! rows, built by the client's own row builder and pushed by the client's own `Vec` push. The
 //! open page's row is not a plain item there: it comes boxed inside an item of its own, with its
 //! sub-pages, and is read through that box.
@@ -210,6 +210,8 @@ const MAX_ITEMS: usize = 512;
 pub enum PhoeCordPage {
     Main,
     Plugins,
+    /// The community catalog (4.5.10).
+    Catalog,
     Themes,
     Backup,
     Experiments,
@@ -220,9 +222,10 @@ pub enum PhoeCordPage {
 
 impl PhoeCordPage {
     /// In the sidebar's order.
-    pub const ALL: [PhoeCordPage; 8] = [
+    pub const ALL: [PhoeCordPage; 9] = [
         PhoeCordPage::Main,
         PhoeCordPage::Plugins,
+        PhoeCordPage::Catalog,
         PhoeCordPage::Themes,
         PhoeCordPage::Backup,
         PhoeCordPage::Experiments,
@@ -247,6 +250,7 @@ impl PhoeCordPage {
         match self {
             PhoeCordPage::Main => "phoenix-sidebar-phoecord",
             PhoeCordPage::Plugins => "phoenix-sidebar-plugins",
+            PhoeCordPage::Catalog => "phoenix-sidebar-catalog",
             PhoeCordPage::Themes => "phoenix-sidebar-themes",
             PhoeCordPage::Backup => "phoenix-sidebar-backup",
             PhoeCordPage::Experiments => "phoenix-sidebar-experiments",
@@ -261,6 +265,7 @@ impl PhoeCordPage {
         match self {
             PhoeCordPage::Main => "phoecord-sidebar-main",
             PhoeCordPage::Plugins => "phoecord-sidebar-plugins",
+            PhoeCordPage::Catalog => "phoecord-sidebar-catalog",
             PhoeCordPage::Themes => "phoecord-sidebar-themes",
             PhoeCordPage::Backup => "phoecord-sidebar-backup",
             PhoeCordPage::Experiments => "phoecord-sidebar-experiments",
@@ -279,6 +284,7 @@ impl PhoeCordPage {
         match self {
             PhoeCordPage::Main => &[CARRIER, 17],
             PhoeCordPage::Plugins => &[23, 21],
+            PhoeCordPage::Catalog => &[23, 21],
             PhoeCordPage::Themes => &[11],
             PhoeCordPage::Backup => &[2],
             PhoeCordPage::Experiments => &[CARRIER, 17],
@@ -288,7 +294,7 @@ impl PhoeCordPage {
         }
     }
 
-    /// 1 to 8; 0 stands for no page of PhoeCord's.
+    /// 1 to 9; 0 stands for no page of PhoeCord's.
     const fn number(self) -> u8 {
         self as u8 + 1
     }
@@ -359,13 +365,13 @@ pub static SELECTION: Selection = Selection::new();
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Labels {
     pub heading: &'static str,
-    pub pages: [&'static str; 8],
+    pub pages: [&'static str; 9],
 }
 
 impl Labels {
     /// `ui` gives a key's text. `None` when a string cannot be kept ([`intern`] is full).
     pub fn new(ui: &dyn Fn(&str) -> String) -> Option<Labels> {
-        let mut pages = [""; 8];
+        let mut pages = [""; 9];
         for (slot, page) in pages.iter_mut().zip(PhoeCordPage::ALL) {
             *slot = intern(&ui(page.title_key()))?;
         }
@@ -420,7 +426,7 @@ pub struct Sidebar {
     functions: Functions,
     /// The address a client page row carries.
     row_vtable: usize,
-    wrappers: &'static [VTable; 9],
+    wrappers: &'static [VTable; 10],
     captures: CaptureLayout,
 }
 
@@ -814,13 +820,13 @@ fn calls<const PAGE: u8>() -> [usize; 3] {
 }
 
 /// PhoeCord's vtables, made once for the client's one: the client rows' first, then each page's
-/// at its number (1 to 8), so one more than there are pages.
+/// at its number (1 to 9), so one more than there are pages.
 fn wrappers(
     drop_in_place: usize,
     client: [usize; 3],
     size: usize,
-) -> Result<&'static [VTable; 9], SidebarError> {
-    static WRAPPERS: OnceLock<(usize, [usize; 3], usize, [VTable; 9])> = OnceLock::new();
+) -> Result<&'static [VTable; 10], SidebarError> {
+    static WRAPPERS: OnceLock<(usize, [usize; 3], usize, [VTable; 10])> = OnceLock::new();
     let (made_drop, made_for, made_size, tables) = WRAPPERS.get_or_init(|| {
         for (slot, call) in CLIENT_CALLS.iter().zip(client) {
             slot.store(call, Ordering::Release);
@@ -841,6 +847,7 @@ fn wrappers(
             table(calls::<6>()),
             table(calls::<7>()),
             table(calls::<8>()),
+            table(calls::<9>()),
         ];
         (drop_in_place, client, size, tables)
     });

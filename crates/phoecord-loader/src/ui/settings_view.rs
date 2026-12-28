@@ -176,6 +176,10 @@ pub fn dialog_body(c: &Confirm) -> String {
         let mark = if l.strong { "⚠" } else { "•" };
         format!("{mark} {}", l.text)
     };
+    if !c.origin.is_empty() {
+        lines.push(String::new());
+        lines.extend(c.origin.iter().map(bullet));
+    }
     lines.push(String::new());
     lines.push(format!("{}:", c.sees_title));
     lines.extend(c.sees.iter().map(bullet));
@@ -443,6 +447,7 @@ mod tests {
             strong,
         };
         let confirm = Confirm {
+            origin: Vec::new(),
             id: "p".into(),
             title: "Install P?".into(),
             description: "Does things".into(),

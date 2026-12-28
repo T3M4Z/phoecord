@@ -72,7 +72,13 @@ pub fn localize(mut cmd: Command, l: &Localizer) -> Command {
                     } else if id == "accept_terms" {
                         a.help(l.t("cli-arg-accept-terms"))
                     } else if id == "yes" {
-                        a.help(l.t("cli-arg-yes"))
+                        a.help(l.t(match name.as_str() {
+                            "install" => "cli-arg-install-yes",
+                            "update" => "cli-arg-update-yes",
+                            _ => "cli-arg-yes",
+                        }))
+                    } else if id == "source" {
+                        a.help(l.t("cli-arg-install-source"))
                     } else if id == "target" {
                         a.help(l.t("cli-arg-install-target"))
                     } else if id == "id" {

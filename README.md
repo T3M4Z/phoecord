@@ -41,6 +41,7 @@
 - **Themes** that cover the whole Phoenix window (a theme can also style Discord's own panels with CSS rules, [`docs/element-rules.md`](docs/element-rules.md)), themes from a link, Quick CSS, icon packs and animated backgrounds (Windows), plus PhoeCord's own settings pages inside the client.
 - **Network plugins through a local proxy** on Windows, Linux and macOS: they keep working after client updates. The on-screen layer (settings pages, themes, plugins that draw in the client) runs in Discord Phoenix on Windows, Linux (since 1.0.0) and macOS with Apple Silicon (since 1.2.0, fewer on-screen plugins).
 - **PhoeCord on Android, in beta** (since 1.6.2): 42 plugins, switched in Discord's own settings or with `/phoecord`. It needs Discord Phoenix, and so Nitro for now. It works in an emulator; nobody has tried it on a real phone with Phoenix yet.
+- **PhoeCord on an iPhone, an experiment** (since 1.6.7): Discord on the phone stays as it is, its traffic goes through PhoeCord on your computer in the same Wi-Fi. Network plugins only, 22 of them seen working in Discord's old client; Phoenix on an iPhone was not tried.
 - **Structural locators**: hooks are found from the client's own code, not from fixed addresses, so an update breaks at most the on-screen layer, never the client.
 - **Plugins by anyone**: one plain [`.js` file](docs/plugins/javascript.md) with no build step (since 1.6.4), or a WASM package in Rust or TypeScript from the [plugin template](https://github.com/phoecord/plugin-template). They load without a restart, in a sandbox, and show the rights they ask for first.
 - **Safe mode**: when Discord crashes twice right after its start, the next start is without plugins, and PhoeCord says which one changed last.
@@ -61,6 +62,8 @@ Phoenix is a compiled Rust binary: there is no JavaScript to patch and no stable
 Download the installer for Windows, Linux or macOS from **[phoecord.dev/download](https://phoecord.dev/download)** or the [latest release](https://github.com/Nanda070/phoecord/releases/latest), run it, then open Discord with the **Discord Phoenix (PhoeCord)** shortcut. Installed copies update themselves.
 
 **Android (beta, arm64, Android 9 or later):** on the phone at **[phoecord.dev/android](https://phoecord.dev/android)**, without a computer, or from the Android page of the PhoeCord app on a PC. Beside the normal Discord it is an app of its own, called PhoeCord. Your own copy of Discord is patched on your side: there is no ready Discord APK of mine anywhere.
+
+**iPhone (experiment):** nothing to install from a store. `phoecord dev phone` in a terminal prints a link for the phone and the steps: PhoeCord's certificate and an automatic proxy for your Wi-Fi. The computer has to stay on while you use it. When you are done, remove both from the phone.
 
 Which Discord builds work: [Requirements](https://phoecord.dev/wiki#requirements).
 

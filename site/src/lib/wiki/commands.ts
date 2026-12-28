@@ -19,6 +19,7 @@ export const CLI: { id: string; title: T; rows: [use: string, key: string][] }[]
     ["plugins", "cmd-plugins"], ["enable <id>", "cmd-enable"], ["disable <id>", "cmd-disable"], ["toggle <id>", "cmd-toggle"],
     ["plugins export <file>", "cmd-plugins-export"], ["plugins import <file>", "cmd-plugins-import"], ["import-vencord", "cmd-import-vencord"],
     ["catalog", "cmd-catalog"], ["install <id|url|file>", "cmd-install"], ["update [id]", "cmd-update"], ["remove <id>", "cmd-remove"], ["log", "cmd-log"],
+    ["source add <link>", "cmd-source-add"], ["source list", "cmd-source-list"], ["source remove <link|name>", "cmd-source-remove"],
   ] },
   { id: "cli-themes", title: ["Themes", "Темы", "Temalar"], rows: [
     ["theme install <url>", "cmd-theme-install"], ["theme import <css>", "cmd-theme-import"], ["theme quick-css on|off|path", "cmd-theme-quick-css"],
@@ -38,7 +39,8 @@ export const OPTIONS: [use: string, key: string][] = [
   ["launch --safe", "cli-arg-safe"], ["launch --gate-only", "cli-arg-gate-only"], ["launch --full", "cli-arg-full"], ["launch --transport <way>", "cli-arg-transport"],
   ["setup --channel <discord>", "cli-arg-setup-channel"], ["setup --accept-terms", "cli-arg-accept-terms"], ["setup --no-discord-autostart", "cli-arg-setup-no-discord-autostart"], ["setup --loader", "cli-arg-setup-loader"],
   ["autostart discord on --channel <discord>", "cli-arg-autostart-discord-channel"], ["phoenix install --release <release>", "cli-arg-phoenix-install-release"], ["phoenix install --accept-terms", "cli-arg-phoenix-install-accept_terms"],
-  ["import-vencord --path <file>", "cli-arg-import-path"], ["log -n <number>", "cli-arg-log-n"], ["install --yes", "cli-arg-yes"],
+  ["import-vencord --path <file>", "cli-arg-import-path"], ["log -n <number>", "cli-arg-log-n"], ["install --yes", "cli-arg-install-yes"], ["plugins import --yes", "cli-arg-yes"], ["update --yes", "cli-arg-update-yes"],
+  ["install --source <name|link>", "cli-arg-install-source"], ["source add --name <name>", "cli-arg-source-add-name"],
   ["theme install --yes", "cli-arg-theme-install-yes"], ["theme install --apply", "cli-arg-theme-install-apply"],
   ["theme import --out <file>", "cli-arg-theme-import-out"], ["theme import --name <name>", "cli-arg-theme-import-name"],
   ["theme elements dump --out <file>", "cli-arg-theme-elements-out"], ["theme elements tree --under <id>", "cli-arg-theme-elements-under"],
@@ -46,9 +48,9 @@ export const OPTIONS: [use: string, key: string][] = [
 ];
 
 /** Texts of the app that explain nothing to a user: the parents of commands and what PhoeCord runs itself. */
-export const NOT_SHOWN = ["cmd-about", "cmd-dev", "cmd-signatures", "cmd-theme", "cmd-theme-icons", "cmd-phoenix", "cmd-phoenix-update", "cmd-resume-launch", "cmd-warm-client", "cmd-autostart",
+export const NOT_SHOWN = ["cmd-about", "cmd-dev", "cmd-signatures", "cmd-theme", "cmd-theme-icons", "cmd-phoenix", "cmd-phoenix-update", "cmd-resume-launch", "cmd-warm-client", "cmd-autostart", "cmd-source",
   // What a command is given: `<file>`, `<id>` and the like stand in its own row.
-  "cli-arg-install-target", "cli-arg-update-id", "cli-arg-remove-id", "cli-arg-check-exe", "cli-arg-signatures-install-source", "cli-arg-theme-import-css",
+  "cli-arg-install-target", "cli-arg-update-id", "cli-arg-remove-id", "cli-arg-check-exe", "cli-arg-signatures-install-source", "cli-arg-theme-import-css", "cli-arg-source-add-link", "cli-arg-source-remove-which",
   "cli-arg-theme-install-url", "cli-arg-theme-icons-install-from", "cli-arg-theme-icons-use-id", "cli-arg-theme-icons-remove-id", "cli-arg-theme-elements-action", "cli-arg-autostart-discord-state",
   // For PhoeCord's own developers.
   "cli-arg-check-signatures", "cli-arg-check-no-addresses", "cli-arg-dev-watch-source", "cli-arg-dev-watch-plugins_dir", "cli-arg-dev-inspect-pe-file", "cli-arg-dev-inspect-pe-functions",

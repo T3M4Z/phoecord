@@ -823,6 +823,96 @@ const HOW: InThree<Guide>[] = [
       },
     ],
   },
+  {
+    slug: "share-a-plugin",
+    title: ["How to share a PhoeCord plugin", "Как поделиться плагином для PhoeCord", "PhoeCord eklentisi nasıl paylaşılır?"],
+    description: [
+      "Put your plugin into PhoeCord's catalog: a release on GitHub, one button on Discord, a review of the code. How updates work and how a plugin gets built in.",
+      "Как добавить плагин в каталог PhoeCord: релиз на GitHub, одна кнопка в Discord и проверка кода. Как выходят обновления и как плагин становится встроенным.",
+      "Eklentini PhoeCord kataloğuna ekle: GitHub'da bir sürüm, Discord'da bir düğme ve kod incelemesi. Güncellemeler ve yerleşik eklenti olmak nasıl işler.",
+    ],
+    lead: [
+      "One catalog for everybody's plugins. You keep the code in your own repository, PhoeCord installs it from there.",
+      "Один каталог для плагинов от всех. Код остаётся в вашем репозитории, PhoeCord ставит плагин оттуда.",
+      "Herkesin eklentileri için tek katalog. Kod kendi deponda kalır, PhoeCord eklentiyi oradan kurar.",
+    ],
+    sections: [
+      {
+        title: ["Before you start", "Что понадобится", "Başlamadan önce"],
+        blocks: [
+          { ul: [
+            ["A plugin that works on your computer. How to write one: [plugin development](/wiki/plugin-dev).", "Плагин, который работает у вас. Как его написать: [разработка плагинов](/wiki/plugin-dev).", "Bilgisayarında çalışan bir eklenti. Nasıl yazılır: [eklenti geliştirme](/wiki/plugin-dev)."],
+            ["A public repository on GitHub with its code and a licence.", "Открытый репозиторий на GitHub с кодом и лицензией.", "GitHub'da kodu ve lisansı olan herkese açık bir depo."],
+            ["Only the rights the plugin needs. Everybody sees them before installing.", "Только те права, которые плагину нужны. Их видит каждый перед установкой.", "Yalnızca eklentinin ihtiyaç duyduğu izinler. Herkes kurmadan önce onları görür."],
+          ] },
+        ],
+      },
+      {
+        title: ["Add it to the catalog", "Добавить в каталог", "Kataloğa ekle"],
+        howto: true,
+        blocks: [
+          { ol: [
+            ["Pack it: a `.zip` with `plugin.toml`, `plugin.wasm` and `i18n/`, or a single `.js` file.", "Упакуйте плагин: `.zip` с `plugin.toml`, `plugin.wasm` и `i18n/` или один файл `.js`.", "Paketle: içinde `plugin.toml`, `plugin.wasm` ve `i18n/` olan bir `.zip` veya tek bir `.js` dosyası."],
+            ["On GitHub open **Releases**, make a new release and put that file into it.", "На GitHub откройте **Releases**, создайте релиз и приложите к нему этот файл.", "GitHub'da **Releases** bölümünü aç, yeni bir sürüm oluştur ve bu dosyayı ekle."],
+            ["On [PhoeCord's Discord](https://discord.gg/cheterin) go to **#plugins** and press **Add a plugin**.", "В [Discord PhoeCord](https://discord.gg/cheterin) зайдите в **#plugins** и нажмите **Add a plugin**.", "[PhoeCord'un Discord sunucusunda](https://discord.gg/cheterin) **#plugins** kanalına gir ve **Add a plugin** düğmesine bas."],
+            ["Paste the link to the repository. The bot shows what it found: the name, the version and the rights.", "Вставьте ссылку на репозиторий. Бот покажет, что нашёл: название, версию и права.", "Deponun bağlantısını yapıştır. Bot ne bulduğunu gösterir: ad, sürüm ve izinler."],
+            ["Press **Send it**. The team reads the code, and then the plugin is in the catalog and has its own post in **#unofficial-plugins**.", "Нажмите **Send it**. Команда прочитает код, после этого плагин появится в каталоге и получит свой пост в **#unofficial-plugins**.", "**Send it** düğmesine bas. Ekip kodu okur; ardından eklenti katalogda yer alır ve **#unofficial-plugins** içinde kendi gönderisi olur."],
+          ] },
+          { p: [
+            "Without Discord: open a pull request in [phoecord-plugins](https://github.com/phoecord/phoecord-plugins).",
+            "Без Discord: откройте pull request в [phoecord-plugins](https://github.com/phoecord/phoecord-plugins).",
+            "Discord olmadan: [phoecord-plugins](https://github.com/phoecord/phoecord-plugins) deposunda bir pull request aç.",
+          ] },
+        ],
+      },
+      {
+        title: ["New versions", "Новые версии", "Yeni sürümler"],
+        blocks: [
+          { p: [
+            "Raise `version` and make a new release. The bot finds it within a few hours. After the review people get it with the other plugin updates. A version that asks for more rights is asked about separately.",
+            "Увеличьте `version` и сделайте новый релиз. Бот найдёт его за несколько часов. После проверки люди получат его вместе с другими обновлениями плагинов. Если версия просит больше прав, PhoeCord спросит о ней отдельно.",
+            "`version` değerini yükselt ve yeni bir sürüm yayımla. Bot onu birkaç saat içinde bulur. İncelemeden sonra herkes onu diğer eklenti güncellemeleriyle alır. Daha fazla izin isteyen bir sürüm ayrıca sorulur.",
+          ] },
+        ],
+      },
+      {
+        title: ["From the catalog into PhoeCord", "Из каталога в сам PhoeCord", "Katalogdan PhoeCord'un içine"],
+        blocks: [
+          { p: [
+            "A good plugin can become a built-in one. After a week in the catalog press **Make it built-in** in **#plugins** and say in the issue on GitHub that you agree. The team decides. Your name stays on the plugin, its code becomes part of PhoeCord under GPL-3.0-or-later, and it leaves the catalog.",
+            "Хороший плагин может стать встроенным. Через неделю в каталоге нажмите **Make it built-in** в **#plugins** и подтвердите согласие в issue на GitHub. Решает команда. Ваше имя остаётся у плагина, код становится частью PhoeCord под GPL-3.0-or-later, а из каталога плагин уходит.",
+            "İyi bir eklenti yerleşik olabilir. Katalogda bir hafta geçtikten sonra **#plugins** kanalında **Make it built-in** düğmesine bas ve GitHub'daki issue'da kabul ettiğini yaz. Kararı ekip verir. Adın eklentide kalır, kodu GPL-3.0-or-later ile PhoeCord'un parçası olur ve eklenti katalogdan çıkar.",
+          ] },
+        ],
+      },
+    ],
+    questions: [
+      {
+        q: ["Why was my plugin not taken?", "Почему мой плагин не взяли?", "Eklentim neden alınmadı?"],
+        a: [
+          "The reason is in the pull request on GitHub. The usual ones: a right it does not need, data sent somewhere the description does not name, or code copied without its licence. Fix it and send in a new version.",
+          "Причина написана в pull request на GitHub. Чаще всего это лишнее право, отправка данных туда, о чём описание молчит, или чужой код без лицензии. Исправьте и пришлите новую версию.",
+          "Nedeni GitHub'daki pull request'te yazar. En sık görülenler: gereksiz bir izin, açıklamada geçmeyen bir yere veri gönderme veya lisansı olmadan kopyalanan kod. Düzelt ve yeni bir sürüm gönder.",
+        ],
+      },
+      {
+        q: ["Is a checked plugin safe?", "Проверенный плагин безопасен?", "Kontrol edilmiş bir eklenti güvenli mi?"],
+        a: [
+          "Somebody of the team read the code of that version, and the plugin runs in a sandbox with only the rights it names. That is not a guarantee: look at the rights before you install.",
+          "Кто-то из команды прочитал код этой версии, и плагин работает в песочнице только с теми правами, которые назвал. Это не гарантия: смотрите на права перед установкой.",
+          "Ekipten biri o sürümün kodunu okudu ve eklenti yalnızca belirttiği izinlerle korumalı alanda çalışır. Bu bir garanti değildir: kurmadan önce izinlere bak.",
+        ],
+      },
+      {
+        q: ["Can I share a plugin without the catalog?", "Можно поделиться плагином без каталога?", "Katalog olmadan eklenti paylaşabilir miyim?"],
+        a: [
+          "Yes. Give people the file or a link to it: `phoecord install <link>`. They see a warning that PhoeCord has not checked it.",
+          "Да. Дайте людям файл или ссылку на него: `phoecord install <ссылка>`. Они увидят предупреждение, что PhoeCord его не проверял.",
+          "Evet. İnsanlara dosyayı veya bağlantısını ver: `phoecord install <bağlantı>`. PhoeCord'un onu kontrol etmediğine dair bir uyarı görürler.",
+        ],
+      },
+    ],
+  },
 ];
 
 /** One language out of the three; links inside the site get its prefix. */

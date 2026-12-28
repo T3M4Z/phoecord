@@ -1,10 +1,11 @@
-//! Installing and removing WASM packages from the PhoeCord settings tab in Phoenix (task 2.3.3).
+//! Installing and removing packages from the PhoeCord settings tab in Phoenix (task 2.3.3), from a
+//! file or from the community catalog (4.5.10).
 //!
-//! Ruling 2026-11-27 (issue #206, a1): the tab links `phoecord-catalog::Store` and works on local
-//! packages only. The user picks a `.zip` or a package folder, [`stage`] checks it into
-//! `plugins-staging/`, [`confirm`] turns what it asks for into plain words, and on the user's yes
-//! the package is committed in this process. The community catalog from the tab (a2) comes after
-//! a separate review, so nothing here downloads.
+//! Ruling 2026-11-27 (issue #206, a1): the tab links `phoecord-catalog::Store`. The user picks a
+//! `.zip` or a package folder ([`stage`] checks it into `plugins-staging/`), or an entry of the
+//! catalog ([`super::section::catalog`], a2; `phoecord-catalog` downloads, checks the hash and
+//! stages it). Either way [`confirm`] turns what it asks for into plain words, [`add_origin`] says
+//! where it is from, and on the user's yes the package is committed in this process.
 //!
 //! Like [`super::settings`], everything is plain data: the native page draws a [`Confirm`] or a
 //! [`RemoveConfirm`] and calls back; the words come from the same strings as the installer's
@@ -14,7 +15,8 @@
 //! in the loader's own engine. On the proxy transport the proxy watches `data/plugins/` and
 //! `config.toml`, so [`Store::commit`] and [`Store::remove`] are all the tab has to call.
 
-use phoecord_catalog::asks;
+use phoecord_catalog::asks::{self, plain};
+use phoecord_catalog::sources::{self, CatalogSource, Place};
 use phoecord_catalog::store::{Candidate, Error, Store};
 use phoecord_transport::config::Config;
 use std::path::Path;
@@ -40,6 +42,8 @@ pub struct Confirm {
     pub byline: String,
     /// "Replaces the installed version <v>." on an update.
     pub replaces: Option<String>,
+    /// Where it is from, whether it was checked, and what an update newly asks for.
+    pub origin: Vec<Line>,
     pub sees_title: String,
     /// The events it reads; one "nothing" line when it reads none.
     pub sees: Vec<Line>,
@@ -85,11 +89,18 @@ pub fn stage(
 pub fn confirm(c: &Candidate, ui: Ui<'_>) -> Confirm {
     let m = &c.manifest.manifest;
     let byline = if m.authors.is_empty() {
-        ui("gui-plugins-meta-version", &[("version", &m.version)])
+        ui(
+            "gui-plugins-meta-version",
+            &[("version", &plain(&m.version))],
+        )
     } else {
+        let authors: Vec<String> = m.authors.iter().map(|a| plain(a)).collect();
         ui(
             "gui-plugins-meta",
-            &[("version", &m.version), ("authors", &m.authors.join(", "))],
+            &[
+                ("version", &plain(&m.version)),
+                ("authors", &authors.join(", ")),
+            ],
         )
     };
     let mut sees: Vec<Line> = c
@@ -124,27 +135,88 @@ pub fn confirm(c: &Candidate, ui: Ui<'_>) -> Confirm {
     }
     Confirm {
         id: m.id.clone(),
-        title: ui("gui-confirm-plugin-title", &[("name", &m.name)]),
-        description: m.description.clone(),
+        title: ui("gui-confirm-plugin-title", &[("name", &plain(&m.name))]),
+        description: plain(&m.description),
         byline,
         replaces: c
             .replaces
             .as_ref()
             .map(|v| ui("gui-confirm-plugin-replaces", &[("version", v)])),
+        origin: Vec::new(),
         sees_title: ui("gui-asks-sees", &[]),
         sees,
         can_title: ui("gui-asks-can", &[]),
         can,
         connects_title: ui("gui-asks-connects", &[]),
-        connects: c.asks.fetch.clone(),
+        connects: c.asks.fetch.iter().map(|h| plain(h)).collect(),
         trust: ui("gui-confirm-plugin-trust", &[]),
         yes: ui("gui-confirm-install", &[]),
         no: ui("gui-cancel", &[]),
     }
 }
 
+/// Says in `confirm` where `c` is from, as the window's dialog does: that it moves from another
+/// place, its source, whether it was checked, and what this version newly asks for. A file or a
+/// link has no list to speak of.
+pub fn add_origin(
+    confirm: &mut Confirm,
+    store: &Store,
+    sources: &[CatalogSource],
+    c: &Candidate,
+    ui: Ui<'_>,
+) {
+    let line = |text: String, strong: bool| Line { text, strong };
+    let word = |key: &str, strong: bool| line(ui(key, &[]), strong);
+    let out = &mut confirm.origin;
+    if let Some((from, to)) = sources::moves(store, c) {
+        let from = place_name(&from, sources, ui);
+        let to = place_name(&to, sources, ui);
+        let name = plain(&c.manifest.manifest.name);
+        let args = [("name", name.as_str()), ("from", &from), ("to", &to)];
+        out.push(line(ui("gui-source-moved", &args), true));
+    }
+    if let Some(mark) = &c.from_catalog {
+        if let Some(link) = &mark.source {
+            let source = place_name(&Place::Source(link.clone()), sources, ui);
+            out.push(line(ui("gui-source-from", &[("source", &source)]), false));
+        }
+        if mark.checked {
+            out.push(word("gui-catalog-checked", false));
+        } else {
+            if mark.source.is_none() {
+                out.push(word("gui-catalog-unchecked", true));
+            }
+            out.push(word("gui-catalog-warning", true));
+        }
+    }
+    let new = store.new_in_update(c);
+    if new.is_empty() {
+        return;
+    }
+    out.push(word("gui-source-new", true));
+    if new.unchecked {
+        out.push(word("gui-source-new-unchecked", true));
+    }
+    let events = new.asks.events.iter();
+    out.extend(events.map(|e| line(asks::event_text(e, |k| ui(k, &[])), true)));
+    let rights = new.asks.rights.iter();
+    out.extend(rights.map(|r| line(right_text(ui, r), true)));
+    out.extend(new.asks.fetch.iter().map(|h| line(plain(h), true)));
+}
+
+/// The name of a place a package is from.
+pub fn place_name(place: &Place, sources: &[CatalogSource], ui: Ui<'_>) -> String {
+    match place {
+        Place::Hand => ui("gui-source-hand", &[]),
+        Place::Official => ui("gui-source-official", &[]),
+        Place::Source(link) => sources::find(sources, link)
+            .and_then(|s| s.name.as_deref())
+            .map_or_else(|| plain(link), plain),
+    }
+}
+
 /// The words for right `name`, the name itself when the bundle lacks them.
-fn right_text(ui: Ui<'_>, name: &str) -> String {
+pub(super) fn right_text(ui: Ui<'_>, name: &str) -> String {
     let key = asks::right_key(name);
     let text = ui(&key, &[]);
     if text == key { name.to_string() } else { text }
@@ -228,6 +300,26 @@ pub fn engine_remove(
     reload(engine, store)?;
     engine.sync_packages();
     Ok(id)
+}
+
+/// After the store changed packages on its own ("Update all"): hand the engine the new config and
+/// have it load them.
+pub fn engine_refresh(engine: &phoecord_transport::Engine, store: &Store) -> Result<(), Error> {
+    reload(engine, store)?;
+    engine.sync_packages();
+    Ok(())
+}
+
+/// `change` of `config.toml` that is no install (a source added), under the engine's config lock;
+/// the engine then has what it left.
+pub fn engine_change<R>(
+    engine: &phoecord_transport::Engine,
+    store: &Store,
+    change: impl FnOnce() -> R,
+) -> Result<R, Error> {
+    let done = engine.shared.with_config_lock(change);
+    reload(engine, store)?;
+    Ok(done)
 }
 
 /// Hand the engine `config.toml` as the store left it.
@@ -339,6 +431,49 @@ fetch = ["api.example.com"]
         assert_eq!(
             d.replaces.as_deref(),
             Some("gui-confirm-plugin-replaces{version=1.2.0}")
+        );
+    }
+
+    #[test]
+    fn the_dialog_says_where_a_catalog_entry_is_from() {
+        use phoecord_catalog::index::Mark;
+        let (t, s) = fixture();
+        let link = "https://a.example/p.json";
+        let sources = [CatalogSource {
+            link: link.into(),
+            name: Some("Mine".into()),
+        }];
+        let said = |c: &Candidate| -> Vec<(String, bool)> {
+            let mut d = confirm(c, &ui);
+            add_origin(&mut d, &s, &sources, c, &ui);
+            d.origin.into_iter().map(|l| (l.text, l.strong)).collect()
+        };
+        let line = |text: &str, strong| (text.to_string(), strong);
+        let mut c = staged(&s, t.path(), TOML);
+        assert!(said(&c).is_empty(), "a file has no list to speak of");
+        let mark = |source: Option<&str>, checked| Mark {
+            version: "1.2.0".into(),
+            sha256: "a".repeat(64),
+            source: source.map(str::to_string),
+            checked,
+        };
+        c.from_catalog = Some(mark(None, true));
+        assert_eq!(said(&c), [line("gui-catalog-checked", false)]);
+        c.from_catalog = Some(mark(None, false));
+        assert_eq!(
+            said(&c),
+            [
+                line("gui-catalog-unchecked", true),
+                line("gui-catalog-warning", true)
+            ]
+        );
+        c.from_catalog = Some(mark(Some(link), false));
+        assert_eq!(
+            said(&c),
+            [
+                line("gui-source-from{source=Mine}", false),
+                line("gui-catalog-warning", true)
+            ]
         );
     }
 

@@ -1731,6 +1731,14 @@ fn install_settings_page(
                 builders
             }
         };
+        // The client's bin beside a plugin source; without its icons, a glyph.
+        let builders = match crate::worker::located_icons(base) {
+            Ok(icons) => builders.with_icons(icons),
+            Err(e) => {
+                log.log(&format!("settings page: no icons, glyphs only ({e})"));
+                builders
+            }
+        };
         // Asking for frames lets a page's modal see Escape and notice the settings closed; the
         // notify function it sets up redraws the page after a click (0.9.3).
         let frames = match scan.frame_requests() {

@@ -4,6 +4,45 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.6.11] - 2026-12-28
+
+### Added
+
+- Plugin sources are managed inside Discord too: "Manage sources" on the Catalog and Plugins pages lists them with a search, opens one to look through its plugins, and deletes it. Several links are added at once, pasted or from a file, and your sources can be copied or saved to give to somebody. A plugin's window says where it is from and opens that source, also before it is installed, and a green tick marks the built-in plugins and those the team has read. A list can name itself (`name`).
+
+## [1.6.10] - 2026-12-27
+
+### Added
+
+- A Catalog page in PhoeCord's settings inside Discord, beside Plugins: the community plugins with a search, whether the team read each one, installing after the usual question about its rights, and "Update all". Your own sources are listed there too; you add them in the PhoeCord window.
+
+### Changed
+
+- In the PhoeCord window the catalog is a tab of its own, with a search, and your own sources are at its bottom. The Plugins tab says when there are updates.
+
+## [1.6.9] - 2026-12-27
+
+### Fixed
+
+- Discord Canary 2.0.102247 (Windows, Linux, macOS): PhoeCord's own windows, the overlay, CtrlEnterSend and the clicks on PhoeCord's buttons are found again. The function behind them is looked for by ten names now, not by one.
+
+## [1.6.8] - 2026-12-27
+
+### Added
+
+- Plugin sources of your own: add the link of a list of plugins (`phoecord source add <link>`, or in the window under Plugins, Catalog, Advanced), install from it, and update everything with "Update all". PhoeCord says that it has not checked them. An update that wants new rights asks again, one by one.
+- The plugin catalog is now one common list, in phoecord/phoecord-plugins. It says for each plugin whether the PhoeCord team read its code.
+- The build watch looks for Discord's new versions for iPhone too, in the App Store, and posts them with the Android ones in #discord-apk-builds: whether PhoeCord was tried on them, and an issue when it was not.
+
+### Fixed
+
+- The language chosen on the first screens and on the terms is kept. It fell back to the system's language at the next start of the window.
+- ImageLink on an iPhone (`phoecord dev phone`): the link of a message that is only a link to a picture stays visible. Discord's old client on the iPhone hides it by a rule of its own. Nothing changes on the desktop and on Android. Seen on an iPhone in the old client (iOS 18.1.1); Phoenix on an iPhone was not tried.
+
+### Changed
+
+- `phoecord update` installs an update that asks for nothing new without a question.
+
 ## [1.6.7] - 2026-12-27
 
 ### Added

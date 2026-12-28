@@ -13,14 +13,14 @@ import { tr } from "./tr.ts";
 export type { Guide, GuideBlock, GuideSection } from "./types.ts";
 
 /** The release and the day the guides were last checked against. */
-export const CHECKED = { version: "1.6.7", date: "2026-12-27" };
+export const CHECKED = { version: "1.6.11", date: "2026-12-28" };
 
 /** The order on the list; the home page shows the first nine. */
 const ORDER = [
   "get-discord-phoenix", "install-phoecord", "vencord-for-discord-phoenix",
   "betterdiscord-on-discord-phoenix", "themes-and-quick-css", "discord-phoenix-linux",
   "discord-phoenix-mac", "phoecord-android", "discord-blocked", "messagelogger-discord-phoenix",
-  "discord-phoenix-plugins", "discord-phoenix-channel-tabs", "discord-does-not-start",
+  "discord-phoenix-plugins", "discord-phoenix-channel-tabs", "share-a-plugin", "discord-does-not-start",
   "collect-logs", "update-phoecord", "move-settings", "uninstall-phoecord",
 ];
 const all = (lang: Lang, own: Guide[]) => {

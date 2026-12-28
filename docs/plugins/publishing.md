@@ -123,32 +123,48 @@ What it means for you:
 
 | Way | Command | Notes |
 |:---|:---|:---|
-| From the catalog | `phoecord catalog`, then `phoecord install <id>` | Reviewed; the download is checked against the listed SHA-256 **before it is unpacked**; the package must have the entry's `id` and `version` and may not ask for a right the entry does not list |
+| From the catalog | `phoecord catalog`, then `phoecord install <id>` | An entry says whether the team read its code; the download is checked against the listed SHA-256 **before it is unpacked**; the package must have the entry's `id` and `version` and may not ask for a right the entry does not list |
+| From a source of your own | `phoecord source add <link>`, then `phoecord install <id>` (`--source <name or link>` when two lists have the id) | Not checked by PhoeCord, and PhoeCord says so. The download is still checked against the hash in that list |
 | From a link | `phoecord install https://…/my_plugin.zip` | Not reviewed, hash not checked: PhoeCord warns |
 | From a file or folder | `phoecord install ./my_plugin.zip` or `./my_plugin/` | Same warning |
 | By hand | copy `plugin.toml` and `plugin.wasm` to `plugins/<id>/` (`phoecord paths`) and set `enabled = true` under `[plugins.<id>]` | Hot-loaded, no restart, when Discord runs through PhoeCord's proxy; otherwise restart Discord ([Quick start](quick-start.md#5-install-and-enable)) |
-| From the installer window | Plugins tab: the Catalog list, and a zip or folder picker | The same checks and the same rights dialog |
+| Inside Discord or from the installer window | The Catalog page (PhoeCord's settings in Discord, or the window's Catalog tab); a zip or folder picker on the Plugins page or tab | The same checks and the same rights dialog |
 
-Every install shows what the plugin sees and can do and asks first ([Rights](rights.md), "What the user sees"); `--yes` skips the question. `phoecord update [id]` installs newer catalog versions of what came from the catalog; `phoecord remove <id>` deletes the package and its data. A first install switches the plugin on; an update keeps it as it was.
+Every install shows what the plugin sees and can do and asks first ([Rights](rights.md), "What the user sees"); `--yes` skips the question. `phoecord update [id]` installs newer versions of what came from a list, from that list only; an update that asks for something new is asked for by itself; `phoecord remove <id>` deletes the package and its data. A first install switches the plugin on; an update keeps it as it was.
 
 ### Getting into the catalog
 
-[`catalog/plugins.json`](../../catalog/plugins.json) lists community plugins. PhoeCord reads it from the `main` branch at run time, so a merged entry is live at once. It ships empty today. To add yours, open a pull request that changes only that file, with an entry like:
+The catalog is [phoecord/phoecord-plugins](https://github.com/phoecord/phoecord-plugins): one list for everybody, built into PhoeCord. How to add your plugin, step by step: [phoecord.dev/guides/share-a-plugin](https://phoecord.dev/guides/share-a-plugin). The rules and the check are in the README of that repository.
+
+### A source of your own
+
+For plugins you share with friends, or try before they go into the catalog, publish your own list. It is one JSON file at an `https://` link (a raw file of a GitHub repository works):
 
 ```json
 {
-  "id": "my_plugin",
-  "name": "My plugin",
-  "author": "Your name",
-  "description": "One sentence on what it does.",
-  "version": "1.0.0",
-  "download": "https://github.com/you/my_plugin/releases/download/v1.0.0/my_plugin.zip",
-  "sha256": "64 lower-case hex digits",
-  "rights": ["notify"]
+  "schema": 1,
+  "plugins": [
+    {
+      "id": "my_plugin",
+      "name": "My plugin",
+      "author": "Your name",
+      "description": "One sentence on what it does.",
+      "version": "1.0.0",
+      "download": "https://github.com/you/my_plugin/releases/download/v1.0.0/my_plugin.zip",
+      "sha256": "64 lower-case hex digits",
+      "rights": ["notify"],
+      "repo": "https://github.com/you/my_plugin"
+    }
+  ]
 }
 ```
 
-Entries are sorted by `id`; `rights` are exactly the names in your `plugin.toml`. Put the source link and the build steps in the PR text: a maintainer rebuilds the package, compares the hash, reads the code and the rights, and merges. Unneeded rights, `rest` and `emit_send`, and downloads from places the author may change later are the usual reasons to ask for changes. To release an update, raise `version`, `download` and `sha256` of your entry. Details and the check CI runs: [`catalog/README.md`](../../catalog/README.md).
+- Entries are sorted by `id`; `rights` are the names in your `plugin.toml`; `repo` is optional and shown as a "Source" link. The format is [`plugins.schema.json`](../../catalog/plugins.schema.json). `checked` means nothing in a source of your own.
+- The link and every `download` are `https://`, without a user name or password in them, after redirects too.
+- A user adds the link with `phoecord source add <link> [--name <name>]`, in Discord with "Manage sources" on the Catalog page, or in the window on the Catalog tab, under "Your own sources". A list can say what it is called with a top-level `"name"` (at most 64 characters); a name the user gave goes first. At most 20 sources.
+- PhoeCord shows that it has not checked your source or your plugin, at the list and at every install.
+- To release an update, raise `version`, `download` and `sha256`. Users press Refresh and Update all, or run `phoecord update`. A version that asks for a new right, event or `fetch` host is asked for by itself.
+- Do not use the id of a plugin of another list you care about: a user can have only one package with an id.
 
 ## Licensing
 

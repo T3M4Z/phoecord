@@ -16,13 +16,17 @@
 //!   committing. `comdlg32` and `user32` are loaded only then: the loader sideloads as a system
 //!   DLL and must not add imports.
 //!
+//! * **The catalog (4.5.10):** its lists are read on a thread when the user opens its page, and once
+//!   when a package installed from one exists. An install or "Update all" runs on the same single
+//!   thread as the dialogs above, so a second click does nothing while one is running.
+//!
 //! The pages are rebuilt after every click and every thread. **Not run on Phoenix** (2.5.1).
 //!
 //! [`engine_page`]: crate::ui::settings::engine_page
 //! [`engine_commit`]: crate::ui::settings::engine_commit
 //! [`file_commit`]: crate::ui::settings::file_commit
 
-use super::settings_sidebar::PhoeCordPage;
+use super::settings_sidebar::{PhoeCordPage, SELECTION};
 use crate::hooks::guard::LogFn;
 use crate::hooks::section_draw::{Presses, SWITCH_KEYS};
 use crate::hooks::settings_sidebar::Labels;
@@ -32,11 +36,14 @@ use crate::theme::{fetch, icon_packs, link, looks};
 use crate::ui::chat_buttons;
 use crate::ui::plugin_marks::{self, Marks};
 use crate::ui::plugin_pages;
+use crate::ui::section::catalog::{self, Job, Load};
 use crate::ui::section::{self, Effect, FieldId, Node, Pending, SectionPage, State};
 use crate::ui::settings::{self, EditError, Page};
 use crate::ui::settings_view::{self, Action, Actions, Item};
 use crate::ui::system::Desktop;
 use crate::ui::{backup, file_dialog, packages, phoecord_page, plugins_page, themes, themes_page};
+use phoecord_catalog::catalog::stage_entry;
+use phoecord_catalog::sources::{self, Applied, SourceError};
 use phoecord_core::Manifest;
 use phoecord_i18n::Localizer;
 use phoecord_transport::Engine;
@@ -103,6 +110,8 @@ pub struct Host {
     working: AtomicUsize,
     /// Whether the title bar's toolbox is open (2.3.23).
     toolbox: AtomicBool,
+    /// Whether it was looked for packages from a list, to offer their updates.
+    catalog_checked: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -124,6 +133,7 @@ impl Host {
             building: AtomicBool::new(false),
             working: AtomicUsize::new(0),
             toolbox: AtomicBool::new(false),
+            catalog_checked: AtomicBool::new(false),
         })
     }
 
@@ -366,6 +376,12 @@ impl Host {
     /// The page `which` of PhoeCord's section as it is now.
     pub fn section(self: &Arc<Host>, which: SectionPage) -> Arc<Vec<Node>> {
         self.ask_the_proxy();
+        if matches!(which, SectionPage::Plugins | SectionPage::Catalog) {
+            self.check_for_updates();
+        }
+        if which == SectionPage::Catalog {
+            self.open_catalog();
+        }
         // A plugin's window arrives from its own thread: its page is never taken from the cache.
         let window = matches!(
             which,
@@ -432,7 +448,12 @@ impl Host {
         let tr = Localizer::new(&lang);
         let ui = packages::localized(&tr);
         let infos = lock(&self.cache).infos.clone();
+        let local = matches!(which, SectionPage::Plugins | SectionPage::Catalog)
+            .then(|| self.catalog_local());
         let mut state = lock(&self.state);
+        if let Some(local) = &local {
+            state.sources.have.clone_from(&local.sources);
+        }
         state.enter(which);
         state.safe = crate::ui::safe_mode::notice(&tr);
         if let Some((marks, new)) = marks {
@@ -448,19 +469,23 @@ impl Host {
         }
         match which {
             SectionPage::PhoeCord => section::phoecord(&state, &config, &ui),
-            SectionPage::Plugins => match &self.plugins {
-                Plugins::Engine(engine) => {
-                    settings::with_engine_source(engine, &self.paths.data.join("plugins"), |src| {
-                        section::plugins(&state, src, true, &ui)
-                    })
+            SectionPage::Plugins => {
+                let local = local.unwrap_or_default();
+                match &self.plugins {
+                    Plugins::Engine(engine) => settings::with_engine_source(
+                        engine,
+                        &self.paths.data.join("plugins"),
+                        |src| section::plugins(&state, src, true, &local, &ui),
+                    ),
+                    Plugins::Proxy(_) => settings::with_ipc_source(
+                        infos.as_deref().map_or(&[], |i| i),
+                        &config,
+                        &lang,
+                        |src| section::plugins(&state, src, infos.is_some(), &local, &ui),
+                    ),
                 }
-                Plugins::Proxy(_) => settings::with_ipc_source(
-                    infos.as_deref().map_or(&[], |i| i),
-                    &config,
-                    &lang,
-                    |src| section::plugins(&state, src, infos.is_some(), &ui),
-                ),
-            },
+            }
+            SectionPage::Catalog => section::catalog_page(&state, &local.unwrap_or_default(), &ui),
             SectionPage::Themes => {
                 let model = themes_page::page(
                     &self.paths,
@@ -578,6 +603,40 @@ impl Host {
                 self.background(move |host| host.play_sound(&key, &path));
             }
             Effect::Install => self.background(|host| host.install()),
+            Effect::SourceAdd(links) => {
+                if let Some(count) = self.change_sources(|c| sources::add_all(c, &links)) {
+                    let tr = self.strings();
+                    let count = count.to_string();
+                    let args = [("count", count.as_str())];
+                    let line = packages::localized(&tr)("phoenix-sources-added", &args);
+                    self.tell(false, vec![line]);
+                }
+            }
+            Effect::SourceImport => self.background(|host| host.import_sources()),
+            Effect::SourceCopy(text) => {
+                if crate::ui::clipboard::copy_later(&text) {
+                    self.tell(false, vec![self.strings().t("phoenix-sources-copied")]);
+                }
+            }
+            Effect::SourceSave(text) => self.background(move |host| host.save_sources(&text)),
+            Effect::SourceRemove(link) => {
+                self.change_sources(|config| sources::remove(config, &link));
+            }
+            // The pages share one client page: the next draw shows the other one.
+            Effect::OpenCatalog => SELECTION.select(Some(PhoeCordPage::Catalog)),
+            Effect::CatalogLoad => self.load_catalog(),
+            Effect::CatalogUpdateAll => {
+                self.background_job(Some(Job::UpdateAll), |host| host.update_all());
+            }
+            Effect::CatalogInstall { id, source } => {
+                let job = Job::Install {
+                    id: id.clone(),
+                    source: source.clone(),
+                };
+                self.background_job(Some(job), move |host| {
+                    host.catalog_install(&id, source.as_deref());
+                });
+            }
             Effect::Favorite(id) => {
                 self.marks();
                 let path = plugin_marks::path(&self.paths.data);
@@ -828,17 +887,206 @@ impl Host {
     /// Runs `work` on a thread of PhoeCord's, unless one is running; the pages are built again
     /// after it.
     fn background(self: &Arc<Host>, work: impl FnOnce(&Host) + Send + 'static) {
+        self.background_job(None, work);
+    }
+
+    /// [`Host::background`], with `job` shown in the catalog while the work runs.
+    fn background_job(
+        self: &Arc<Host>,
+        job: Option<Job>,
+        work: impl FnOnce(&Host) + Send + 'static,
+    ) {
+        /// Also when the work panics: the page must not stay busy.
+        struct Done(Arc<Host>);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                let host = &self.0;
+                lock(&host.state).catalog.job = None;
+                host.busy.store(false, Ordering::Release);
+                host.forget();
+                host.working.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
         if self.busy.swap(true, Ordering::AcqRel) {
             return;
         }
-        let host = self.clone();
+        lock(&self.state).catalog.job = job;
         self.working.fetch_add(1, Ordering::AcqRel);
-        std::thread::spawn(move || {
-            work(&host);
-            host.busy.store(false, Ordering::Release);
-            host.forget();
-            host.working.fetch_sub(1, Ordering::AcqRel);
-        });
+        let done = Done(self.clone());
+        // Without a thread the closure, and `done` in it, is dropped: the page is free again.
+        let _ = std::thread::Builder::new()
+            .name("phoecord-settings".into())
+            .spawn(move || work(&done.0));
+    }
+
+    fn store(&self) -> phoecord_catalog::store::Store {
+        packages::store(&self.paths.data, &self.paths.config)
+    }
+
+    /// The user's plugin sources; none when `config.toml` does not read.
+    fn sources(&self) -> Vec<sources::CatalogSource> {
+        sources::list(&self.paths.config).unwrap_or_else(|e| {
+            (self.log)(&format!("settings page: plugin sources not read ({e:?})"));
+            Vec::new()
+        })
+    }
+
+    /// The user's sources and where each installed package is from, beside the catalog's lists.
+    /// Reads the packages' folders.
+    fn catalog_local(&self) -> catalog::Local {
+        let load = lock(&self.state).catalog.load.clone();
+        catalog::local(self.sources(), &self.store().list(), &load)
+    }
+
+    /// Reads the lists when the Catalog page is come to and they are missing or old.
+    fn open_catalog(self: &Arc<Host>) {
+        {
+            let state = lock(&self.state);
+            if state.page() == Some(SectionPage::Catalog)
+                && !matches!(state.catalog.load, Load::Idle)
+            {
+                return;
+            }
+        }
+        let sources = self.sources();
+        if lock(&self.state).catalog.load.stale(&sources) {
+            self.load_catalog();
+        }
+    }
+
+    /// Updates are offered without the user opening the catalog, but only when something from a
+    /// list is installed: nobody who never used the catalog is contacted. Looked once.
+    fn check_for_updates(self: &Arc<Host>) {
+        if self.catalog_checked.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let host = self.clone();
+        let _ = std::thread::Builder::new()
+            .name("phoecord-catalog".into())
+            .spawn(move || {
+                let listed = host.store().list();
+                if listed
+                    .iter()
+                    .any(|p| phoecord_catalog::index::Mark::read(&p.dir).is_some())
+                {
+                    host.load_catalog();
+                }
+            });
+    }
+
+    /// Reads the official list and the user's on a thread of its own, unless one does already.
+    fn load_catalog(self: &Arc<Host>) {
+        /// Ends the loading, also when it panics.
+        struct Done(Arc<Host>, Option<Vec<sources::Loaded>>);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                let lists = self.1.take().unwrap_or_else(|| {
+                    vec![sources::Loaded {
+                        origin: sources::Origin::Official,
+                        index: Err(phoecord_catalog::store::Error::Download(
+                            "stopped unexpectedly".into(),
+                        )),
+                    }]
+                });
+                lock(&self.0.state).catalog.load = Load::Ready(Arc::new(lists));
+                lock(&self.0.cache).section = None;
+                self.0.working.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        {
+            let mut state = lock(&self.state);
+            if matches!(state.catalog.load, Load::Loading) {
+                return;
+            }
+            state.catalog.load = Load::Loading;
+        }
+        lock(&self.cache).section = None;
+        self.working.fetch_add(1, Ordering::AcqRel);
+        let done = Done(self.clone(), None);
+        let _ = std::thread::Builder::new()
+            .name("phoecord-catalog".into())
+            .spawn(move || {
+                // Whole, so that its drop ends the loading on this thread.
+                let mut done = done;
+                // Again when a source was added or removed meanwhile.
+                loop {
+                    let asked = done.0.sources();
+                    done.1 = Some(sources::load_all(sources::origins(&asked)));
+                    if done.0.sources() == asked {
+                        break;
+                    }
+                }
+            });
+    }
+
+    /// The links of a file the user picks go into the form, where each says what it is; nothing is
+    /// added before the button there is pressed.
+    fn import_sources(&self) {
+        /// More than a list of links ever is.
+        const LIMIT: u64 = 64 * 1024;
+        let tr = self.strings();
+        let title = tr.t("phoenix-sources-import-pick");
+        let Some(path) = file_dialog::open(&title, ("Text", "*.txt")) else {
+            return;
+        };
+        let read = || -> std::io::Result<String> {
+            use std::io::Read as _;
+            let mut bytes = Vec::new();
+            std::fs::File::open(&path)?
+                .take(LIMIT)
+                .read_to_end(&mut bytes)?;
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        };
+        let links = read().map(|text| sources::links_in(text.trim_start_matches('\u{feff}')));
+        let mut state = lock(&self.state);
+        match links {
+            Ok(links) if links.is_empty() => {
+                state.sources.error = Some(tr.t("phoenix-sources-import-none"));
+            }
+            Ok(links) => state.sources.import(&links),
+            Err(e) => state.sources.error = Some(e.to_string()),
+        }
+    }
+
+    fn save_sources(&self, text: &str) {
+        let tr = self.strings();
+        let title = tr.t("phoenix-sources-export-title");
+        let kind = ("Text", "*.txt");
+        let Some(path) = file_dialog::save(&title, kind, "phoecord-sources.txt", "txt") else {
+            return;
+        };
+        match std::fs::write(&path, text) {
+            Ok(()) => self.tell(false, vec![tr.t("phoenix-sources-saved")]),
+            Err(e) => self.tell(true, vec![e.to_string()]),
+        }
+    }
+
+    /// Adds or removes sources; the window says why it could not.
+    fn change_sources<T>(
+        self: &Arc<Host>,
+        change: impl FnOnce(&std::path::Path) -> Result<T, SourceError>,
+    ) -> Option<T> {
+        let changed = match &self.plugins {
+            Plugins::Engine(engine) => {
+                packages::engine_change(engine, &self.store(), || change(&self.paths.config))
+                    .unwrap_or_else(|e| Err(SourceError::Config(format!("{e:?}"))))
+            }
+            Plugins::Proxy(_) => change(&self.paths.config),
+        };
+        match changed {
+            Ok(done) => {
+                lock(&self.state).source_added();
+                self.load_catalog();
+                Some(done)
+            }
+            Err(e) => {
+                let tr = self.strings();
+                let (key, why) = e.message();
+                let why = packages::localized(&tr)(key, &[("why", why)]);
+                lock(&self.state).sources.error = Some(why);
+                None
+            }
+        }
     }
 
     fn remove(&self, id: &str, name: &str) {
@@ -1195,7 +1443,7 @@ impl Host {
         std::thread::spawn(move || dialogs::tell(&title, &body));
     }
 
-    /// The whole install, on PhoeCord's own thread.
+    /// The whole install from a file, on PhoeCord's own thread.
     fn install(&self) {
         let tr = self.strings();
         let title = tr.t("phoenix-settings-install-pick");
@@ -1203,40 +1451,117 @@ impl Host {
         let Some(path) = file_dialog::open(&title, kind) else {
             return;
         };
-        let ui = packages::localized(&tr);
-        let store = packages::store(&self.paths.data, &self.paths.config);
-        let failed = |e: &phoecord_catalog::store::Error| {
-            let why = packages::error_text(e, &ui);
-            (self.log)(&format!("settings page: package not installed ({why})"));
-            dialogs::tell(&tr.t("phoenix-settings-install-failed"), &why);
+        match packages::stage(&self.store(), &path, self.first_js(&tr)) {
+            Ok(candidate) => self.ask_and_commit(&candidate, &tr),
+            Err(e) => self.install_failed(&e, &tr),
+        }
+    }
+
+    /// Downloads the catalog's entry, hash-checked, and asks before it is installed.
+    fn catalog_install(&self, id: &str, source: Option<&str>) {
+        let tr = self.strings();
+        let found = lock(&self.state).catalog.load.find(id, source);
+        // The lists were read again meanwhile and it is gone.
+        let Some((entry, origin)) = found else {
+            return;
         };
-        // The dialogs are the system's own and wait for an answer, so this is a toast.
+        let store = self.store();
+        let verify = store.verifier(self.first_js(&tr));
+        match stage_entry(&store, &entry, origin.link(), &verify) {
+            Ok(candidate) => self.ask_and_commit(&candidate, &tr),
+            Err(e) => self.install_failed(&e, &tr),
+        }
+    }
+
+    /// Installs every update that brings nothing new; the others are asked for one by one.
+    fn update_all(&self) {
+        let tr = self.strings();
+        let ui = packages::localized(&tr);
+        let store = self.store();
+        let load = lock(&self.state).catalog.load.clone();
+        let Load::Ready(lists) = load else {
+            return;
+        };
+        let updates = sources::pending(&lists, &store.list());
+        let verify = store.verifier(self.first_js(&tr));
+        let done = sources::apply(&store, &updates, &verify);
+        let (mut count, mut asking, mut failed) = (0_usize, Vec::new(), Vec::new());
+        for applied in done {
+            match applied {
+                Applied::Done(c) => {
+                    (self.log)(&format!("settings page: package {} updated", c.id()));
+                    count += 1;
+                }
+                Applied::Ask(c, _) => asking.push(c),
+                Applied::Failed(id, e) => {
+                    failed.push(format!("{id}: {}", packages::error_text(&e, &ui)));
+                }
+            }
+        }
+        if count > 0
+            && let Plugins::Engine(engine) = &self.plugins
+            && let Err(e) = packages::engine_refresh(engine, &store)
+        {
+            failed.push(packages::error_text(&e, &ui));
+        }
+        let title = tr.t("gui-catalog-title");
+        if count > 0 || !failed.is_empty() {
+            let mut lines = Vec::new();
+            if count > 0 {
+                lines.push(ui("gui-catalog-updated", &[("count", &count.to_string())]));
+            }
+            if !failed.is_empty() {
+                (self.log)(&format!(
+                    "settings page: not updated: {}",
+                    failed.join("; ")
+                ));
+                lines.extend(failed);
+            }
+            dialogs::tell(&title, &lines.join("\n"));
+        }
+        for c in asking {
+            self.ask_and_commit(&c, &tr);
+        }
+    }
+
+    /// The toast while the first `.js` plugin's code is checked. The dialogs are the system's own
+    /// and wait for an answer, so this is a toast.
+    fn first_js(&self, tr: &Localizer) -> impl Fn() + Send + Sync + 'static {
         let checking = tr.t("plugin-check-first-js");
-        let first_js = move || {
+        move || {
             let overlay = crate::hooks::overlay::shared();
             let mut overlay = overlay.lock().unwrap_or_else(PoisonError::into_inner);
             overlay.toast("PhoeCord", &checking);
-        };
-        let candidate = match packages::stage(&store, &path, first_js) {
-            Ok(c) => c,
-            Err(e) => return failed(&e),
-        };
-        let confirm = packages::confirm(&candidate, &ui);
+        }
+    }
+
+    fn install_failed(&self, e: &phoecord_catalog::store::Error, tr: &Localizer) {
+        let why = packages::error_text(e, &packages::localized(tr));
+        (self.log)(&format!("settings page: package not installed ({why})"));
+        dialogs::tell(&tr.t("phoenix-settings-install-failed"), &why);
+    }
+
+    /// Says what the staged `candidate` asks for and where it is from; installs it on a yes.
+    fn ask_and_commit(&self, candidate: &phoecord_catalog::store::Candidate, tr: &Localizer) {
+        let ui = packages::localized(tr);
+        let store = self.store();
+        let mut confirm = packages::confirm(candidate, &ui);
+        packages::add_origin(&mut confirm, &store, &self.sources(), candidate, &ui);
         if !dialogs::ask(&confirm.title, &settings_view::dialog_body(&confirm)) {
-            return store.discard(&candidate);
+            return store.discard(candidate);
         }
         let installed = match &self.plugins {
-            Plugins::Engine(engine) => packages::engine_install(engine, &store, &candidate),
-            Plugins::Proxy(_) => store.commit(&candidate),
+            Plugins::Engine(engine) => packages::engine_install(engine, &store, candidate),
+            Plugins::Proxy(_) => store.commit(candidate),
         };
         match installed {
             Ok(id) => {
                 (self.log)(&format!("settings page: package {id} installed"));
-                let name = candidate.manifest.manifest.name.clone();
+                let name = phoecord_catalog::asks::plain(&candidate.manifest.manifest.name);
                 let done = ui("phoenix-settings-install-done", &[("name", &name)]);
                 dialogs::tell(&confirm.title, &done);
             }
-            Err(e) => failed(&e),
+            Err(e) => self.install_failed(&e, tr),
         }
     }
 }

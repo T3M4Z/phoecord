@@ -196,6 +196,21 @@ enum PluginsCmd {
     },
 }
 #[derive(Subcommand)]
+enum SourceCmd {
+    Add {
+        #[arg(value_name = "LINK")]
+        link: String,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    List,
+    Remove {
+        #[arg(value_name = "LINK|NAME")]
+        which: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum Cmd {
     Run,
     Launch {
@@ -302,6 +317,8 @@ enum Cmd {
     },
     Install {
         target: String,
+        #[arg(long, value_name = "NAME|LINK")]
+        source: Option<String>,
         #[arg(long)]
         yes: bool,
     },
@@ -314,6 +331,11 @@ enum Cmd {
         id: String,
     },
     Catalog,
+    /// Plugin sources of the user's own.
+    Source {
+        #[command(subcommand)]
+        cmd: SourceCmd,
+    },
     Enable {
         name: String,
     },
@@ -762,10 +784,21 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
         Cmd::Plugins {
             cmd: Some(PluginsCmd::Import { file, yes }),
         } => plugin_list::import(&paths, l10n, &chain().manifests(), &file, yes),
-        Cmd::Install { target, yes } => catalog::install(&paths, l10n, &target, yes),
+        Cmd::Install {
+            target,
+            source,
+            yes,
+        } => catalog::install(&paths, l10n, &target, source.as_deref(), yes),
         Cmd::Update { id, yes } => catalog::update(&paths, l10n, id.as_deref(), yes),
         Cmd::Remove { id } => catalog::remove(&paths, l10n, &id),
         Cmd::Catalog => catalog::list(&paths, l10n),
+        Cmd::Source { cmd } => match cmd {
+            SourceCmd::Add { link, name } => {
+                catalog::source_add(&paths, l10n, &link, name.as_deref())
+            }
+            SourceCmd::List => catalog::source_list(&paths, l10n),
+            SourceCmd::Remove { which } => catalog::source_remove(&paths, l10n, &which),
+        },
         Cmd::Enable { name } => switch(&paths, &name, Some(true), l10n),
         Cmd::Disable { name } => switch(&paths, &name, Some(false), l10n),
         Cmd::Toggle { name } => switch(&paths, &name, None, l10n),

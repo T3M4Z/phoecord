@@ -92,6 +92,22 @@ pub struct Asks {
     pub fetch: Vec<String>,
 }
 
+/// What an update brings that the user has not said yes to.
+#[derive(Clone, Debug, Default)]
+pub struct NewInUpdate {
+    /// Events, rights and hosts the installed version did not ask for.
+    pub asks: Asks,
+    /// The installed version had been read by the team, this one has not.
+    pub unchecked: bool,
+}
+
+impl NewInUpdate {
+    /// Nothing new: the update needs no further question.
+    pub fn is_empty(&self) -> bool {
+        self.asks.is_empty() && !self.unchecked
+    }
+}
+
 /// A checked package waiting in `plugins-staging/` for the user's yes.
 #[derive(Clone, Debug)]
 pub struct Candidate {
@@ -103,6 +119,12 @@ pub struct Candidate {
     pub replaces: Option<String>,
     /// Set when it came from the catalog: [`Store::commit`] records it so updates are offered.
     pub from_catalog: Option<crate::index::Mark>,
+}
+
+impl Asks {
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty() && self.rights.is_empty() && self.fetch.is_empty()
+    }
 }
 
 impl Candidate {
@@ -127,8 +149,10 @@ pub enum Msg {
     Staged(Result<Box<Candidate>, Error>),
     Installed(Result<String, Error>),
     Removed(Result<String, Error>),
-    /// The catalog index was fetched.
-    Index(Result<Box<crate::index::Index>, Error>),
+    /// The lists of the catalog were fetched: the official one first.
+    Lists(Vec<crate::sources::Loaded>),
+    /// "Update all" is through.
+    Updated(Vec<crate::sources::Applied>),
 }
 
 /// Checks that the plugin code really loads; the window passes the WASM runtime's check, tests a
@@ -197,6 +221,37 @@ impl Store {
             .collect();
         out.sort_by(|a, b| a.id.cmp(&b.id));
         out
+    }
+
+    /// The installed package `id`: `None` when there is none, `Some(None)` when it did not come
+    /// from a list (a file or a link), else its mark.
+    pub fn installed_from(&self, id: &str) -> Option<Option<crate::index::Mark>> {
+        self.list()
+            .into_iter()
+            .find(|p| p.id == id)
+            .map(|p| crate::index::Mark::read(&p.dir))
+    }
+
+    /// What is new in `c` against the installed package it replaces. The asks are read from
+    /// that package's own manifest (not from what a list says about it): all of them are new
+    /// when it cannot be read. Nothing, when `c` replaces nothing.
+    pub fn new_in_update(&self, c: &Candidate) -> NewInUpdate {
+        if c.replaces.is_none() {
+            return NewInUpdate::default();
+        }
+        let old: Asks = package::manifest_text(&self.root.join(c.id()))
+            .ok()
+            .filter(|text| PackageManifest::parse(text).is_ok())
+            .and_then(|text| toml::from_str(&text).ok())
+            .unwrap_or_default();
+        let was_checked = self
+            .installed_from(c.id())
+            .flatten()
+            .is_some_and(|m| m.checked);
+        NewInUpdate {
+            asks: crate::asks::added(&old, &c.asks),
+            unchecked: was_checked && !c.from_catalog.as_ref().is_some_and(|m| m.checked),
+        }
     }
 
     fn fresh_staging(&self) -> Result<PathBuf, Error> {
