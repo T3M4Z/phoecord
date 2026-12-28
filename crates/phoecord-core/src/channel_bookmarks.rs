@@ -6,7 +6,12 @@ pub const PLUGIN_ID: &str = "channel_tabs";
 pub const BOOKMARKS: &str = "bookmarks";
 pub const BOOKMARK_GROUPS: &str = "bookmarkGroups";
 pub const MAX_BOOKMARKS: usize = 96;
-const MAX_NAME: usize = 100;
+pub const MAX_BOOKMARK_NAME: usize = 100;
+pub const RENAME_BOOKMARK: &str = "rename-bookmark";
+pub const NEW_BOOKMARK_NAME: &str = "new-bookmark-name";
+pub const SAVE_BOOKMARK_NAME: &str = "save-bookmark-name";
+pub const SAVE_BOOKMARK_WITH_NAME: &str = "save-bookmark-name:";
+pub const RENAME_BOOKMARK_FAILED: &str = "bookmark-rename-failed";
 
 /// One bookmark.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +60,27 @@ impl Bookmark {
         format!("{}/{}", self.place(), self.name)
     }
 
+    /// Replace the label while keeping the copied link or channel destination.
+    pub fn rename(text: &str, name: &str) -> Option<String> {
+        let name = name.trim();
+        if name.is_empty()
+            || name.chars().count() > MAX_BOOKMARK_NAME
+            || name.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let mut bookmark = Self::parse(text)?;
+        if bookmark.name == name {
+            return Some(text.to_owned());
+        }
+        let destination = text.split_once('|').map_or(text, |(url, _)| url).trim();
+        if ClientLink::parse(destination).is_some() {
+            return Some(format!("{destination} | {name}"));
+        }
+        bookmark.name = name.into();
+        Some(bookmark.text())
+    }
+
     /// The link that opens it.
     pub fn link(&self) -> String {
         format!("https://discord.com/channels/{}", self.place())
@@ -82,12 +108,12 @@ pub fn bookmarks_of<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<Bookmar
     all
 }
 
-/// One line of at most [`MAX_NAME`] characters.
+/// One line of at most [`MAX_BOOKMARK_NAME`] characters.
 pub fn clean_name(name: &str) -> Option<String> {
     let line: String = name
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
-        .take(MAX_NAME)
+        .take(MAX_BOOKMARK_NAME)
         .collect();
     let line = line.trim();
     (!line.is_empty()).then(|| line.to_owned())

@@ -6,7 +6,7 @@ channel_tabs-full = Mieści się tyle zakładek: { $max }. Najpierw usuń jedną
 channel_tabs-not-saved = Nie zapisano zakładki: { $error }
 channel_tabs-not-opened = Nie otwarto zakładki: { $error }
 channel_tabs-groups-title = Grupy zakładek
-channel_tabs-bookmark-first = Oznacz kanał gwiazdką, zanim dodasz go do grupy.
+channel_tabs-bookmark-first = Oznacz kanał gwiazdką, zanim edytujesz jego zakładkę.
 channel_tabs-groups-empty = Nie ma jeszcze grup zakładek.
 channel_tabs-groups-instructions = Kliknij grupę, aby dodać do niej lub usunąć z niej tę zakładkę. Podświetlone grupy już ją zawierają.
 channel_tabs-groups-not-saved = Nie udało się zmienić grupy. Sprawdź, czy grupa i zakładka nadal istnieją oraz czy w grupie jest miejsce.
@@ -15,6 +15,10 @@ channel_tabs-close = Zamknij
 channel_tabs-new-group-name = Nazwa nowej grupy
 channel_tabs-create-group = Utwórz grupę
 channel_tabs-group-not-created = Nie udało się utworzyć grupy. Wpisz nieużywaną nazwę i sprawdź, czy zakładka nadal istnieje.
+channel_tabs-rename-bookmark = Zmień nazwę zakładki
+channel_tabs-new-bookmark-name = Nowa nazwa zakładki
+channel_tabs-save-bookmark-name = Zapisz nazwę
+channel_tabs-bookmark-not-renamed = Nie udało się zmienić nazwy zakładki. Wpisz nazwę o długości do { $max } znaków i sprawdź, czy zakładka nadal istnieje.
 
 # Etykiety ustawień
 setting-channel-tabs-bookmark-bar = Pokazuj pasek zakładek

@@ -54,7 +54,7 @@ impl Engine {
         let account = self.ui_session(plugin, &event);
         if plugin == bookmarks::PLUGIN_ID
             && let UiEvent::ModalAction { modal, action } = event
-            && let Some(result) = self.bookmark_group_action(account, modal, action)
+            && let Some(result) = self.bookmark_editor_action(account, modal, action)
         {
             return result;
         }
@@ -68,7 +68,7 @@ impl Engine {
         self.ui_event_as(account, plugin, event)
     }
 
-    fn bookmark_group_action(
+    fn bookmark_editor_action(
         &self,
         account: Option<u64>,
         modal: &str,
@@ -76,7 +76,14 @@ impl Engine {
     ) -> Option<Result<Effects, String>> {
         let channel = bookmarks::modal_channel(modal)?;
         let (saved, action, failure) =
-            if let Some(name) = action.strip_prefix(bookmarks::CREATE_GROUP_WITH_NAME) {
+            if let Some(name) = action.strip_prefix(bookmarks::SAVE_BOOKMARK_WITH_NAME) {
+                let saved = self.persist_bookmark_name(channel, name);
+                (
+                    saved,
+                    bookmarks::SAVE_BOOKMARK_NAME,
+                    bookmarks::RENAME_BOOKMARK_FAILED,
+                )
+            } else if let Some(name) = action.strip_prefix(bookmarks::CREATE_GROUP_WITH_NAME) {
                 let saved = self.persist_bookmark_groups(channel, |rows| {
                     let texts = rows.iter().map(|value| value.as_str().unwrap_or_default());
                     if let Some(row) = bookmarks::new_group_row(texts, name, channel)? {
@@ -112,6 +119,38 @@ impl Engine {
                 let _ = self.ui_event_as(account, bookmarks::PLUGIN_ID, failed);
                 Err(error)
             }
+        })
+    }
+
+    fn persist_bookmark_name(&self, channel: u64, name: &str) -> Result<(), String> {
+        use bookmarks::{BOOKMARKS, Bookmark, PLUGIN_ID};
+
+        self.shared.persist_plugin_settings(|cfg| {
+            if !cfg.is_enabled(PLUGIN_ID) {
+                return Err("ChannelTabs is disabled".into());
+            }
+            let mut rows = cfg
+                .plugins
+                .get(PLUGIN_ID)
+                .and_then(|table| table.get(BOOKMARKS))
+                .and_then(toml::Value::as_array)
+                .cloned()
+                .ok_or("no bookmarks")?;
+            let row = rows
+                .iter_mut()
+                .find(|row| {
+                    row.as_str()
+                        .and_then(Bookmark::parse)
+                        .is_some_and(|bookmark| bookmark.channel == channel)
+                })
+                .ok_or("the channel is no longer bookmarked")?;
+            let renamed = row
+                .as_str()
+                .and_then(|text| Bookmark::rename(text, name))
+                .ok_or("invalid bookmark name")?;
+            *row = renamed.into();
+            cfg.set_plugin_setting(PLUGIN_ID, BOOKMARKS, rows.into())
+                .map_err(|error| error.to_string())
         })
     }
 
@@ -375,6 +414,77 @@ mod tests {
             toml::Value::from(vec!["Work: Проект = Design = 2"]),
         );
         assert_eq!(engine.cfg().plugins[PLUGIN_ID], saved.plugins[PLUGIN_ID]);
+    }
+
+    #[test]
+    fn channel_tabs_renames_only_the_current_bookmark() {
+        use phoecord_core::channel_bookmarks::{
+            BOOKMARK_GROUPS, BOOKMARKS, MAX_BOOKMARK_NAME, PLUGIN_ID, SAVE_BOOKMARK_WITH_NAME,
+            group_modal_id,
+        };
+        use phoecord_plugins::channel_tabs::ChannelTabs;
+
+        let root = dir("channel-tabs-rename-bookmark");
+        std::fs::create_dir_all(&root).unwrap();
+        let config_path = root.join("config.toml");
+        let mut cfg: Config = toml::from_str(
+            r#"
+            [plugins.channel_tabs]
+            enabled = true
+            bookmarks = ["https://discord.com/channels/1/2/9 | Старое", "@me/3/friend"]
+            bookmarkGroups = ["Work = 2, 3"]
+        "#,
+        )
+        .unwrap();
+        cfg.save(&config_path).unwrap();
+        let mut shared = Shared::with_notifier(root.join("plugins"), Box::new(|_, _| {}));
+        shared.config_path = config_path.clone();
+        shared.modals = Arc::new(Recorder::default());
+        let engine = Engine::new(
+            Chain::new(vec![Box::new(ChannelTabs::new())]),
+            shared,
+            cfg.clone(),
+        );
+        cfg.set_plugin_setting(
+            PLUGIN_ID,
+            BOOKMARKS,
+            toml::Value::from(vec![
+                "https://discord.com/channels/1/2/9 | Старое",
+                "@me/3/Updated friend",
+            ]),
+        )
+        .unwrap();
+        cfg.save(&config_path).unwrap();
+
+        let modal = group_modal_id(2);
+        let save = |name: &str| {
+            let action = format!("{SAVE_BOOKMARK_WITH_NAME}{name}");
+            engine.modal_event(
+                PLUGIN_ID,
+                UiEvent::ModalAction {
+                    modal: &modal,
+                    action: &action,
+                },
+            )
+        };
+        save("Релизы | Work").unwrap();
+        let saved = Config::load(&config_path).unwrap();
+        assert_eq!(
+            saved.plugins[PLUGIN_ID][BOOKMARKS],
+            toml::Value::from(vec![
+                "https://discord.com/channels/1/2/9 | Релизы | Work",
+                "@me/3/Updated friend",
+            ])
+        );
+        assert_eq!(
+            saved.plugins[PLUGIN_ID][BOOKMARK_GROUPS],
+            cfg.plugins[PLUGIN_ID][BOOKMARK_GROUPS]
+        );
+        assert_eq!(engine.cfg().plugins[PLUGIN_ID], saved.plugins[PLUGIN_ID]);
+        let bytes = std::fs::read(&config_path).unwrap();
+        assert!(save(" ").is_err());
+        assert!(save(&"Я".repeat(MAX_BOOKMARK_NAME + 1)).is_err());
+        assert_eq!(std::fs::read(&config_path).unwrap(), bytes);
     }
 
     #[test]

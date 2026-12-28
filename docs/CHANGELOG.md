@@ -13,6 +13,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - Add `--include-shelves` when migrating RC18 to save shared and workspace-local bookmarks as separate groups.
 - ChannelTabs can show a chosen bookmark group when the bar opens. Leave the startup group blank to show all bookmarks.
 - Use the bookmark bar's **Bookmark groups** button to create a group with the current bookmark or add and remove it from existing groups.
+- Open **Rename bookmark** from the group editor to label the current bookmark. Renaming preserves its link, order and group membership.
 
 ### Fixed
 

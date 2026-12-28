@@ -23,6 +23,8 @@ The config supports up to 96 bookmarks and 64 groups. Membership follows the cha
 
 To change a channel or DM's groups from the bar, star it and click **Bookmark groups**. Click a group in the editor to add or remove the current bookmark. To make a group containing this bookmark, enter a name and click **Create group**.
 
+Use **Rename bookmark** in the same editor to change the current bookmark's label. Its destination, position and groups stay with it.
+
 Enter an existing group's full name as **Group to show on startup** if you want to open the bar on that group. Leave it blank to show all bookmarks. You can still change the filter at any time on the bar.
 
 ## Bring bookmarks over from RC18
@@ -56,3 +58,4 @@ If you used workspace-local shelves in RC18, add `--include-shelves` to create a
 2. Select an imported parent group. Confirm its direct bookmarks and the bookmarks in its subgroups appear in order. Select a subgroup to see its bookmarks separately.
 3. Open a bookmark in each group and confirm it leads to the expected channel or DM. Click the selected group again to show all bookmarks.
 4. Open a starred channel or DM and click **Bookmark groups**. Create a group and confirm it contains the bookmark. Remove the bookmark from that group and confirm it remains in the full list.
+5. From **Bookmark groups**, rename an imported bookmark that shows a channel ID. Confirm the new label appears and the bookmark opens the same channel.

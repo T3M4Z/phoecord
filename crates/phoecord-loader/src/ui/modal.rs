@@ -14,7 +14,7 @@
 //! transport to deliver off the UI thread): for each non-empty text field a
 //! [`Outgoing::Field`], then a [`Outgoing::Action`] (a button) or [`Outgoing::Closed`] (Escape,
 //! a click outside, a replacing modal). A modal the plugin closes itself ([`Modals::close`]) says
-//! nothing. The ChannelTabs group editor sends its name together with the create action.
+//! nothing. The ChannelTabs editor sends a typed name together with its create or save action.
 //!
 //! **Keys.** A click is reported as a number ([`click_key`]) that names the modal it was drawn
 //! for and what was clicked, so a click on a frame that is already gone does nothing.
@@ -103,7 +103,7 @@ struct Open {
 }
 
 impl Open {
-    fn is_bookmark_group_editor(&self) -> bool {
+    fn is_bookmark_editor(&self) -> bool {
         self.plugin == channel_bookmarks::PLUGIN_ID
             && channel_bookmarks::modal_channel(&self.modal.id).is_some()
     }
@@ -308,21 +308,31 @@ impl Modals {
                     return false;
                 };
                 let keep = button.keep_open;
-                let action = if top.is_bookmark_group_editor()
-                    && button.id == channel_bookmarks::CREATE_GROUP
-                {
-                    // This name and click travel together, even across a redraw or an IPC relay.
-                    let name = top
-                        .typed
-                        .get(channel_bookmarks::NEW_GROUP_NAME)
-                        .map_or("", String::as_str)
-                        .trim();
-                    let name = if name.len() <= channel_bookmarks::MAX_GROUP_NAME_BYTES {
-                        name
-                    } else {
-                        ""
+                let submission = if top.is_bookmark_editor() {
+                    use channel_bookmarks::{
+                        CREATE_GROUP, CREATE_GROUP_WITH_NAME, MAX_BOOKMARK_NAME,
+                        MAX_GROUP_NAME_BYTES, NEW_BOOKMARK_NAME, NEW_GROUP_NAME,
+                        SAVE_BOOKMARK_NAME, SAVE_BOOKMARK_WITH_NAME,
                     };
-                    format!("{}{name}", channel_bookmarks::CREATE_GROUP_WITH_NAME)
+                    match button.id.as_str() {
+                        CREATE_GROUP => {
+                            Some((NEW_GROUP_NAME, CREATE_GROUP_WITH_NAME, MAX_GROUP_NAME_BYTES))
+                        }
+                        SAVE_BOOKMARK_NAME => Some((
+                            NEW_BOOKMARK_NAME,
+                            SAVE_BOOKMARK_WITH_NAME,
+                            MAX_BOOKMARK_NAME * 4,
+                        )),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let action = if let Some((field, prefix, limit)) = submission {
+                    // This name and click travel together, even across a redraw or an IPC relay.
+                    let name = top.typed.get(field).map_or("", String::as_str).trim();
+                    let name = if name.len() <= limit { name } else { "" };
+                    format!("{prefix}{name}")
                 } else {
                     button.id.clone()
                 };
@@ -420,10 +430,14 @@ impl Modals {
     /// The `Field` events of the modal at `at`: each non-empty field, in body order.
     fn say_fields(&mut self, at: usize) {
         let open = &self.open[at];
-        let bookmark_group_editor = open.is_bookmark_group_editor();
+        let bookmark_editor = open.is_bookmark_editor();
         for item in &open.modal.body {
             if let ModalItem::Field { id, .. } = item
-                && !(bookmark_group_editor && id == channel_bookmarks::NEW_GROUP_NAME)
+                && !(bookmark_editor
+                    && matches!(
+                        id.as_str(),
+                        channel_bookmarks::NEW_GROUP_NAME | channel_bookmarks::NEW_BOOKMARK_NAME
+                    ))
                 && let Some(value) = open.typed.get(id).filter(|v| !v.is_empty())
             {
                 self.out.push(Outgoing::Field {
@@ -767,6 +781,24 @@ mod tests {
         let seq = m.top().unwrap().seq;
         assert!(m.click(click_key(seq, Slot::Button(0))));
         assert_eq!(names(&m.take_outgoing()), ["action create-group:"]);
+    }
+
+    #[test]
+    fn channel_tabs_submits_the_bookmark_name_with_its_save_action() {
+        use channel_bookmarks::{NEW_BOOKMARK_NAME, PLUGIN_ID, SAVE_BOOKMARK_NAME, group_modal_id};
+
+        let mut m = Modals::new();
+        let editor = Modal::new(group_modal_id(2), "Rename bookmark")
+            .field(NEW_BOOKMARK_NAME, "New bookmark name")
+            .button(ModalButton::new(SAVE_BOOKMARK_NAME, "Save name").keep_open());
+        m.open(PLUGIN_ID, editor).unwrap();
+        let seq = m.top().unwrap().seq;
+        m.typed(seq, NEW_BOOKMARK_NAME, "  Новости | Work  ");
+        assert!(m.click(click_key(seq, Slot::Button(0))));
+        assert_eq!(
+            names(&m.take_outgoing()),
+            ["action save-bookmark-name:Новости | Work"]
+        );
     }
 
     #[test]

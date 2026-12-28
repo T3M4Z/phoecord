@@ -26,7 +26,8 @@ pub use phoecord_core::channel_bookmarks::{
     BOOKMARK_GROUPS, BOOKMARKS, Bookmark, MAX_BOOKMARKS, PLUGIN_ID, bookmarks_of,
 };
 use phoecord_core::channel_bookmarks::{
-    CREATE_FAILED, CREATE_GROUP, EDIT_FAILED, EDIT_GROUPS, GroupEdit, clean_name as clean,
+    CREATE_FAILED, CREATE_GROUP, EDIT_FAILED, EDIT_GROUPS, GroupEdit, MAX_BOOKMARK_NAME,
+    RENAME_BOOKMARK, RENAME_BOOKMARK_FAILED, SAVE_BOOKMARK_NAME, clean_name as clean,
     modal_channel,
 };
 use phoecord_core::{
@@ -304,7 +305,12 @@ impl Plugin for ChannelTabs {
                         say(host, "channel_tabs-groups-not-saved", &[]);
                     } else if action == CREATE_FAILED {
                         say(host, "channel_tabs-group-not-created", &[]);
-                    } else if action == CREATE_GROUP
+                    } else if action == RENAME_BOOKMARK_FAILED {
+                        let max = MAX_BOOKMARK_NAME.to_string();
+                        say(host, "channel_tabs-bookmark-not-renamed", &[("max", &max)]);
+                    } else if action == RENAME_BOOKMARK {
+                        groups::rename_bookmark(host, channel);
+                    } else if matches!(action, CREATE_GROUP | SAVE_BOOKMARK_NAME | EDIT_GROUPS)
                         || GroupEdit::from_action(modal, action).is_some()
                     {
                         groups::show(host, channel);
@@ -563,6 +569,26 @@ mod tests {
             phoecord_core::ModalItem::Entry { label, selected: false, action, .. }
                 if label == "Work" && action == "add:Work"
         )));
+        assert!(
+            modal
+                .buttons
+                .iter()
+                .any(|button| button.id == RENAME_BOOKMARK)
+        );
+        let modal = modal.id.clone();
+        ChannelTabs::new().on_event(
+            &mut h,
+            Event::Ui(UiEvent::ModalAction {
+                modal: &modal,
+                action: RENAME_BOOKMARK,
+            }),
+        );
+        assert!(
+            h.modals[1]
+                .buttons
+                .iter()
+                .any(|button| button.id == SAVE_BOOKMARK_NAME)
+        );
         assert!(h.written.is_empty());
     }
 
