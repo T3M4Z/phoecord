@@ -46,6 +46,8 @@ If the terminal import reports that settings changed during confirmation, run it
 
 The optional `--include-tabs` flag saves RC18 tab destinations as bookmark groups by workspace. Use `--start-with-tabs` instead if you also want to select the active RC18 workspace's group when the new bookmark bar opens. Open those destinations from the bar to rebuild a tab session in Phoenix. The old selected tab, pinned and minimized state, scroll positions, drafts, shortcut settings and group appearance stay in RC18. Use an export from your own account, since the current bookmark settings are shared by the installation. If the merged data exceeds the bar's limits, the converter exits without printing settings.
 
+If you used workspace-local shelves in RC18, add `--include-shelves` to create a **Shared bookmarks** group and a **Bookmarks / Workspace name** group for each workspace with local bookmarks. These groups keep the shelf order, including bookmarks from nested folders. Select the corresponding group on the bar to view a shelf. This option also works with `--include-tabs` or `--start-with-tabs`.
+
 ## Check in Windows Phoenix
 
 1. Enable ChannelTabs and restart Phoenix. Ctrl-click a server channel and a direct message. Switch between their tabs and confirm each keeps its own draft.

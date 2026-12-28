@@ -11,7 +11,7 @@ import time
 import tomllib
 import unittest
 
-from migrate_channel_tabs_rc18 import convert, import_values, MAX_BOOKMARKS
+from migrate_channel_tabs_rc18 import convert, import_values, MAX_BOOKMARKS, MAX_GROUPS
 
 
 PHOECORD_CLI = os.environ.get("PHOECORD_TEST_CLI")
@@ -138,6 +138,39 @@ class Migration(unittest.TestCase):
         self.assertEqual(converted["bookmarkGroups"], ["Work = 4", "Work (2) = 2", "Chat = 3"])
         self.assertEqual(convert(source, converted, False, start_with_tabs=True), converted)
 
+    def test_import_shelves_in_logical_workspace_and_bookmark_order(self):
+        source = {
+            "version": 9,
+            "current": 1,
+            "desk": {"name": "Work"},
+            "others": [{"style": {"name": "Studio"}}, {"style": {"name": "Chat"}}],
+            "favorites": [{"guild": 1, "channel": n} for n in range(2, 8)],
+            "groups": [
+                {"name": "Project", "members": [{"Bookmark": 1}, {"Group": 1}]},
+                {"name": "Details", "members": [{"Bookmark": 2}]},
+            ],
+            "order": [{"Bookmark": 4}, {"Group": 0}, {"Divider": 7}, {"Bookmark": 0}, {"Bookmark": 3}],
+            "local": [
+                [{"Bookmark": 0}, 0], [{"Group": 0}, 1], [{"Bookmark": 4}, 1],
+                [{"Divider": 7}, 0], [{"Bookmark": 5}, 2],
+            ],
+        }
+        base = convert(source, {}, False)
+        settings = convert(source, {}, False, include_shelves=True)
+        self.assertEqual(settings["bookmarks"], ["1/6", "1/3", "1/4", "1/2", "1/5", "1/7"])
+        self.assertEqual(base["bookmarkGroups"], ["Project = 3, 4", "Project / Details = 4"])
+        self.assertEqual(settings["bookmarkGroups"], [
+            *base["bookmarkGroups"], "Shared bookmarks = 5", "Bookmarks / Studio = 2",
+            "Bookmarks / Work = 6, 3, 4", "Bookmarks / Chat = 7",
+        ])
+        self.assertEqual(convert(source, settings, False, include_shelves=True), settings)
+        full = {"bookmarkGroups": [f"Existing {i} = 2" for i in range(MAX_GROUPS)]}
+        with self.assertRaisesRegex(ValueError, "exceeds the bar's capacity"):
+            convert(source, full, False, include_shelves=True)
+        source["local"].append([{"Bookmark": 1}, 0])
+        with self.assertRaisesRegex(ValueError, "Invalid owner"):
+            convert(source, {}, False, include_shelves=True)
+
     def test_refuse_a_cycle_in_nested_groups(self):
         session = {
             "version": 9,
@@ -156,6 +189,8 @@ class Migration(unittest.TestCase):
             "version": 9,
             "desk": {"name": "Work"},
             "tabs": [{"route": {"guild": 1, "channel": 2}}],
+            "favorites": [{"guild": 1, "channel": 5}],
+            "local": [[{"Bookmark": 0}, 0]],
         }
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -175,7 +210,7 @@ class Migration(unittest.TestCase):
             subprocess.run(
                 [
                     sys.executable, converter, session, "--config", config,
-                    "--start-with-tabs", "--plugin-list", "--output", plugin_list,
+                    "--start-with-tabs", "--include-shelves", "--plugin-list", "--output", plugin_list,
                 ],
                 check=True, capture_output=True,
             )
@@ -195,8 +230,8 @@ class Migration(unittest.TestCase):
         self.assertEqual(plugins["channel_tabs"], {
             "enabled": False,
             "bookmarkBar": False,
-            "bookmarks": ["@me/4/Friend", "1/2"],
-            "bookmarkGroups": ["Work = 4", "Work (2) = 2"],
+            "bookmarks": ["@me/4/Friend", "1/5", "1/2"],
+            "bookmarkGroups": ["Work = 4", "Bookmarks / Work = 5", "Work (2) = 2"],
             "bookmarkGroupOnStart": "Work (2)",
         })
 

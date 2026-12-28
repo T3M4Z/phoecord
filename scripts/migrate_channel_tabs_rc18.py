@@ -77,7 +77,7 @@ def import_values(settings):
     return result
 
 
-def convert(session, existing, include_tabs, start_with_tabs=False):
+def convert(session, existing, include_tabs, start_with_tabs=False, *, include_shelves=False):
     if session.get("version") != 9:
         raise ValueError("Expected a version 9 session from RC18.")
 
@@ -145,38 +145,74 @@ def convert(session, existing, include_tabs, start_with_tabs=False):
             raise ValueError("Invalid bookmark reference in the RC18 session.")
         return save(favorites[slot])
 
-    def visit(index, parent):
-        if type(index) is not int or not 0 <= index < len(folders) or index in visited:
+    def entry_key(entry):
+        if not isinstance(entry, dict) or len(entry) != 1:
+            raise ValueError("Invalid shelf entry in the RC18 session.")
+        kind, index = next(iter(entry.items()))
+        if kind not in ("Bookmark", "Group", "Divider") or type(index) is not int:
+            raise ValueError("Invalid shelf entry in the RC18 session.")
+        return kind, index
+
+    def collect(entry, parent):
+        kind, index = entry
+        if kind == "Bookmark":
+            return [save_favorite(index)]
+        if kind == "Divider":
+            return []
+        if not 0 <= index < len(folders) or index in visited:
             raise ValueError("Invalid group reference in the RC18 session.")
         visited.add(index)
         folder = folders[index]
-        name = " / ".join([*parent, folder["name"]])
+        path = [*parent, folder["name"]]
         members = []
-        flattened.append((name, members))
+        flattened.append((" / ".join(path), members))
         for item in folder["members"]:
-            if "Bookmark" in item:
-                members.append(save_favorite(item["Bookmark"]))
-            elif "Group" in item:
-                members.extend(visit(item["Group"], [*parent, folder["name"]]))
+            members.extend(collect(entry_key(item), path))
         return members
 
-    for item in session.get("order", []):
-        if "Group" in item:
-            visit(item["Group"], [])
-        elif "Bookmark" in item:
-            save_favorite(item["Bookmark"])
-    children = {
-        item["Group"] for folder in folders for item in folder["members"] if "Group" in item
-    }
-    for index in range(len(folders)):
-        if index not in visited and index not in children:
-            visit(index, [])
+    order = [entry_key(item) for item in session.get("order", [])]
+    children = {entry_key(item) for folder in folders for item in folder["members"]}
+    listed = set(order) | children
+    for kind, entries in (("Group", folders), ("Bookmark", favorites)):
+        order.extend((kind, index) for index in range(len(entries)) if (kind, index) not in listed)
+    roots = {}
+    for entry in order:
+        if entry in roots:
+            raise ValueError("A shelf entry appears twice in the RC18 display order.")
+        roots[entry] = collect(entry, [])
     if len(visited) != len(folders):
         raise ValueError("The RC18 session contains groups outside its ordered tree.")
-    for route in favorites:
-        save(route)
     for name, members in flattened:
         add_group(name, members)
+
+    if include_shelves and session.get("local"):
+        styles = [space["style"] for space in session.get("others", [])]
+        current = session.get("current", 0)
+        if type(current) is not int or not 0 <= current <= len(styles):
+            raise ValueError("Invalid active workspace in the RC18 session.")
+        # RC18 saves the active workspace separately from the other logical slots.
+        styles.insert(current, session.get("desk", {}))
+        owners = {}
+        for item, owner in session["local"]:
+            entry = entry_key(item)
+            if (entry not in roots or entry in owners
+                    or type(owner) is not int or not 0 <= owner < len(styles)):
+                raise ValueError("Invalid owner of a workspace shelf entry in the RC18 session.")
+            owners[entry] = owner
+
+        shelves = [[] for _ in styles]
+        shared = []
+        for entry, members in roots.items():
+            owner = owners.get(entry)
+            shelf = shared if owner is None else shelves[owner]
+            shelf.extend(members)
+        if any(shelves):
+            if shared:
+                add_group("Shared bookmarks", shared)
+            for index, (style, shelf) in enumerate(zip(styles, shelves)):
+                if shelf:
+                    name = style.get("name") or f"Workspace {index + 1}"
+                    add_group(f"Bookmarks / {name}", shelf)
 
     startup_group = None
     if start_with_tabs and not session["tabs"]:
@@ -209,6 +245,10 @@ def main():
     parser.add_argument("--config", type=Path, help="Current PhoeCord config.toml to merge from")
     parser.add_argument("--include-tabs", action="store_true", help="Save old tabs as bookmarks")
     parser.add_argument(
+        "--include-shelves", action="store_true",
+        help="Save the shared shelf and each workspace's local shelf as bookmark groups",
+    )
+    parser.add_argument(
         "--start-with-tabs", action="store_true",
         help="Save old tabs and select the active workspace's group when the bookmark bar opens",
     )
@@ -228,7 +268,10 @@ def main():
         if args.config is not None:
             with args.config.open("rb") as file:
                 existing = tomllib.load(file).get("plugins", {}).get("channel_tabs", {})
-        values = convert(session, existing, args.include_tabs, args.start_with_tabs)
+        values = convert(
+            session, existing, args.include_tabs, args.start_with_tabs,
+            include_shelves=args.include_shelves,
+        )
         lines = []
         if args.plugin_list:
             lines.extend(["phoecord_plugins = 1", "", "[plugins.channel_tabs]"])
