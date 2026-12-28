@@ -101,21 +101,25 @@ fn ask(host: &mut dyn Host, channel: u64, guild: Option<u64>) -> Result<Bookmark
 
 /// Adds `channel` to the bookmarks, or takes it out when it is one.
 fn toggle(host: &mut dyn Host, channel: u64, guild: Option<u64>) {
-    let mut all = bookmarks(host);
-    let before = all.len();
-    all.retain(|b| b.channel != channel);
-    if all.len() == before {
-        if before >= MAX_BOOKMARKS {
+    let kept = host.setting(BOOKMARKS);
+    let mut rows = kept.as_ref().map(Val::as_list).unwrap_or_default().to_vec();
+    let before = rows.len();
+    rows.retain(|row| {
+        row.as_str()
+            .and_then(Bookmark::parse)
+            .is_none_or(|bookmark| bookmark.channel != channel)
+    });
+    if rows.len() == before {
+        if bookmarks_of(rows.iter().filter_map(Val::as_str)).len() >= MAX_BOOKMARKS {
             let max = MAX_BOOKMARKS.to_string();
             return say(host, "channel_tabs-full", &[("max", &max)]);
         }
         match ask(host, channel, guild) {
-            Ok(one) => all.push(one),
+            Ok(one) => rows.push(Val::Str(one.text())),
             Err(e) => return say(host, "channel_tabs-not-saved", &[("error", &e)]),
         }
     }
-    let texts = all.iter().map(|b| Val::Str(b.text())).collect();
-    if let Err(e) = host.set_setting(BOOKMARKS, Val::List(texts)) {
+    if let Err(e) = host.set_setting(BOOKMARKS, Val::List(rows)) {
         say(host, "channel_tabs-not-saved", &[("error", &e)]);
     }
 }
@@ -442,7 +446,8 @@ mod tests {
     #[test]
     fn the_channel_menu_adds_a_channel_and_takes_it_out() {
         let p = ChannelTabs::new();
-        let mut h = Rec::default().answer(
+        let pasted = "https://discord.com/channels/@me/9/91 | Friend";
+        let mut h = Rec::default().with(BOOKMARKS, kept(&[pasted])).answer(
             "GET",
             "/channels/2",
             200,
@@ -456,10 +461,16 @@ mod tests {
             })
         };
         p.on_event(&mut h, event());
-        assert_eq!(h.written, [(BOOKMARKS.to_string(), kept(&["1/2/general"]))]);
-        h = h.with(BOOKMARKS, kept(&["@me/9/x", "1/2/general"]));
+        assert_eq!(
+            h.written,
+            [(BOOKMARKS.to_string(), kept(&[pasted, "1/2/general"]))]
+        );
+        h = h.with(
+            BOOKMARKS,
+            kept(&[pasted, "1/2/general", "https://discord.com/channels/1/2"]),
+        );
         p.on_event(&mut h, event());
-        assert_eq!(h.written[1].1, kept(&["@me/9/x"]));
+        assert_eq!(h.written[1].1, kept(&[pasted]));
         assert_eq!(h.rest_calls.len(), 1, "taking out asks nothing");
     }
 

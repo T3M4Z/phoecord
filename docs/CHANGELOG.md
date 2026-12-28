@@ -18,6 +18,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - ChannelTabs opens bookmarks by channel ID. When bookmark settings reload, clicks on the previous bar are ignored until the updated bar is drawn.
 - The scrolling ChannelTabs bookmark bar shows the full names of groups, so imported subgroups with the same parent remain distinguishable.
 - The terminal plugin-list import preserves unrelated edits made while it waits for confirmation. If the preview would change, run the import again to review it.
+- Starring or unstarring a channel preserves the other bookmarks as entered, including pasted Discord URLs.
 
 ## [1.6.13] - 2026-12-28
 
