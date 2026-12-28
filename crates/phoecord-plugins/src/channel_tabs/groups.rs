@@ -1,8 +1,11 @@
 //! The in-client editor for the current channel's bookmark groups.
 
 use super::{bookmarks, clean, say};
-use phoecord_core::channel_bookmarks::{BOOKMARK_GROUPS, GROUPS_ALIAS, group_modal_id, groups_of};
-use phoecord_core::{Host, Modal, ModalButton, ModalItem, Val};
+use phoecord_core::channel_bookmarks::{
+    BOOKMARK_GROUPS, CREATE_GROUP, GROUPS_ALIAS, MAX_GROUPS, NEW_GROUP_NAME, group_modal_id,
+    groups_of,
+};
+use phoecord_core::{ButtonTone, Host, Modal, ModalButton, ModalItem, Val};
 
 pub(super) fn show(host: &mut dyn Host, channel: u64) {
     let id = group_modal_id(channel);
@@ -27,6 +30,14 @@ pub(super) fn show(host: &mut dyn Host, channel: u64) {
         modal = modal.with(ModalItem::Muted(
             host.t("channel_tabs-groups-instructions", &[]),
         ));
+    }
+    if groups.len() < MAX_GROUPS {
+        modal = modal.field(NEW_GROUP_NAME, host.t("channel_tabs-new-group-name", &[]));
+        modal = modal.button(
+            ModalButton::new(CREATE_GROUP, host.t("channel_tabs-create-group", &[]))
+                .tone(ButtonTone::Primary)
+                .keep_open(),
+        );
     }
     for group in groups {
         let selected = group.channels.contains(&channel);

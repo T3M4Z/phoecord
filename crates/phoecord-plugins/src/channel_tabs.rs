@@ -26,7 +26,8 @@ pub use phoecord_core::channel_bookmarks::{
     BOOKMARK_GROUPS, BOOKMARKS, Bookmark, MAX_BOOKMARKS, PLUGIN_ID, bookmarks_of,
 };
 use phoecord_core::channel_bookmarks::{
-    EDIT_FAILED, EDIT_GROUPS, GroupEdit, clean_name as clean, modal_channel,
+    CREATE_FAILED, CREATE_GROUP, EDIT_FAILED, EDIT_GROUPS, GroupEdit, clean_name as clean,
+    modal_channel,
 };
 use phoecord_core::{
     Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, UiEvent, Val, Verdict,
@@ -297,7 +298,11 @@ impl Plugin for ChannelTabs {
                 if let Some(channel) = modal_channel(modal) {
                     if action == EDIT_FAILED {
                         say(host, "channel_tabs-groups-not-saved", &[]);
-                    } else if GroupEdit::from_action(modal, action).is_some() {
+                    } else if action == CREATE_FAILED {
+                        say(host, "channel_tabs-group-not-created", &[]);
+                    } else if action == CREATE_GROUP
+                        || GroupEdit::from_action(modal, action).is_some()
+                    {
                         groups::show(host, channel);
                     }
                 }
@@ -531,6 +536,12 @@ mod tests {
         click(&mut h, EDIT_GROUPS, Some(3));
         let modal = &h.modals[0];
         assert_eq!(modal_channel(&modal.id), Some(3));
+        assert!(
+            modal
+                .buttons
+                .iter()
+                .any(|button| button.id == CREATE_GROUP && button.keep_open)
+        );
         assert!(modal.body.iter().any(|item| matches!(
             item,
             phoecord_core::ModalItem::Entry { label, selected: true, action, .. }

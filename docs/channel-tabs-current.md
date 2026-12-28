@@ -21,7 +21,7 @@ bookmarkGroupOnStart = "Work"
 
 The config supports up to 96 bookmarks and 32 groups. Membership follows the channel ID, so editing a bookmark name or moving it in the main list preserves its membership. A newly starred bookmark appears in the full list and joins a group when its ID is added to that group's setting.
 
-To change a channel or DM's groups from the bar, star it and click **Bookmark groups**. Click a group in the editor to add or remove the current bookmark. You can create named groups in ChannelTabs settings.
+To change a channel or DM's groups from the bar, star it and click **Bookmark groups**. Click a group in the editor to add or remove the current bookmark. To make a group containing this bookmark, enter a name and click **Create group**.
 
 Enter an existing group's full name as **Group to show on startup** if you want to open the bar on that group. Leave it blank to show all bookmarks. You can still change the filter at any time on the bar.
 
@@ -49,4 +49,4 @@ The optional `--include-tabs` flag saves RC18 tab destinations as bookmark group
 1. Enable ChannelTabs and restart Phoenix. Ctrl-click a server channel and a direct message. Switch between their tabs and confirm each keeps its own draft.
 2. Select an imported parent group. Confirm its direct bookmarks and the bookmarks in its subgroups appear in order. Select a subgroup to see its bookmarks separately.
 3. Open a bookmark in each group and confirm it leads to the expected channel or DM. Click the selected group again to show all bookmarks.
-4. Open a starred channel or DM and click **Bookmark groups**. Add it to a group, then remove it. Confirm the group changes and the bookmark remains in the full list.
+4. Open a starred channel or DM and click **Bookmark groups**. Create a group and confirm it contains the bookmark. Remove the bookmark from that group and confirm it remains in the full list.

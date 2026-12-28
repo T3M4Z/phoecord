@@ -7,11 +7,14 @@ channel_tabs-not-saved = Bookmark tidak tersimpan: { $error }
 channel_tabs-not-opened = Bookmark tidak dapat dibuka: { $error }
 channel_tabs-groups-title = Grup bookmark
 channel_tabs-bookmark-first = Tandai channel dengan bintang sebelum menambahkannya ke grup.
-channel_tabs-groups-empty = Buat grup bookmark bernama di pengaturan ChannelTabs terlebih dahulu.
+channel_tabs-groups-empty = Belum ada grup bookmark.
 channel_tabs-groups-instructions = Klik grup untuk menambahkan atau menghapus bookmark ini. Grup yang disorot sudah berisi bookmark ini.
 channel_tabs-groups-not-saved = Grup tidak dapat diedit. Pastikan grup dan bookmark masih ada, serta grup belum penuh.
 channel_tabs-groups-no-window = Editor grup bookmark tidak dapat dibuka. Kamu bisa mengedit grup di pengaturan ChannelTabs.
 channel_tabs-close = Tutup
+channel_tabs-new-group-name = Nama grup baru
+channel_tabs-create-group = Buat grup
+channel_tabs-group-not-created = Grup tidak dapat dibuat. Masukkan nama yang belum digunakan dan pastikan bookmark masih ada.
 
 # Settings tab labels
 setting-channel-tabs-bookmark-bar = Tampilkan bilah bookmark

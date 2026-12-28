@@ -7,11 +7,14 @@ channel_tabs-not-saved = Закладка не сохранена: { $error }
 channel_tabs-not-opened = Закладка не открылась: { $error }
 channel_tabs-groups-title = Группы закладок
 channel_tabs-bookmark-first = Сначала отметьте канал звёздочкой, чтобы добавить его в закладки.
-channel_tabs-groups-empty = Сначала создайте именованную группу в настройках ChannelTabs.
+channel_tabs-groups-empty = Групп закладок пока нет.
 channel_tabs-groups-instructions = Нажмите на группу, чтобы добавить или убрать закладку. Группы с этой закладкой подсвечены.
 channel_tabs-groups-not-saved = Не удалось изменить группу. Проверьте, что группа и закладка ещё существуют и в группе есть место.
 channel_tabs-groups-no-window = Редактор групп не открылся. Группы можно изменить в настройках ChannelTabs.
 channel_tabs-close = Закрыть
+channel_tabs-new-group-name = Название новой группы
+channel_tabs-create-group = Создать группу
+channel_tabs-group-not-created = Не удалось создать группу. Введите свободное название и проверьте, что закладка ещё существует.
 
 # Подписи настроек
 setting-channel-tabs-bookmark-bar = Показывать панель закладок

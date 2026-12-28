@@ -96,7 +96,11 @@ pub fn clean_name(name: &str) -> Option<String> {
 pub const MAX_GROUPS: usize = 32;
 pub const EDIT_GROUPS: &str = "bookmark_groups_editor";
 pub const EDIT_FAILED: &str = "group-edit-failed";
+pub const NEW_GROUP_NAME: &str = "new-group-name";
+pub const CREATE_GROUP: &str = "create-group";
+pub const CREATE_FAILED: &str = "group-create-failed";
 pub const GROUPS_ALIAS: &str = "bookmark_groups";
+pub const MAX_GROUP_NAME_BYTES: usize = 96;
 const EDITOR: &str = "channel-tabs-groups:";
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -106,7 +110,7 @@ pub struct BookmarkGroup {
 }
 
 fn valid_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 96 && !name.chars().any(char::is_control)
+    !name.is_empty() && name.len() <= MAX_GROUP_NAME_BYTES && !name.chars().any(char::is_control)
 }
 
 fn indexed_groups<'a>(
@@ -150,6 +154,30 @@ pub fn groups_of<'a>(rows: impl IntoIterator<Item = &'a str>) -> Vec<BookmarkGro
         .into_iter()
         .map(|(_, _, group)| group)
         .collect()
+}
+
+/// One new group containing the bookmarked channel. Repeating the same action is a no-op.
+pub fn new_group_row<'a>(
+    rows: impl IntoIterator<Item = &'a str>,
+    name: &str,
+    channel: u64,
+) -> Result<Option<String>, &'static str> {
+    let name = name.trim();
+    if !valid_name(name) {
+        return Err("invalid bookmark group name");
+    }
+    let groups = indexed_groups(rows);
+    if let Some((_, _, group)) = groups.iter().find(|(_, _, group)| group.name == name) {
+        return if group.channels.contains(&channel) {
+            Ok(None)
+        } else {
+            Err("a bookmark group already uses that name")
+        };
+    }
+    if groups.len() >= MAX_GROUPS {
+        return Err("the bookmark bar has no room for another group");
+    }
+    Ok(Some(format!("{name} = {channel}")))
 }
 
 pub struct GroupEdit<'a> {
