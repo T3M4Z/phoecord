@@ -9,9 +9,10 @@
 //! keeps the channel on screen, or takes it out: a filled star says it is a bookmark.
 
 use crate::ui::kit::{Node, Press, Tone};
+use phoecord_core::channel_bookmarks::{BookmarkGroup, MAX_GROUPS, groups_of};
 use phoecord_plugins::channel_tabs::{
     BAR, BOOKMARK_GROUPS, BOOKMARKS, Bookmark, GROUP_ON_START, MAX_BOOKMARKS, PLUGIN_ID,
-    bookmarks_of, group_channel,
+    bookmarks_of,
 };
 use phoecord_transport::config::{Config, snake_of};
 use std::borrow::Cow;
@@ -35,21 +36,15 @@ pub fn css() -> String {
 
 /// The longest name on a button, in characters: many bookmarks have to fit.
 const LABEL: usize = 18;
-const MAX_GROUPS: usize = 32;
 const GROUP_KEYS: usize = MAX_BOOKMARKS + 1;
+pub const EDITOR_KEY: usize = GROUP_KEYS + MAX_GROUPS;
 /// One range of keys for a loaded bar, including its star and group buttons.
-pub const CLICK_SLOTS: usize = GROUP_KEYS + MAX_GROUPS;
-
-#[derive(Debug, PartialEq, Eq, Clone)]
-struct Group {
-    name: String,
-    channels: Vec<u64>,
-}
+pub const CLICK_SLOTS: usize = EDITOR_KEY + 1;
 
 #[derive(Debug, Default, PartialEq, Eq, Clone)]
 pub struct Bar {
     bookmarks: Vec<Bookmark>,
-    groups: Vec<Group>,
+    groups: Vec<BookmarkGroup>,
     initial_group: Option<String>,
 }
 
@@ -61,6 +56,12 @@ impl Bar {
 
     pub fn has_group(&self, name: &str) -> bool {
         self.groups.iter().any(|group| group.name == name)
+    }
+
+    pub fn has_bookmark(&self, channel: u64) -> bool {
+        self.bookmarks
+            .iter()
+            .any(|bookmark| bookmark.channel == channel)
     }
 
     pub fn initial_group(&self) -> Option<&str> {
@@ -113,33 +114,7 @@ pub fn bar_of(config: &Config) -> Option<Bar> {
             .flatten()
             .filter_map(toml::Value::as_str)
     };
-    let mut groups: Vec<Group> = Vec::new();
-    for (name, channels) in texts(BOOKMARK_GROUPS).filter_map(|text| text.rsplit_once('=')) {
-        let name = name.trim();
-        if name.is_empty()
-            || name.len() > 96
-            || name.chars().any(char::is_control)
-            || groups.iter().any(|group| group.name == name)
-        {
-            continue;
-        }
-        let mut ids = Vec::new();
-        for id in channels.split(',').filter_map(group_channel) {
-            if !ids.contains(&id) {
-                ids.push(id);
-                if ids.len() == MAX_BOOKMARKS {
-                    break;
-                }
-            }
-        }
-        groups.push(Group {
-            name: name.into(),
-            channels: ids,
-        });
-        if groups.len() == MAX_GROUPS {
-            break;
-        }
-    }
+    let groups = groups_of(texts(BOOKMARK_GROUPS));
     let initial_group = get(GROUP_ON_START)
         .and_then(toml::Value::as_str)
         .map(str::trim)
@@ -188,9 +163,11 @@ pub fn nodes(
     shown: Option<u64>,
     first: usize,
     full_group_names: bool,
+    editor_label: Option<&str>,
 ) -> Vec<Node> {
     let is_shown = |b: &Bookmark| Some(b.channel) == shown;
-    let star = if bar.bookmarks.iter().any(is_shown) {
+    let is_bookmarked = shown.is_some_and(|channel| bar.has_bookmark(channel));
+    let star = if is_bookmarked {
         "\u{2605}"
     } else {
         "\u{2606}"
@@ -213,6 +190,11 @@ pub fn nodes(
         }
     };
     std::iter::once(button(star.into(), Tone::Text, 0))
+        .chain(
+            editor_label
+                .filter(|_| is_bookmarked)
+                .map(|name| button(name.into(), Tone::Text, EDITOR_KEY)),
+        )
         .chain(bar.groups.iter().enumerate().map(|(i, group)| {
             let active = Some(group.name.as_str()) == selected;
             let text = format!(
@@ -340,7 +322,7 @@ mod tests {
     fn the_star_and_the_bookmark_say_what_is_on_screen() {
         let bar = ungrouped(&["1/2/general", "@me/3/a very long name of a channel"]);
         let texts = |shown| -> Vec<String> {
-            nodes(&bar, None, shown, 0, true)
+            nodes(&bar, None, shown, 0, true, None)
                 .iter()
                 .flat_map(Node::texts)
                 .map(str::to_owned)
@@ -357,7 +339,7 @@ mod tests {
     #[test]
     fn each_button_has_a_key_and_each_bookmark_has_a_channel() {
         let bar = ungrouped(&["1/2/a", "1/3/b"]);
-        let nodes = nodes(&bar, None, None, 40, true);
+        let nodes = nodes(&bar, None, None, 40, true, None);
         let keys: Vec<usize> = nodes
             .iter()
             .flat_map(Node::presses)
@@ -368,6 +350,20 @@ mod tests {
         assert_eq!(bar.channel_at(1, None), Some(2));
         assert_eq!(bar.channel_at(2, None), Some(3));
         assert_eq!(bar.channel_at(3, None), None);
+    }
+
+    #[test]
+    fn the_editor_button_is_available_for_an_existing_bookmark() {
+        let bar = ungrouped(&["1/2/general"]);
+        let has_editor = |shown, label| {
+            nodes(&bar, None, shown, 0, true, label)
+                .iter()
+                .flat_map(Node::presses)
+                .any(|press| press.key == EDITOR_KEY)
+        };
+        assert!(has_editor(Some(2), Some("Bookmark groups")));
+        assert!(!has_editor(Some(3), Some("Bookmark groups")));
+        assert!(!has_editor(Some(2), None));
     }
 
     #[test]
@@ -382,7 +378,7 @@ mod tests {
         ))
         .unwrap();
         let keys = |group| {
-            nodes(&bar, group, None, 0, true)
+            nodes(&bar, group, None, 0, true, None)
                 .iter()
                 .flat_map(Node::presses)
                 .map(|p| p.key)
@@ -405,7 +401,7 @@ mod tests {
             bookmarkGroups = ["Длинное название проекта / Design = 2", "Длинное название проекта / Releases = 3"]
         "#)).unwrap();
         let labels = |full| {
-            nodes(&bar, None, None, 0, full)
+            nodes(&bar, None, None, 0, full, None)
                 .iter()
                 .flat_map(Node::texts)
                 .map(str::to_owned)

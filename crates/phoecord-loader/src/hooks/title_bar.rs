@@ -173,6 +173,7 @@ struct BookmarkState {
     bar: Option<bookmark_bar::Bar>,
     selected_group: Option<String>,
     generation: usize,
+    editor_label: Option<String>,
 }
 
 impl BookmarkState {
@@ -289,6 +290,25 @@ impl TitleButtons {
         let Some(items) = sink.try_items() else {
             return;
         };
+        let editor_label = items
+            .iter()
+            .find(|item| {
+                item.plugin == channel_tabs::PLUGIN_ID
+                    && item.entry == phoecord_core::channel_bookmarks::EDIT_GROUPS
+            })
+            .map(|item| item.label.clone());
+        let editor_changed = {
+            let mut bookmarks = self
+                .bookmarks
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            let changed = bookmarks.editor_label != editor_label;
+            bookmarks.editor_label = editor_label;
+            changed
+        };
+        if editor_changed && self.log.is_some() {
+            element_rules::refresh::want_frame();
+        }
         let now = buttons_of(items);
         let mut buttons = self.buttons.write().unwrap_or_else(PoisonError::into_inner);
         if *buttons != now {
@@ -383,6 +403,7 @@ impl TitleButtons {
                 (self.shown)(),
                 BOOKMARK_KEYS + state.key_offset(),
                 full_group_names,
+                state.editor_label.as_deref(),
             )
         })
     }
@@ -415,6 +436,15 @@ impl TitleButtons {
             }
             if key == 0 {
                 (channel_tabs::TOGGLE, (self.shown)())
+            } else if key == bookmark_bar::EDITOR_KEY {
+                if state.editor_label.is_none() {
+                    return;
+                }
+                let Some(channel) = (self.shown)().filter(|channel| bar.has_bookmark(*channel))
+                else {
+                    return;
+                };
+                (phoecord_core::channel_bookmarks::EDIT_GROUPS, Some(channel))
             } else {
                 let Some(channel) = bar.channel_at(key, state.selected_group.as_deref()) else {
                     return;

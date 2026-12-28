@@ -51,6 +51,19 @@ impl Engine {
     /// does not listen to it runs nothing (`Err` says why, for the log).
     pub fn modal_event(&self, plugin: &str, event: UiEvent<'_>) -> Result<Effects, String> {
         let account = self.ui_session(plugin, &event);
+        use phoecord_core::channel_bookmarks::{self, PLUGIN_ID};
+        if plugin == PLUGIN_ID
+            && let UiEvent::ModalAction { modal, action } = event
+            && let Some(edit) = channel_bookmarks::GroupEdit::from_action(modal, action)
+            && let Err(error) = self.edit_bookmark_group(edit)
+        {
+            let failed = UiEvent::ModalAction {
+                modal,
+                action: channel_bookmarks::EDIT_FAILED,
+            };
+            let _ = self.ui_event_as(account, plugin, failed);
+            return Err(error);
+        }
         if let UiEvent::ModalClosed { modal, reason } = event
             // Replaced: the window that took its place is open, and its account was noted.
             && reason != CloseReason::Replaced
@@ -59,6 +72,53 @@ impl Engine {
             self.shared.forget_modal(plugin, modal);
         }
         self.ui_event_as(account, plugin, event)
+    }
+
+    fn edit_bookmark_group(
+        &self,
+        edit: phoecord_core::channel_bookmarks::GroupEdit<'_>,
+    ) -> Result<(), String> {
+        use phoecord_core::channel_bookmarks::{
+            BOOKMARK_GROUPS, BOOKMARKS, GROUPS_ALIAS, PLUGIN_ID, bookmarks_of,
+        };
+        // Compute the change against the file under the same lock as other plugin settings.
+        // The modal only carries the affected group and channel, so edits to other rows survive.
+        let saved = self.shared.persist(|cfg| {
+            if !cfg.is_enabled(PLUGIN_ID) {
+                return Err("ChannelTabs is disabled".into());
+            }
+            let table = cfg
+                .plugins
+                .get(PLUGIN_ID)
+                .ok_or("no ChannelTabs settings")?;
+            let bookmarks = table
+                .get(BOOKMARKS)
+                .and_then(toml::Value::as_array)
+                .ok_or("no bookmarks")?;
+            let bookmarks = bookmarks_of(bookmarks.iter().filter_map(toml::Value::as_str));
+            if !bookmarks
+                .iter()
+                .any(|bookmark| bookmark.channel == edit.channel)
+            {
+                return Err("the channel is no longer bookmarked".into());
+            }
+            let mut rows = table
+                .get(BOOKMARK_GROUPS)
+                .or_else(|| table.get(GROUPS_ALIAS))
+                .and_then(toml::Value::as_array)
+                .ok_or("no bookmark groups")?
+                .clone();
+            if let Some((index, row)) =
+                edit.replacement(rows.iter().map(|value| value.as_str().unwrap_or_default()))?
+            {
+                rows[index] = row.into();
+                cfg.set_plugin_setting(PLUGIN_ID, BOOKMARK_GROUPS, rows.into())
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        })?;
+        self.apply(saved);
+        Ok(())
     }
 
     /// A click on a message's row for `plugin` alone, as [`Engine::modal_event`]. The event names
@@ -136,6 +196,87 @@ mod tests {
 
     fn dir(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("phoecord-test-modal-{}-{name}", std::process::id()))
+    }
+
+    #[test]
+    fn channel_tabs_edits_only_one_group_using_the_current_file() {
+        use crate::menu::MenuClick;
+        use phoecord_core::channel_bookmarks::{
+            BOOKMARK_GROUPS, EDIT_GROUPS, GROUPS_ALIAS, PLUGIN_ID,
+        };
+        use phoecord_plugins::channel_tabs::ChannelTabs;
+
+        let root = dir("channel-tabs-groups");
+        std::fs::create_dir_all(&root).unwrap();
+        let config_path = root.join("config.toml");
+        let cfg: Config = toml::from_str(
+            r#"
+            [plugins.channel_tabs]
+            enabled = true
+            bookmarks = ["1/2/general", "@me/3/friend"]
+            bookmark_groups = ["Work = discord://-/channels/@me/3"]
+        "#,
+        )
+        .unwrap();
+        cfg.save(&config_path).unwrap();
+        let recorder = Arc::new(Recorder::default());
+        let mut shared = Shared::with_notifier(root.join("plugins"), Box::new(|_, _| {}));
+        shared.config_path = config_path.clone();
+        shared.modals = recorder.clone();
+        let engine = Engine::new(Chain::new(vec![Box::new(ChannelTabs::new())]), shared, cfg);
+        engine
+            .menu_action(
+                PLUGIN_ID,
+                EDIT_GROUPS,
+                MenuClick::TitleBar {
+                    channel_id: Some(2),
+                },
+            )
+            .unwrap();
+        let modal = "channel-tabs-groups:2";
+        assert_eq!(
+            *recorder.0.lock().unwrap(),
+            [format!("open {PLUGIN_ID} {modal}")]
+        );
+
+        // A settings editor added another group after the modal's rows were drawn.
+        let mut concurrent = Config::load(&config_path).unwrap();
+        concurrent
+            .set_plugin_setting(
+                PLUGIN_ID,
+                GROUPS_ALIAS,
+                vec![
+                    toml::Value::from("Work = discord://-/channels/@me/3"),
+                    "Other = 99".into(),
+                    "an unrecognized row".into(),
+                ]
+                .into(),
+            )
+            .unwrap();
+        concurrent.save(&config_path).unwrap();
+        let apply = |action| engine.modal_event(PLUGIN_ID, UiEvent::ModalAction { modal, action });
+        apply("add:Work").unwrap();
+        apply("add:Work").unwrap();
+        let saved = Config::load(&config_path).unwrap();
+        assert_eq!(
+            saved.plugins[PLUGIN_ID][BOOKMARK_GROUPS],
+            toml::Value::from(vec![
+                "Work = discord://-/channels/@me/3, 2",
+                "Other = 99",
+                "an unrecognized row",
+            ])
+        );
+        assert!(!saved.plugins[PLUGIN_ID].contains_key(GROUPS_ALIAS));
+        assert!(apply("add:Missing group").is_err());
+        apply("remove:Work").unwrap();
+        assert_eq!(
+            Config::load(&config_path).unwrap().plugins[PLUGIN_ID][BOOKMARK_GROUPS],
+            toml::Value::from(vec![
+                "Work = discord://-/channels/@me/3",
+                "Other = 99",
+                "an unrecognized row"
+            ])
+        );
     }
 
     #[test]

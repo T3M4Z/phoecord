@@ -21,6 +21,8 @@ bookmarkGroupOnStart = "Work"
 
 The config supports up to 96 bookmarks and 32 groups. Membership follows the channel ID, so editing a bookmark name or moving it in the main list preserves its membership. A newly starred bookmark appears in the full list and joins a group when its ID is added to that group's setting.
 
+To change a channel or DM's groups from the bar, star it and click **Bookmark groups**. Click a group in the editor to add or remove the current bookmark. You can create named groups in ChannelTabs settings.
+
 Enter an existing group's full name as **Group to show on startup** if you want to open the bar on that group. Leave it blank to show all bookmarks. You can still change the filter at any time on the bar.
 
 ## Bring bookmarks over from RC18

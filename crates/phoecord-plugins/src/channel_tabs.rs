@@ -22,31 +22,28 @@
 
 use crate::experiment_data::{self as data, Overrides, Seen};
 use crate::state::dispatch_data_mut;
-use phoecord_core::client_link::ClientLink;
+pub use phoecord_core::channel_bookmarks::{
+    BOOKMARK_GROUPS, BOOKMARKS, Bookmark, MAX_BOOKMARKS, PLUGIN_ID, bookmarks_of,
+};
+use phoecord_core::channel_bookmarks::{
+    EDIT_FAILED, EDIT_GROUPS, GroupEdit, clean_name as clean, modal_channel,
+};
 use phoecord_core::{
     Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, UiEvent, Val, Verdict,
 };
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
-pub const PLUGIN_ID: &str = "channel_tabs";
+mod groups;
 /// Discord's experiment for its channel tabs.
 pub const EXPERIMENT: &str = "2026-12-desktop-channel-tabs";
 /// Its first variant with the tabs; every higher one has them too.
 const WITH_TABS: i64 = 1;
 
-/// The setting with the bookmarks.
-pub const BOOKMARKS: &str = "bookmarks";
-/// The setting with named lists of channel IDs for the bookmark bar.
-pub const BOOKMARK_GROUPS: &str = "bookmarkGroups";
 /// The group to select when the bookmark bar opens.
 pub const GROUP_ON_START: &str = "bookmarkGroupOnStart";
 /// The setting that shows the bar.
 pub const BAR: &str = "bookmarkBar";
-/// The most bookmarks kept.
-pub const MAX_BOOKMARKS: usize = 96;
-/// The longest name kept, in characters.
-const MAX_NAME: usize = 100;
 
 /// The entry of a channel's menu.
 const MENU: &str = "bookmark";
@@ -66,95 +63,10 @@ fn index_of(entry: &str) -> Option<usize> {
     entry.strip_prefix(OPEN)?.parse().ok()
 }
 
-/// One bookmark.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Bookmark {
-    /// The server; `None` for a direct message.
-    pub guild: Option<u64>,
-    pub channel: u64,
-    /// What the bar shows; the user may write another one in the settings.
-    pub name: String,
-}
-
-impl Bookmark {
-    /// Reads `<server or @me>/<channel>/<name>` or a Discord link with an optional `| label`.
-    /// Without a name the channel's ID is shown.
-    pub fn parse(text: &str) -> Option<Bookmark> {
-        let text = text.trim();
-        let (url, label) = text.split_once('|').unwrap_or((text, ""));
-        if let Some(link) = ClientLink::parse(url.trim()) {
-            return Some(Bookmark {
-                guild: link.guild,
-                channel: link.channel,
-                name: clean(label).unwrap_or_else(|| link.channel.to_string()),
-            });
-        }
-        let mut parts = text.splitn(3, '/');
-        let guild = match parts.next()?.trim() {
-            "@me" => None,
-            id => Some(id.parse().ok().filter(|id| *id != 0)?),
-        };
-        let channel: u64 = parts.next()?.trim().parse().ok().filter(|id| *id != 0)?;
-        let name = parts.next().map(str::trim).filter(|n| !n.is_empty());
-        Some(Bookmark {
-            guild,
-            channel,
-            name: name.map_or_else(|| channel.to_string(), str::to_owned),
-        })
-    }
-
-    fn place(&self) -> String {
-        let guild = self.guild.map_or_else(|| "@me".into(), |g| g.to_string());
-        format!("{guild}/{}", self.channel)
-    }
-
-    /// As the setting keeps it.
-    pub fn text(&self) -> String {
-        format!("{}/{}", self.place(), self.name)
-    }
-
-    /// The link that opens it.
-    fn link(&self) -> String {
-        format!("https://discord.com/channels/{}", self.place())
-    }
-}
-
-/// Reads a channel ID or a Discord link in a bookmark group's member list.
-pub fn group_channel(text: &str) -> Option<u64> {
-    let text = text.trim();
-    if let Some(link) = ClientLink::parse(text) {
-        return Some(link.channel);
-    }
-    text.parse().ok().filter(|id| *id != 0)
-}
-
-/// The bookmarks of a `bookmarks` setting's texts: what does not read as one is left out, and so
-/// is a channel that is there twice.
-pub fn bookmarks_of<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<Bookmark> {
-    let mut all: Vec<Bookmark> = Vec::new();
-    for one in texts.into_iter().filter_map(Bookmark::parse) {
-        if all.len() < MAX_BOOKMARKS && all.iter().all(|b| b.channel != one.channel) {
-            all.push(one);
-        }
-    }
-    all
-}
-
 fn bookmarks(host: &dyn Host) -> Vec<Bookmark> {
     let kept = host.setting(BOOKMARKS);
     let texts = kept.as_ref().map(Val::as_list).unwrap_or(&[]);
     bookmarks_of(texts.iter().filter_map(Val::as_str))
-}
-
-/// One line of at most [`MAX_NAME`] characters.
-fn clean(name: &str) -> Option<String> {
-    let line: String = name
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .take(MAX_NAME)
-        .collect();
-    let line = line.trim();
-    (!line.is_empty()).then(|| line.to_owned())
 }
 
 /// What to call the channel object `c`: its own name, else the names of who is in it.
@@ -277,6 +189,7 @@ impl ChannelTabs {
                 .in_menu(MenuKind::Channel),
             MenuEntry::new(TOGGLE, "channel_tabs-bookmark").in_menu(MenuKind::TitleBar),
             MenuEntry::new(OPEN_BOOKMARK, "channel_tabs-bookmark").in_menu(MenuKind::TitleBar),
+            MenuEntry::new(EDIT_GROUPS, "channel_tabs-groups-title").in_menu(MenuKind::TitleBar),
         ];
         m.menu.extend((0..MAX_BOOKMARKS).map(|i| {
             MenuEntry::new(entry_of(i), "channel_tabs-bookmark").in_menu(MenuKind::TitleBar)
@@ -308,7 +221,10 @@ impl Plugin for ChannelTabs {
             EventKind::Dispatch { name } => *name == "READY",
             EventKind::RestResponse { method, route } => is_experiments_route(method, route),
             EventKind::Ui { name } => {
-                matches!(*name, "channel_menu_action" | "title_bar_action")
+                matches!(
+                    *name,
+                    "channel_menu_action" | "title_bar_action" | "modal_action" | "modal_closed"
+                )
             }
             _ => false,
         }
@@ -363,6 +279,7 @@ impl Plugin for ChannelTabs {
                         toggle(host, channel, guild);
                     }
                     (TOGGLE, None) => say(host, "channel_tabs-no-channel", &[]),
+                    (EDIT_GROUPS, Some(channel)) => groups::show(host, channel),
                     (OPEN_BOOKMARK, Some(channel)) => {
                         let bookmark = bookmarks(host).into_iter().find(|b| b.channel == channel);
                         open(host, bookmark);
@@ -372,6 +289,16 @@ impl Plugin for ChannelTabs {
                             let bookmark = bookmarks(host).into_iter().nth(index);
                             open(host, bookmark);
                         }
+                    }
+                }
+                Verdict::Pass
+            }
+            Event::Ui(UiEvent::ModalAction { modal, action }) => {
+                if let Some(channel) = modal_channel(modal) {
+                    if action == EDIT_FAILED {
+                        say(host, "channel_tabs-groups-not-saved", &[]);
+                    } else if GroupEdit::from_action(modal, action).is_some() {
+                        groups::show(host, channel);
                     }
                 }
                 Verdict::Pass
@@ -590,6 +517,31 @@ mod tests {
             urls,
             ["discord://-/channels/1/2", "discord://-/channels/@me/3"]
         );
+    }
+
+    #[test]
+    fn the_bookmark_group_editor_marks_existing_memberships() {
+        let mut h = Rec::default()
+            .with(BOOKMARKS, kept(&["@me/3/Friend"]))
+            .with(
+                phoecord_core::channel_bookmarks::GROUPS_ALIAS,
+                kept(&["Work = 2", "Friends = discord://-/channels/@me/3, 3"]),
+            );
+        h.draws_modals = true;
+        click(&mut h, EDIT_GROUPS, Some(3));
+        let modal = &h.modals[0];
+        assert_eq!(modal_channel(&modal.id), Some(3));
+        assert!(modal.body.iter().any(|item| matches!(
+            item,
+            phoecord_core::ModalItem::Entry { label, selected: true, action, .. }
+                if label == "Friends" && action == "remove:Friends"
+        )));
+        assert!(modal.body.iter().any(|item| matches!(
+            item,
+            phoecord_core::ModalItem::Entry { label, selected: false, action, .. }
+                if label == "Work" && action == "add:Work"
+        )));
+        assert!(h.written.is_empty());
     }
 
     #[test]

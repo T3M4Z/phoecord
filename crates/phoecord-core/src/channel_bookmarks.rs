@@ -1,0 +1,221 @@
+//! Channel bookmark settings and the actions of their group editor.
+
+use crate::client_link::ClientLink;
+
+pub const PLUGIN_ID: &str = "channel_tabs";
+pub const BOOKMARKS: &str = "bookmarks";
+pub const BOOKMARK_GROUPS: &str = "bookmarkGroups";
+pub const MAX_BOOKMARKS: usize = 96;
+const MAX_NAME: usize = 100;
+
+/// One bookmark.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bookmark {
+    /// The server; `None` for a direct message.
+    pub guild: Option<u64>,
+    pub channel: u64,
+    /// What the bar shows; the user may write another one in the settings.
+    pub name: String,
+}
+
+impl Bookmark {
+    /// Reads `<server or @me>/<channel>/<name>` or a Discord link with an optional `| label`.
+    /// Without a name the channel's ID is shown.
+    pub fn parse(text: &str) -> Option<Bookmark> {
+        let text = text.trim();
+        let (url, label) = text.split_once('|').unwrap_or((text, ""));
+        if let Some(link) = ClientLink::parse(url.trim()) {
+            return Some(Bookmark {
+                guild: link.guild,
+                channel: link.channel,
+                name: clean_name(label).unwrap_or_else(|| link.channel.to_string()),
+            });
+        }
+        let mut parts = text.splitn(3, '/');
+        let guild = match parts.next()?.trim() {
+            "@me" => None,
+            id => Some(id.parse().ok().filter(|id| *id != 0)?),
+        };
+        let channel: u64 = parts.next()?.trim().parse().ok().filter(|id| *id != 0)?;
+        let name = parts.next().map(str::trim).filter(|n| !n.is_empty());
+        Some(Bookmark {
+            guild,
+            channel,
+            name: name.map_or_else(|| channel.to_string(), str::to_owned),
+        })
+    }
+
+    fn place(&self) -> String {
+        let guild = self.guild.map_or_else(|| "@me".into(), |g| g.to_string());
+        format!("{guild}/{}", self.channel)
+    }
+
+    /// As the setting keeps it.
+    pub fn text(&self) -> String {
+        format!("{}/{}", self.place(), self.name)
+    }
+
+    /// The link that opens it.
+    pub fn link(&self) -> String {
+        format!("https://discord.com/channels/{}", self.place())
+    }
+}
+
+/// Reads a channel ID or a Discord link in a bookmark group's member list.
+pub fn group_channel(text: &str) -> Option<u64> {
+    let text = text.trim();
+    if let Some(link) = ClientLink::parse(text) {
+        return Some(link.channel);
+    }
+    text.parse().ok().filter(|id| *id != 0)
+}
+
+/// The bookmarks of a `bookmarks` setting's texts: what does not read as one is left out, and so
+/// is a channel that is there twice.
+pub fn bookmarks_of<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<Bookmark> {
+    let mut all: Vec<Bookmark> = Vec::new();
+    for one in texts.into_iter().filter_map(Bookmark::parse) {
+        if all.len() < MAX_BOOKMARKS && all.iter().all(|b| b.channel != one.channel) {
+            all.push(one);
+        }
+    }
+    all
+}
+
+/// One line of at most [`MAX_NAME`] characters.
+pub fn clean_name(name: &str) -> Option<String> {
+    let line: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(MAX_NAME)
+        .collect();
+    let line = line.trim();
+    (!line.is_empty()).then(|| line.to_owned())
+}
+
+pub const MAX_GROUPS: usize = 32;
+pub const EDIT_GROUPS: &str = "bookmark_groups_editor";
+pub const EDIT_FAILED: &str = "group-edit-failed";
+pub const GROUPS_ALIAS: &str = "bookmark_groups";
+const EDITOR: &str = "channel-tabs-groups:";
+
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct BookmarkGroup {
+    pub name: String,
+    pub channels: Vec<u64>,
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 96 && !name.chars().any(char::is_control)
+}
+
+fn indexed_groups<'a>(
+    rows: impl IntoIterator<Item = &'a str>,
+) -> Vec<(usize, &'a str, BookmarkGroup)> {
+    let mut groups: Vec<(usize, &str, BookmarkGroup)> = Vec::new();
+    for (index, row) in rows.into_iter().enumerate() {
+        let Some((name, members)) = row.rsplit_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        if !valid_name(name) || groups.iter().any(|(_, _, group)| group.name == name) {
+            continue;
+        }
+        let mut channels = Vec::new();
+        for id in members.split(',').filter_map(group_channel) {
+            if !channels.contains(&id) {
+                channels.push(id);
+                if channels.len() == MAX_BOOKMARKS {
+                    break;
+                }
+            }
+        }
+        groups.push((
+            index,
+            members,
+            BookmarkGroup {
+                name: name.into(),
+                channels,
+            },
+        ));
+        if groups.len() == MAX_GROUPS {
+            break;
+        }
+    }
+    groups
+}
+
+pub fn groups_of<'a>(rows: impl IntoIterator<Item = &'a str>) -> Vec<BookmarkGroup> {
+    indexed_groups(rows)
+        .into_iter()
+        .map(|(_, _, group)| group)
+        .collect()
+}
+
+pub struct GroupEdit<'a> {
+    pub channel: u64,
+    group: &'a str,
+    include: bool,
+}
+
+pub fn group_modal_id(channel: u64) -> String {
+    format!("{EDITOR}{channel}")
+}
+
+pub fn modal_channel(modal: &str) -> Option<u64> {
+    modal
+        .strip_prefix(EDITOR)?
+        .parse()
+        .ok()
+        .filter(|id| *id != 0)
+}
+
+impl<'a> GroupEdit<'a> {
+    pub fn from_action(modal: &str, action: &'a str) -> Option<Self> {
+        let channel = modal_channel(modal)?;
+        let (mode, group) = action.split_once(':')?;
+        if !valid_name(group) {
+            return None;
+        }
+        let include = match mode {
+            "add" => true,
+            "remove" => false,
+            _ => return None,
+        };
+        Some(Self {
+            channel,
+            group,
+            include,
+        })
+    }
+
+    /// Replace only the named row. Repeating an add or removal leaves the row as it is.
+    pub fn replacement<'b>(
+        &self,
+        rows: impl IntoIterator<Item = &'b str>,
+    ) -> Result<Option<(usize, String)>, &'static str> {
+        let (index, raw, current) = indexed_groups(rows)
+            .into_iter()
+            .find(|(_, _, group)| group.name == self.group)
+            .ok_or("the bookmark group no longer exists")?;
+        if current.channels.contains(&self.channel) == self.include {
+            return Ok(None);
+        }
+        if self.include && current.channels.len() >= MAX_BOOKMARKS {
+            return Err("the bookmark group is full");
+        }
+        let mut members: Vec<String> = raw
+            .split(',')
+            .map(str::trim)
+            .filter(|text| !text.is_empty() && group_channel(text) != Some(self.channel))
+            .map(str::to_owned)
+            .collect();
+        if self.include {
+            members.push(self.channel.to_string());
+        }
+        Ok(Some((
+            index,
+            format!("{} = {}", current.name, members.join(", ")),
+        )))
+    }
+}
