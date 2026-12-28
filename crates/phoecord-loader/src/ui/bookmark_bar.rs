@@ -5,14 +5,12 @@
 //! height. It is drawn with the title bar, before the body, so Discord's windows and menus lie
 //! over it.
 //!
-//! A button's click goes to the plugin as a title bar entry of its own
-//! (`phoecord_plugins::channel_tabs::entry_of`); the plugin opens the channel. The first button
+//! A bookmark's click goes to the plugin with the bookmark's channel ID. The first button
 //! keeps the channel on screen, or takes it out: a filled star says it is a bookmark.
 
 use crate::ui::kit::{Node, Press, Tone};
 use phoecord_plugins::channel_tabs::{
-    BAR, BOOKMARK_GROUPS, BOOKMARKS, Bookmark, MAX_BOOKMARKS, PLUGIN_ID, TOGGLE, bookmarks_of,
-    entry_of,
+    BAR, BOOKMARK_GROUPS, BOOKMARKS, Bookmark, MAX_BOOKMARKS, PLUGIN_ID, bookmarks_of,
 };
 use phoecord_transport::config::{Config, snake_of};
 use std::path::PathBuf;
@@ -37,6 +35,8 @@ pub fn css() -> String {
 const LABEL: usize = 18;
 const MAX_GROUPS: usize = 32;
 const GROUP_KEYS: usize = MAX_BOOKMARKS + 1;
+/// One range of keys for a loaded bar, including its star and group buttons.
+pub const CLICK_SLOTS: usize = GROUP_KEYS + MAX_GROUPS;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 struct Group {
@@ -82,8 +82,10 @@ impl Bar {
         self.bookmarks.iter().enumerate().collect()
     }
 
-    pub fn can_press(&self, key: usize, selected: Option<&str>) -> bool {
-        key == 0 || self.visible(selected).iter().any(|(i, _)| i + 1 == key)
+    pub fn channel_at(&self, key: usize, selected: Option<&str>) -> Option<u64> {
+        self.visible(selected)
+            .into_iter()
+            .find_map(|(i, b)| (i + 1 == key).then_some(b.channel))
     }
 }
 
@@ -190,15 +192,6 @@ pub fn nodes(bar: &Bar, selected: Option<&str>, shown: Option<u64>, first: usize
                 .map(|(i, b)| button(label(&b.name), tone(b), i + 1)),
         )
         .collect()
-}
-
-/// The title bar entry of the button `key` places after the star.
-pub fn entry(key: usize) -> Option<String> {
-    match key {
-        0 => Some(TOGGLE.to_owned()),
-        1..=MAX_BOOKMARKS => Some(entry_of(key - 1)),
-        _ => None,
-    }
 }
 
 /// When the file was written, and the bar it had.
@@ -322,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn each_button_has_a_key_and_an_entry_of_its_own() {
+    fn each_button_has_a_key_and_each_bookmark_has_a_channel() {
         let bar = ungrouped(&["1/2/a", "1/3/b"]);
         let nodes = nodes(&bar, None, None, 40);
         let keys: Vec<usize> = nodes
@@ -331,10 +324,10 @@ mod tests {
             .map(|p| p.key)
             .collect();
         assert_eq!(keys, [40, 41, 42]);
-        assert_eq!(entry(0).as_deref(), Some(TOGGLE));
-        assert_eq!(entry(1), Some(entry_of(0)));
-        assert_eq!(entry(MAX_BOOKMARKS), Some(entry_of(MAX_BOOKMARKS - 1)));
-        assert_eq!(entry(MAX_BOOKMARKS + 1), None);
+        assert_eq!(bar.channel_at(0, None), None);
+        assert_eq!(bar.channel_at(1, None), Some(2));
+        assert_eq!(bar.channel_at(2, None), Some(3));
+        assert_eq!(bar.channel_at(3, None), None);
     }
 
     #[test]
@@ -360,7 +353,7 @@ mod tests {
         assert_eq!(keys(Some("Work")), [0, GROUP_KEYS, GROUP_KEYS + 1, 2, 1]);
         assert_eq!(keys(Some("DMs")), [0, GROUP_KEYS, GROUP_KEYS + 1, 3]);
         assert_eq!(keys(None), [0, GROUP_KEYS, GROUP_KEYS + 1, 1, 2, 3]);
-        assert!(bar.can_press(3, Some("DMs")));
-        assert!(!bar.can_press(1, Some("DMs")));
+        assert_eq!(bar.channel_at(3, Some("DMs")), Some(4));
+        assert_eq!(bar.channel_at(1, Some("DMs")), None);
     }
 }

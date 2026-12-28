@@ -58,6 +58,8 @@ const PANELS_KEY: usize = MAX_BUTTONS;
 
 /// The click key of the bookmark bar's first button; its others follow.
 const BOOKMARK_KEYS: usize = PANELS_KEY + 1;
+// Keep bookmark keys inside this surface's reserved click range.
+const BOOKMARK_GENERATIONS: usize = ((1 << 20) - BOOKMARK_KEYS) / bookmark_bar::CLICK_SLOTS;
 
 /// How often the buttons are asked for, and the title bar rendered again.
 const REFRESH: Duration = Duration::from_secs(3);
@@ -170,6 +172,13 @@ pub type Shown = fn() -> Option<u64>;
 struct BookmarkState {
     bar: Option<bookmark_bar::Bar>,
     selected_group: Option<String>,
+    generation: usize,
+}
+
+impl BookmarkState {
+    fn key_offset(&self) -> usize {
+        self.generation * bookmark_bar::CLICK_SLOTS
+    }
 }
 
 /// What the buttons read and do.
@@ -280,6 +289,9 @@ impl TitleButtons {
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         let new = kept.bar != bar;
+        if new {
+            kept.generation = (kept.generation + 1) % BOOKMARK_GENERATIONS;
+        }
         if kept
             .selected_group
             .as_deref()
@@ -363,19 +375,26 @@ impl TitleButtons {
                 bar,
                 state.selected_group.as_deref(),
                 (self.shown)(),
-                BOOKMARK_KEYS,
+                BOOKMARK_KEYS + state.key_offset(),
             )
         })
     }
 
     /// Group buttons filter this bar locally. The plugin handles the star and the channel links.
     fn press_bookmark(self: &Arc<Self>, key: usize) {
-        {
+        let (entry, channel_id) = {
             let mut state = self
                 .bookmarks
                 .write()
                 .unwrap_or_else(PoisonError::into_inner);
             let Some(bar) = state.bar.as_ref() else {
+                return;
+            };
+            // A reload can precede repainting the buttons. Ignore clicks from the older bar.
+            let Some(key) = key
+                .checked_sub(state.key_offset())
+                .filter(|key| *key < bookmark_bar::CLICK_SLOTS)
+            else {
                 return;
             };
             if let Some(group) = bar.group_at(key) {
@@ -387,22 +406,25 @@ impl TitleButtons {
                 }
                 return;
             }
-            if !bar.can_press(key, state.selected_group.as_deref()) {
-                return;
+            if key == 0 {
+                (channel_tabs::TOGGLE, (self.shown)())
+            } else {
+                let Some(channel) = bar.channel_at(key, state.selected_group.as_deref()) else {
+                    return;
+                };
+                (channel_tabs::OPEN_BOOKMARK, Some(channel))
             }
-        }
-        let (Some(entry), Some(sink)) = (bookmark_bar::entry(key), self.sink.clone()) else {
+        };
+        let Some(sink) = self.sink.clone() else {
             return;
         };
-        let click = MenuClick::TitleBar {
-            channel_id: (self.shown)(),
-        };
+        let click = MenuClick::TitleBar { channel_id };
         let me = self.clone();
         // The plugin may ask Discord for the channel's name: never on the UI thread.
         let _ = std::thread::Builder::new()
             .name("phoecord-bookmark".into())
             .spawn(move || {
-                sink.click(channel_tabs::PLUGIN_ID, &entry, click);
+                sink.click(channel_tabs::PLUGIN_ID, entry, click);
                 let (wait, times) = AFTER_CLICK;
                 for _ in 0..times {
                     if me.read_bookmarks() {
@@ -973,7 +995,7 @@ mod tests {
         std::fs::write(&path, text).unwrap();
         let (tx, rx) = mpsc::channel();
         let sink: Arc<dyn MenuSink> = Arc::new(Spy(Mutex::new(tx)));
-        let config = bookmark_bar::Follower::of(path);
+        let config = bookmark_bar::Follower::of(path.clone());
         let buttons = TitleButtons::with(Some(sink), || Some(9), config, None);
         buttons.refresh();
         assert_eq!(
@@ -984,28 +1006,66 @@ mod tests {
         let at = buttons.place();
         assert!(!at.from_left, "Discord's tabs are on the left");
         assert!(TitleButtons::new(None, || None).place().from_left);
-        let pressed = [
-            (BOOKMARK_KEYS, channel_tabs::TOGGLE.to_owned()),
-            (BOOKMARK_KEYS + 1, channel_tabs::entry_of(0)),
-        ];
-        for (key, id) in pressed {
+        let keys: Vec<_> = buttons
+            .bookmark_nodes()
+            .iter()
+            .flat_map(Node::presses)
+            .map(|press| press.key)
+            .collect();
+        let (star, group, channel, dm) = (keys[0], keys[1], keys[2], keys[3]);
+        for (key, id, channel_id) in [
+            (star, channel_tabs::TOGGLE, Some(9)),
+            (channel, channel_tabs::OPEN_BOOKMARK, Some(2)),
+        ] {
             buttons.press(key);
-            let (plugin, entry, _) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-            assert_eq!((plugin.as_str(), entry), (channel_tabs::PLUGIN_ID, id));
+            let (plugin, entry, click) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(
+                (plugin.as_str(), entry.as_str()),
+                (channel_tabs::PLUGIN_ID, id)
+            );
+            assert_eq!(click, MenuClick::TitleBar { channel_id });
         }
-        let group = buttons.bookmark_nodes()[1].presses()[0].key;
         buttons.press(group);
         assert_eq!(buttons.bookmark_nodes().len(), 3);
-        buttons.press(BOOKMARK_KEYS + 1);
-        buttons.press(BOOKMARK_KEYS + 2);
-        let (plugin, entry, _) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        buttons.press(channel);
+        buttons.press(dm);
+        let (plugin, entry, click) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(
-            (plugin.as_str(), entry),
-            (channel_tabs::PLUGIN_ID, channel_tabs::entry_of(1))
+            (plugin.as_str(), entry.as_str(), click),
+            (
+                channel_tabs::PLUGIN_ID,
+                channel_tabs::OPEN_BOOKMARK,
+                MenuClick::TitleBar {
+                    channel_id: Some(3)
+                }
+            )
         );
         buttons.press(group);
         assert_eq!(buttons.bookmark_nodes().len(), 4);
-        buttons.press(BOOKMARK_KEYS + 3);
+
+        // The channel moved to the other position. An event from the old draw cannot open the DM.
+        std::fs::write(
+            &path,
+            text.replace(r#"["1/2/a", "@me/3/b"]"#, r#"["@me/3/b", "1/2/a"]"#),
+        )
+        .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000))
+            .unwrap();
+        buttons.refresh();
+        buttons.press(channel);
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+        let updated_channel = buttons.bookmark_nodes()[3].presses()[0].key;
+        buttons.press(updated_channel);
+        let (_, _, click) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            click,
+            MenuClick::TitleBar {
+                channel_id: Some(2)
+            }
+        );
     }
 }

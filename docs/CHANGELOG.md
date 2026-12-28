@@ -9,6 +9,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - ChannelTabs can filter the bookmark bar by named groups. Each group lists channel IDs in display order. The bar supports up to 96 bookmarks.
 - When migrating RC18 bookmarks, each parent group includes its subgroups' bookmarks in their original order.
 
+### Fixed
+
+- ChannelTabs opens bookmarks by channel ID. When bookmark settings reload, clicks on the previous bar are ignored until the updated bar is drawn.
+
 ## [1.6.12] - 2026-12-28
 
 ### Added

@@ -14,7 +14,7 @@
 //! bookmark: `<server or @me>/<channel>/<name>` ([`Bookmark`]). "Bookmark" in a channel's menu adds
 //! the channel or takes it out; the bar's first button does the same for the channel on screen, a
 //! direct message too. The loader draws the bar under the tabs; a click on a bookmark comes back
-//! as the title bar entry [`entry_of`] its place and opens the channel with
+//! as the title bar entry [`OPEN_BOOKMARK`] with the bookmark's channel ID and opens it with
 //! `Host::open_link_in_client`.
 //!
 //! `[plugins.channel_tabs]`, off by default; `bookmarkBar`, on; `bookmarks` and
@@ -49,7 +49,9 @@ const MAX_NAME: usize = 100;
 const MENU: &str = "bookmark";
 /// The bar's button for the channel on screen.
 pub const TOGGLE: &str = "bookmark_shown";
-/// The title bar entries of the bookmarks, by place.
+/// The title bar action whose channel ID identifies the bookmark to open.
+pub const OPEN_BOOKMARK: &str = "bookmark_open";
+/// Older loaders send the bookmark's position in their title bar entry.
 const OPEN: &str = "bookmark_";
 
 /// The title bar entry a click on the bookmark at `index` is delivered as.
@@ -183,11 +185,10 @@ fn toggle(host: &mut dyn Host, channel: u64, guild: Option<u64>) {
     }
 }
 
-fn open(host: &mut dyn Host, index: usize) {
-    let Some(one) = bookmarks(host).into_iter().nth(index) else {
-        return;
-    };
-    if let Err(e) = host.open_link_in_client(&one.link()) {
+fn open(host: &mut dyn Host, bookmark: Option<Bookmark>) {
+    if let Some(bookmark) = bookmark
+        && let Err(e) = host.open_link_in_client(&bookmark.link())
+    {
         say(host, "channel_tabs-not-opened", &[("error", &e)]);
     }
 }
@@ -253,6 +254,7 @@ impl ChannelTabs {
                 .with_icon("Pin")
                 .in_menu(MenuKind::Channel),
             MenuEntry::new(TOGGLE, "channel_tabs-bookmark").in_menu(MenuKind::TitleBar),
+            MenuEntry::new(OPEN_BOOKMARK, "channel_tabs-bookmark").in_menu(MenuKind::TitleBar),
         ];
         m.menu.extend((0..MAX_BOOKMARKS).map(|i| {
             MenuEntry::new(entry_of(i), "channel_tabs-bookmark").in_menu(MenuKind::TitleBar)
@@ -339,9 +341,14 @@ impl Plugin for ChannelTabs {
                         toggle(host, channel, guild);
                     }
                     (TOGGLE, None) => say(host, "channel_tabs-no-channel", &[]),
+                    (OPEN_BOOKMARK, Some(channel)) => {
+                        let bookmark = bookmarks(host).into_iter().find(|b| b.channel == channel);
+                        open(host, bookmark);
+                    }
                     _ => {
                         if let Some(index) = index_of(entry) {
-                            open(host, index);
+                            let bookmark = bookmarks(host).into_iter().nth(index);
+                            open(host, bookmark);
                         }
                     }
                 }
@@ -545,11 +552,27 @@ mod tests {
     #[test]
     fn every_place_has_its_entry() {
         let p = ChannelTabs::new();
+        assert!(p.manifest().menu.iter().any(|e| e.id == OPEN_BOOKMARK));
         for i in 0..MAX_BOOKMARKS {
             let entry = entry_of(i);
             assert_eq!(index_of(&entry), Some(i));
             assert!(p.manifest().menu.iter().any(|e| e.id == entry));
         }
         assert_eq!(index_of(TOGGLE), None);
+    }
+
+    #[test]
+    fn a_channel_click_survives_reordering_and_ignores_removed_bookmarks() {
+        let mut h = Rec::default().with(BOOKMARKS, kept(&["@me/3/b", "1/2/a"]));
+        click(&mut h, OPEN_BOOKMARK, Some(2));
+        click(&mut h, OPEN_BOOKMARK, Some(3));
+        h = h.with(BOOKMARKS, kept(&["@me/3/b"]));
+        click(&mut h, OPEN_BOOKMARK, Some(2));
+        click(&mut h, OPEN_BOOKMARK, None);
+        let urls: Vec<_> = h.client_links.iter().map(|link| link.app_url()).collect();
+        assert_eq!(
+            urls,
+            ["discord://-/channels/1/2", "discord://-/channels/@me/3"]
+        );
     }
 }
