@@ -185,6 +185,14 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ inputs.windows-only && '0' || '1' }}
+      - name: Confirm the upstream base before packaging
+        if: inputs.windows-only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check_channel_tabs_base.sh
       - uses: ./.github/actions/rust-on-fast-disk
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/download-artifact@v8

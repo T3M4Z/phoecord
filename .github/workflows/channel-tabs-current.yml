@@ -10,6 +10,7 @@ on:
       - 'Cargo.*'
       - 'crates/**'
       - 'scripts/package/**'
+      - 'scripts/check_channel_tabs_base.sh'
       - 'scripts/*migrate_channel_tabs_rc18.py'
 
 permissions:
@@ -31,16 +32,7 @@ jobs:
       - name: Check the latest stable tag
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          tag=$(gh api repos/Nanda070/phoecord/releases/latest --jq .tag_name)
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          git fetch --no-tags https://github.com/Nanda070/phoecord.git "refs/tags/$tag"
-          upstream=$(git rev-parse 'FETCH_HEAD^{commit}')
-          if ! git merge-base --is-ancestor "$upstream" HEAD; then
-            echo "::error::Update this branch to upstream PhoeCord $tag ($upstream) before packaging."
-            exit 1
-          fi
-          echo "Based on upstream PhoeCord $tag ($upstream)."
+        run: bash scripts/check_channel_tabs_base.sh
       - name: Test RC18 bookmark migration
         run: python3 -B scripts/test_migrate_channel_tabs_rc18.py
 
