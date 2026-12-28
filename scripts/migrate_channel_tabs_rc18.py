@@ -9,7 +9,8 @@ import tomllib
 
 
 MAX_BOOKMARKS = 96
-MAX_GROUPS = 32
+MAX_GROUPS = 64
+MAX_RC18_GROUPS = 32
 MAX_EXPORT_BYTES = 768 * 1024
 # Limits of PhoeCord's plugin-list importer (phoecord-installer/src/plugin_list.rs).
 MAX_IMPORT_BYTES = 1 << 20
@@ -135,8 +136,8 @@ def convert(session, existing, include_tabs, start_with_tabs=False, *, include_s
 
     favorites = session.get("favorites", [])
     folders = session.get("groups", [])
-    if len(folders) > MAX_GROUPS:
-        raise ValueError(f"The RC18 session exceeds the bar's capacity of {MAX_GROUPS} groups.")
+    if len(folders) > MAX_RC18_GROUPS:
+        raise ValueError(f"The RC18 session exceeds its limit of {MAX_RC18_GROUPS} groups.")
     visited = set()
     flattened = []
 

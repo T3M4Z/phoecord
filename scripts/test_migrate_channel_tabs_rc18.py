@@ -11,7 +11,7 @@ import time
 import tomllib
 import unittest
 
-from migrate_channel_tabs_rc18 import convert, import_values, MAX_BOOKMARKS, MAX_GROUPS
+from migrate_channel_tabs_rc18 import convert, import_values, MAX_BOOKMARKS, MAX_GROUPS, MAX_RC18_GROUPS
 
 
 PHOECORD_CLI = os.environ.get("PHOECORD_TEST_CLI")
@@ -182,6 +182,27 @@ class Migration(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "Invalid group reference"):
             convert(session, {}, False)
+
+    def test_import_shelves_and_tabs_alongside_all_rc18_groups(self):
+        workspaces = [
+            {"style": {"name": f"Workspace {i + 1}"},
+             "tabs": [{"route": {"guild": 1, "channel": 100 + i}}]}
+            for i in range(12)
+        ]
+        session = {
+            "version": 9,
+            "desk": workspaces[0]["style"],
+            "tabs": workspaces[0]["tabs"],
+            "others": workspaces[1:],
+            "favorites": [{"guild": 1, "channel": i + 2} for i in range(MAX_RC18_GROUPS)],
+            "groups": [{"name": f"Group {i + 1}", "members": [{"Bookmark": i}]}
+                       for i in range(MAX_RC18_GROUPS)],
+            "local": [[{"Group": i}, i] for i in range(len(workspaces))],
+        }
+        settings = convert(session, {}, True, include_shelves=True)
+        self.assertEqual(len(settings["bookmarkGroups"]), MAX_RC18_GROUPS + 2 * len(workspaces) + 1)
+        self.assertIn("Bookmarks / Workspace 12 = 13", settings["bookmarkGroups"])
+        self.assertIn("Workspace 12 = 111", settings["bookmarkGroups"])
 
     @unittest.skipUnless(PHOECORD_CLI, "set PHOECORD_TEST_CLI to test the real importer")
     def test_import_the_converted_file_with_phoecord(self):

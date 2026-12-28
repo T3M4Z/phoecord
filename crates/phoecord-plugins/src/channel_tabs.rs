@@ -567,6 +567,24 @@ mod tests {
     }
 
     #[test]
+    fn the_bookmark_group_editor_accepts_the_full_group_capacity() {
+        use phoecord_core::channel_bookmarks::MAX_GROUPS;
+
+        let rows: Vec<Val> = (1..=MAX_GROUPS)
+            .map(|index| Val::Str(format!("Group {index} = 3")))
+            .collect();
+        let mut h = Rec::default()
+            .with(BOOKMARKS, kept(&["@me/3/Friend"]))
+            .with(BOOKMARK_GROUPS, Val::List(rows));
+        h.draws_modals = true;
+        click(&mut h, EDIT_GROUPS, Some(3));
+        let modal = &h.modals[0];
+        modal.check().unwrap();
+        assert_eq!(modal.item_actions().len(), MAX_GROUPS);
+        assert!(modal.buttons.iter().all(|button| button.id != CREATE_GROUP));
+    }
+
+    #[test]
     fn every_place_has_its_entry() {
         let p = ChannelTabs::new();
         assert!(p.manifest().menu.iter().any(|e| e.id == OPEN_BOOKMARK));

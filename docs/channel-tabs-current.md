@@ -19,7 +19,7 @@ bookmarkGroups = ["Work = https://discord.com/channels/101/202, 201", "Direct me
 bookmarkGroupOnStart = "Work"
 ```
 
-The config supports up to 96 bookmarks and 32 groups. Membership follows the channel ID, so editing a bookmark name or moving it in the main list preserves its membership. A newly starred bookmark appears in the full list and joins a group when its ID is added to that group's setting.
+The config supports up to 96 bookmarks and 64 groups. Membership follows the channel ID, so editing a bookmark name or moving it in the main list preserves its membership. A newly starred bookmark appears in the full list and joins a group when its ID is added to that group's setting.
 
 To change a channel or DM's groups from the bar, star it and click **Bookmark groups**. Click a group in the editor to add or remove the current bookmark. To make a group containing this bookmark, enter a name and click **Create group**.
 

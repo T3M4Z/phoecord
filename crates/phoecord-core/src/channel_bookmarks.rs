@@ -93,7 +93,7 @@ pub fn clean_name(name: &str) -> Option<String> {
     (!line.is_empty()).then(|| line.to_owned())
 }
 
-pub const MAX_GROUPS: usize = 32;
+pub const MAX_GROUPS: usize = 64;
 pub const EDIT_GROUPS: &str = "bookmark_groups_editor";
 pub const EDIT_FAILED: &str = "group-edit-failed";
 pub const NEW_GROUP_NAME: &str = "new-group-name";
