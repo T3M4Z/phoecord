@@ -18,6 +18,26 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - ChannelTabs opens bookmarks by channel ID. When bookmark settings reload, clicks on the previous bar are ignored until the updated bar is drawn.
 - The scrolling ChannelTabs bookmark bar shows the full names of groups, so imported subgroups with the same parent remain distinguishable.
 
+## [1.6.13] - 2026-12-28
+
+### Added
+
+- **Translate**: "Translate new messages here" in the menu of a channel or a DM translates the new messages of that chat by itself while it is on screen (#1582). It is off everywhere at first, asks once before the first chat because all new text of the chat goes to Google, and the window of the languages lists the chats it is on for. Your own messages, messages in your language and messages without words stay as they are. Not seen live yet.
+- **FontLoader** (`font_loader`, off by default, Equicord port): load Google Fonts into Phoenix's interface and code block font slots from PhoeCord's Fonts settings page without restarting Discord. Downloads SFNT `.ttf`/`.otf` files into `<data>/plugins/font_loader/fonts/` on search or apply (no previews, cache-hit reapply on `READY`), working over both proxy (`fonts.sub`/`fonts.push`) and in-process transports. Not seen live yet.
+
+### Changed
+
+- StickerServerIcons, FixCodeblockGap and ValidReply are on by default: they only repair mistakes of Discord's own (empty server icons in the sticker picker, an empty line under code blocks, "Message could not be loaded" in replies). They come on for everybody who never touched their switch; who switched one off, or all plugins, keeps it off. ValidReply asks Discord for the missing message.
+- Terms of use, version 2: they say which sites PhoeCord contacts and which plugins send data to other services, what the bypass and Flow do, and that plugins from outside run only in the sandbox. The PhoeCord window and `phoecord setup` ask you to accept them once more; Discord itself opens as before.
+- Setup window, Bypass tab: after a call that did not connect, Voice no longer says only "Blocked" while everything else works. It says that PhoeCord is trying another way and to join the call again.
+
+### Fixed
+
+- The hint over PhoeCord's buttons at the message box, those of catalog plugins too, was cut off while the box had one line. It now shows to the left of the button, where there is always room, and is as wide as its text. Not seen live yet.
+- Themes made in the editor (since 1.6.7), also a built-in theme saved unchanged: a profile with Nitro colours is darkened again under its text, as with the built-in themes. Save the theme once more to get it. Not seen live yet.
+- Updates: opening the PhoeCord window, or a start of its background proxy, no longer installs a waiting update while Discord is open, which stopped PhoeCord's proxy under it. The update goes in once Discord is closed, or with "Update to X" in the window.
+- Turkish, Spanish, Polish and Indonesian: the strings that still showed in English are translated, among them the Catalog's source screens in Discord. In Russian, MessageLogger's setting names its history link as the message shows it.
+
 ## [1.6.12] - 2026-12-28
 
 ### Added

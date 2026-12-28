@@ -14,7 +14,7 @@ export const PAGE: TPage = {
     "config.toml dosyasının bütün anahtarları ve varsayılanları. Nadiren gerekir: neredeyse hepsinin pencerede veya Discord'da bir anahtarı vardır.",
   ],
   description: [
-    "Every key of PhoeCord's config.toml with defaults: language, proxy, Phoenix, updates, bypass, themes, background, plugin sections and environment variables.",
+    "Every key of PhoeCord's config.toml with defaults: language, proxy, Phoenix, updates, bypass, themes, background, plugin sources and sections and environment variables.",
     "Все ключи config.toml в PhoeCord и значения по умолчанию: язык, прокси, Phoenix, обновления, обход, темы, фон, разделы плагинов и переменные среды.",
     "PhoeCord config.toml dosyasının bütün anahtarları ve varsayılanları: dil, proxy, Phoenix, güncellemeler, engel aşma, temalar, arka plan, eklentiler.",
   ],
@@ -40,7 +40,7 @@ export const PAGE: TPage = {
       blocks: [
         { table: { head: HEAD, rows: [
           ["`listen`", "`\"127.0.0.1:18463\"`", ["Where the local proxy listens. Keep `127.0.0.1`; change the number if another program has it", "Где слушает локальный прокси. Оставьте `127.0.0.1`, а число поменяйте, если порт занят другой программой", "Yerel proxy'nin dinlediği yer. `127.0.0.1` kalsın; başka bir program kullanıyorsa sayıyı değiştir"]],
-          ["`language`", EMPTY, ["`en`, `ru`, `pl`, `es` or `tr`; not set means the system's language", "`en`, `ru`, `pl`, `es` или `tr`; если не задан, язык системы", "`en`, `ru`, `pl`, `es` veya `tr`; ayarlı değilse sistemin dili"]],
+          ["`language`", EMPTY, ["`en`, `ru`, `pl`, `es`, `tr` or `id`; not set means the system's language", "`en`, `ru`, `pl`, `es`, `tr` или `id`; если не задан, язык системы", "`en`, `ru`, `pl`, `es`, `tr` veya `id`; ayarlı değilse sistemin dili"]],
           ["`upstream`", EMPTY, ["Sends PhoeCord's connections through another proxy: `socks5://host:port`, `socks5h://host:port` or `http://host:port`. No user name or password in it. The update check does not use it", "Ведёт соединения PhoeCord через другой прокси: `socks5://host:port`, `socks5h://host:port` или `http://host:port`. Без имени и пароля. Проверка обновлений его не использует", "PhoeCord'un bağlantılarını başka bir proxy'den geçirir: `socks5://host:port`, `socks5h://host:port` veya `http://host:port`. İçinde kullanıcı adı veya parola olmaz. Güncelleme denetimi bunu kullanmaz"]],
           ["`intercept`", ["Discord's API and Gateway hosts", "адреса API и Gateway в Discord", "Discord'un API ve Gateway adresleri"], ["The hosts whose traffic PhoeCord opens. Everything else passes through untouched. Leave it alone", "Адреса, трафик которых PhoeCord открывает. Остальное проходит нетронутым. Лучше не менять", "PhoeCord'un trafiğini açtığı adresler. Gerisi dokunulmadan geçer. Değiştirme"]],
           ["`clients`", "`[]`", ["Folders of Discords installed in unusual places; the window's **{gui-choose-folder}** writes it", "Папки Discord, установленных в необычных местах; их записывает кнопка **{gui-choose-folder}** в окне", "Alışılmadık yerlere kurulmuş Discord'ların klasörleri; penceredeki **{gui-choose-folder}** yazar"]],
@@ -76,7 +76,7 @@ export const PAGE: TPage = {
           ["`[looks] quick_css`", "`true`", ["Uses the rules in `quick.css`", "Использует правила из `quick.css`", "`quick.css` içindeki kuralları kullanır"]],
           ["`[looks] icon_pack`", EMPTY, ["The id of the icon pack in use", "id включённого набора иконок", "Kullanılan simge paketinin id'si"]],
           ["`[theme_schedule] mode`", "`\"off\"`", ["`off`, `time` or `system` (Windows)", "`off`, `time` или `system` (Windows)", "`off`, `time` veya `system` (Windows)"]],
-          [["`[theme_schedule] day`, `night`", "`[theme_schedule] day`, `night`", "`[theme_schedule] day`, `night`"], EMPTY, ["The two themes", "Две темы", "İki tema"]],
+          ["`[theme_schedule] day`, `night`", "`\"light\"`, `\"default\"`", ["The two themes", "Две темы", "İki tema"]],
           ["`[theme_schedule] day_from`", "`\"07:00\"`", ["When the day theme starts", "Когда включается дневная тема", "Gündüz temasının başladığı saat"]],
           ["`[theme_schedule] night_from`", "`\"20:00\"`", ["When the night theme starts", "Когда включается ночная тема", "Gece temasının başladığı saat"]],
           ["`[background_effect] effect`", "`\"theme\"`", ["`theme`, `none`, `gradient`, `waves`, `stars` or `aurora` (Windows)", "`theme`, `none`, `gradient`, `waves`, `stars` или `aurora` (Windows)", "`theme`, `none`, `gradient`, `waves`, `stars` veya `aurora` (Windows)"]],
@@ -97,6 +97,18 @@ export const PAGE: TPage = {
           ["`pick`", "`0`", ["Goes up when you press the button that looks for a method again", "Растёт, когда вы нажимаете кнопку нового поиска способа", "Yöntemi yeniden arayan düğmeye bastıkça artar"]],
         ] } },
         { p: ["More: [Blocked networks](/wiki/bypass).", "Подробнее: [Сети с блокировкой](/wiki/bypass).", "Daha fazlası: [Engelli ağlar](/wiki/bypass)."] },
+      ],
+    },
+    {
+      id: "config-catalog",
+      title: "[catalog]",
+      blocks: [
+        { p: [
+          "Plugin lists of your own, next to PhoeCord's catalog (since 1.6.8). One `[[catalog.sources]]` block for each: `link`, an `https://` address, and `name` if you want one. The window, Discord and `phoecord source add` write it. PhoeCord does not check these lists.",
+          "Свои списки плагинов рядом с каталогом PhoeCord (с 1.6.8). На каждый свой блок `[[catalog.sources]]`: `link`, адрес `https://`, и по желанию `name`. Его записывают окно, Discord и команда `phoecord source add`. PhoeCord эти списки не проверяет.",
+          "PhoeCord kataloğunun yanında kendi eklenti listelerin (1.6.8'den beri). Her biri için bir `[[catalog.sources]]` bloğu: `link`, yani bir `https://` adresi, ve istersen `name`. Bunu pencere, Discord ve `phoecord source add` yazar. PhoeCord bu listeleri denetlemez.",
+        ] },
+        { code: "[[catalog.sources]]\nlink = \"https://example.com/plugins.json\"\nname = \"friends\"" },
       ],
     },
     {

@@ -16,7 +16,7 @@
 //! On Windows the detour is the picture URL hook's ([`super::cdn`]), which AlwaysAnimate shares;
 //! Linux has no such hook, so it has its own here.
 //!
-//! `[plugins.sticker_server_icons]`, off by default, read once when the loader starts.
+//! `[plugins.sticker_server_icons]`, on by default since 1.6.13, read once when the loader starts.
 
 use super::abi::Memory;
 use std::ops::Range;

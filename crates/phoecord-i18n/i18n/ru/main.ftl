@@ -261,6 +261,7 @@ plugin-desc-no_system_badge = Без значка непрочитанных н�
 plugin-desc-plain_folder_icon = Свёрнутая папка рисуется значком открытой папки, в своём цвете, вместо маленьких иконок серверов (Phoenix, нужен перезапуск)
 plugin-desc-horizontal_server_list = Список серверов в ряд вдоль верхнего или нижнего края окна, а не слева (Phoenix, нужен перезапуск)
 plugin-desc-better_folders = Открытая папка серверов показывает свои серверы в отдельной колонке рядом со списком серверов (Phoenix, нужен перезапуск)
+plugin-desc-font_loader = Поиск в Google Fonts или точное название семейства для шрифта интерфейса и блоков кода (Phoenix)
 plugin-desc-sticker_server_icons = В выборе стикеров видны иконки серверов там, где Discord оставляет пустые места (Phoenix, нужен перезапуск)
 plugin-desc-mention_avatars = Аватар пользователя рядом с его @упоминанием в сообщениях (Phoenix, нужен перезапуск)
 plugin-desc-no_mosaic = Картинки сообщения друг под другом вместо сетки (Phoenix, нужен перезапуск)
@@ -1196,6 +1197,7 @@ phoenix-sidebar-experiments = Эксперименты
 phoenix-sidebar-sessions = Сеансы
 phoenix-sidebar-implicit = Неявные друзья
 phoenix-sidebar-quests = QuestMaster
+phoenix-sidebar-font-loader = FontLoader
 
 # Phoenix: что плагины добавляют в профиль (задача 2.3.14)
 phoenix-profile-connections = Интеграции
@@ -2091,6 +2093,7 @@ gui-bypass-health-works = Работает
 gui-bypass-health-blocked = Заблокировано
 gui-bypass-health-unknown = Ещё не проверено
 gui-bypass-health-voice-unknown = Станет известно, когда вы зайдёте в звонок
+gui-bypass-health-voice-again = Пробуем другой способ, зайдите в звонок ещё раз
 gui-bypass-health-newer = Неизвестно
 gui-bypass-step = Сейчас: { $step }
 gui-bypass-voice-step = Для голоса: { $step }

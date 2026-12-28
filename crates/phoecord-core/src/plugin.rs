@@ -27,6 +27,7 @@
 //! stable contract: plugins must not match on it.
 
 use crate::Val;
+use crate::fonts::FontUpdate;
 use crate::modal::Modal;
 
 /// Version of this contract. Plugins declare the version they were built for in their manifest.
@@ -1270,6 +1271,24 @@ pub trait Host {
     fn phoenix_message(&self, channel_id: u64, message_id: u64) -> Option<Val> {
         let _ = (channel_id, message_id);
         None
+    }
+    /// Whether the host already caches a font pack for `slug`.
+    /// Additive v1 method; not in the frozen WIT.
+    fn font_cache_has(&self, slug: &str) -> bool {
+        let _ = slug;
+        false
+    }
+    /// Apply main and monospace font overrides (`None` clears that slot to the active theme).
+    /// Additive v1 method; not in the frozen WIT.
+    fn apply_fonts(&mut self, update: FontUpdate) -> Result<(), String> {
+        let _ = update;
+        Err("Host::apply_fonts is not supported by this host".into())
+    }
+    /// The FontLoader enable counter as the engine last published it: the number and
+    /// whether it went on. The number rises on every toggle, so a plugin can tell a
+    /// re-enable from a repeated `READY`. `(0, false)` by default.
+    fn font_plugin_toggle(&self) -> (u64, bool) {
+        (0, false)
     }
 }
 

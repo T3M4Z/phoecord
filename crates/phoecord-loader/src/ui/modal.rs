@@ -167,8 +167,17 @@ impl Modals {
     pub fn open(&mut self, plugin: &str, modal: Modal) -> Result<(), String> {
         modal.check().map_err(|e| e.to_string())?;
         let mut replaced = None;
+        // A redraw under the same id keeps what the user typed only when the modal opts
+        // in (`keep_typed_on_redraw`): the field still shows it, and the next button has
+        // to say it again. Cloned, not taken, so the replaced modal still says its fields
+        // as it closes. Every other modal starts empty, so a plugin that redraws on
+        // `ModalClosed { Replaced }` sees its fields taken, not re-shown.
+        let mut kept_typed = HashMap::new();
         if let Some(at) = self.find(plugin, &modal.id) {
             replaced = Some(self.open[at].seq);
+            if modal.keep_typed_on_redraw {
+                kept_typed = self.open[at].typed.clone();
+            }
             self.finish(at, Some(CloseReason::Replaced));
         }
         let mine = self.open.iter().filter(|o| o.plugin == plugin).count();
@@ -199,7 +208,7 @@ impl Modals {
             seq,
             shown: false,
             field_keys,
-            typed: HashMap::new(),
+            typed: kept_typed,
         });
         self.version += 1;
         Ok(())
@@ -665,6 +674,47 @@ mod tests {
         // Another plugin's modal of the same id is its own.
         m.open("other", form("a")).unwrap();
         assert_eq!(m.len(), 2);
+    }
+
+    #[test]
+    fn a_redrawn_modal_keeps_what_the_user_typed() {
+        // A keep-open button redraws the modal under the same id; the field the user
+        // already typed into has to say its text again on the next button, not vanish.
+        // Only a modal that opts in (`keep_typed_on_redraw`, FontLoader's) does this.
+        let mut m = Modals::new();
+        m.open("raw", form("a").keep_typed_on_redraw()).unwrap();
+        let seq = m.top().unwrap().seq;
+        m.typed(seq, "note", "Roboto");
+        assert!(m.click(click_key(seq, Slot::Button(1))));
+        assert_eq!(
+            names(&m.take_outgoing()),
+            ["field note=Roboto", "action copy"]
+        );
+        // The redrawn modal has the text, and the next button says it again.
+        m.open("raw", form("a").keep_typed_on_redraw()).unwrap();
+        m.take_outgoing();
+        assert_eq!(m.top().unwrap().body[1].typed, "Roboto");
+        assert!(m.click(click_key(seq, Slot::Button(1))));
+        assert_eq!(
+            names(&m.take_outgoing()),
+            ["field note=Roboto", "action copy"]
+        );
+    }
+
+    #[test]
+    fn a_replaced_modal_without_the_opt_in_starts_empty() {
+        // The default: a modal replaced under the same id does not carry what was
+        // typed into it, so a plugin that redraws on `ModalClosed { Replaced }`
+        // (Edit Users) sees its fields taken, not re-shown forever.
+        let mut m = Modals::new();
+        m.open("edit_users", form("a")).unwrap();
+        let seq = m.top().unwrap().seq;
+        m.typed(seq, "note", "stale");
+        m.open("edit_users", form("a")).unwrap();
+        m.take_outgoing();
+        assert_eq!(m.top().unwrap().body[1].typed, "");
+        assert!(m.click(click_key(seq, Slot::Button(1))));
+        assert_eq!(names(&m.take_outgoing()), ["action copy"]);
     }
 
     #[test]

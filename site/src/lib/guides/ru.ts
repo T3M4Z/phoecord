@@ -52,7 +52,7 @@ export const ru: Guide[] = [
           { p: "Это короткий список. Все плагины с настройками есть на странице [Плагины](/ru/plugins)." },
           { plugins: [
             { name: "MessageLogger", note: "Нет отдельного окна с историей правок" },
-            { name: "FakeNitro", note: "Другие видят ссылку или картинку. Качество стрима: Windows" },
+            { name: "FakeNitro", note: "Другие видят ссылку или картинку. Качество стрима: Windows и Linux (на Linux ещё не пробовали)" },
             { name: "PinDMs", note: "С категориями" },
             { name: "SpotifyControls" },
             { name: "PlatformIndicators" },
@@ -434,7 +434,7 @@ export const ru: Guide[] = [
           { p: "Vencord в Phoenix не запускается, но у PhoeCord, отдельного бесплатного мода для Phoenix, есть свой MessageLogger." },
           { ul: [
             "Удалённое сообщение остаётся на месте под тусклой красной заливкой или, если выбрать так, с красным текстом. Ваши удалённые сообщения тоже остаются.",
-            "У изменённого сообщения прежние версии лежат за ссылкой «History».",
+            "У изменённого сообщения прежние версии лежат за ссылкой «История».",
             "Вложение, которое убрали при редактировании, может остаться при сообщении.",
             "Сохранённое сообщение вас не пингует.",
           ] },
@@ -459,7 +459,7 @@ export const ru: Guide[] = [
           { p: "Настройки MessageLogger открываются на той же странице. Если меняли вид сообщений, перезапустите Discord." },
           { ul: [
             "**{MessageLogger:setting-delete-style}**: **{MessageLogger:setting-delete-style-option-overlay}** (по умолчанию), **{MessageLogger:setting-delete-style-option-text}** или **{MessageLogger:setting-delete-style-option-off}**.",
-            "**{MessageLogger:setting-edit-history}**: **{MessageLogger:setting-edit-history-option-link}** (по умолчанию), **{MessageLogger:setting-edit-history-option-below}** или **{MessageLogger:setting-edit-history-option-off}**.",
+            "**{MessageLogger:setting-edit-history}**: **{MessageLogger:setting-edit-history-option-link}** (по умолчанию), **{MessageLogger:setting-edit-history-option-below}**, **{MessageLogger:setting-edit-history-option-above}** или **{MessageLogger:setting-edit-history-option-off}**.",
             "**{MessageLogger:setting-ignore-bots}** включено сразу, **{MessageLogger:setting-ignore-self}** выключено. Можно также не следить за выбранными людьми, каналами и серверами по их id.",
             "**{MessageLogger:setting-keep-across-restarts}** сначала выключено. Если включить, история хранится 30 дней, пока вы не измените **{MessageLogger:setting-days-to-keep}**.",
           ] },
@@ -494,7 +494,7 @@ export const ru: Guide[] = [
     questions: [
       { q: "Можно увидеть сообщения, удалённые до установки?", a: "Нет. Сохраняется только то, что ваш Discord получил, пока работал PhoeCord." },
       { q: "Узнает ли собеседник, что я всё ещё вижу сообщение?", a: "MessageLogger меняет только то, что видите вы. Сообщение в чат не возвращается." },
-      { q: "Где история правок?", a: "За ссылкой «History» у изменённого сообщения. В настройках можно показывать её сразу под сообщением." },
+      { q: "Где история правок?", a: "За ссылкой «История» у изменённого сообщения. В настройках можно показывать её сразу под сообщением." },
     ],
   },
   {
@@ -531,7 +531,7 @@ export const ru: Guide[] = [
         title: "Эмодзи, голос и музыка",
         blocks: [
           { restart: true, plugins: [
-            { name: "FakeNitro", note: "Другие видят ссылку или картинку. Качество стрима: Windows" },
+            { name: "FakeNitro", note: "Другие видят ссылку или картинку. Качество стрима: Windows и Linux (на Linux ещё не пробовали)" },
             { name: "VoiceMessages", note: "Запись с микрофона: Windows" },
             { name: "CallTimer", note: "Время других людей: только Windows" },
             { name: "VolumeBooster", note: "Больше 200 %: только Windows" },

@@ -192,6 +192,14 @@ impl Proxy {
         shared.messages = phoecord_plugins::late::saw_frame;
         // MessageClickActions' reply and edit go back to the loader that asked (`message.click`).
         shared.message_commands = message_relay::shared();
+        let mut sink = ipc::ProxyFontSink::new(
+            phoecord_transport::fonts::FontCache::new(phoecord_transport::fonts::cache_root(
+                &paths.data,
+            )),
+            ipc::shared_fonts(),
+        );
+        sink.bind_enabled(&shared);
+        shared.fonts = Arc::new(sink);
         let dev_token = dev::new_token()?;
         let proxy = Arc::new(Proxy {
             paths,

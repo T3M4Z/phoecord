@@ -9,6 +9,7 @@ pub mod atomic;
 pub mod channel_bookmarks;
 pub mod client_link;
 pub mod etf;
+pub mod fonts;
 pub mod message_facts;
 pub mod modal;
 pub mod plugin;
@@ -17,6 +18,8 @@ pub mod route;
 pub mod stall;
 mod val;
 pub mod verbose;
+
+pub use fonts::{FontFile, FontPack, FontUpdate};
 
 pub use modal::{
     ButtonTone, CloseReason, MAX_IMAGE_SIDE, MAX_ROWS, Modal, ModalButton, ModalError, ModalItem,

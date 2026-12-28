@@ -5478,6 +5478,7 @@ fn shortcut_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, log: &Logger
     typing::on_shown(crate::hooks::shown_account::channel_teller());
     phoecord_plugins::fix_embeds::shown_channel_with(typing::shown_channel);
     phoecord_plugins::jump_to_top::set_shown_channel(typing::shown_channel);
+    phoecord_plugins::translate::shown_channel_with(typing::shown_channel);
     let keys = shortcut::Shortcuts::new(std::sync::Arc::new(LazyMenu), typing::shown_channel);
     if !keys.start() {
         return log.log("shortcuts: off, no thread for the keys");

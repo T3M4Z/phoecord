@@ -48,7 +48,7 @@ export const PAGE: TPage = {
         ] },
         { code: [
           "phoecord launch                      # one client installed\nphoecord launch --channel canary     # stable | ptb | canary | phoenix\nphoecord launch --channel phoenix --release canary --build latest   # Phoenix: stable (default) | canary\nphoecord phoenix install             # no Phoenix yet\nphoecord launch --channel phoenix --transport proxy",
-          "phoecord launch                      # установлен один клиент\nphoecord launch --channel canary     # stable | ptb | canary | phoenix\nphoecord launch --channel phoenix --release canary --build latest   # Phoenix: stable (default) | canary\nphoecord phoenix install             # no Phoenix yet\nphoecord launch --channel phoenix --transport proxy",
+          "phoecord launch                      # установлен один клиент\nphoecord launch --channel canary     # stable | ptb | canary | phoenix\nphoecord launch --channel phoenix --release canary --build latest   # Phoenix: stable (по умолчанию) | canary\nphoecord phoenix install             # Phoenix ещё нет\nphoecord launch --channel phoenix --transport proxy",
           "phoecord launch                      # tek bir istemci kurulu\nphoecord launch --channel canary     # stable | ptb | canary | phoenix\nphoecord launch --channel phoenix --release canary --build latest   # Phoenix: stable (varsayılan) | canary\nphoecord phoenix install             # henüz Phoenix yoksa\nphoecord launch --channel phoenix --transport proxy",
         ] },
         { ul: [

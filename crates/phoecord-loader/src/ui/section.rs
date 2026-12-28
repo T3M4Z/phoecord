@@ -151,6 +151,8 @@ pub enum SectionPage {
     Implicit,
     /// QuestMaster's window as a page.
     Quests,
+    /// FontLoader's window as a page.
+    FontLoader,
 }
 
 /// How a button looks.
@@ -1055,7 +1057,10 @@ impl State {
             },
             Press::No | Press::Dismiss => return None,
             Press::Window { plugin, action } => {
-                // Taken: the press hands them over, and the window shown next starts empty.
+                // Taken: the press hands them over, and the window shown next starts
+                // empty, so a name typed for one session is never saved to the next.
+                // (FontLoader's window is a modal, not a page window, and keeps its
+                // field through `Modal::keep_typed_on_redraw` instead.)
                 let (own, others) = std::mem::take(&mut self.window_typed)
                     .into_iter()
                     .partition(|((p, _), _)| p == plugin);

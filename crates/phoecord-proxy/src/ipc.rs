@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 /// Where loader settings live in `config.toml`: `[loader]`.
@@ -26,10 +26,10 @@ pub const SECTION: &str = "loader";
 /// Longest setting key.
 const MAX_KEY: usize = 64;
 
-/// Most loader connections served at once. One client holds up to ten for as long as it runs
+/// Most loader connections served at once. One client holds up to eleven for as long as it runs
 /// (the windows' poll and the pushes of the menu gate, MessageLogger, Translate, MentionAvatars,
-/// USRBG, FakeNitro, SoundboardToVoice and SpotifyControls, and the channel on screen) and opens short ones beside them for
-/// what its rows ask;
+/// USRBG, FakeNitro, SoundboardToVoice, SpotifyControls and FontLoader, and the channel on screen)
+/// and opens short ones beside them for what its rows ask;
 /// Stable and Canary may share this proxy.
 #[cfg(any(windows, unix))]
 const MAX_CONNECTIONS: usize = 64;
@@ -653,6 +653,9 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     crate::voice_replay::TICK,
                 );
             }
+            Msg::FontsSub => {
+                break serve_fonts(&mut writer, &shared_fonts(), GATE_TICK);
+            }
             Msg::ProfileGet { id, user } => {
                 let (url, body) = crate::profile_cache::get(user).unzip();
                 if let Err(e) = reply_to(&mut writer, &Msg::ProfileData { id, url, body }) {
@@ -683,6 +686,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::SpotifyPush { .. }
             | Msg::MicPush { .. }
             | Msg::ReplayPush { .. }
+            | Msg::FontsPush { .. }
             | Msg::ProfileData { .. }
             | Msg::MessageCommands { .. } => {
                 break "dropped: a reply sent to the proxy".to_string();
@@ -1258,6 +1262,212 @@ fn serve_spotify<W: Write>(
             return format!("spotify push: write failed: {e}");
         }
         player.wait_asked(seen, tick);
+    }
+}
+
+type FontSnapshot = (
+    u64,
+    Option<phoecord_transport::fonts::CachedPack>,
+    Option<phoecord_transport::fonts::CachedPack>,
+);
+
+/// Latest cached FontLoader slots shared with `fonts.sub` subscribers.
+pub struct FontState {
+    inner: Mutex<FontSnapshot>,
+    changed: Condvar,
+}
+
+impl Default for FontState {
+    fn default() -> FontState {
+        FontState {
+            inner: Mutex::new((0, None, None)),
+            changed: Condvar::new(),
+        }
+    }
+}
+
+impl FontState {
+    fn lock(&self) -> std::sync::MutexGuard<'_, FontSnapshot> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn snapshot(&self) -> FontSnapshot {
+        self.lock().clone()
+    }
+
+    pub fn set(
+        &self,
+        main: Option<phoecord_transport::fonts::CachedPack>,
+        mono: Option<phoecord_transport::fonts::CachedPack>,
+    ) {
+        let mut state = self.lock();
+        state.0 = state.0.wrapping_add(1);
+        state.1 = main;
+        state.2 = mono;
+        self.changed.notify_all();
+    }
+
+    fn clear_if_set(&self) {
+        let mut state = self.lock();
+        if state.1.is_none() && state.2.is_none() {
+            return;
+        }
+        state.0 = state.0.wrapping_add(1);
+        state.1 = None;
+        state.2 = None;
+        self.changed.notify_all();
+    }
+
+    pub fn wait_changed(&self, seen: u64, timeout: Duration) -> u64 {
+        let (guard, _) = self
+            .changed
+            .wait_timeout_while(self.lock(), timeout, |s| s.0 == seen)
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.0
+    }
+}
+
+/// Process-wide FontLoader state served to connected loaders on `fonts.sub`.
+pub fn shared_fonts() -> Arc<FontState> {
+    static FONTS: std::sync::OnceLock<Arc<FontState>> = std::sync::OnceLock::new();
+    FONTS.get_or_init(|| Arc::new(FontState::default())).clone()
+}
+
+/// Proxy [`phoecord_transport::fonts::FontSink`] that caches validated packs on disk and publishes metadata.
+pub struct ProxyFontSink {
+    cache: phoecord_transport::fonts::FontCache,
+    state: Arc<FontState>,
+    // Serializes apply's commit+publish against clear so disable cannot be resurrected.
+    op: Mutex<()>,
+    /// The engine's FontLoader toggle counter, published by `Engine::apply`.
+    toggle: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl ProxyFontSink {
+    pub fn new(
+        cache: phoecord_transport::fonts::FontCache,
+        state: Arc<FontState>,
+    ) -> ProxyFontSink {
+        ProxyFontSink {
+            cache,
+            state,
+            op: Mutex::new(()),
+            toggle: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        }
+    }
+
+    /// Whether FontLoader is on, as `Engine::apply` last published.
+    pub fn is_enabled(&self) -> bool {
+        self.toggle.load(std::sync::atomic::Ordering::Acquire) % 2 == 1
+    }
+
+    /// Point the toggle counter at the owning engine's `Shared`, so `Engine::apply`
+    /// raises it directly. Call once, before `Engine::new`.
+    pub fn bind_enabled(&mut self, shared: &phoecord_transport::host::Shared) {
+        self.toggle = shared.font_plugin_toggle.clone();
+    }
+
+    /// Raise the counter (tests, or a sink not yet bound to an engine).
+    pub fn bump_toggle(&self) {
+        self.toggle
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+}
+
+enum StagedFont<'a> {
+    Empty,
+    Cached(phoecord_transport::fonts::CachedPack),
+    Write(&'a phoecord_core::FontPack),
+}
+
+// Validate both slots before writing either so a bad second slot leaves the cache and state intact.
+fn stage_font<'a>(
+    cache: &phoecord_transport::fonts::FontCache,
+    slot: Option<&'a phoecord_core::FontPack>,
+) -> Result<StagedFont<'a>, String> {
+    let Some(pack) = slot else {
+        return Ok(StagedFont::Empty);
+    };
+    if pack.files.is_empty() {
+        let cached = cache.read(&pack.slug)?;
+        cache.paths(&cached)?;
+        return Ok(StagedFont::Cached(cached));
+    }
+    phoecord_transport::fonts::sanitize_slug(&pack.slug)?;
+    let family = phoecord_transport::fonts::validate_pack_files(&pack.files)?;
+    if !pack.family.trim().is_empty() && pack.family.trim().to_lowercase() != family.to_lowercase()
+    {
+        return Err(format!(
+            "font pack family {:?} does not match SFNT family {family:?}",
+            pack.family
+        ));
+    }
+    Ok(StagedFont::Write(pack))
+}
+
+fn commit_font(
+    cache: &phoecord_transport::fonts::FontCache,
+    staged: StagedFont<'_>,
+) -> Result<Option<phoecord_transport::fonts::CachedPack>, String> {
+    match staged {
+        StagedFont::Empty => Ok(None),
+        StagedFont::Cached(cached) => Ok(Some(cached)),
+        StagedFont::Write(pack) => cache.write(pack).map(Some),
+    }
+}
+
+impl phoecord_transport::fonts::FontSink for ProxyFontSink {
+    fn has_cached(&self, plugin: &str, slug: &str) -> bool {
+        plugin == phoecord_transport::fonts::FONT_PLUGIN_ID && self.cache.has(slug)
+    }
+
+    fn apply(&self, plugin: &str, update: phoecord_core::FontUpdate) -> Result<(), String> {
+        if plugin != phoecord_transport::fonts::FONT_PLUGIN_ID {
+            return Err(format!("plugin {plugin:?} cannot apply fonts"));
+        }
+        let _op = self.op.lock().unwrap_or_else(PoisonError::into_inner);
+        // Under the lock: `Engine::apply` raises the toggle before clearing, so an
+        // apply racing a disable cannot put the font back.
+        if self.toggle.load(std::sync::atomic::Ordering::Acquire) % 2 == 0 {
+            return Err("font_loader is off".into());
+        }
+        let main = stage_font(&self.cache, update.main.as_ref())?;
+        let mono = stage_font(&self.cache, update.mono.as_ref())?;
+        let main = commit_font(&self.cache, main)?;
+        let mono = commit_font(&self.cache, mono)?;
+        self.state.set(main, mono);
+        Ok(())
+    }
+
+    fn clear(&self, plugin: &str) {
+        if plugin == phoecord_transport::fonts::FONT_PLUGIN_ID {
+            let _op = self.op.lock().unwrap_or_else(PoisonError::into_inner);
+            self.state.clear_if_set();
+        }
+    }
+}
+
+fn wire_font_pack(pack: &phoecord_transport::fonts::CachedPack) -> ipc::WireFontPack {
+    ipc::WireFontPack {
+        family: pack.family.clone(),
+        slug: pack.slug.clone(),
+        files: pack.files.clone(),
+    }
+}
+
+/// Pushes FontLoader's active cached packs whole on connect, on generation changes, and every keep-alive `tick`.
+fn serve_fonts<W: Write>(writer: &mut W, state: &FontState, tick: Duration) -> String {
+    loop {
+        let (seen, main, mono) = state.snapshot();
+        let push = Msg::FontsPush {
+            generation: seen,
+            main: main.as_ref().map(wire_font_pack),
+            mono: mono.as_ref().map(wire_font_pack),
+        };
+        if let Err(e) = reply_to(writer, &push) {
+            return format!("fonts push: write failed: {e}");
+        }
+        state.wait_changed(seen, tick);
     }
 }
 
@@ -2315,6 +2525,240 @@ mod tests {
             })
             .collect();
         assert_eq!(titles, [None, Some("Song"), Some("Song")]);
+    }
+
+    fn sfnt_with_family(family: &str) -> Vec<u8> {
+        let encoded: Vec<u8> = family.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        let mut table = Vec::new();
+        table.extend_from_slice(&0u16.to_be_bytes());
+        table.extend_from_slice(&1u16.to_be_bytes());
+        table.extend_from_slice(&18u16.to_be_bytes());
+        for field in [3u16, 1, 0x409, 1, encoded.len() as u16, 0] {
+            table.extend_from_slice(&field.to_be_bytes());
+        }
+        table.extend_from_slice(&encoded);
+
+        let mut font = Vec::new();
+        font.extend_from_slice(&[0, 1, 0, 0]);
+        font.extend_from_slice(&1u16.to_be_bytes());
+        font.extend_from_slice(&[0; 6]);
+        font.extend_from_slice(b"name");
+        font.extend_from_slice(&0u32.to_be_bytes());
+        font.extend_from_slice(&28u32.to_be_bytes());
+        font.extend_from_slice(&(table.len() as u32).to_be_bytes());
+        font.extend_from_slice(&table);
+        font
+    }
+
+    #[test]
+    fn serve_fonts_pushes_initial_state_updates_and_clear_on_disable() {
+        use phoecord_core::{FontFile, FontPack, FontUpdate};
+        use phoecord_transport::fonts::{FONT_PLUGIN_ID, FontCache, FontSink, cache_root};
+
+        let root = cache_root(temp("fonts-push").parent().unwrap());
+        let state = Arc::new(FontState::default());
+        let sink = ProxyFontSink::new(FontCache::new(root.clone()), state.clone());
+        sink.bump_toggle();
+        let valid_sfnt = sfnt_with_family("Inter");
+
+        struct Loader<'a> {
+            lines: Vec<String>,
+            sink: &'a ProxyFontSink,
+            sfnt: &'a [u8],
+        }
+        impl Write for Loader<'_> {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                if self.lines.len() == 3 {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                self.lines.push(String::from_utf8_lossy(b).into_owned());
+                match self.lines.len() {
+                    1 => {
+                        self.sink
+                            .apply(
+                                FONT_PLUGIN_ID,
+                                FontUpdate {
+                                    main: Some(FontPack {
+                                        family: "Inter".into(),
+                                        slug: "inter-reg-v1".into(),
+                                        files: vec![FontFile {
+                                            name: "Inter-400.ttf".into(),
+                                            bytes: self.sfnt.to_vec(),
+                                        }],
+                                    }),
+                                    mono: None,
+                                },
+                            )
+                            .unwrap();
+                        assert!(self.sink.has_cached(FONT_PLUGIN_ID, "inter-reg-v1"));
+                        assert!(!self.sink.has_cached("other", "inter-reg-v1"));
+                    }
+                    2 => {
+                        self.sink.clear(FONT_PLUGIN_ID);
+                        // Clearing an already-empty state must not bump generation again.
+                        self.sink.clear(FONT_PLUGIN_ID);
+                    }
+                    _ => {}
+                }
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut loader = Loader {
+            lines: Vec::new(),
+            sink: &sink,
+            sfnt: &valid_sfnt,
+        };
+        let end = serve_fonts(&mut loader, &state, Duration::from_millis(5));
+        assert!(end.contains("write failed"), "{end}");
+        assert!(loader.lines.iter().all(|line| !line.contains("\"bytes\"")));
+
+        let msgs: Vec<Msg> = loader
+            .lines
+            .iter()
+            .map(|l| ipc::decode_line(l.trim_end().as_bytes()).unwrap())
+            .collect();
+        assert_eq!(
+            msgs,
+            [
+                Msg::FontsPush {
+                    generation: 0,
+                    main: None,
+                    mono: None,
+                },
+                Msg::FontsPush {
+                    generation: 1,
+                    main: Some(ipc::WireFontPack {
+                        family: "Inter".into(),
+                        slug: "inter-reg-v1".into(),
+                        files: vec!["Inter-400.ttf".into()],
+                    }),
+                    mono: None,
+                },
+                Msg::FontsPush {
+                    generation: 2,
+                    main: None,
+                    mono: None,
+                },
+            ]
+        );
+
+        // Failing the second slot must leave generation and cached slots unchanged.
+        assert!(
+            sink.apply(
+                FONT_PLUGIN_ID,
+                FontUpdate {
+                    main: Some(FontPack {
+                        family: "Inter".into(),
+                        slug: "inter-reg-v1".into(),
+                        files: Vec::new(),
+                    }),
+                    mono: Some(FontPack {
+                        family: "Bad".into(),
+                        slug: "bad-v1".into(),
+                        files: vec![FontFile {
+                            name: "bad.ttf".into(),
+                            bytes: b"not-a-font".to_vec(),
+                        }],
+                    }),
+                },
+            )
+            .is_err()
+        );
+        assert_eq!(state.snapshot(), (2, None, None));
+        let _ = std::fs::remove_dir_all(root.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn proxy_font_sink_serializes_apply_and_clear() {
+        use phoecord_core::{FontFile, FontPack, FontUpdate};
+        use phoecord_transport::fonts::{
+            CachedPack, FONT_PLUGIN_ID, FontCache, FontSink, cache_root,
+        };
+        use std::sync::mpsc;
+
+        let root = cache_root(temp("fonts-serialize").parent().unwrap());
+        let state = Arc::new(FontState::default());
+        let sink = Arc::new(ProxyFontSink::new(
+            FontCache::new(root.clone()),
+            state.clone(),
+        ));
+        sink.bump_toggle();
+
+        // Hold `op` to simulate an in-flight apply publishing after a concurrent clear arrives.
+        let op_guard = sink.op.lock().unwrap();
+        let (clear_started_tx, clear_started_rx) = mpsc::channel();
+        let (clear_done_tx, clear_done_rx) = mpsc::channel();
+        let sink_clear = sink.clone();
+        let clear_thread = std::thread::spawn(move || {
+            clear_started_tx.send(()).unwrap();
+            sink_clear.clear(FONT_PLUGIN_ID);
+            clear_done_tx.send(()).unwrap();
+        });
+        clear_started_rx.recv().unwrap();
+        assert!(
+            clear_done_rx
+                .recv_timeout(Duration::from_millis(50))
+                .is_err(),
+            "clear must wait while apply holds op"
+        );
+        state.set(
+            Some(CachedPack {
+                family: "Inter".into(),
+                slug: "inter-reg-v1".into(),
+                files: vec!["Inter-400.ttf".into()],
+            }),
+            None,
+        );
+        drop(op_guard);
+        clear_done_rx.recv().unwrap();
+        clear_thread.join().unwrap();
+        assert_eq!(state.snapshot().1, None);
+        assert_eq!(state.snapshot().2, None);
+
+        // Hold `op` again to verify apply waits behind an in-flight clear.
+        let op_guard = sink.op.lock().unwrap();
+        let (apply_started_tx, apply_started_rx) = mpsc::channel();
+        let (apply_done_tx, apply_done_rx) = mpsc::channel();
+        let sink_apply = sink.clone();
+        let sfnt = sfnt_with_family("Inter");
+        let apply_thread = std::thread::spawn(move || {
+            apply_started_tx.send(()).unwrap();
+            let res = sink_apply.apply(
+                FONT_PLUGIN_ID,
+                FontUpdate {
+                    main: Some(FontPack {
+                        family: "Inter".into(),
+                        slug: "inter-reg-v1".into(),
+                        files: vec![FontFile {
+                            name: "Inter-400.ttf".into(),
+                            bytes: sfnt,
+                        }],
+                    }),
+                    mono: None,
+                },
+            );
+            apply_done_tx.send(res).unwrap();
+        });
+        apply_started_rx.recv().unwrap();
+        assert!(
+            apply_done_rx
+                .recv_timeout(Duration::from_millis(50))
+                .is_err(),
+            "apply must wait while clear holds op"
+        );
+        drop(op_guard);
+        apply_done_rx.recv().unwrap().unwrap();
+        apply_thread.join().unwrap();
+        assert_eq!(
+            state.snapshot().1.as_ref().map(|p| p.slug.as_str()),
+            Some("inter-reg-v1")
+        );
+
+        let _ = std::fs::remove_dir_all(root.parent().unwrap().parent().unwrap().parent().unwrap());
     }
 
     #[test]

@@ -215,6 +215,11 @@ pub struct Modal {
     /// A card that calls the user: with a sound, and with a system notification while Discord is
     /// not the window in front.
     pub calls: bool,
+    /// Keep what was typed when a modal of this id replaces this one: the field still shows it,
+    /// and the next button has to say it again. Only a modal that redraws itself on a
+    /// keep-open button (FontLoader's search) sets this; every other modal starts empty, so a
+    /// plugin that redraws on `ModalClosed { Replaced }` sees its fields taken, not re-shown.
+    pub keep_typed_on_redraw: bool,
 }
 
 /// Why [`Modal::check`] refused a modal.
@@ -260,7 +265,16 @@ impl Modal {
             side: Vec::new(),
             card: false,
             calls: false,
+            keep_typed_on_redraw: false,
         }
+    }
+
+    /// Keep what was typed when this modal is replaced by one of the same id: the field
+    /// still shows it on the redraw, and the next button has to say it again. Off by
+    /// default; a modal that redraws itself on a keep-open button opts in.
+    pub fn keep_typed_on_redraw(mut self) -> Modal {
+        self.keep_typed_on_redraw = true;
+        self
     }
 
     /// As a card in the window's corner ([`Modal::card`]); `calls` as [`Modal::calls`].

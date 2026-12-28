@@ -5,7 +5,7 @@ Written on 26.12.2026 from our own code and notes. **Nothing in it was seen in t
 - **read**: it stands in our code or notes, and the settings page (5.4.1) worked with it in the emulator, unless I say otherwise;
 - **guess**: likely, not checked. No code may be built on it.
 
-The short answer: the way in is there, since every view Phoenix's Rust draws passes us and can be changed before Java gets it. What is missing is how Discord builds the four places: the names of its views and which of them belongs to which message or person. That can only be read off a running app, so this task ends with a recorder that writes it down, and **no on-screen feature is built yet**.
+The short answer: the way in is there, since every view Phoenix's Rust draws passes us and can be changed before Java gets it. What is missing is how Discord builds the four places: the names of its views and which of them belongs to which message or person. That can only be read off a running app, so this task ends with a recorder that writes it down, and **no on-screen feature was built in that task**.
 
 ## What the drawing batches give us everywhere
 

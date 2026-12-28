@@ -36,9 +36,9 @@ export const PAGE: TPage = {
           "Önce PhoeCord'u telefonun kendisinde ya da bilgisayardan kur: [rehber](/guides/phoecord-android). Sonra telefonda Discord'un ayarlarını aç. **PhoeCord** satırı üstte, arama kutusunun altındadır.",
         ] },
         { p: [
-          "Its page lists the plugins with a switch for each. A switch takes effect at once and is kept after a restart. NoTrack, MessageLogger and PhoeCord's badges (GlobalBadges) are on from the start. The page is in English.",
-          "На её странице список плагинов, у каждого свой переключатель. Переключатель действует сразу и запоминается после перезапуска. NoTrack, MessageLogger и значки PhoeCord (GlobalBadges) включены с самого начала. Страница на английском.",
-          "Sayfasında eklentiler listelenir, her birinin bir anahtarı vardır. Anahtar hemen etki eder ve yeniden başlatmadan sonra da öyle kalır. NoTrack, MessageLogger ve PhoeCord rozetleri (GlobalBadges) baştan açıktır. Sayfa İngilizcedir.",
+          "Its page lists the plugins with a switch for each. A switch takes effect at once and is kept after a restart. NoTrack, MessageLogger, PhoeCord's badges (GlobalBadges) and, since 1.6.13, FixCodeblockGap and ValidReply are on from the start. The page is in English.",
+          "На её странице список плагинов, у каждого свой переключатель. Переключатель действует сразу и запоминается после перезапуска. NoTrack, MessageLogger, значки PhoeCord (GlobalBadges) и, с 1.6.13, FixCodeblockGap и ValidReply включены с самого начала. Страница на английском.",
+          "Sayfasında eklentiler listelenir, her birinin bir anahtarı vardır. Anahtar hemen etki eder ve yeniden başlatmadan sonra da öyle kalır. NoTrack, MessageLogger, PhoeCord rozetleri (GlobalBadges) ve 1.6.13'ten beri FixCodeblockGap ile ValidReply baştan açıktır. Sayfa İngilizcedir.",
         ] },
         { p: [
           "If the row is missing, the chat commands below still work.",
@@ -91,9 +91,9 @@ export const PAGE: TPage = {
           "Bazı eklentiler kendi komutlarını getirir, örneğin `/phoecord tags`.",
         ] },
         { p: [
-          "NoBlockedMessages, NewGuildSettings, RelationshipNotifier and SpotifyShareCommands start to work after Discord is closed and opened again.",
-          "NoBlockedMessages, NewGuildSettings, RelationshipNotifier и SpotifyShareCommands начинают работать после того, как Discord закрыли и открыли снова.",
-          "NoBlockedMessages, NewGuildSettings, RelationshipNotifier ve SpotifyShareCommands, Discord kapatılıp yeniden açılınca çalışmaya başlar.",
+          "HideComposerButtons, NoBlockedMessages, NewGuildSettings and RelationshipNotifier start to work after Discord is closed and opened again.",
+          "HideComposerButtons, NoBlockedMessages, NewGuildSettings и RelationshipNotifier начинают работать после того, как Discord закрыли и открыли снова.",
+          "HideComposerButtons, NoBlockedMessages, NewGuildSettings ve RelationshipNotifier, Discord kapatılıp yeniden açılınca çalışmaya başlar.",
         ] },
       ],
     },
@@ -148,9 +148,9 @@ export const PAGE: TPage = {
       title: ["Plugins on Android", "Плагины на Android", "Android'deki eklentiler"],
       blocks: [
         { p: [
-          "These can be switched on. NoTrack, MessageLogger and GlobalBadges are on from the start, the rest are off. What each does is on the [plugins page](/plugins).",
-          "Эти плагины можно включить. NoTrack, MessageLogger и GlobalBadges включены сразу, остальные выключены. Что делает каждый, описано на [странице плагинов](/plugins).",
-          "Şu eklentiler açılabilir. NoTrack, MessageLogger ve GlobalBadges baştan açık, diğerleri kapalıdır. Her birinin ne yaptığı [eklentiler sayfasında](/plugins) yazar.",
+          "These can be switched on. NoTrack, MessageLogger, GlobalBadges, FixCodeblockGap and ValidReply are on from the start, the rest are off. What each does is on the [plugins page](/plugins).",
+          "Эти плагины можно включить. NoTrack, MessageLogger, GlobalBadges, FixCodeblockGap и ValidReply включены сразу, остальные выключены. Что делает каждый, описано на [странице плагинов](/plugins).",
+          "Şu eklentiler açılabilir. NoTrack, MessageLogger, GlobalBadges, FixCodeblockGap ve ValidReply baştan açık, diğerleri kapalıdır. Her birinin ne yaptığı [eklentiler sayfasında](/plugins) yazar.",
         ] },
         { p: "NoTrack, MessageLogger, GlobalBadges, AnonymiseFileNames, AnsiColors, BetterGifAltText, BetterSearch, BlockKeywords, ClearURLs, ClientTheme, CustomCommands, Dearrow, FakeProfileThemes, FixCodeblockGap, FixEmbeds, FixImagesQuality, FriendInvites, GifNames, HideComposerButtons, HideNitroClutter, iLoveSpam, ImageLink, KeywordNotify, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NormalizeMessageLinks, OnePingPerDM, RelationshipNotifier, ReviewDB, SendTimestamps, SilentMessageToggle, SilentTyping, SpotifyShareCommands, StickerPaste, Translate, Unindent, ValidReply, ValidUser, ViewRaw, WriteUppercase." },
         { p: [

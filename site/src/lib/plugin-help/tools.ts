@@ -45,15 +45,15 @@ export const TOOLS: Record<string, Help> = {
   },
   GameActivityToggle: {
     group: "privacy",
-    en: "A controller button left of the microphone: while it is struck in red, others do not see which game you play. Spotify, your custom status and other activities stay visible. It works at once, also in the middle of a game.",
-    ru: "Кнопка с геймпадом слева от микрофона: пока она перечёркнута красным, другие не видят, во что вы играете. Spotify, ваш статус и другие активности остаются видны. Действует сразу, в том числе во время игры.",
-    tr: "Mikrofonun solunda bir oyun kolu düğmesi: üstü kırmızı çiziliyken diğerleri hangi oyunu oynadığını görmez. Spotify, özel durumun ve diğer etkinlikler görünür kalır. Oyunun ortasında bile hemen etki eder.",
+    en: "A controller button left of the microphone: while it is struck in red, others do not see which game you play, and your own client hides it too. For that the plugin switches off Discord's own activity setting, which covers every activity Discord detects, on all your devices, and switches it back on afterwards. Which of Spotify, your custom status and other activities still show meanwhile has not been checked. It works at once, also in the middle of a game.",
+    ru: "Кнопка с геймпадом слева от микрофона: пока она перечёркнута красным, другие не видят, во что вы играете, и ваш клиент тоже это скрывает. Для этого плагин выключает настройку активности самого Discord, она действует на все активности, которые Discord находит, и на всех ваших устройствах, а потом включает её обратно. Что из Spotify, вашего статуса и других активностей при этом остаётся видно, не проверяли. Действует сразу, в том числе во время игры.",
+    tr: "Mikrofonun solunda bir oyun kolu düğmesi: üstü kırmızı çiziliyken diğerleri hangi oyunu oynadığını görmez, kendi istemcin de gizler. Bunun için eklenti Discord'un kendi etkinlik ayarını kapatır; bu ayar Discord'un algıladığı her etkinliği, tüm cihazlarında kapsar. Sonra ayarı yeniden açar. Bu sırada Spotify, özel durumun ve diğer etkinliklerden hangilerinin görünmeye devam ettiği denenmedi. Oyunun ortasında bile hemen etki eder.",
   },
   NoTrack: {
     group: "privacy",
-    en: "Discord's analytics and crash reports are not sent. This is the only plugin that is on from the start. There is nothing to set.",
-    ru: "Аналитика и отчёты о сбоях Discord не отправляются. Это единственный плагин, включённый сразу. Настроек нет.",
-    tr: "Discord'un analizleri ve çökme raporları gönderilmez. Baştan açık gelen tek eklentidir. Ayarı yok.",
+    en: "Discord's analytics and crash reports are not sent. It is on from the start, as GlobalBadges is; every other plugin is off until you switch it on. There is nothing to set.",
+    ru: "Аналитика и отчёты о сбоях Discord не отправляются. Включён сразу, как и GlobalBadges; остальные плагины выключены, пока вы их не включите. Настроек нет.",
+    tr: "Discord'un analizleri ve çökme raporları gönderilmez. GlobalBadges gibi baştan açık gelir; diğer eklentiler sen açana kadar kapalıdır. Ayarı yok.",
   },
   SilentTyping: {
     group: "privacy",
@@ -87,9 +87,9 @@ export const TOOLS: Record<string, Help> = {
   },
   QuestMaster: {
     group: "tools",
-    en: "Runs Discord's Quests for you. Open its window with the title bar button, the **{phoenix-sidebar-quests}** page in PhoeCord's settings or `/phoecord quests open`, pick quests and press START. It does game, stream and video quests, asks before achievement ones and skips activity ones. Up to 4 games and 8 videos at once.",
-    ru: "Выполняет за вас задания Discord. Откройте окно кнопкой в строке заголовка, на странице **{phoenix-sidebar-quests}** в настройках PhoeCord или командой `/phoecord quests open`, выберите задания и нажмите START. Берёт задания с играми, трансляциями и видео, перед заданиями с достижениями спрашивает, задания с активностями пропускает. До 4 игр и 8 видео сразу.",
-    tr: "Discord Görevlerini senin yerine yapar. Penceresini başlık çubuğundaki düğmeyle, PhoeCord ayarlarındaki **{phoenix-sidebar-quests}** sayfasıyla veya `/phoecord quests open` ile aç, görevleri seç ve START'a bas. Oyun, yayın ve video görevlerini yapar, başarım görevlerinden önce sorar, etkinlik görevlerini atlar. Aynı anda en çok 4 oyun ve 8 video.",
+    en: "Runs Discord's Quests for you. Open its window with the title bar button, the **{phoenix-sidebar-quests}** page in PhoeCord's settings or `/phoecord quests open`, pick quests and press **START**. It does game, stream and video quests, asks before achievement ones and skips activity ones. Up to 4 games and 8 videos at once.",
+    ru: "Выполняет за вас задания Discord. Откройте окно кнопкой в строке заголовка, на странице **{phoenix-sidebar-quests}** в настройках PhoeCord или командой `/phoecord quests open`, выберите задания и нажмите **ЗАПУСК**. Берёт задания с играми, трансляциями и видео, перед заданиями с достижениями спрашивает, задания с активностями пропускает. До 4 игр и 8 видео сразу.",
+    tr: "Discord Görevlerini senin yerine yapar. Penceresini başlık çubuğundaki düğmeyle, PhoeCord ayarlarındaki **{phoenix-sidebar-quests}** sayfasıyla veya `/phoecord quests open` ile aç, görevleri seç ve **BAŞLAT** düğmesine bas. Oyun, yayın ve video görevlerini yapar, başarım görevlerinden önce sorar, etkinlik görevlerini atlar. Aynı anda en çok 4 oyun ve 8 video.",
   },
   Experiments: {
     group: "tools",

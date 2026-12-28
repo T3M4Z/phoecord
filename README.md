@@ -41,7 +41,7 @@
 - **Themes** that cover the whole Phoenix window (a theme can also style Discord's own panels with CSS rules, [`docs/element-rules.md`](docs/element-rules.md)), themes from a link, Quick CSS, icon packs and animated backgrounds (Windows), plus PhoeCord's own settings pages inside the client.
 - **Network plugins through a local proxy** on Windows, Linux and macOS: they keep working after client updates. The on-screen layer (settings pages, themes, plugins that draw in the client) runs in Discord Phoenix on Windows, Linux (since 1.0.0) and macOS with Apple Silicon (since 1.2.0, fewer on-screen plugins).
 - **PhoeCord on Android, in beta** (since 1.6.2): 42 plugins, switched in Discord's own settings or with `/phoecord`. It needs Discord Phoenix, and so Nitro for now. It works in an emulator; nobody has tried it on a real phone with Phoenix yet.
-- **PhoeCord on an iPhone, an experiment** (since 1.6.7): Discord on the phone stays as it is, its traffic goes through PhoeCord on your computer in the same Wi-Fi. Network plugins only, 22 of them seen working in Discord's old client; Phoenix on an iPhone was not tried.
+- **PhoeCord on an iPhone, an experiment** (since 1.6.7): Discord on the phone stays as it is, its traffic goes through PhoeCord on your computer in the same Wi-Fi. Network plugins only, 23 of them seen working in Discord's old client; Phoenix on an iPhone was not tried.
 - **Structural locators**: hooks are found from the client's own code, not from fixed addresses, so an update breaks at most the on-screen layer, never the client.
 - **Plugins by anyone**: one plain [`.js` file](docs/plugins/javascript.md) with no build step (since 1.6.4), or a WASM package in Rust or TypeScript from the [plugin template](https://github.com/phoecord/plugin-template). They load without a restart, in a sandbox, and show the rights they ask for first.
 - **Safe mode**: when Discord crashes twice right after its start, the next start is without plugins, and PhoeCord says which one changed last.
@@ -82,7 +82,7 @@ Plugin names match Vencord's. The full list with search: **[phoecord.dev/plugins
 - **Client:** BetterSettings, BetterSessions, Experiments, ClientTheme, USRBG, Decor, QuestMaster, CharacterCounter (Windows), LoadingQuotes (Windows), AppIcon (Windows), HorizontalServerList, CollapsibleUI, ChannelTabs
 - **Themes:** Default, High Contrast, Light, Midnight, ClearVision, system24, Catppuccin (four flavours), Cyberpunk, Modern Glass, Modern Glass Light, Dark Matter, Discord+ and NotAnotherAnimeTheme, which update themselves with PhoeCord (a theme you edited is kept); two of them can switch by the time of day or with Windows' light and dark
 
-Everything except NoTrack and GlobalBadges (PhoeCord badges on profiles) is off until you turn it on.
+On from the start are NoTrack, GlobalBadges (PhoeCord badges on profiles) and three that only repair mistakes of Discord's own: StickerServerIcons, FixCodeblockGap and ValidReply. Everything else is off until you turn it on.
 
 </details>
 

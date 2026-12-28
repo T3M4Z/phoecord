@@ -180,9 +180,9 @@ export const PAGE: TPage = {
             "Ярлык на рабочем столе возвращается",
             "Masaüstü kısayolu geri geliyor",
           ], [
-            "Turn off **Keep a shortcut on the desktop** in the PhoeCord window's Settings (Windows). Since 1.4.0 updates and Phoenix installs honour it; the Start menu shortcut stays",
-            "Выключите **Держать ярлык на рабочем столе** в настройках окна PhoeCord (Windows). С 1.4.0 обновления и установка Phoenix это учитывают; ярлык в меню «Пуск» остаётся",
-            "PhoeCord penceresindeki Ayarlar'da **Masaüstünde kısayol tut** seçeneğini kapat (Windows). 1.4.0'dan beri güncellemeler ve Phoenix kurulumları buna uyar; Başlat menüsündeki kısayol kalır",
+            "Turn off **{gui-settings-desktop-shortcut-switch}** on the PhoeCord window's **{gui-tab-settings}** tab (Windows). Since 1.4.0 updates and Phoenix installs honour it; the Start menu shortcut stays",
+            "Выключите **{gui-settings-desktop-shortcut-switch}** на вкладке **{gui-tab-settings}** в окне PhoeCord (Windows). С 1.4.0 обновления и установка Phoenix это учитывают; ярлык в меню «Пуск» остаётся",
+            "PhoeCord penceresinin **{gui-tab-settings}** sekmesinde **{gui-settings-desktop-shortcut-switch}** seçeneğini kapat (Windows). 1.4.0'dan beri güncellemeler ve Phoenix kurulumları buna uyar; Başlat menüsündeki kısayol kalır",
           ]],
           [[
             "The app offers **Update to …**",
@@ -241,6 +241,7 @@ export const PAGE: TPage = {
         { table: { head: HEAD, rows: [
           [["An update is downloaded but not installed", "Обновление скачано, но не ставится", "Güncelleme indirildi ama kurulmuyor"], ["A Discord is still open. Close all of them and start Discord from PhoeCord's shortcut", "Какой-то Discord ещё открыт. Закройте все и запустите Discord ярлыком PhoeCord", "Bir Discord hâlâ açık. Hepsini kapat ve Discord'u PhoeCord'un kısayoluyla başlat"]],
           [["Linux: the update does not install", "Linux: обновление не ставится", "Linux: güncelleme kurulmuyor"], ["Open the PhoeCord window, it asks for your password", "Откройте окно PhoeCord, оно спросит пароль", "PhoeCord penceresini aç, parolanı sorar"]],
+          [["Fedora: PhoeCord older than 1.6.12 does not update itself", "Fedora: PhoeCord старше 1.6.12 не обновляется сам", "Fedora: 1.6.12'den eski PhoeCord kendini güncellemiyor"], ["Install the newest `.rpm` by hand once: `sudo rpm --import https://phoecord.dev/phoecord-rpm.asc`, then `sudo dnf install ./PhoeCord_<version>_x86_64.rpm`. The next updates work by themselves", "Один раз поставьте самый новый `.rpm` вручную: `sudo rpm --import https://phoecord.dev/phoecord-rpm.asc`, затем `sudo dnf install ./PhoeCord_<версия>_x86_64.rpm`. Следующие обновления ставятся сами", "En yeni `.rpm` dosyasını bir kez elle kur: `sudo rpm --import https://phoecord.dev/phoecord-rpm.asc`, sonra `sudo dnf install ./PhoeCord_<version>_x86_64.rpm`. Sonraki güncellemeler kendiliğinden kurulur"]],
           [["Mac: PhoeCord cannot put the new version in place", "Mac: PhoeCord не может положить новую версию на место", "Mac: PhoeCord yeni sürümü yerine koyamıyor"], ["Your account may not write to Applications: install the new `.dmg` by hand", "У вашего аккаунта нет прав на «Программы»: поставьте новый `.dmg` вручную", "Hesabının Uygulamalar klasörüne yazma izni yok: yeni `.dmg` dosyasını elle kur"]],
           [["Setup says a file cannot be written (Windows)", "Установщик пишет, что не может записать файл (Windows)", "Kurulum bir dosyanın yazılamadığını söylüyor (Windows)"], ["PhoeCord is still running: close Discord and PhoeCord, then run the setup again", "PhoeCord ещё работает: закройте Discord и PhoeCord и запустите установщик снова", "PhoeCord hâlâ çalışıyor: Discord'u ve PhoeCord'u kapat, sonra kurulumu yeniden çalıştır"]],
         ] } },

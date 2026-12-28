@@ -91,9 +91,6 @@ const ID: &str = "phoecord-chat-bar-buttons";
 /// 2.0.101989 and Canary 2.0.102113: a 32 px box with a 20 px icon, [`ICON_SIZE`]).
 const GAP: f32 = 8.0;
 
-/// The bell's tooltip.
-const TIP_WIDTH: f32 = 176.0;
-
 /// HideComposerButtons left the gift button out: the buttons move into its slot.
 pub static GIFT_HIDDEN: AtomicBool = AtomicBool::new(false);
 
@@ -716,23 +713,12 @@ impl<M: Memory + Send + Sync + 'static> ChatBarHook<M> {
                 .tip
                 .as_deref()
                 .unwrap_or(&self.tips[usize::from(icon.on)]);
+            // Beside the icon, not above it: the client's `composer-scroller` cuts off what is
+            // outside, and with one line of text it has no room over the buttons (#1583).
+            let tip = Tip::left_of(group, tip);
             // SAFETY: as above; the element is used once.
-            elements.push(unsafe {
-                hover_card::tipped(
-                    &self.builders,
-                    &self.memory,
-                    element,
-                    &Tip {
-                        group,
-                        text: tip,
-                        width: TIP_WIDTH,
-                        top: -34.0,
-                        side: crate::ui::kit::ICON_BUTTON,
-                        height: crate::ui::kit::ICON_BUTTON,
-                        beside: false,
-                    },
-                )
-            });
+            elements
+                .push(unsafe { hover_card::tipped(&self.builders, &self.memory, element, &tip) });
         }
         elements
     }

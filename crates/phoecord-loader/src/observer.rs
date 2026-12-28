@@ -235,6 +235,10 @@ impl ObserverSink {
             Config::default()
         };
         self.engine.apply(cfg);
+        // Enabling FontLoader later must start its feed too; `start` is
+        // idempotent, so calling it on every refresh is safe.
+        #[cfg(native_hooks)]
+        crate::hooks::fonts_feed::start_if_enabled();
         let on = self.engine.chain.enabled_ids();
         (w.log)(&format!(
             "gateway observer: config.toml changed, {} plugin(s) on ({})",

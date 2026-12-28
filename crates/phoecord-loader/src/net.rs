@@ -564,6 +564,27 @@ mod tests {
     }
 
     #[test]
+    fn fetch_with_keeps_the_plugins_content_type_on_a_json_body() {
+        let (addr, seen) = fake(|_| (200, "", r#"{"ok":true}"#));
+        let net = LoaderNet::for_test(addr);
+        let list = ["api.example.com".to_string()];
+        let r = net
+            .fetch_with(
+                &list,
+                "POST",
+                "https://api.example.com/search",
+                &[("Content-Type", "application/json+protobuf")],
+                Some(&Val::from_json(serde_json::json!([["Roboto", null]]))),
+                None,
+            )
+            .unwrap();
+        assert_eq!(r.status, 200);
+        assert_eq!(
+            header(&seen, 0, "content-type").as_deref(),
+            Some("application/json+protobuf")
+        );
+    }
+    #[test]
     fn fetch_goes_only_to_listed_https_hosts_without_credentials() {
         let (addr, seen) = fake(|_| (200, "", r#"{"ok":true}"#));
         let net = LoaderNet::for_test(addr);

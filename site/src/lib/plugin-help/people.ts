@@ -27,9 +27,9 @@ export const PEOPLE: Record<string, Help> = {
   },
   BetterRoleDot: {
     group: "people",
-    en: "Under the roles on a profile there is a row of dots, one for each coloured role. A click copies the colour as `#rrggbb`, or as a link to a picture of the colour with the setting. The setting about showing both styles does nothing in Phoenix.",
-    ru: "Под ролями в профиле стоит ряд точек, по одной на каждую цветную роль. Щелчок копирует цвет как `#rrggbb` или, с настройкой, ссылкой на картинку этого цвета. Настройка про оба стиля в Phoenix ничего не делает.",
-    tr: "Profildeki rollerin altında, renkli her rol için bir nokta olan bir sıra bulunur. Tıklamak rengi `#rrggbb` olarak, ayarla da o rengin resminin bağlantısı olarak kopyalar. İki stili birlikte gösterme ayarı Phoenix'te bir şey yapmaz.",
+    en: "**Copy Role Color** in a role's right-click menu (on macOS, a row of dots under the roles on a profile instead, one for each coloured role) copies the colour as `#rrggbb`, or as a link to a picture of the colour with the setting. The setting about showing both styles does nothing in Phoenix.",
+    ru: "Пункт **Копировать цвет роли** в меню роли по правому клику (на macOS вместо него ряд точек под ролями в профиле, по одной на каждую цветную роль) копирует цвет как `#rrggbb` или, с настройкой, ссылкой на картинку этого цвета. Настройка про оба стиля в Phoenix ничего не делает.",
+    tr: "Bir rolün sağ tık menüsündeki **Rol Rengini Kopyala** (macOS'ta bunun yerine profildeki rollerin altında, renkli her rol için bir nokta olan bir sıra) rengi `#rrggbb` olarak, ayarla da o rengin resminin bağlantısı olarak kopyalar. İki stili birlikte gösterme ayarı Phoenix'te bir şey yapmaz.",
   },
   BetterRoleContext: {
     group: "people", on: "YPN",
@@ -45,9 +45,9 @@ export const PEOPLE: Record<string, Help> = {
   },
   PermissionsViewer: {
     group: "people",
-    en: "See what someone may do: **{:menu-view-permissions}** in their menu or the shield beside their roles. Servers and channels have such entries too. The window lists each permission with the role that gives it.",
-    ru: "Показывает, что человеку можно: **{:menu-view-permissions}** в его меню или щит рядом с ролями. Такие пункты есть и у серверов и каналов. Окно перечисляет права и роль, которая каждое даёт.",
-    tr: "Birinin neler yapabildiğini gösterir: menüsündeki **{:menu-view-permissions}** veya rollerinin yanındaki kalkan. Sunucularda ve kanallarda da böyle satırlar var. Pencere her izni ve onu veren rolü listeler.",
+    en: "See what someone may do: **{:menu-view-permissions}** in their menu or in a role's right-click menu (on macOS, the shield beside the roles). Servers and channels have such entries too. The window lists each permission with the role that gives it.",
+    ru: "Показывает, что человеку можно: **{:menu-view-permissions}** в его меню или в меню роли по правому клику (на macOS щит рядом с ролями). Такие пункты есть и у серверов и каналов. Окно перечисляет права и роль, которая каждое даёт.",
+    tr: "Birinin neler yapabildiğini gösterir: menüsündeki veya bir rolün sağ tık menüsündeki **{:menu-view-permissions}** (macOS'ta rollerin yanındaki kalkan). Sunucularda ve kanallarda da böyle satırlar var. Pencere her izni ve onu veren rolü listeler.",
   },
   ShowConnections: {
     group: "people",
@@ -81,9 +81,9 @@ export const PEOPLE: Record<string, Help> = {
   },
   Decor: {
     group: "people",
-    en: "Shows avatar decorations people chose in Decor. One appears after the person's next message or when you open their profile. You cannot pick your own here. The plugin asks `decor.fieryflames.dev` about the people you see.",
-    ru: "Показывает украшения аватаров, которые люди выбрали в Decor. Украшение появляется со следующим сообщением человека или когда вы откроете его профиль. Выбрать своё здесь нельзя. Плагин спрашивает `decor.fieryflames.dev` о людях, которых вы видите.",
-    tr: "Kişilerin Decor'da seçtiği avatar süslerini gösterir. Süs, kişinin sonraki mesajıyla veya profilini açtığında çıkar. Kendininkini buradan seçemezsin. Eklenti gördüğün kişileri `decor.fieryflames.dev` adresine sorar.",
+    en: "Shows avatar decorations people chose in Decor. One appears after the person's next message or when you open their profile. To pick your own, right-click yourself in a server and choose **{:decor-menu}**. Decor is a separate service, not Discord's, and asks you to sign in first; new decorations cannot be made here. The plugin asks `decor.fieryflames.dev` about the people you see.",
+    ru: "Показывает украшения аватаров, которые люди выбрали в Decor. Украшение появляется со следующим сообщением человека или когда вы откроете его профиль. Чтобы выбрать своё, щёлкните себя правой кнопкой на сервере и выберите **{:decor-menu}**. Decor это отдельный сервис, не Discord, и сначала он просит войти; нарисовать новое украшение здесь нельзя. Плагин спрашивает `decor.fieryflames.dev` о людях, которых вы видите.",
+    tr: "Kişilerin Decor'da seçtiği avatar süslerini gösterir. Süs, kişinin sonraki mesajıyla veya profilini açtığında çıkar. Kendininkini seçmek için bir sunucuda kendine sağ tıkla ve **{:decor-menu}** seç. Decor Discord'un değil, ayrı bir hizmettir ve önce giriş yapmanı ister; burada yeni süs tasarlanamaz. Eklenti gördüğün kişileri `decor.fieryflames.dev` adresine sorar.",
   },
   USRBG: {
     group: "people",

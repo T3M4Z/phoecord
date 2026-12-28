@@ -53,7 +53,7 @@ export const tr: Guide[] = [
           { p: "Bu kısa bir liste. Tüm eklentiler, ayarlarıyla birlikte [eklentiler sayfasında](/tr/plugins)." },
           { plugins: [
             { name: "MessageLogger", note: "Ayrı bir düzenleme geçmişi penceresi yok" },
-            { name: "FakeNitro", note: "Başkaları bağlantı ya da görsel görür. Yayın kalitesi: Windows" },
+            { name: "FakeNitro", note: "Başkaları bağlantı ya da görsel görür. Yayın kalitesi: Windows ve Linux (Linux'ta henüz denenmedi)" },
             { name: "PinDMs", note: "Kategorilerle" },
             { name: "SpotifyControls" },
             { name: "PlatformIndicators" },
@@ -460,7 +460,7 @@ export const tr: Guide[] = [
           { p: "MessageLogger'ın ayarları aynı sayfada açılır. Mesajların görünümünü değiştirdiysen Discord'u yeniden başlat." },
           { ul: [
             "**{MessageLogger:setting-delete-style}**: **{MessageLogger:setting-delete-style-option-overlay}** (varsayılan), **{MessageLogger:setting-delete-style-option-text}** veya **{MessageLogger:setting-delete-style-option-off}**.",
-            "**{MessageLogger:setting-edit-history}**: **{MessageLogger:setting-edit-history-option-link}** (varsayılan), **{MessageLogger:setting-edit-history-option-below}** veya **{MessageLogger:setting-edit-history-option-off}**.",
+            "**{MessageLogger:setting-edit-history}**: **{MessageLogger:setting-edit-history-option-link}** (varsayılan), **{MessageLogger:setting-edit-history-option-below}**, **{MessageLogger:setting-edit-history-option-above}** veya **{MessageLogger:setting-edit-history-option-off}**.",
             "**{MessageLogger:setting-ignore-bots}** baştan açıktır, **{MessageLogger:setting-ignore-self}** kapalıdır. Seçtiğin kişileri, kanalları ve sunucuları ID'leriyle de yok sayabilirsin.",
             "**{MessageLogger:setting-keep-across-restarts}** baştan kapalıdır. Açarsan geçmiş, **{MessageLogger:setting-days-to-keep}** ayarını değiştirmediğin sürece 30 gün saklanır.",
           ] },
@@ -532,7 +532,7 @@ export const tr: Guide[] = [
         title: "Emoji, ses ve müzik",
         blocks: [
           { restart: true, plugins: [
-            { name: "FakeNitro", note: "Başkaları bağlantı veya resim görür. Yayın kalitesi: Windows" },
+            { name: "FakeNitro", note: "Başkaları bağlantı veya resim görür. Yayın kalitesi: Windows ve Linux (Linux'ta henüz denenmedi)" },
             { name: "VoiceMessages", note: "Mikrofondan kayıt: Windows" },
             { name: "CallTimer", note: "Başkalarının süresi: yalnızca Windows" },
             { name: "VolumeBooster", note: "%200 üstü: yalnızca Windows" },

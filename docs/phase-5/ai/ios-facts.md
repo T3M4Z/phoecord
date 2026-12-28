@@ -79,7 +79,7 @@ Not seen in this test: a plugin that changes something on the screen (only the t
 
 **Where the proxy can run**
 
-- **On the user's computer in the same network:** as in the test. PhoeCord serves only its own computer today (`server.rs`, `allowed`), on purpose; opening it to a phone needs a way to let in that phone alone.
+- **On the user's computer in the same network:** as in the test. PhoeCord serves only its own computer today (`server.rs`, `allowed`), on purpose; opening it to a phone needs a way to let in that phone alone. Since #1497 `phoecord dev phone` does that for a test: one address, after a key (`phone.rs`).
 - **On the phone:** needs a Network Extension. A free Apple ID cannot sign one, a paid developer account can ([Apple's forum](https://developer.apple.com/forums/thread/825136)).
 
 **What it costs the user**

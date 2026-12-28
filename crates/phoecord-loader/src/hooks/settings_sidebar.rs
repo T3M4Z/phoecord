@@ -218,11 +218,12 @@ pub enum PhoeCordPage {
     Sessions,
     Implicit,
     Quests,
+    FontLoader,
 }
 
 impl PhoeCordPage {
     /// In the sidebar's order.
-    pub const ALL: [PhoeCordPage; 9] = [
+    pub const ALL: [PhoeCordPage; 10] = [
         PhoeCordPage::Main,
         PhoeCordPage::Plugins,
         PhoeCordPage::Catalog,
@@ -232,6 +233,7 @@ impl PhoeCordPage {
         PhoeCordPage::Sessions,
         PhoeCordPage::Implicit,
         PhoeCordPage::Quests,
+        PhoeCordPage::FontLoader,
     ];
 
     /// The plugin whose page this is: listed only while it is on.
@@ -241,6 +243,7 @@ impl PhoeCordPage {
             PhoeCordPage::Sessions => Some(crate::ui::plugin_pages::SESSIONS),
             PhoeCordPage::Implicit => Some(crate::ui::plugin_pages::IMPLICIT),
             PhoeCordPage::Quests => Some(crate::ui::plugin_pages::QUESTS),
+            PhoeCordPage::FontLoader => Some(crate::ui::plugin_pages::FONTS),
             _ => None,
         }
     }
@@ -257,6 +260,7 @@ impl PhoeCordPage {
             PhoeCordPage::Sessions => "phoenix-sidebar-sessions",
             PhoeCordPage::Implicit => "phoenix-sidebar-implicit",
             PhoeCordPage::Quests => "phoenix-sidebar-quests",
+            PhoeCordPage::FontLoader => "phoenix-sidebar-font-loader",
         }
     }
 
@@ -272,6 +276,7 @@ impl PhoeCordPage {
             PhoeCordPage::Sessions => "phoecord-sidebar-sessions",
             PhoeCordPage::Implicit => "phoecord-sidebar-implicit",
             PhoeCordPage::Quests => "phoecord-sidebar-quests",
+            PhoeCordPage::FontLoader => "phoecord-sidebar-font-loader",
         }
     }
 
@@ -291,10 +296,11 @@ impl PhoeCordPage {
             PhoeCordPage::Sessions => &[1],
             PhoeCordPage::Implicit => &[3],
             PhoeCordPage::Quests => &[11],
+            PhoeCordPage::FontLoader => &[11],
         }
     }
 
-    /// 1 to 9; 0 stands for no page of PhoeCord's.
+    /// 1 to 10; 0 stands for no page of PhoeCord's.
     const fn number(self) -> u8 {
         self as u8 + 1
     }
@@ -365,13 +371,13 @@ pub static SELECTION: Selection = Selection::new();
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Labels {
     pub heading: &'static str,
-    pub pages: [&'static str; 9],
+    pub pages: [&'static str; 10],
 }
 
 impl Labels {
     /// `ui` gives a key's text. `None` when a string cannot be kept ([`intern`] is full).
     pub fn new(ui: &dyn Fn(&str) -> String) -> Option<Labels> {
-        let mut pages = [""; 9];
+        let mut pages = [""; 10];
         for (slot, page) in pages.iter_mut().zip(PhoeCordPage::ALL) {
             *slot = intern(&ui(page.title_key()))?;
         }
@@ -426,7 +432,7 @@ pub struct Sidebar {
     functions: Functions,
     /// The address a client page row carries.
     row_vtable: usize,
-    wrappers: &'static [VTable; 10],
+    wrappers: &'static [VTable; 11],
     captures: CaptureLayout,
 }
 
@@ -820,13 +826,13 @@ fn calls<const PAGE: u8>() -> [usize; 3] {
 }
 
 /// PhoeCord's vtables, made once for the client's one: the client rows' first, then each page's
-/// at its number (1 to 9), so one more than there are pages.
+/// at its number (1 to 10), so one more than there are pages.
 fn wrappers(
     drop_in_place: usize,
     client: [usize; 3],
     size: usize,
-) -> Result<&'static [VTable; 10], SidebarError> {
-    static WRAPPERS: OnceLock<(usize, [usize; 3], usize, [VTable; 10])> = OnceLock::new();
+) -> Result<&'static [VTable; 11], SidebarError> {
+    static WRAPPERS: OnceLock<(usize, [usize; 3], usize, [VTable; 11])> = OnceLock::new();
     let (made_drop, made_for, made_size, tables) = WRAPPERS.get_or_init(|| {
         for (slot, call) in CLIENT_CALLS.iter().zip(client) {
             slot.store(call, Ordering::Release);
@@ -848,6 +854,7 @@ fn wrappers(
             table(calls::<7>()),
             table(calls::<8>()),
             table(calls::<9>()),
+            table(calls::<10>()),
         ];
         (drop_in_place, client, size, tables)
     });

@@ -2,7 +2,7 @@
 // when those change, update the answers here. Shown on /guides; what a guide or the wiki explains in full
 // gets a line or two and a link. Inline formatting: `code`, **bold**, [text](url).
 import type { Lang } from "../i18n";
-import { CANARY, MACOS, STABLE, STABLE_OLDER, list } from "./builds.ts";
+import { CANARY, CANARY_FILES_ONLY, MACOS, STABLE, STABLE_OLDER, list } from "./builds.ts";
 
 /** `id` is the question's own address, `/guides/#<id>`: links to it are out there, so it never changes. */
 export interface QA { id: string; q: string; a: string }
@@ -66,7 +66,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "data",
           q: "Does PhoeCord collect my data? Is there telemetry?",
-          a: "No telemetry, no analytics, no accounts, and nothing is sent to the developers. PhoeCord itself connects to the internet for these things: its update check on GitHub (at most once an hour, you can turn it off), a newer Discord Phoenix build on Discord's servers when you start a Phoenix that PhoeCord installed (Windows), and the community plugin catalog on GitHub (and lists you added yourself, from their sites) when you open it. Some plugins use a service of their own while they are on (for example Translate or USRBG); the plugin's page names it. TimezoneDB, while on with `lookUp` (the default), sends the Discord user ids of message authors, and of people whose local time you ask for, to `timezonedb.catvibers.me`; turn `lookUp` off to keep to your own list. The whole list: [what goes over the network](/wiki/privacy#network).",
+          a: "No telemetry, no analytics, no accounts, and nothing is sent to the developers. PhoeCord itself connects to the internet for these things: its update check on GitHub (at most once an hour, you can turn it off), a newer Discord Phoenix build on Discord's servers when you start a Phoenix that PhoeCord installed (Windows), and the community plugin catalog on GitHub (and lists you added yourself, from their sites) when you open it. It also reads the list of PhoeCord's badges from GitHub once an hour while GlobalBadges is on (it is on by default), fetches a theme or an icon pack (and a theme's picture that is a link) from its site, and, only with the bypass on and when your network gives false addresses for Discord, asks Cloudflare, Google or AdGuard DNS. Some plugins use a service of their own while they are on (for example Translate or USRBG); the plugin's page names it. TimezoneDB, while on with `lookUp` (the default), sends the Discord user ids of message authors, and of people whose local time you ask for, to `timezonedb.catvibers.me`; turn `lookUp` off to keep to your own list. The whole list: [what goes over the network](/wiki/privacy#network).",
         },
         {
           id: "certificate",
@@ -81,7 +81,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "decrypted",
           q: "Is my traffic decrypted?",
-          a: "Only Discord's API and Gateway traffic, on your computer, by the local proxy. Everything else (CDN, media, voice, other sites) goes through a plain tunnel that PhoeCord does not decrypt. The proxy accepts connections from `127.0.0.1` only.",
+          a: "Only Discord's API and Gateway traffic, on your computer, by the local proxy. Everything else (CDN, media, voice, other sites) goes through a plain tunnel that PhoeCord does not decrypt. The proxy accepts connections from `127.0.0.1` only; the one exception is `phoecord dev phone`, which you start yourself to let an iPhone in your Wi-Fi in.",
         },
         {
           id: "genuine",
@@ -158,7 +158,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "builds",
           q: "Which Discord Phoenix builds are supported?",
-          a: "On Windows: **Stable " + STABLE + "** (the default; it is also Discord's early-access Phoenix, opened with the **Discord Phoenix (PhoeCord)** shortcut); the older " + list(STABLE_OLDER, "en") + " still work; and **Canary** " + list(CANARY, "en") + ". On Linux: the same Stable builds. On macOS (Apple Silicon): Stable " + list(MACOS, "en") + ". A newer build usually works at once, because PhoeCord finds its hooks in Discord's own code; if it cannot find them, Discord opens without plugins (gate-only) until a PhoeCord update. Development builds are not supported.",
+          a: "On Windows: **Stable " + STABLE + "** (the default; it is also Discord's early-access Phoenix, opened with the **Discord Phoenix (PhoeCord)** shortcut); the older " + list(STABLE_OLDER, "en") + " still work; and **Canary** " + list(CANARY, "en") + " (" + list(CANARY_FILES_ONLY, "en") + " were checked in Discord's files only, not in a running client). On Linux: the same Stable builds. On macOS (Apple Silicon): Stable " + list(MACOS, "en") + ". A newer build usually works at once, because PhoeCord finds its hooks in Discord's own code; if it cannot find them, Discord opens without plugins (gate-only) until a PhoeCord update. Development builds are not supported.",
         },
         {
           id: "start-discord",
@@ -178,12 +178,12 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "linux",
           q: "Does PhoeCord run in Discord Phoenix on Linux?",
-          a: "Yes, since 1.0.0, on Discord Phoenix **Stable** (x86_64): " + list([STABLE, ...STABLE_OLDER], "en") + ". Install the `.deb` or `.rpm`, open **PhoeCord** from the app menu, press **Install PhoeCord**, and start Discord with the **Discord Phoenix (PhoeCord)** entry. PhoeCord's settings pages, plugin entries in the right-click menus, profile sections, plugin windows, themes and most of the plugins' parts in the chat work there (thanks to mKonic and VitzS7 for the port work); it runs through the proxy, so the certificate must be trusted (NSS `certutil`). Not on Linux: the in-process transport, the owner crown, streamer mode's automatic switch, CharacterCounter and what a plugin's page calls Windows only. Phoenix itself needs `libxkbcommon-x11`.",
+          a: "Yes, since 1.0.0, on Discord Phoenix **Stable** (x86_64): " + list([STABLE, ...STABLE_OLDER], "en") + ". Install the `.deb` or `.rpm` (for the `.rpm`, signed since 1.6.12, import the key first: `sudo rpm --import https://phoecord.dev/phoecord-rpm.asc`), open **PhoeCord** from the app menu, press **Install PhoeCord**, and start Discord with the **Discord Phoenix (PhoeCord)** entry. PhoeCord's settings pages, plugin entries in the right-click menus, profile sections, plugin windows, themes and most of the plugins' parts in the chat work there (thanks to mKonic and VitzS7 for the port work); it runs through the proxy, so the certificate must be trusted (NSS `certutil`). Not on Linux: the in-process transport, the owner crown, streamer mode's automatic switch, CharacterCounter and what a plugin's page calls Windows only. Phoenix itself needs `libxkbcommon-x11`.",
         },
         {
           id: "switch-plugins",
           q: "How do I turn plugins on and off?",
-          a: "On Phoenix: in Discord's own settings, PhoeCord's section at the end of the sidebar, page **Plugins**. Anywhere: on the **Plugins** tab of the PhoeCord window, or with `phoecord enable <id>`, `phoecord disable <id>` and `phoecord toggle <id>`. Only `no_track` and `global_badges` are on by default; everything else is off until you turn it on. `phoecord plugins` lists them.",
+          a: "On Phoenix: in Discord's own settings, PhoeCord's section at the end of the sidebar, page **Plugins**. Anywhere: on the **Plugins** tab of the PhoeCord window, or with `phoecord enable <id>`, `phoecord disable <id>` and `phoecord toggle <id>`. On by default are `no_track`, `global_badges` and, since 1.6.13, three that repair mistakes of Discord's own: `sticker_server_icons`, `fix_codeblock_gap` and `valid_reply`; everything else is off until you turn it on. `phoecord plugins` lists them.",
         },
         {
           id: "slash-commands",
@@ -318,7 +318,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "languages",
           q: "What languages does it speak?",
-          a: "The installer, the window, PhoeCord's pages in Discord and the plugins come in English, Russian, Polish (since 1.0.8), Spanish (since 1.4.1) and Turkish (since 1.5.6): the system's language is picked, and you can change it in the settings. Some plugins' `/phoecord` answers are in English only. This site, the [guides](/guides) included, is in English, Russian and Turkish.",
+          a: "The installer, the window, PhoeCord's pages in Discord and the plugins come in English, Russian, Polish (since 1.0.8), Spanish (since 1.4.1), Turkish (since 1.5.6) and Indonesian (since 1.6.3): the system's language is picked, and you can change it in the settings. Some plugins' `/phoecord` answers are in English only. This site, the [guides](/guides) included, is in English, Russian and Turkish.",
         },
         {
           id: "move",
@@ -415,7 +415,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "third-party-safe",
           q: "Are third-party plugins safe?",
-          a: "WASM plugins run in a sandbox with no files, network or process access, only through the host API and only with the `rights` their `plugin.toml` lists (none by default). You see what a plugin asks for and approve it before installing. Each event has a time limit and a 32 MiB memory limit. Native plugins have full rights: install them only from sources you trust.",
+          a: "WASM plugins run in a sandbox with no files and no process access, only through the host API and only with the `rights` their `plugin.toml` lists (none by default). They reach other sites only with the `fetch` right, and only the ones it names. You see what a plugin asks for and approve it before installing. Each event has a time limit and a 32 MiB memory limit. Native plugins have full rights: install them only from sources you trust.",
         },
         {
           id: "port-vencord",
@@ -481,7 +481,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "iphone",
           q: "Is there PhoeCord for iPhone?",
-          a: "Only as an experiment, since 1.6.7. The app on the iPhone is not changed: its traffic goes through PhoeCord on your computer in the same Wi-Fi. You start it with `phoecord dev phone` in a terminal and follow its steps, which include installing PhoeCord's certificate on the phone. The computer has to stay on. Only plugins that work over the network run, 22 were seen working in Discord's old client. Phoenix on an iPhone was not tried.",
+          a: "Only as an experiment, since 1.6.7. The app on the iPhone is not changed: its traffic goes through PhoeCord on your computer in the same Wi-Fi. You start it with `phoecord dev phone` in a terminal and follow its steps, which include installing PhoeCord's certificate on the phone. The computer has to stay on. Only plugins that work over the network run, 23 were seen working in Discord's old client. Phoenix on an iPhone was not tried.",
         },
         {
           id: "phone-apk",
@@ -545,7 +545,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "data",
           q: "PhoeCord собирает мои данные? Есть ли телеметрия?",
-          a: "Нет телеметрии, нет аналитики, нет аккаунтов, разработчикам ничего не отправляется. Сам PhoeCord выходит в сеть в таких случаях: проверяет свои обновления на GitHub (не чаще раза в час, можно отключить), ищет более новую сборку Discord Phoenix на серверах Discord, когда вы запускаете Phoenix, который поставил PhoeCord (Windows), и загружает каталог плагинов сообщества с GitHub (и списки, которые вы добавили сами, с их сайтов), когда вы его открываете. Некоторые плагины, пока включены, обращаются к своему сервису (например, Translate или USRBG); он назван на странице плагина. TimezoneDB, пока включён с `lookUp` (по умолчанию), отправляет на `timezonedb.catvibers.me` Discord ID авторов сообщений и людей, чьё местное время вы спрашиваете; выключите `lookUp`, чтобы пользоваться только своим списком. Полный список: [что уходит в сеть](/ru/wiki/privacy#network).",
+          a: "Нет телеметрии, нет аналитики, нет аккаунтов, разработчикам ничего не отправляется. Сам PhoeCord выходит в сеть в таких случаях: проверяет свои обновления на GitHub (не чаще раза в час, можно отключить), ищет более новую сборку Discord Phoenix на серверах Discord, когда вы запускаете Phoenix, который поставил PhoeCord (Windows), и загружает каталог плагинов сообщества с GitHub (и списки, которые вы добавили сами, с их сайтов), когда вы его открываете. Ещё он раз в час читает с GitHub список значков PhoeCord, пока включён GlobalBadges (по умолчанию он включён), скачивает тему или набор иконок (и картинку темы, если она задана ссылкой) с их сайта, а при включённом обходе, когда ваша сеть выдаёт для Discord ложные адреса, спрашивает DNS от Cloudflare, Google или AdGuard. Некоторые плагины, пока включены, обращаются к своему сервису (например, Translate или USRBG); он назван на странице плагина. TimezoneDB, пока включён с `lookUp` (по умолчанию), отправляет на `timezonedb.catvibers.me` Discord ID авторов сообщений и людей, чьё местное время вы спрашиваете; выключите `lookUp`, чтобы пользоваться только своим списком. Полный список: [что уходит в сеть](/ru/wiki/privacy#network).",
         },
         {
           id: "certificate",
@@ -560,7 +560,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "decrypted",
           q: "Мой трафик расшифровывается?",
-          a: "Только API- и Gateway-трафик Discord, на вашем компьютере, локальным прокси. Всё остальное (CDN, медиа, голос, другие сайты) идёт через обычный туннель, который PhoeCord не расшифровывает. Прокси принимает соединения только с `127.0.0.1`.",
+          a: "Только API- и Gateway-трафик Discord, на вашем компьютере, локальным прокси. Всё остальное (CDN, медиа, голос, другие сайты) идёт через обычный туннель, который PhoeCord не расшифровывает. Прокси принимает соединения только с `127.0.0.1`; единственное исключение: `phoecord dev phone`, который вы запускаете сами, чтобы пустить к нему iPhone из вашей сети Wi-Fi.",
         },
         {
           id: "genuine",
@@ -637,7 +637,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "builds",
           q: "Какие сборки Discord Phoenix поддерживаются?",
-          a: "На Windows: **Stable " + STABLE + "** (по умолчанию; это и Phoenix раннего доступа от Discord, его открывают ярлыком **Discord Phoenix (PhoeCord)**); более старые " + list(STABLE_OLDER, "ru") + " тоже работают; и **Canary** " + list(CANARY, "ru") + ". На Linux: те же сборки Stable. На macOS (Apple Silicon): Stable " + list(MACOS, "ru") + ". Более новая сборка обычно работает сразу: PhoeCord сам находит свои хуки в коде Discord. Если не находит, Discord открывается без плагинов (gate-only) до обновления PhoeCord. Сборки Development не поддерживаются.",
+          a: "На Windows: **Stable " + STABLE + "** (по умолчанию; это и Phoenix раннего доступа от Discord, его открывают ярлыком **Discord Phoenix (PhoeCord)**); более старые " + list(STABLE_OLDER, "ru") + " тоже работают; и **Canary** " + list(CANARY, "ru") + " (" + list(CANARY_FILES_ONLY, "ru") + " проверены только по файлам Discord, в запущенном клиенте не смотрели). На Linux: те же сборки Stable. На macOS (Apple Silicon): Stable " + list(MACOS, "ru") + ". Более новая сборка обычно работает сразу: PhoeCord сам находит свои хуки в коде Discord. Если не находит, Discord открывается без плагинов (gate-only) до обновления PhoeCord. Сборки Development не поддерживаются.",
         },
         {
           id: "start-discord",
@@ -657,12 +657,12 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "linux",
           q: "Работает ли PhoeCord в Discord Phoenix на Linux?",
-          a: "Да, с 1.0.0, в Discord Phoenix **Stable** (x86_64): " + list([STABLE, ...STABLE_OLDER], "ru") + ". Поставьте `.deb` или `.rpm`, откройте **PhoeCord** из меню приложений, нажмите **Установить PhoeCord** и запускайте Discord через пункт **Discord Phoenix (PhoeCord)**. Страницы настроек PhoeCord, пункты плагинов в контекстных меню, разделы профиля, окна плагинов, темы и большая часть плагинов в чате там работают (спасибо mKonic и VitzS7 за порт); всё идёт через прокси, так что сертификат должен быть доверенным (NSS `certutil`). В Linux нет работы внутри процесса, короны владельца, автоматического переключения режима стримера, CharacterCounter и того, что на странице плагина названо «только Windows». Самому Phoenix нужна `libxkbcommon-x11`.",
+          a: "Да, с 1.0.0, в Discord Phoenix **Stable** (x86_64): " + list([STABLE, ...STABLE_OLDER], "ru") + ". Поставьте `.deb` или `.rpm` (`.rpm` с 1.6.12 подписан, сначала добавьте ключ: `sudo rpm --import https://phoecord.dev/phoecord-rpm.asc`), откройте **PhoeCord** из меню приложений, нажмите **Установить PhoeCord** и запускайте Discord через пункт **Discord Phoenix (PhoeCord)**. Страницы настроек PhoeCord, пункты плагинов в контекстных меню, разделы профиля, окна плагинов, темы и большая часть плагинов в чате там работают (спасибо mKonic и VitzS7 за порт); всё идёт через прокси, так что сертификат должен быть доверенным (NSS `certutil`). В Linux нет работы внутри процесса, короны владельца, автоматического переключения режима стримера, CharacterCounter и того, что на странице плагина названо «только Windows». Самому Phoenix нужна `libxkbcommon-x11`.",
         },
         {
           id: "switch-plugins",
           q: "Как включать и выключать плагины?",
-          a: "В Phoenix: в настройках самого Discord, раздел PhoeCord в конце боковой панели, страница **Плагины**. Везде: на вкладке **Плагины** окна PhoeCord или командами `phoecord enable <id>`, `phoecord disable <id>`, `phoecord toggle <id>`. По умолчанию включены только `no_track` и `global_badges`, остальное выключено, пока вы не включите. Список: `phoecord plugins`.",
+          a: "В Phoenix: в настройках самого Discord, раздел PhoeCord в конце боковой панели, страница **Плагины**. Везде: на вкладке **Плагины** окна PhoeCord или командами `phoecord enable <id>`, `phoecord disable <id>`, `phoecord toggle <id>`. По умолчанию включены `no_track`, `global_badges` и, с версии 1.6.13, три плагина, которые исправляют ошибки самого Discord: `sticker_server_icons`, `fix_codeblock_gap` и `valid_reply`, остальное выключено, пока вы не включите. Список: `phoecord plugins`.",
         },
         {
           id: "slash-commands",
@@ -722,7 +722,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "plugin-gone",
           q: "Куда пропал плагин или раздел?",
-          a: "Некоторые убраны, потому что Phoenix делает это сам или они больше ничего не делали: плагин QuickDelete в 0.10.3 (удалять своё сообщение кликом умеет MessageClickActions), в 0.10.4 раздел «Activities» плагина BetterActivities в профиле (карточка профиля Phoenix сама показывает активность) и раздел MutualGroupDMs во всплывающем профиле (в полном профиле Phoenix есть своя вкладка «Mutual Groups»), а в 1.0.3 пятнадцать плагинов, которые владелец решил не держать: ServerInfo, FavoriteAnything (избранное есть в самом Discord), localDevBadges, NotificationVolume, VcNarrator, Questify, OpenInApp, BetterRoleContext, BetterFolders, CollapseChannels, BlurNSFW, FontChanger, IgnoreActivities, AutoDNDWhilePlaying и CustomIdle, вместе с их командами `/phoecord`. NotificationVolume вернулся в 1.4.4, BetterRoleContext в 1.5.6, BetterFolders в 1.6.5. CustomRPC в архиве: его нет в списке и включить нельзя, код сохранён. Кнопку Translate в поле ввода тоже убирали, с 1.5.8 она снова есть как настройка, по умолчанию выключенная (**Show a button in the chat bar**). Пункт в меню сообщения остался, и есть кнопка на панели сообщения самого Discord (в Windows с 1.4.4, на Linux с 1.5.8). Оставшиеся для них настройки в `config.toml` игнорируются.",
+          a: "Некоторые убраны, потому что Phoenix делает это сам или они больше ничего не делали: плагин QuickDelete в 0.10.3 (удалять своё сообщение кликом умеет MessageClickActions), в 0.10.4 раздел «Activities» плагина BetterActivities в профиле (карточка профиля Phoenix сама показывает активность) и раздел MutualGroupDMs во всплывающем профиле (в полном профиле Phoenix есть своя вкладка «Mutual Groups»), а в 1.0.3 пятнадцать плагинов, которые владелец решил не держать: ServerInfo, FavoriteAnything (избранное есть в самом Discord), localDevBadges, NotificationVolume, VcNarrator, Questify, OpenInApp, BetterRoleContext, BetterFolders, CollapseChannels, BlurNSFW, FontChanger, IgnoreActivities, AutoDNDWhilePlaying и CustomIdle, вместе с их командами `/phoecord`. NotificationVolume вернулся в 1.4.4, BetterRoleContext в 1.5.6, BetterFolders в 1.6.5. CustomRPC в архиве: его нет в списке и включить нельзя, код сохранён. Кнопку Translate в поле ввода тоже убирали, с 1.5.8 она снова есть как настройка, по умолчанию выключенная (**Показывать кнопку в панели чата**). Пункт в меню сообщения остался, и есть кнопка на панели сообщения самого Discord (в Windows с 1.4.4, на Linux с 1.5.8). Оставшиеся для них настройки в `config.toml` игнорируются.",
         },
         {
           id: "experiments",
@@ -742,7 +742,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "pin-dms",
           q: "Как работают категории PinDMs?",
-          a: "Нажмите правой кнопкой на ЛС: все пункты PinDMs собраны в одно подменю **Pin DMs ›** (до 15 категорий, плюс New category и Edit categories). Клик по заголовку категории сворачивает или раскрывает её: свёрнутая категория не оставляет пустоты, а при раскрытии её ЛС видны сразу.",
+          a: "Нажмите правой кнопкой на ЛС: все пункты PinDMs собраны в одно подменю **Закрепить ЛС ›** (до 15 категорий, плюс «Новая категория» и «Изменить категории»). Клик по заголовку категории сворачивает или раскрывает её: свёрнутая категория не оставляет пустоты, а при раскрытии её ЛС видны сразу.",
         },
         {
           id: "theme-updates",
@@ -757,7 +757,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "menu-entries",
           q: "Почему пункт плагина есть не у каждого сообщения?",
-          a: "С 1.0.3 PhoeCord рисует пункт плагина в меню сообщения только там, где он подходит: Silent Delete у ваших сообщений, Image File Names, Search Image и Zoom image у сообщений с картинкой, Copy File Contents у сообщений с текстовым файлом, Picture in Picture у сообщений с видео, Download Attachments у сообщений с вложениями, Hide or Show Media у сообщений с вложениями, эмбедами, стикерами или компонентами, а Copy Emoji Markdown и Emoji... у сообщений с кастомным эмодзи. Silent Delete не показывается на чужом сообщении, даже если у вас есть право управлять сообщениями.",
+          a: "С 1.0.3 PhoeCord рисует пункт плагина в меню сообщения только там, где он подходит: «Тихо удалить» у ваших сообщений; «Имена файлов изображений», «Найти изображение» и «Увеличить изображение» у сообщений с картинкой; «Копировать содержимое файла» у сообщений с текстовым файлом; «Картинка в картинке» у сообщений с видео; «Скачать вложения» у сообщений с вложениями; «Скрыть или показать медиа» у сообщений с вложениями, эмбедами, стикерами или компонентами; «Копировать разметку эмодзи» и «Эмодзи…» у сообщений с кастомным эмодзи. «Тихо удалить» не показывается на чужом сообщении, даже если у вас есть право управлять сообщениями.",
         },
         {
           id: "nitro-grey",
@@ -797,7 +797,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "languages",
           q: "На каких языках он работает?",
-          a: "Установщик, окно, страницы PhoeCord в Discord и плагины есть на английском, русском, польском (с 1.0.8), испанском (с 1.4.1) и турецком (с 1.5.6): берётся язык системы, поменять его можно в настройках. Ответы `/phoecord` у некоторых плагинов есть только на английском. Этот сайт, вместе с [инструкциями](/ru/guides), есть на английском, русском и турецком.",
+          a: "Установщик, окно, страницы PhoeCord в Discord и плагины есть на английском, русском, польском (с 1.0.8), испанском (с 1.4.1), турецком (с 1.5.6) и индонезийском (с 1.6.3): берётся язык системы, поменять его можно в настройках. Ответы `/phoecord` у некоторых плагинов есть только на английском. Этот сайт, вместе с [инструкциями](/ru/guides), есть на английском, русском и турецком.",
         },
         {
           id: "move",
@@ -894,7 +894,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "third-party-safe",
           q: "Безопасны ли сторонние плагины?",
-          a: "WASM-плагины работают в песочнице без доступа к файлам, сети и процессу, только через API хоста и только с теми правами (`rights`), что перечислены в `plugin.toml` (по умолчанию никаких). Перед установкой вы видите, что просит плагин, и подтверждаете. У каждого события есть лимит времени и лимит памяти 32 МиБ. Нативные плагины имеют полные права: ставьте их только из источников, которым доверяете.",
+          a: "WASM-плагины работают в песочнице без доступа к файлам и процессу, только через API хоста и только с теми правами (`rights`), что перечислены в `plugin.toml` (по умолчанию никаких). К другим сайтам они обращаются только с правом `fetch`, и только к тем, что в нём названы. Перед установкой вы видите, что просит плагин, и подтверждаете. У каждого события есть лимит времени и лимит памяти 32 МиБ. Нативные плагины имеют полные права: ставьте их только из источников, которым доверяете.",
         },
         {
           id: "port-vencord",
@@ -960,7 +960,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "iphone",
           q: "Есть ли PhoeCord для iPhone?",
-          a: "Только как эксперимент, с версии 1.6.7. Приложение на iPhone не меняется: его трафик идёт через PhoeCord на вашем компьютере в той же сети Wi-Fi. Запустите в терминале `phoecord dev phone` и пройдите шаги, которые он покажет, среди них установка сертификата PhoeCord на телефон. Компьютер должен быть включён. Работают только сетевые плагины, 22 проверены в старом клиенте Discord. Phoenix на iPhone не пробовали.",
+          a: "Только как эксперимент, с версии 1.6.7. Приложение на iPhone не меняется: его трафик идёт через PhoeCord на вашем компьютере в той же сети Wi-Fi. Запустите в терминале `phoecord dev phone` и пройдите шаги, которые он покажет, среди них установка сертификата PhoeCord на телефон. Компьютер должен быть включён. Работают только сетевые плагины, 23 проверены в старом клиенте Discord. Phoenix на iPhone не пробовали.",
         },
         {
           id: "phone-apk",
@@ -1024,7 +1024,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "data",
           q: "PhoeCord verilerimi topluyor mu? Telemetri var mı?",
-          a: "Telemetri, analiz, hesap yok ve geliştiricilere hiçbir şey gönderilmez. PhoeCord'un kendisi internete şunlar için bağlanır: GitHub'daki güncelleme kontrolü (en fazla saatte bir, kapatabilirsin), PhoeCord'un kurduğu bir Phoenix'i başlattığında Discord sunucularındaki daha yeni bir Discord Phoenix sürümü (Windows) ve açtığında GitHub'daki topluluk eklentileri kataloğu (ve kendin eklediğin listeler, kendi sitelerinden). Bazı eklentiler açıkken kendi hizmetlerini kullanır (örneğin Translate veya USRBG); hangisi olduğu eklentinin sayfasında yazar. TimezoneDB, `lookUp` ayarı açıkken (varsayılan böyle), mesaj yazanların ve yerel saatini sorduğun kişilerin Discord kullanıcı ID'lerini `timezonedb.catvibers.me` adresine gönderir. Yalnızca kendi listeni kullanmak için `lookUp` ayarını kapat. Tam liste: [ağa ne çıkar](/tr/wiki/privacy#network).",
+          a: "Telemetri, analiz, hesap yok ve geliştiricilere hiçbir şey gönderilmez. PhoeCord'un kendisi internete şunlar için bağlanır: GitHub'daki güncelleme kontrolü (en fazla saatte bir, kapatabilirsin), PhoeCord'un kurduğu bir Phoenix'i başlattığında Discord sunucularındaki daha yeni bir Discord Phoenix sürümü (Windows) ve açtığında GitHub'daki topluluk eklentileri kataloğu (ve kendin eklediğin listeler, kendi sitelerinden). Ayrıca GlobalBadges açıkken (varsayılan olarak açık) PhoeCord rozetlerinin listesini saatte bir GitHub'dan okur, bir temayı veya simge paketini (ve temanın bağlantıyla verilen resmini) kendi sitesinden indirir; yalnızca engel aşma açıkken ve ağın Discord için yanlış adres verdiğinde de Cloudflare, Google veya AdGuard DNS'e sorar. Bazı eklentiler açıkken kendi hizmetlerini kullanır (örneğin Translate veya USRBG); hangisi olduğu eklentinin sayfasında yazar. TimezoneDB, `lookUp` ayarı açıkken (varsayılan böyle), mesaj yazanların ve yerel saatini sorduğun kişilerin Discord kullanıcı ID'lerini `timezonedb.catvibers.me` adresine gönderir. Yalnızca kendi listeni kullanmak için `lookUp` ayarını kapat. Tam liste: [ağa ne çıkar](/tr/wiki/privacy#network).",
         },
         {
           id: "certificate",
@@ -1039,7 +1039,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "decrypted",
           q: "Trafiğimin şifresi çözülüyor mu?",
-          a: "Yalnızca Discord'un API ve Gateway trafiğinin, o da senin bilgisayarında, yerel proxy tarafından. Geri kalan her şey (CDN, medya, ses, diğer siteler) PhoeCord'un şifresini çözmediği düz bir tünelden geçer. Proxy yalnızca `127.0.0.1` adresinden gelen bağlantıları kabul eder.",
+          a: "Yalnızca Discord'un API ve Gateway trafiğinin, o da senin bilgisayarında, yerel proxy tarafından. Geri kalan her şey (CDN, medya, ses, diğer siteler) PhoeCord'un şifresini çözmediği düz bir tünelden geçer. Proxy yalnızca `127.0.0.1` adresinden gelen bağlantıları kabul eder; tek istisna, Wi-Fi ağındaki bir iPhone'u bağlamak için kendin çalıştırdığın `phoecord dev phone` komutu.",
         },
         {
           id: "genuine",
@@ -1116,7 +1116,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "builds",
           q: "Hangi Discord Phoenix sürümleri destekleniyor?",
-          a: "Windows'ta: **Stable " + STABLE + "** (varsayılan; Discord'un erken erişim Phoenix'i de bu, **Discord Phoenix (PhoeCord)** kısayoluyla açılır); daha eski " + list(STABLE_OLDER, "tr") + " da hâlâ çalışır; ayrıca **Canary** " + list(CANARY, "tr") + ". Linux'ta: aynı Stable sürümleri. macOS'ta (Apple Silicon): Stable " + list(MACOS, "tr") + ". Daha yeni bir sürüm genellikle hemen çalışır, çünkü PhoeCord hook'larını Discord'un kendi kodunda bulur. Bulamazsa Discord, PhoeCord güncellenene kadar eklentisiz açılır (gate-only). Development sürümleri desteklenmiyor.",
+          a: "Windows'ta: **Stable " + STABLE + "** (varsayılan; Discord'un erken erişim Phoenix'i de bu, **Discord Phoenix (PhoeCord)** kısayoluyla açılır); daha eski " + list(STABLE_OLDER, "tr") + " da hâlâ çalışır; ayrıca **Canary** " + list(CANARY, "tr") + " (" + list(CANARY_FILES_ONLY, "tr") + " yalnızca Discord'un dosyalarında kontrol edildi, çalışan istemcide denenmedi). Linux'ta: aynı Stable sürümleri. macOS'ta (Apple Silicon): Stable " + list(MACOS, "tr") + ". Daha yeni bir sürüm genellikle hemen çalışır, çünkü PhoeCord hook'larını Discord'un kendi kodunda bulur. Bulamazsa Discord, PhoeCord güncellenene kadar eklentisiz açılır (gate-only). Development sürümleri desteklenmiyor.",
         },
         {
           id: "start-discord",
@@ -1136,12 +1136,12 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "linux",
           q: "PhoeCord, Linux'taki Discord Phoenix'te çalışır mı?",
-          a: "Evet, 1.0.0'dan beri, Discord Phoenix **Stable** sürümünde (x86_64): " + list([STABLE, ...STABLE_OLDER], "tr") + ". `.deb` veya `.rpm` paketini kur, uygulama menüsünden **PhoeCord**'u aç, **PhoeCord'u kur** düğmesine bas ve Discord'u **Discord Phoenix (PhoeCord)** girdisiyle başlat. PhoeCord'un ayar sayfaları, sağ tık menülerindeki eklenti girdileri, profil bölümleri, eklenti pencereleri, temalar ve eklentilerin sohbetteki kısımlarının çoğu orada çalışır (taşıma işi için mKonic ve VitzS7'ye teşekkürler). Proxy üzerinden çalıştığı için sertifikaya güvenilmesi gerekir (NSS `certutil`). Linux'ta olmayanlar: süreç içi taşıma, sunucu sahibi tacı, yayıncı modunun kendiliğinden açılması, CharacterCounter ve eklentinin sayfasında yalnızca Windows (\"Windows only\") denenler. Phoenix'in kendisi için `libxkbcommon-x11` gerekir.",
+          a: "Evet, 1.0.0'dan beri, Discord Phoenix **Stable** sürümünde (x86_64): " + list([STABLE, ...STABLE_OLDER], "tr") + ". `.deb` veya `.rpm` paketini kur (`.rpm` 1.6.12'den beri imzalı, önce anahtarı ekle: `sudo rpm --import https://phoecord.dev/phoecord-rpm.asc`), uygulama menüsünden **PhoeCord**'u aç, **PhoeCord'u kur** düğmesine bas ve Discord'u **Discord Phoenix (PhoeCord)** girdisiyle başlat. PhoeCord'un ayar sayfaları, sağ tık menülerindeki eklenti girdileri, profil bölümleri, eklenti pencereleri, temalar ve eklentilerin sohbetteki kısımlarının çoğu orada çalışır (taşıma işi için mKonic ve VitzS7'ye teşekkürler). Proxy üzerinden çalıştığı için sertifikaya güvenilmesi gerekir (NSS `certutil`). Linux'ta olmayanlar: süreç içi taşıma, sunucu sahibi tacı, yayıncı modunun kendiliğinden açılması, CharacterCounter ve eklentinin sayfasında yalnızca Windows (\"Windows only\") denenler. Phoenix'in kendisi için `libxkbcommon-x11` gerekir.",
         },
         {
           id: "switch-plugins",
           q: "Eklentileri nasıl açıp kapatırım?",
-          a: "Phoenix'te: Discord'un kendi ayarlarında, kenar çubuğunun sonundaki PhoeCord bölümünde, **Eklentiler** sayfasında. Her yerde: PhoeCord penceresinin **Eklentiler** sekmesinde ya da `phoecord enable <id>`, `phoecord disable <id>` ve `phoecord toggle <id>` komutlarıyla. Varsayılan olarak yalnızca `no_track` ve `global_badges` açıktır, geri kalan her şey sen açana kadar kapalıdır. `phoecord plugins` hepsini listeler.",
+          a: "Phoenix'te: Discord'un kendi ayarlarında, kenar çubuğunun sonundaki PhoeCord bölümünde, **Eklentiler** sayfasında. Her yerde: PhoeCord penceresinin **Eklentiler** sekmesinde ya da `phoecord enable <id>`, `phoecord disable <id>` ve `phoecord toggle <id>` komutlarıyla. Varsayılan olarak `no_track`, `global_badges` ve 1.6.13'ten beri Discord'un kendi hatalarını düzelten üç eklenti açıktır: `sticker_server_icons`, `fix_codeblock_gap` ve `valid_reply`; geri kalan her şey sen açana kadar kapalıdır. `phoecord plugins` hepsini listeler.",
         },
         {
           id: "slash-commands",
@@ -1276,7 +1276,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "languages",
           q: "Hangi dillerde kullanabilirim?",
-          a: "Kurulum programı, pencere, PhoeCord'un Discord'daki sayfaları ve eklentiler İngilizce, Rusça, Lehçe (1.0.8'den beri), İspanyolca (1.4.1'den beri) ve Türkçe (1.5.6'dan beri). Sistemin dili seçilir, ayarlardan değiştirebilirsin. Bazı eklentilerin `/phoecord` yanıtları yalnızca İngilizce. Bu site, [rehberler](/tr/guides) dâhil İngilizce, Rusça ve Türkçe.",
+          a: "Kurulum programı, pencere, PhoeCord'un Discord'daki sayfaları ve eklentiler İngilizce, Rusça, Lehçe (1.0.8'den beri), İspanyolca (1.4.1'den beri), Türkçe (1.5.6'dan beri) ve Endonezce (1.6.3'ten beri). Sistemin dili seçilir, ayarlardan değiştirebilirsin. Bazı eklentilerin `/phoecord` yanıtları yalnızca İngilizce. Bu site, [rehberler](/tr/guides) dâhil İngilizce, Rusça ve Türkçe.",
         },
         {
           id: "move",
@@ -1373,7 +1373,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "third-party-safe",
           q: "Üçüncü taraf eklentiler güvenli mi?",
-          a: "WASM eklentileri korumalı bir alanda çalışır: dosyalara, ağa ve süreçlere erişemezler, yalnızca PhoeCord'un sunduğu API'yi ve `plugin.toml` dosyalarındaki `rights` listesinde yazan izinleri kullanırlar (varsayılan olarak hiçbiri). Eklentinin ne istediğini görür ve kurmadan önce onaylarsın. Her olay için bir süre sınırı ve 32 MiB bellek sınırı var. Yerel (native) eklentiler ise tam yetkiyle çalışır: onları yalnızca güvendiğin kaynaklardan kur.",
+          a: "WASM eklentileri korumalı bir alanda çalışır: dosyalara ve süreçlere erişemezler, yalnızca PhoeCord'un sunduğu API'yi ve `plugin.toml` dosyalarındaki `rights` listesinde yazan izinleri kullanırlar (varsayılan olarak hiçbiri). Başka sitelere yalnızca `fetch` izniyle ve yalnızca orada adı geçenlere bağlanabilirler. Eklentinin ne istediğini görür ve kurmadan önce onaylarsın. Her olay için bir süre sınırı ve 32 MiB bellek sınırı var. Yerel (native) eklentiler ise tam yetkiyle çalışır: onları yalnızca güvendiğin kaynaklardan kur.",
         },
         {
           id: "port-vencord",
@@ -1439,7 +1439,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "iphone",
           q: "iPhone için PhoeCord var mı?",
-          a: "Yalnızca deney olarak, 1.6.7'den beri. iPhone'daki uygulama değiştirilmez: trafiği aynı Wi-Fi ağındaki bilgisayarında çalışan PhoeCord'dan geçer. Terminalde `phoecord dev phone` komutunu çalıştır ve gösterdiği adımları izle; bunlardan biri PhoeCord sertifikasını telefona kurmaktır. Bilgisayar açık kalmalıdır. Yalnızca ağ üzerinden çalışan eklentiler çalışır, 22 tanesi Discord'un eski istemcisinde denendi. iPhone'da Phoenix denenmedi.",
+          a: "Yalnızca deney olarak, 1.6.7'den beri. iPhone'daki uygulama değiştirilmez: trafiği aynı Wi-Fi ağındaki bilgisayarında çalışan PhoeCord'dan geçer. Terminalde `phoecord dev phone` komutunu çalıştır ve gösterdiği adımları izle; bunlardan biri PhoeCord sertifikasını telefona kurmaktır. Bilgisayar açık kalmalıdır. Yalnızca ağ üzerinden çalışan eklentiler çalışır, 23 tanesi Discord'un eski istemcisinde denendi. iPhone'da Phoenix denenmedi.",
         },
         {
           id: "phone-apk",

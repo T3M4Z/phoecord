@@ -331,6 +331,19 @@ pub fn set_own(owner: Owner, own: Option<Arc<Elements>>, log: &Logger) {
     }
 }
 
+/// Recomputes active element-rule hooks after font state changes; leaves `WAITING` untouched
+/// when called before [`start`].
+pub(crate) fn sync_fonts(log: &Logger) {
+    if FOUND.get().is_some() {
+        put_in_effect(log);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
+}
+
 /// The theme's element rules, as the last theme load had them.
 pub fn theme_rules() -> Option<Arc<Elements>> {
     LAST.lock().unwrap_or_else(PoisonError::into_inner).clone()
@@ -496,6 +509,15 @@ fn wanted(sheet: Option<&Sheet>, found: &Found) -> Wanted {
 
 /// Which hooks the rules in effect need.
 fn wanted_by(sheet: Option<&Sheet>, found: &Found) -> Wanted {
+    wanted_for(
+        sheet,
+        found.rules.paints.is_ok(),
+        found.rules.nodes.is_ok(),
+        found.rules.svg.is_ok(),
+    )
+}
+
+fn wanted_for(sheet: Option<&Sheet>, paints: bool, nodes: bool, svg: bool) -> Wanted {
     let Some(sheet) = sheet else {
         return Wanted {
             div: fonts::waiting(),
@@ -503,10 +525,9 @@ fn wanted_by(sheet: Option<&Sheet>, found: &Found) -> Wanted {
         };
     };
     let ending = |target| sheet.index.any_ending_in(target);
-    let paints = found.rules.paints.is_ok();
     Wanted {
         div: lays_out(sheet) || fonts::waiting(),
-        node: found.rules.nodes.is_ok()
+        node: nodes
             && (ending(Target::Node)
                 || paints_px(sheet)
                 || OWN
@@ -514,7 +535,7 @@ fn wanted_by(sheet: Option<&Sheet>, found: &Found) -> Wanted {
                     .unwrap_or_else(PoisonError::into_inner)
                     .iter()
                     .any(Option::is_some)),
-        svg: found.rules.svg.is_ok() && ending(Target::Svg),
+        svg: svg && ending(Target::Svg),
         paints: paint::ENDINGS.map(|target| paints && ending(target)),
     }
 }
@@ -755,5 +776,16 @@ mod tests {
         // For the other tests of this binary.
         *OFF.lock().unwrap_or_else(PoisonError::into_inner) = None;
         IS_OFF.store(false, Ordering::Release);
+    }
+
+    #[test]
+    fn empty_sheet_wants_div_hook_while_fonts_waiting() {
+        let _guard = fonts::tests::LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        fonts::tests::set_waiting(true);
+        assert!(wanted_for(None, false, false, false).div);
+        fonts::tests::set_waiting(false);
+        assert!(!wanted_for(None, false, false, false).div);
     }
 }

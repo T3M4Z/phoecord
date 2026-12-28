@@ -1,7 +1,7 @@
 //! The windows of the plugins whose window is a page of PhoeCord's settings section instead
 //! (Experiments and BetterSessions, as Vencord keeps both in Discord's settings,
-//! ImplicitRelationships, whose Friends tab has no hook on Phoenix 0.1.0.2498, and QuestMaster,
-//! whose dashboard Vencord opens from its settings): the plugin
+//! ImplicitRelationships, whose Friends tab has no hook on Phoenix 0.1.0.2498, QuestMaster,
+//! whose dashboard Vencord opens from its settings, and FontLoader, whose picker opens here): the plugin
 //! still builds a [`Modal`]; it is kept here and `ui::section` lays it out as the page. Opening
 //! the page's row asks the plugin for it, and a button of the page answers as the modal's would.
 //!
@@ -23,12 +23,15 @@ pub const SESSIONS: &str = "better_sessions";
 pub const IMPLICIT: &str = "implicit_relationships";
 /// QuestMaster's plugin id.
 pub const QUESTS: &str = "quest_master";
+/// FontLoader's plugin id.
+pub const FONTS: &str = "font_loader";
 /// Each page's plugin and its `MenuKind::SettingsPage` entry.
-const PAGES: [(&str, &str); 4] = [
+const PAGES: [(&str, &str); 5] = [
     (EXPERIMENTS, "experiments"),
     (SESSIONS, "sessions"),
     (IMPLICIT, "implicit"),
     (QUESTS, "page"),
+    (FONTS, "page"),
 ];
 
 /// How long a page waits for its plugin's window before it says there is no answer: longer than
@@ -244,6 +247,22 @@ mod tests {
             !as_window_set().contains("custom_rpc"),
             "no page, nothing kept"
         );
+    }
+
+    #[test]
+    fn font_loader_window_is_kept_for_its_page_and_respects_as_window() {
+        let modal = Modal::new("font_loader", "FontLoader");
+        assert!(take(FONTS, &modal));
+        assert_eq!(window(FONTS), Some(modal.clone()));
+        as_window(FONTS);
+        assert!(!take(FONTS, &modal));
+        assert_eq!(window(FONTS), None);
+        assert!(!take(FONTS, &modal));
+        assert!(!selected(Some(FONTS)));
+        assert!(take(FONTS, &modal));
+        assert_eq!(window(FONTS), Some(modal));
+        assert!(drop_window(FONTS));
+        assert_eq!(window(FONTS), None);
     }
 
     #[test]

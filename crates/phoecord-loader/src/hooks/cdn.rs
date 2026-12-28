@@ -1035,16 +1035,24 @@ mod tests {
         Config::load(&path).unwrap()
     }
 
+    /// StickerServerIcons is on by default and wants the hook: off, the others are seen alone.
+    const NO_ICONS: &str = "[plugins.sticker_server_icons]\nenabled = false\n";
+
     #[test]
-    fn the_hook_is_off_unless_switched_on() {
-        assert!(!wanted(&config("")));
-        assert!(!wanted(&config(
+    fn the_hook_is_off_unless_a_plugin_wants_it() {
+        let without_icons = |text: &str| config(&format!("{NO_ICONS}{text}"));
+        assert!(wanted(&config("")), "StickerServerIcons, on by default");
+        assert!(!plugins_on(&config("")));
+        assert!(!wanted(&without_icons("")));
+        assert!(!wanted(&without_icons(
             "[plugins.picture_hook]\nbanners = { \"7\" = \"https://e.org/b.png\" }\n"
         )));
-        assert!(wanted(&config("[plugins.picture_hook]\nenabled = true\n")));
+        assert!(wanted(&without_icons(
+            "[plugins.picture_hook]\nenabled = true\n"
+        )));
         // USRBG or Decor fill it themselves.
         for id in PLUGINS {
-            let cfg = config(&format!("[plugins.{id}]\nenabled = true\n"));
+            let cfg = without_icons(&format!("[plugins.{id}]\nenabled = true\n"));
             assert!(wanted(&cfg) && plugins_on(&cfg), "{id}");
         }
         assert!(!plugins_on(&config(
@@ -1142,12 +1150,12 @@ mod tests {
         assert!(wanted(&config(
             "[plugins.sticker_server_icons]\nenabled = true\n"
         )));
-        assert!(wanted(&config(
-            "[plugins.always_animate]\nenabled = true\n"
-        )));
-        assert!(!wanted(&config(
-            "[plugins.always_animate]\nenabled = false\n"
-        )));
+        assert!(wanted(&config(&format!(
+            "{NO_ICONS}[plugins.always_animate]\nenabled = true\n"
+        ))));
+        assert!(!wanted(&config(&format!(
+            "{NO_ICONS}[plugins.always_animate]\nenabled = false\n"
+        ))));
         let model = PictureOverrides::default();
         mark_hooked(&model, &[Builder::Avatar, Builder::ChannelIcon]);
         assert!(!model.hooked(Picture::Banner));

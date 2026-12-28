@@ -188,9 +188,16 @@ fn counts(f: &File) -> bool {
     f.tried > 0 && f.tried <= f.of
 }
 
-pub fn health_words(part: Part, h: &Known<Health>) -> (Mood, &'static str) {
+/// How a part does. Voice is known only from calls: once one failed while the rest works, PhoeCord
+/// has another step ready, and only the next connection shows whether that one works.
+pub fn health_words(part: Part, h: &Known<Health>, phase: &Known<Phase>) -> (Mood, &'static str) {
     match h {
         Known::Is(Health::Works) => (Mood::Good, "gui-bypass-health-works"),
+        Known::Is(Health::Blocked)
+            if part == Part::Voice && *phase == Known::Is(Phase::Working) =>
+        {
+            (Mood::Warn, "gui-bypass-health-voice-again")
+        }
         Known::Is(Health::Blocked) => (Mood::Bad, "gui-bypass-health-blocked"),
         Known::Is(Health::Unknown) if part == Part::Voice => {
             (Mood::Quiet, "gui-bypass-health-voice-unknown")
@@ -614,6 +621,21 @@ mod tests {
             }
             // Only the two kinds of "checking" share a title.
             assert_eq!(titles.len(), states.len() - 1);
+        }
+    }
+
+    #[test]
+    fn a_failed_call_asks_for_another_one_while_the_rest_works() {
+        let blocked = Known::Is(Health::Blocked);
+        let key = |part, phase| health_words(part, &blocked, &Known::Is(phase)).1;
+        let again = "gui-bypass-health-voice-again";
+        assert_eq!(key(Part::Voice, Phase::Working), again);
+        // Nothing gets through: another call would not help.
+        assert_eq!(key(Part::Voice, Phase::Failed), "gui-bypass-health-blocked");
+        assert_eq!(key(Part::Chat, Phase::Working), "gui-bypass-health-blocked");
+        for lang in phoecord_i18n::SUPPORTED {
+            let l = phoecord_i18n::Localizer::new(lang);
+            assert!(l.try_t(again).is_some(), "{lang}");
         }
     }
 

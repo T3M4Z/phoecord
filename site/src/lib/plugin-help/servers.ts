@@ -9,9 +9,9 @@ export const SERVERS: Record<string, Help> = {
   },
   ReadAllNotificationsButton: {
     group: "servers",
-    en: "The double check mark under Home, or `/phoecord readall`, marks everything as read: server channels, threads, DMs and group DMs. With more than 100 unread the requests go out one after another. After you switch it on, restart Discord so it learns what is unread.",
-    ru: "Двойная галочка под «Домой» или `/phoecord readall` отмечает прочитанным всё: каналы серверов, ветки, ЛС и группы. Если непрочитанного больше 100, запросы уходят один за другим. После включения перезапустите Discord, чтобы плагин узнал, что не прочитано.",
-    tr: "Ana Sayfa'nın altındaki çift onay işareti veya `/phoecord readall` her şeyi okundu yapar: sunucu kanalları, alt başlıklar, DM'ler ve gruplar. 100'den fazla okunmamış varsa istekler art arda gider. Açtıktan sonra neyin okunmadığını öğrenmesi için Discord'u yeniden başlat.",
+    en: "The double check mark on a small tab under Home, or `/phoecord readall`, marks everything as read: server channels, threads, DMs and group DMs. Turn off **{:setting-tucked}** to get a whole button instead. With more than 100 unread the requests go out one after another. After you switch it on, restart Discord (or press Ctrl+R) so it learns what is unread.",
+    ru: "Двойная галочка на маленькой вкладке под «Домой» или `/phoecord readall` отмечает прочитанным всё: каналы серверов, ветки, ЛС и группы. Отключите **{:setting-tucked}**, чтобы вместо вкладки была большая кнопка. Если непрочитанного больше 100, запросы уходят один за другим. После включения перезапустите Discord (или нажмите Ctrl+R), чтобы плагин узнал, что не прочитано.",
+    tr: "Ana Sayfa'nın altındaki küçük sekmede duran çift onay işareti veya `/phoecord readall` her şeyi okundu yapar: sunucu kanalları, alt başlıklar, DM'ler ve gruplar. Sekme yerine büyük düğme istersen **{:setting-tucked}** ayarını kapat. 100'den fazla okunmamış varsa istekler art arda gider. Açtıktan sonra neyin okunmadığını öğrenmesi için Discord'u yeniden başlat (veya Ctrl+R'ye bas).",
   },
   MemberCount: {
     group: "servers",

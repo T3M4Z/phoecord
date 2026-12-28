@@ -256,6 +256,7 @@ plugin-desc-no_system_badge = No unread badge on the taskbar button or in the tr
 plugin-desc-plain_folder_icon = A collapsed folder drawn as an open one's folder glyph, in its colour, instead of the small server icons (Phoenix, needs a restart)
 plugin-desc-horizontal_server_list = The server list in a row along the top or the bottom of the window instead of at the left (Phoenix, needs a restart)
 plugin-desc-better_folders = An open server folder shows its servers in a column of its own beside the server list (Phoenix, needs a restart)
+plugin-desc-font_loader = Search Google Fonts or enter an exact family name to change the interface and code block fonts (Phoenix)
 plugin-desc-sticker_server_icons = The sticker picker shows server icons where Discord leaves empty places (Phoenix, needs a restart)
 plugin-desc-mention_avatars = A user's avatar beside their @mention in messages (Phoenix, needs a restart)
 plugin-desc-no_mosaic = A message's pictures one under another instead of the grid (Phoenix, needs a restart)
@@ -1191,6 +1192,7 @@ phoenix-sidebar-experiments = Experiments
 phoenix-sidebar-sessions = Sessions
 phoenix-sidebar-implicit = Implicit Friends
 phoenix-sidebar-quests = QuestMaster
+phoenix-sidebar-font-loader = FontLoader
 
 # Phoenix: what plugins add to a profile (task 2.3.14)
 phoenix-profile-connections = Connections
@@ -2095,6 +2097,7 @@ gui-bypass-health-works = Works
 gui-bypass-health-blocked = Blocked
 gui-bypass-health-unknown = Not checked yet
 gui-bypass-health-voice-unknown = Known once you join a call
+gui-bypass-health-voice-again = Trying another way, join the call again
 gui-bypass-health-newer = Unknown
 gui-bypass-step = In use: { $step }
 gui-bypass-voice-step = For voice: { $step }

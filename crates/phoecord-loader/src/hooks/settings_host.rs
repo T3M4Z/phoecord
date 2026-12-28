@@ -389,6 +389,7 @@ impl Host {
                 | SectionPage::Sessions
                 | SectionPage::Implicit
                 | SectionPage::Quests
+                | SectionPage::FontLoader
         );
         if !window
             && let Some((at, page, nodes)) = &lock(&self.cache).section
@@ -499,6 +500,7 @@ impl Host {
             SectionPage::Sessions => window_page(&state, PhoeCordPage::Sessions, &ui),
             SectionPage::Implicit => window_page(&state, PhoeCordPage::Implicit, &ui),
             SectionPage::Quests => window_page(&state, PhoeCordPage::Quests, &ui),
+            SectionPage::FontLoader => window_page(&state, PhoeCordPage::FontLoader, &ui),
         }
     }
 

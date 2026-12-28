@@ -48,7 +48,7 @@ Every task here is independent: no task waits on another task, on another develo
 | **P.2** | MutualGroupDMs | ✅ done, 0.9.8 | ken | — |
 | **P.3** | ShowHiddenThings | ✅ done | ken | the icon in the message header, the invite dialog's banner, the discovery filters |
 | **P.4** | ImplicitRelationships | ✅ done | ken | the tab inside the Friends page, avatars |
-| **P.5** | BetterFolders | ⛔ removed | meeeooooowwwwwww | — |
+| **P.5** | BetterFolders | ⛔ removed; back as [Phase 4](../phase-4/README.md)'s 4.5.4 | meeeooooowwwwwww | — |
 | **P.6** | MessageLinkEmbeds | ✅ done | meeeooooowwwwwww | — |
 | **P.7** | WhoReacted | ✅ done | meeeooooowwwwwww | — |
 | **P.8** | AntiRickroll | ✅ done | meeeooooowwwwwww | a click on the link itself (the check is a window) |

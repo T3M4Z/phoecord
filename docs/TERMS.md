@@ -1,6 +1,6 @@
 # PhoeCord terms of use
 
-Version: 1
+Version: 2
 
 Please read this before you install PhoeCord. It is short. You must accept it once; if it changes, you will be asked again.
 
@@ -23,17 +23,20 @@ PhoeCord is provided "as is". The developers are not liable for any loss or dama
 - It runs a **local proxy on `127.0.0.1`** that reads Discord API and Gateway traffic on this machine only. Other traffic is passed through untouched.
 - It can **start at login**, if you leave that on.
 - It **updates itself**, if you leave that on. At most once an hour it contacts `api.github.com` and GitHub's download servers (GitHub sees your IP address; nothing about you or your Discord account is sent) and downloads the installer for this system, `SHA256SUMS` and `SHA256SUMS.minisig`. It installs only if `SHA256SUMS` is signed with the owner's offline minisign key (the public key is built into PhoeCord) for that same version and the installer's SHA-256 matches; otherwise nothing is installed. The update is installed when you start Discord with PhoeCord's shortcut while no Discord is open, when the PhoeCord window or its background proxy starts, or in the background once Discord is closed, never in the middle of a session; on Linux the window asks for your password. Turn it off in Settings in the window or with `[update] auto = false` in `config.toml`; `phoecord upgrade` checks by hand. CLI archives and source builds are never updated automatically.
-- There is **no telemetry**. Nothing is sent to the developers or anyone else.
+- There is **no telemetry**. PhoeCord has no account and collects nothing about you for its developers.
+- It **contacts other sites**, and each of them sees your IP address. None of them gets your Discord token. On its own PhoeCord asks GitHub for the list of PhoeCord badges (once an hour while the GlobalBadges plugin is on, and it is on by default) and for the plugin catalog when you open it, Discord for new builds of Phoenix, and the site of a theme or an icon pack you installed for its updates and pictures. A list of plugins you added yourself is read from its own site.
+- **Some plugins send data to other services** while they are on: Translate sends the text it translates to Google, others ask with the IDs of the people you see. These plugins are off until you turn them on. All of them, and what each one sends, are listed on the [privacy page](https://phoecord.dev/wiki/privacy).
+- The **bypass for blocked networks** is off until you turn it on. It then checks Discord's hosts and a few others, and may ask Cloudflare, Google or AdGuard for Discord's addresses. Flow, a separate download for it, installs a Windows service and a driver, and asks you first.
 
 To remove all of it, run `phoecord uninstall`. It undoes everything `phoecord setup` did.
 
 ## 5. Plugins from other people
 
-Installing a third-party plugin is your choice and your responsibility. WASM plugins run in a sandbox and have only the rights they show. Native plugins run with full rights on your computer: install them only from sources you trust.
+Installing a third-party plugin is your choice and your responsibility. WASM plugins run in a sandbox and have only the rights they show. So do plugins in a single `.js` file. PhoeCord loads no other kind of plugin from outside. A plugin can still misuse a right you gave it, so install plugins only from people you trust. A green tick in the catalog means that we read the code of that version, not a guarantee.
 
 ## 6. Unsigned releases
 
-Releases are not code-signed (the binaries have no publisher certificate), so your system may warn you when you run them. Check the file against `SHA256SUMS` from the release page, and `SHA256SUMS` itself with `minisign -Vm SHA256SUMS -p update-key-2.pub` (the owner's public key, `crates/phoecord-installer/update-key-2.pub`; for 0.10.4 and older, `update-key.pub`).
+Releases are not code-signed (the binaries have no publisher certificate), so your system may warn you when you run them. Check the file against `SHA256SUMS` from the release page, and `SHA256SUMS` itself with `minisign -Vm SHA256SUMS -p update-key-2.pub` (the owner's public key, `crates/phoecord-installer/update-key-2.pub`; for 0.10.4 and older, `update-key.pub`). Since 1.6.12 the `.rpm` for Linux also has an OpenPGP signature.
 
 ## 7. Where to report
 

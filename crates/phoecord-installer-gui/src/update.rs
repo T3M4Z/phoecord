@@ -121,7 +121,7 @@ pub fn at_start(mode: &Mode) -> Vec<Note> {
     if !auto_enabled(mode) {
         return notes;
     }
-    if let Err(why) = apply_ready(&u) {
+    if let Err(why) = apply_ready(&u, false) {
         notes.push(Note::Failed(why));
     }
     notes
@@ -129,10 +129,14 @@ pub fn at_start(mode: &Mode) -> Vec<Note> {
 
 /// Install the downloaded, verified update if there is one: the setup or the new window takes
 /// over and this process exits. `Err`: why it could not be installed (the window stays open).
-fn apply_ready(u: &Updater<'_>) -> Result<(), String> {
+/// Without `by_hand` it waits while a Discord is open ([`update::apply_at_start`]).
+fn apply_ready(u: &Updater<'_>, by_hand: bool) -> Result<(), String> {
     let Ok(Some((p, file))) = u.ready() else {
         return Ok(());
     };
+    if !update::apply_at_start(by_hand, update::discord_running) {
+        return Ok(());
+    }
     let autostart = Env::system()
         .as_ref()
         .is_ok_and(phoecord_installer::autostart::is_installed);
@@ -165,7 +169,10 @@ pub fn install_now(mode: &Mode) -> Result<(), String> {
         return Ok(());
     }
     let fetch = HttpFetch;
-    apply_ready(&Updater::system(&mode.paths().data, &proxy_exe(), &fetch))
+    apply_ready(
+        &Updater::system(&mode.paths().data, &proxy_exe(), &fetch),
+        true,
+    )
 }
 
 /// Lets a downloaded update read the client before it is put in ([`phoecord_installer::warm`]).

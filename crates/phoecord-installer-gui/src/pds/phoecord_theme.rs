@@ -49,8 +49,15 @@ pub fn color_tokens(s: &Settings) -> Vec<(&'static str, String)> {
 }
 
 /// The tokens [`color_tokens`] must not take from the stylesheet: `white` is also the picture of
-/// a white logo, not only text, and the frame is the business of [`over_picture`].
-const LEFT_OUT: &[&str] = &["white", FRAME];
+/// a white logo, not only text, and the frame is the business of [`over_picture`]. The last two lie
+/// between a profile's own (Nitro) colours and the text on it: Discord darkens or lightens the
+/// profile with them, and the stylesheet's faint accent would leave it in its full bright colours.
+const LEFT_OUT: &[&str] = &[
+    "white",
+    FRAME,
+    "profile-gradient-overlay",
+    "profile-gradient-section-box",
+];
 
 /// Adds every other token the editor has a colour for. Without them Phoenix keeps its own values
 /// there, which are the light ones when Discord itself is light: a white activity card and dark
@@ -397,6 +404,41 @@ mod tests {
             }
             assert!(!theme.colors.contains_key("white"));
         }
+    }
+
+    /// A built-in theme opened with the pencil and saved as it is: a profile with colours of its own
+    /// was drawn in full brightness, without Discord's dark layer over them.
+    #[test]
+    fn a_saved_copy_leaves_the_layer_over_profile_colours_to_discord() {
+        let layer = |theme: &Theme| -> Vec<(String, Hsla)> {
+            let mut set: Vec<_> = theme
+                .colors
+                .iter()
+                .filter(|(token, _)| token.starts_with("profile-gradient-"))
+                .map(|(token, colour)| (token.to_string(), *colour))
+                .collect();
+            set.sort_by(|a, b| a.0.cmp(&b.0));
+            set
+        };
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
+        let mut seen = 0;
+        for file in std::fs::read_dir(&dir).unwrap() {
+            let path = file.unwrap().path();
+            if path.extension().is_none_or(|e| e != "toml") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let (theme, _) = Theme::from_toml_at(&text, "x", Some(&dir)).unwrap();
+            let mut s = Settings::default();
+            from_theme(&mut s, &theme);
+            for picture in [None, Some("a.png")] {
+                let (copy, _) =
+                    Theme::from_toml_at(&to_toml(&s, picture), "x", Some(&dir)).unwrap();
+                assert_eq!(layer(&copy), layer(&theme), "{}", path.display());
+            }
+            seen += 1;
+        }
+        assert!(seen > 10, "{seen} built-in themes");
     }
 
     #[test]

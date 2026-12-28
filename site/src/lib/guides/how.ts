@@ -376,7 +376,7 @@ const HOW: InThree<Guide>[] = [
           ] },
           { ul: [
             ["**Windows:** close Discord and PhoeCord, then run the new setup file.", "**Windows:** закройте Discord и PhoeCord и запустите новый установщик.", "**Windows:** Discord'u ve PhoeCord'u kapat, sonra yeni kurulum dosyasını çalıştır."],
-            ["**Linux:** `sudo apt install ./<file>` or `sudo dnf install ./<file>`.", "**Linux:** `sudo apt install ./<file>` или `sudo dnf install ./<file>`.", "**Linux:** `sudo apt install ./<file>` veya `sudo dnf install ./<file>`."],
+            ["**Linux:** `sudo apt install ./<file>` or `sudo dnf install ./<file>`. On Fedora import PhoeCord's key first: [Linux](/guides/discord-phoenix-linux).", "**Linux:** `sudo apt install ./<file>` или `sudo dnf install ./<file>`. На Fedora сначала добавьте ключ PhoeCord: [Linux](/guides/discord-phoenix-linux).", "**Linux:** `sudo apt install ./<file>` veya `sudo dnf install ./<file>`. Fedora'da önce PhoeCord'un anahtarını ekle: [Linux](/guides/discord-phoenix-linux)."],
             ["**Mac:** drag the new PhoeCord into Applications and let it replace the old one.", "**Mac:** перетащите новый PhoeCord в «Программы» с заменой старого.", "**Mac:** yeni PhoeCord'u Uygulamalar klasörüne sürükle ve eskisinin yerine geçmesine izin ver."],
           ] },
         ],
@@ -387,6 +387,7 @@ const HOW: InThree<Guide>[] = [
           { ul: [
             ["It waits until every Discord is closed, also the ordinary one and those in the tray.", "Оно ждёт, пока закроются все Discord, в том числе обычный и те, что в трее.", "Normal olan ve sistem tepsisindekiler dahil bütün Discord'lar kapanana kadar bekler."],
             ["It was refused? Then nothing was installed: the file did not match PhoeCord's signed list. Try once more; versions before 1.0.0 have to be updated by hand once.", "Оно отклонено? Тогда ничего не установлено: файл не совпал с подписанным списком PhoeCord. Попробуйте ещё раз; версии до 1.0.0 один раз нужно обновить вручную.", "Reddedildi mi? O zaman hiçbir şey kurulmadı: dosya PhoeCord'un imzalı listesiyle eşleşmedi. Bir kez daha dene; 1.0.0'dan eski sürümler bir kez elle güncellenmelidir."],
+            ["Fedora, and the update from a version before 1.6.12 fails? Install the new `.rpm` by hand once: [Linux](/guides/discord-phoenix-linux).", "Fedora, и обновление с версии старше 1.6.12 не ставится? Один раз установите новый `.rpm` вручную: [Linux](/guides/discord-phoenix-linux).", "Fedora'da 1.6.12'den eski bir sürümden güncelleme başarısız mı oluyor? Yeni `.rpm` dosyasını bir kez elle kur: [Linux](/guides/discord-phoenix-linux)."],
             ["The command line archives and copies built from source never update themselves.", "Архивы с консольной программой и сборки из исходников сами не обновляются.", "Komut satırı arşivleri ve kaynak koddan derlenen kopyalar kendini güncellemez."],
           ] },
         ],
@@ -551,7 +552,6 @@ const HOW: InThree<Guide>[] = [
   },
   {
     slug: "phoecord-android",
-    unreleased: true,
     title: ["PhoeCord on Android: install and update", "PhoeCord на Android: установка и обновление", "Android'de PhoeCord: kurulum ve güncelleme"],
     description: [
       "PhoeCord in Discord on an Android phone, with or without a computer: the steps, what is removed, updating and going back.",
@@ -853,7 +853,7 @@ const HOW: InThree<Guide>[] = [
         blocks: [
           { ol: [
             ["Put the code on GitHub: one `.js` file, or `plugin.toml` with the source beside it. In Rust commit `Cargo.lock` too, in TypeScript `package-lock.json`. You don't have to build anything.", "Выложите код на GitHub: один файл `.js` или `plugin.toml` с исходниками рядом. Для Rust добавьте и `Cargo.lock`, для TypeScript `package-lock.json`. Собирать ничего не нужно.", "Kodu GitHub'a koy: tek bir `.js` dosyası veya yanında kaynak kodu olan `plugin.toml`. Rust için `Cargo.lock`, TypeScript için `package-lock.json` dosyasını da ekle. Hiçbir şey derlemen gerekmez."],
-            ["On [PhoeCord's Discord](https://discord.gg/cheterin) go to **#plugins** and press **Add a plugin**.", "В [Discord PhoeCord](https://discord.gg/cheterin) зайдите в **#plugins** и нажмите **Add a plugin**.", "[PhoeCord'un Discord sunucusunda](https://discord.gg/cheterin) **#plugins** kanalına gir ve **Add a plugin** düğmesine bas."],
+            ["On [PhoeCord's Discord](https://discord.gg/dV3pVd2aDY) go to **#plugins** and press **Add a plugin**.", "В [Discord PhoeCord](https://discord.gg/dV3pVd2aDY) зайдите в **#plugins** и нажмите **Add a plugin**.", "[PhoeCord'un Discord sunucusunda](https://discord.gg/dV3pVd2aDY) **#plugins** kanalına gir ve **Add a plugin** düğmesine bas."],
             ["Paste the link to the repository, or to one folder in it. The bot shows what it found: the name, the version and the rights.", "Вставьте ссылку на репозиторий или на папку в нём. Бот покажет, что нашёл: название, версию и права.", "Deponun veya içindeki bir klasörün bağlantısını yapıştır. Bot ne bulduğunu gösterir: ad, sürüm ve izinler."],
             ["Press **Send it**. The team reads the code, and then the plugin is in the catalog and has its own post in **#unofficial-plugins**.", "Нажмите **Send it**. Команда прочитает код, после этого плагин появится в каталоге и получит свой пост в **#unofficial-plugins**.", "**Send it** düğmesine bas. Ekip kodu okur; ardından eklenti katalogda yer alır ve **#unofficial-plugins** içinde kendi gönderisi olur."],
           ] },

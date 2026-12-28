@@ -47,6 +47,11 @@ export const PAGE: TPage = {
             "**Kendiliğinden güncellenmeyenler:** komut satırı arşivleri ve kaynak koddan derlenen kopyalar.",
           ],
           [
+            "**Plugins you added** update apart from PhoeCord: **{gui-catalog-update-all}** on the catalog page or `phoecord update`. One that asks for something new asks you first.",
+            "**Добавленные вами плагины** обновляются отдельно от PhoeCord: кнопкой **{gui-catalog-update-all}** на странице каталога или командой `phoecord update`. Если обновление просит новые права, сначала спросят вас.",
+            "**Eklediğin eklentiler** PhoeCord'dan ayrı güncellenir: katalog sayfasındaki **{gui-catalog-update-all}** düğmesiyle veya `phoecord update` komutuyla. Yeni bir izin isteyen güncelleme önce sana sorar.",
+          ],
+          [
             "**Discord's own builds** are another thing: [Which Phoenix starts](/wiki/launch#phoenix-builds).",
             "**Сборки самого Discord** это другое: [Какой Phoenix запускается](/wiki/launch#phoenix-builds).",
             "**Discord'un kendi sürümleri** ayrı bir konudur: [Hangi Phoenix başlar](/wiki/launch#phoenix-builds).",

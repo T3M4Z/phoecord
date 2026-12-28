@@ -99,7 +99,7 @@ PhoeCord's on-screen layer on Linux (owner's ruling, 2026-12-11). Phoenix exists
 
 | Task | What | Who | Status |
 |:--|:--|:--|:--|
-| **3.5.1** | macOS Canary 2.0.102215: the 37 locators it lost against Stable 2.0.102170 (PhoeCord's settings pages, the GIF picker, pictures, emoji and GIF animation, the friend and message counts, the access check). On the newest one, 2.0.102224, the build watch finds 152 of the 205 names ([#1434](https://github.com/Nanda070/phoecord/issues/1434)) | ctyzc | open |
+| **3.5.1** | macOS Canary 2.0.102215: the 37 locators it lost against Stable 2.0.102170 (PhoeCord's settings pages, the GIF picker, pictures, emoji and GIF animation, the friend and message counts, the access check). #1579 found most of them again: 203 of 205 names on 2.0.102250 to 2.0.102255 ([#1581](https://github.com/Nanda070/phoecord/issues/1581)); what is still missing is the access check, this task's, and `status_bubble_render` | ctyzc | open |
 | **3.5.2** | Windows Canary 2.0.102215: the two locators it lost, 335 of 337 ([#1304](https://github.com/Nanda070/phoecord/issues/1304)): ColorSighted's status marks (`status_shape`) and PinDMs' sync of the DM list (`dm_list_sync`) | ken | ✅ closed (2026-12-25) |
 
 ## Risks

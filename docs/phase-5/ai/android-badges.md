@@ -11,7 +11,7 @@ On Android a profile comes as Discord's answer to `GET /users/{id}/profile`, ove
 | Does Discord drop an `id` it does not know | No, on Windows | Seen on Stable 2.0.102170 with ids of ours (`phoecord_user`) |
 | What does `icon` become | `https://cdn.discordapp.com/badge-icons/{icon}.png` | The same check. So a picture on another site cannot be named |
 | How does ours load then | `icon` is `../emojis/{id}`, an emoji of our bot on the same CDN | The same check |
-| Who takes the `..` out | On Windows the client. **On Android not known** | The CDN itself does not: asked with `curl --path-as-is` for the raw address it says 400, for the resolved one 200 and a PNG |
+| Who takes the `..` out | On Windows the client. On Android the picture shows (emulator, 359024); what resolves it is not known | The CDN itself does not: asked with `curl --path-as-is` for the raw address it says 400, for the resolved one 200 and a PNG |
 
 **Assumed:** that Android's Phoenix builds the row from this list as Windows does, since the Rust is largely the same, and that what loads its pictures resolves the `..`. Common HTTP clients do (OkHttp, Cronet). If it does not, the badge is there without its picture. Then the address of that `image` view can be replaced in the drawing batch; I did not build it before knowing that it is needed.
 

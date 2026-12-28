@@ -4,7 +4,7 @@
 //! picture. The loader gives it the hash (`phoecord_loader::hooks::sticker_server_icons`, where
 //! the cause is written down). This plugin is the switch, and reacts to no traffic.
 //!
-//! No settings (`[plugins.sticker_server_icons]`, off by default). Read when the client starts:
+//! No settings (`[plugins.sticker_server_icons]`, on by default since 1.6.13). Read when the client starts:
 //! turning it on or off needs a client restart. Canary 2.0.102213 has the bug fixed: there it
 //! changes nothing.
 

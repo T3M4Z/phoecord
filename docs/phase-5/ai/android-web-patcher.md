@@ -111,7 +111,7 @@ Steps 3 and 4 on the same day, all built from `96626c7d0`, passed too. The page 
 **1. Build.**
 
 ```sh
-git fetch origin && git switch feat/android-web-patcher && git pull
+git fetch origin && git switch main && git pull
 rustup target add aarch64-linux-android wasm32-unknown-unknown
 export ANDROID_HOME=~/Library/Android/sdk        # with an ndk/ in it
 cargo build --release --locked -p phoecord-loader-android --target aarch64-linux-android

@@ -56,9 +56,9 @@ export const PAGE: TPage = {
               "Загрузчик",
               "Yükleyici (loader)",
             ], [
-              "The in-process part of the UI layer: `version.dll` on Windows, `libphoecord_loader.so` on Linux, `libphoecord_loader.dylib` on macOS",
-              "Часть UI-слоя внутри процесса: `version.dll` в Windows, `libphoecord_loader.so` в Linux, `libphoecord_loader.dylib` в macOS",
-              "Arayüz katmanının süreç içinde çalışan kısmı: Windows'ta `version.dll`, Linux'ta `libphoecord_loader.so`, macOS'ta `libphoecord_loader.dylib`",
+              "The in-process part of the UI layer: `version.dll` on Windows, `libphoecord_loader.so` on Linux, `libphoecord_loader.dylib` on macOS, `libpcl.so` on Android",
+              "Часть UI-слоя внутри процесса: `version.dll` в Windows, `libphoecord_loader.so` в Linux, `libphoecord_loader.dylib` в macOS, `libpcl.so` на Android",
+              "Arayüz katmanının süreç içinde çalışan kısmı: Windows'ta `version.dll`, Linux'ta `libphoecord_loader.so`, macOS'ta `libphoecord_loader.dylib`, Android'de `libpcl.so`",
             ]],
             [[
               "Transport",

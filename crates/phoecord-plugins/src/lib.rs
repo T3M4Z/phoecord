@@ -68,6 +68,7 @@ pub mod fix_embeds;
 pub mod fix_images_quality;
 pub mod fix_spotify_embeds;
 pub mod follow_user;
+pub mod font_loader;
 pub mod force_owner_crown;
 pub mod formatting_bar;
 pub mod friend_invites;
@@ -401,6 +402,36 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "follow_user",
         "id",
         include_str!("../i18n/id/follow_user.ftl"),
+    ),
+    (
+        "font_loader",
+        "en",
+        include_str!("../i18n/en/font_loader.ftl"),
+    ),
+    (
+        "font_loader",
+        "ru",
+        include_str!("../i18n/ru/font_loader.ftl"),
+    ),
+    (
+        "font_loader",
+        "pl",
+        include_str!("../i18n/pl/font_loader.ftl"),
+    ),
+    (
+        "font_loader",
+        "es",
+        include_str!("../i18n/es/font_loader.ftl"),
+    ),
+    (
+        "font_loader",
+        "tr",
+        include_str!("../i18n/tr/font_loader.ftl"),
+    ),
+    (
+        "font_loader",
+        "id",
+        include_str!("../i18n/id/font_loader.ftl"),
     ),
     (
         "friend_invites",
@@ -2707,6 +2738,11 @@ pub const I18N: &[(&str, &str, &str)] = &[
     ),
     (
         "no_server_emojis",
+        "pl",
+        include_str!("../i18n/pl/no_server_emojis.ftl"),
+    ),
+    (
+        "no_server_emojis",
         "es",
         include_str!("../i18n/es/no_server_emojis.ftl"),
     ),
@@ -4999,6 +5035,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(no_typing_animation::NoTypingAnimation::new()),
         Box::new(fake_deafen),
         Box::new(follow_user),
+        Box::new(font_loader::FontLoader::new()),
         Box::new(anti_rickroll),
         Box::new(global_badges::GlobalBadges::new()),
         // Task 3.2.7: community pictures through the picture URL hook (2.3.8).

@@ -6,7 +6,7 @@ What users of Discord mods like most and PhoeCord did not have, as I picked them
 
 ## Status
 
-**I closed it on 25.12.2026** with release 1.6.0; the badges (4.5.3) came in 1.6.1. **33 tasks: 31 closed, 1 not needed (4.2.6), 1 open: 4.5.8 (meeeooooowwwwwww).** Owner of every task of stages 4.1 to 4.4: Nanda.
+**I closed it on 25.12.2026** with release 1.6.0; the badges (4.5.3) came in 1.6.1. **34 tasks: 32 closed, 1 not needed (4.2.6), 1 open: 4.5.8 (meeeooooowwwwwww).** Owner of every task of stages 4.1 to 4.4: Nanda.
 
 ## Decisions
 
@@ -76,7 +76,7 @@ These do not hold 1.6.0 back.
 | **4.5.5** | ShowHiddenChannels comes back in part: channels you cannot open as "No Access" rows, and a card with what Discord still tells about them. Discord sends no names of them any more | Nanda | ✅ closed (2026-12-26) |
 | **4.5.6** | NoServerEmojis: `shownEmojis = currentServer` keeps the emoji of the server the channel is in; none in a DM. Windows | ibryew | ✅ closed (2026-12-26) |
 | **4.5.7** | ReadReceipts in group DMs; not in servers | ibryew | ✅ closed (2026-12-27) |
-| **4.5.8** | PlatformSpoofer: others see you on another device than the one you are on (a user's wish, #1506). Off by default, with a warning. For 1.6.6 | meeeooooowwwwwww | open |
+| **4.5.8** | PlatformSpoofer: others see you on another device than the one you are on (a user's wish, #1506). Off by default, with a warning. | meeeooooowwwwwww | open |
 | **4.5.9** | Custom plugin sources (a user's wish, #1541) | Nanda | ✅ closed (2026-12-27) |
 | **4.5.10** | The community catalog as a page of its own, inside Discord and in the window | Nanda | ✅ closed (2026-12-27) |
 | **4.5.11** | PinDMs: an open category's header on a line of its own, as in Vencord (#1526). Windows | ibryew | ✅ closed (2026-12-28) |

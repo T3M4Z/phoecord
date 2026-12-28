@@ -149,8 +149,6 @@ no longer exists either: there is no new body to fit).
 
 ## Not checked
 
-## Not checked
-
 - A signed-in account, with or without Nitro: whether the old client's JS ever writes
   `launch_client` back to `legacy` once it itself starts (every run here never reached that code at
   all, since the patch answers `"phoenix"` before anything asks the old client to decide).

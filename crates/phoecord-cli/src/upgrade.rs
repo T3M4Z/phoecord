@@ -75,6 +75,12 @@ pub fn at_run_start(paths: &Paths, l10n: &Localizer) -> bool {
     }
     let ready = if waited { Ok(None) } else { u.ready() };
     match ready {
+        Ok(Some((p, _))) if !update::apply_at_start(false, update::discord_running) => {
+            tracing::info!(
+                "PhoeCord {} waits: Discord is running; it installs once Discord is closed",
+                p.version
+            );
+        }
         Ok(Some((p, file))) => {
             let actions = update::plan(
                 &u.kind,

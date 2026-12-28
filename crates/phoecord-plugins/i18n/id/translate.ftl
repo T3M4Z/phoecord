@@ -46,3 +46,14 @@ window-received-input = Bahasa asal pesan masuk
 window-received-output = Bahasa tujuan pesan masuk
 window-sent-input = Bahasa asal pesan kamu
 window-sent-output = Bahasa tujuan pesan kamu
+
+# Translate new messages of a chat (#1582)
+menu-translate-new-on = Terjemahkan pesan baru di sini (semuanya dikirim ke Google)
+menu-translate-new-off = Berhenti menerjemahkan pesan baru di sini
+new-chat-confirm-title = Terjemahkan pesan baru di sini?
+new-chat-confirm-body = Teks semua pesan baru di obrolan ini akan dikirim ke Google untuk diterjemahkan, tanpa bertanya untuk setiap pesan.
+new-chat-confirm-yes = Terjemahkan
+new-chat-confirm-no = Batal
+window-new-chats = Pesan baru diterjemahkan di obrolan ini (teksnya dikirim ke Google). Klik salah satu untuk mematikannya.
+translate-new-failed-title = Pesan baru tidak diterjemahkan
+translate-new-failed = Google tidak menjawab ({ $error }). PhoeCord akan mencoba lagi nanti.

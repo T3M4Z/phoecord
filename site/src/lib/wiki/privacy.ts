@@ -26,6 +26,11 @@ export const PAGE: TPage = {
           "У PhoeCord нет телеметрии, аккаунта и своего сервера. Он работает на вашем компьютере, между вами и Discord. Кроме Discord он обращается только сюда:",
           "PhoeCord'un telemetrisi, hesabı ve kendi sunucusu yoktur. Bilgisayarında, seninle Discord arasında çalışır. Discord dışında yalnızca bunlara bağlanır:",
         ] },
+        { p: [
+          "On Android there is no proxy and no certificate: PhoeCord runs inside a patched copy of Discord, made on your side from Discord's own files and signed with your own key.",
+          "На Android нет ни прокси, ни сертификата: PhoeCord работает внутри пропатченной копии Discord. Копия собирается на вашей стороне из файлов самого Discord и подписывается вашим ключом.",
+          "Android'de proxy de sertifika da yoktur: PhoeCord, Discord'un yamalanmış bir kopyasının içinde çalışır. Kopya senin tarafında, Discord'un kendi dosyalarından hazırlanır ve senin anahtarınla imzalanır.",
+        ] },
         { table: {
           head: [["Where", "Куда", "Nereye"], ["When", "Когда", "Ne zaman"], ["What they learn", "Что там узнают", "Ne öğrenirler"]],
           rows: [
@@ -52,7 +57,7 @@ export const PAGE: TPage = {
         { table: {
           head: [["Plugin", "Плагин", "Eklenti"], ["Site", "Сайт", "Site"], ["What it is asked", "О чём спрашивают", "Ne sorulur"]],
           rows: [
-            ["[Translate](/plugins/Translate)", "Google", ["The text you translate", "Текст, который вы переводите", "Çevirdiğin metin"]],
+            ["[Translate](/plugins/Translate)", "Google", ["The text you translate, and all new messages of the chats you switch automatic translation on for (since 1.6.13)", "Текст, который вы переводите, и все новые сообщения чатов, где вы включили автоперевод (с 1.6.13)", "Çevirdiğin metin ve otomatik çeviriyi açtığın sohbetlerdeki tüm yeni mesajlar (1.6.13'ten beri)"]],
             ["[TimezoneDB](/plugins/TimezoneDB)", "`timezonedb.catvibers.me`", ["The user IDs of message authors and of people you look at", "ID авторов сообщений и людей, которых вы смотрите", "Mesaj yazarlarının ve baktığın kişilerin kullanıcı kimlikleri"]],
             ["[ReviewDB](/plugins/ReviewDB)", "`manti.vendicated.dev`", ["The user ID of everybody whose profile you open", "ID каждого, чей профиль вы открываете", "Profilini açtığın herkesin kullanıcı kimliği"]],
             ["[Decor](/plugins/Decor)", "`decor.fieryflames.dev`", ["The user IDs of people you see. If you sign in to Decor to pick a decoration, it also sees your Discord name, ID and avatar", "ID людей, которых вы видите. Если войти в Decor, чтобы выбрать украшение, он видит и ваши имя, ID и аватар в Discord", "Gördüğün kişilerin kullanıcı kimlikleri. Süsleme seçmek için Decor'a giriş yaparsan Discord adını, kimliğini ve avatarını da görür"]],
@@ -60,10 +65,11 @@ export const PAGE: TPage = {
             ["[GlobalBadges](/plugins/GlobalBadges)", "`badges.equicord.org`", ["The whole list of badges, only with badges of other mods switched on", "Весь список значков, только если включены значки других модов", "Rozetlerin tüm listesi, yalnızca diğer modların rozetleri açıksa"]],
             ["[Dearrow](/plugins/Dearrow)", "`sponsor.ajay.app`", ["The IDs of YouTube videos in the messages you receive", "ID видео YouTube из сообщений, которые вам приходят", "Aldığın mesajlardaki YouTube videolarının kimlikleri"]],
             ["[GifProviderSwitcher](/plugins/GifProviderSwitcher)", "Tenor, Giphy", ["What you search for in the GIF picker", "Что вы ищете среди GIF", "GIF seçicide aradıkların"]],
-            ["[MusicRichPresence](/plugins/MusicRichPresence)", "Last.fm, ListenBrainz", ["What the user name you wrote is listening to", "Что слушает указанный вами пользователь", "Yazdığın kullanıcı adının ne dinlediği"]],
+            ["[MusicRichPresence](/plugins/MusicRichPresence)", "Last.fm, ListenBrainz, MusicBrainz", ["What the user name you wrote is listening to; MusicBrainz is asked about the song to find its cover", "Что слушает указанный вами пользователь; MusicBrainz спрашивают о песне, чтобы найти обложку", "Yazdığın kullanıcı adının ne dinlediği; kapağını bulmak için şarkı MusicBrainz'e sorulur"]],
             ["[SpotifyControls](/plugins/SpotifyControls)", "Spotify", ["Your clicks on the player's buttons", "Ваши нажатия на кнопки плеера", "Oynatıcı düğmelerine tıklamaların"]],
             ["[FixEmbeds](/plugins/FixEmbeds)", ["mirrors of X, Instagram and TikTok", "зеркала X, Instagram и TikTok", "X, Instagram ve TikTok aynaları"], ["The links you receive, only with the preview setting for other people's links on (since 1.6.0)", "Ссылки, которые вам прислали, только если включены превью чужих ссылок (с 1.6.0)", "Aldığın bağlantılar, yalnızca başkalarının bağlantıları için önizleme ayarı açıksa (1.6.0'dan beri)"]],
             ["[petpet](/plugins/petpet), [oneko](/plugins/oneko)", "GitHub", ["Their pictures", "Их картинки", "Resimleri"]],
+            ["[FontLoader](/plugins/FontLoader)", "`fonts.google.com`, `fonts.googleapis.com`, `fonts.gstatic.com`", ["Your search text and the font name, only when you search or apply, and your IP address", "Текст вашего поиска и название шрифта, только когда вы ищете или применяете, и ваш IP-адрес", "Arama yazın ve yazı tipinin adı, yalnızca aradığında veya uyguladığında, ve IP adresin"]],
           ],
         } },
         { p: [
@@ -109,18 +115,18 @@ export const PAGE: TPage = {
               "**Локальный CA**",
               "**Yerel CA**",
             ], [
-              "Created on your computer on first run; unique to each install; never sent anywhere; 10-year life; limited by an X.509 name constraint to `discord.com`, `discordapp.com`, `discord.gg` and subdomains. `ca.key` is readable by its owner only",
-              "Создаётся на вашем компьютере при первом запуске; уникален для каждой установки; никуда не отправляется; срок жизни 10 лет; ограничением имён X.509 привязан к `discord.com`, `discordapp.com`, `discord.gg` и поддоменам. `ca.key` читается только владельцем",
-              "İlk çalıştırmada bilgisayarında oluşturulur; her kurulumda farklıdır; hiçbir yere gönderilmez; ömrü 10 yıl; X.509 ad kısıtlaması sayesinde yalnızca `discord.com`, `discordapp.com`, `discord.gg` ve alt alan adlarında geçerlidir. `ca.key` dosyasını yalnızca sahibi okuyabilir",
+              "Created on your computer on first run; unique to each install; the private key is never sent anywhere; 10-year life; limited by an X.509 name constraint to `discord.com`, `discordapp.com`, `discord.gg` and subdomains. `ca.key` is readable by its owner only",
+              "Создаётся на вашем компьютере при первом запуске; уникален для каждой установки; закрытый ключ никуда не отправляется; срок жизни 10 лет; ограничением имён X.509 привязан к `discord.com`, `discordapp.com`, `discord.gg` и поддоменам. `ca.key` читается только владельцем",
+              "İlk çalıştırmada bilgisayarında oluşturulur; her kurulumda farklıdır; özel anahtarı hiçbir yere gönderilmez; ömrü 10 yıl; X.509 ad kısıtlaması sayesinde yalnızca `discord.com`, `discordapp.com`, `discord.gg` ve alt alan adlarında geçerlidir. `ca.key` dosyasını yalnızca sahibi okuyabilir",
             ]],
             [[
               "**Proxy**",
               "**Прокси**",
               "**Proxy**",
             ], [
-              "Accepts `127.0.0.1` only. Decrypts only Discord's API and Gateway",
-              "Принимает только `127.0.0.1`. Расшифровывает только API и Gateway Discord",
-              "Yalnızca `127.0.0.1` adresini kabul eder. Yalnızca Discord'un API ve Gateway trafiğinin şifresini çözer",
+              "Accepts `127.0.0.1` only; the one exception is `phoecord dev phone`, a trial you start yourself, which lets one iPhone on your network in. Decrypts only Discord's API and Gateway",
+              "Принимает только `127.0.0.1`. Исключение одно: пока работает `phoecord dev phone` (эксперимент, вы запускаете его сами), внутрь пускается один iPhone из вашей сети. Расшифровывает только API и Gateway Discord",
+              "Yalnızca `127.0.0.1` adresini kabul eder; tek istisna, kendin başlattığın deneme komutu `phoecord dev phone`: ağındaki tek bir iPhone'u içeri alır. Yalnızca Discord'un API ve Gateway trafiğinin şifresini çözer",
             ]],
             [[
               "**Your session**",
@@ -145,9 +151,9 @@ export const PAGE: TPage = {
               "**WASM-плагины**",
               "**WASM eklentileri**",
             ], [
-              "No files, no network, no process; only the `rights` in `plugin.toml` (none by default); 50 ms soft / 1 s hard time limit per event and 32 MiB of memory",
-              "Без файлов, сети и процесса; только права (`rights`) из `plugin.toml` (по умолчанию никаких); лимит времени на событие 50 мс мягкий / 1 с жёсткий и 32 МиБ памяти",
-              "Dosya, ağ, süreç yok; yalnızca `plugin.toml` içindeki `rights` (varsayılan olarak hiçbiri); olay başına 50 ms yumuşak / 1 sn kesin süre sınırı ve 32 MiB bellek",
+              "No files, no process, network only to the sites it names; only the `rights` it asks for (none by default); 50 ms soft / 1 s hard time limit per event and 32 MiB of memory",
+              "Без файлов и доступа к процессу, сеть только до названных им сайтов; только те права (`rights`), которые он просит (по умолчанию никаких); лимит времени на событие 50 мс мягкий / 1 с жёсткий и 32 МиБ памяти",
+              "Dosya ve süreç yok, ağ yalnızca adını verdiği sitelere; yalnızca istediği `rights` (varsayılan olarak hiçbiri); olay başına 50 ms yumuşak / 1 sn kesin süre sınırı ve 32 MiB bellek",
             ]],
             [[
               "**Updates**",

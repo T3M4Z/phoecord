@@ -24,7 +24,14 @@ pub fn holding_plugins() -> bool {
 }
 
 /// Plugins that are on until the user switches them off. Everything else is off by default.
-pub const DEFAULT_ON: &[&str] = &["no_track", "global_badges"];
+/// The last three only repair a mistake of Discord's own.
+pub const DEFAULT_ON: &[&str] = &[
+    "no_track",
+    "global_badges",
+    "sticker_server_icons",
+    "fix_codeblock_gap",
+    "valid_reply",
+];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -733,6 +740,11 @@ mod tests {
         // A config that leaves things out gets the defaults.
         let sparse: Config = toml::from_str("[plugins.unindent]\nenabled = true\n").unwrap();
         assert!(sparse.is_enabled("no_track") && sparse.is_enabled("unindent"));
+        // The repairs of Discord's own mistakes come on too, ValidUser (it asks for many profiles) not.
+        for id in ["sticker_server_icons", "fix_codeblock_gap", "valid_reply"] {
+            assert!(sparse.is_enabled(id), "{id}");
+        }
+        assert!(!sparse.is_enabled("valid_user"));
         assert_eq!(sparse.listen, Config::default().listen);
         // An explicit `enabled = false` beats the default.
         let off: Config = toml::from_str("[plugins.no_track]\nenabled = false\n").unwrap();

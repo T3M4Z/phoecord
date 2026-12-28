@@ -13,7 +13,7 @@ The plan from rebuilding the v0 codebase to a v1.0 release on Project Phoenix. H
 
 Phase 2 started 25.11.2026: Phoenix Canary is available on the owner's account. **v1.0 was released as `1.0.0` on 12.12.2026** (tag `v1.0.0`). What each release brought is on [GitHub](https://github.com/Nanda070/phoecord/releases) and, in detail, in [`docs/CHANGELOG.md`](CHANGELOG.md).
 
-**Where things stand (28.12.2026, release 1.6.12):**
+**Where things stand (28.12.2026, release 1.6.13):**
 
 | Plan | Tasks | Open |
 |:---|:---|:---|
@@ -21,8 +21,8 @@ Phase 2 started 25.11.2026: Phoenix Canary is available on the owner's account. 
 | [Phase 2](phase-2/README.md) | 79, closed 25.12.2026 | none |
 | [Phase 2 plugins](phase-2-plugins/README.md) | 108, closed 25.12.2026: 100 done, 6 removed or archived, 1 not needed, 1 moved to Phase 4 (P.86) | none |
 | [Phase 3](phase-3/README.md) | 22 | 3.5.1 (the new Canary on macOS, ctyzc); 3.4.6 deferred |
-| [Phase 4](phase-4/README.md) | 33: 31 done, 1 not needed | 1: 4.5.8 (meeeooooowwwwwww) |
-| [Phase 5](phase-5/README.md) | 18: 15 closed | 3: 5.1.4, 5.1.5, 5.4.2 (ken, matvee, Nanda) |
+| [Phase 4](phase-4/README.md) | 34: 32 done, 1 not needed | 1: 4.5.8 (meeeooooowwwwwww) |
+| [Phase 5](phase-5/README.md) | 19: 15 closed | 4: 5.1.4, 5.1.5, 5.4.2, 5.5.2 (ken, matvee, Nanda, jinjer) |
 
 ---
 

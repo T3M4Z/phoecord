@@ -1311,10 +1311,23 @@ mod tests {
             ids
         };
         let were = running();
-        assert_eq!(were, ["global_badges", "message_logger", "no_track"]);
+        assert_eq!(
+            were,
+            [
+                "fix_codeblock_gap",
+                "global_badges",
+                "message_logger",
+                "no_track",
+                "sticker_server_icons",
+                "valid_reply"
+            ]
+        );
         engine_commit(&engine, &Edit::AllOff).unwrap();
         assert!(running().is_empty(), "stopped live");
-        assert_eq!(Config::load(&path).unwrap().turned_off().count(), 3);
+        assert_eq!(
+            Config::load(&path).unwrap().turned_off().count(),
+            were.len()
+        );
         engine_commit(&engine, &Edit::BackOn).unwrap();
         assert_eq!(running(), were);
         assert_eq!(Config::load(&path).unwrap().turned_off().count(), 0);

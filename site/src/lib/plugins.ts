@@ -123,7 +123,7 @@ export function searchText(p: Plugin, what: string | null, lang: Lang): { title:
   const does = what && what.replace(/[.\s]+$/, "");
   const head = (start: string) => (does ? `${start}: ${does}.` : `${start}.`);
   const built = p.status === "done" || p.status === "partial";
-  const only = p.name === "NoTrack";
+  const onAtStart = ["NoTrack", "GlobalBadges", "StickerServerIcons", "FixCodeblockGap", "ValidReply"].includes(p.name);
   if (lang === "ru") {
     const title = built ? `${p.name}: плагин для Discord Phoenix` : `${p.name} и Discord Phoenix`;
     if (p.status === "replaced") return { title, description: fit(head(`${p.name} в Discord Phoenix`), ["Отдельный плагин не нужен, это уже есть в PhoeCord или Discord."]) };
@@ -132,7 +132,7 @@ export function searchText(p: Plugin, what: string | null, lang: Lang): { title:
       title,
       description: fit(head(`${p.name} для Discord Phoenix`), [
         p.status === "partial" ? "Работает не целиком." : `В PhoeCord с версии ${p.since}, бесплатно.`,
-        only ? "Включён сразу." : "По умолчанию выключен.",
+        onAtStart ? "Включён сразу." : "По умолчанию выключен.",
         ...(p.layer === "network" ? ["Работает и в обычном Discord."] : []),
       ]),
     };
@@ -145,7 +145,7 @@ export function searchText(p: Plugin, what: string | null, lang: Lang): { title:
       title,
       description: fit(head(`Discord Phoenix için ${p.name}`), [
         p.status === "partial" ? "Bir kısmı çalışıyor." : `${p.since} sürümünden beri PhoeCord'da, ücretsiz.`,
-        only ? "Baştan açık gelir." : "Varsayılan olarak kapalı.",
+        onAtStart ? "Baştan açık gelir." : "Varsayılan olarak kapalı.",
         ...(p.layer === "network" ? ["Normal Discord'da da çalışır."] : []),
       ]),
     };
@@ -157,7 +157,7 @@ export function searchText(p: Plugin, what: string | null, lang: Lang): { title:
     title,
     description: fit(head(`${p.name} for Discord Phoenix`), [
       p.status === "partial" ? "Works in part." : `Free, in PhoeCord since ${p.since}.`,
-      only ? "On from the start." : "Off by default.",
+      onAtStart ? "On from the start." : "Off by default.",
       ...(p.layer === "network" ? ["Works in the ordinary Discord too."] : []),
     ]),
   };

@@ -4,12 +4,15 @@
 use crate::account::Account;
 use crate::client_link::{Asked, ClientLinkSink, NoClientLinks};
 use crate::config::Config;
+use crate::fonts::{FontSink, NoFonts};
 use crate::message_command::{MessageCommandSink, NoMessageCommands};
 use crate::modal::{ModalSink, NoModals};
 use crate::streamer_mode::{NoStreamerMode, StreamerModeSink};
 use crate::timers::Timers;
 use phoecord_core::client_link::ClientLink;
-use phoecord_core::{ChainHost, FilePart, Host, HostResponse, MessageCommand, Modal, Val};
+use phoecord_core::{
+    ChainHost, FilePart, FontUpdate, Host, HostResponse, MessageCommand, Modal, Val,
+};
 use phoecord_i18n::PluginStrings;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -417,6 +420,16 @@ pub struct Shared {
     /// [`NoStreamerMode`] until a host inside the client puts its own here. The observer behind
     /// the proxy may have one too: the switch is the client's own state, not the wire's.
     pub streamer_mode: Arc<dyn StreamerModeSink>,
+    /// Where `Host::font_cache_has` and `Host::apply_fonts` reach the cache and client font hook.
+    pub fonts: Arc<dyn FontSink>,
+    /// Raised by `Engine::apply` on every FontLoader toggle, carrying whether it
+    /// went on. A sink checks it under its lock before applying, and the plugin
+    /// compares it beside `ready_state`, so an in-flight download cannot resurrect
+    /// the font and a READY after re-enable re-applies from the cache.
+    pub font_plugin_toggle: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// Shared with the owning [`crate::Engine`] on writable hosts so `Host::set_setting` is visible
+    /// without waiting for a config file reload.
+    pub live_config: Option<Arc<RwLock<Arc<Config>>>>,
     /// A host that only lets plugins learn (task 2.4.28): nothing is written to disk, nothing is
     /// scheduled and no plugin is switched. Set by [`Shared::read_only`] alone.
     read_only: bool,
@@ -466,6 +479,14 @@ impl Shared {
         &self,
         edit: impl FnOnce(&mut Config) -> Result<(), String>,
     ) -> Result<Config, String> {
+        self.persist_inner(edit, |_| {})
+    }
+
+    fn persist_inner(
+        &self,
+        edit: impl FnOnce(&mut Config) -> Result<(), String>,
+        after_save: impl FnOnce(&Config),
+    ) -> Result<Config, String> {
         if self.read_only {
             return Err("this host is read-only".into());
         }
@@ -481,6 +502,7 @@ impl Shared {
         };
         edit(&mut cfg)?;
         cfg.save(path).map_err(|e| format!("{e:#}"))?;
+        after_save(&cfg);
         Ok(cfg)
     }
 
@@ -585,6 +607,9 @@ impl Shared {
             message_commands: Arc::new(NoMessageCommands),
             client_links: Arc::new(NoClientLinks),
             streamer_mode: Arc::new(NoStreamerMode),
+            fonts: Arc::new(NoFonts),
+            font_plugin_toggle: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            live_config: None,
             read_only: false,
         }
     }
@@ -891,6 +916,22 @@ impl Host for ProxyHost<'_> {
         self.shared.streamer_mode.set(&self.plugin, on)
     }
 
+    fn font_cache_has(&self, slug: &str) -> bool {
+        self.shared.fonts.has_cached(&self.plugin, slug)
+    }
+
+    fn apply_fonts(&mut self, update: FontUpdate) -> Result<(), String> {
+        self.shared.fonts.apply(&self.plugin, update)
+    }
+
+    fn font_plugin_toggle(&self) -> (u64, bool) {
+        let n = self
+            .shared
+            .font_plugin_toggle
+            .load(std::sync::atomic::Ordering::Acquire);
+        (n, n % 2 == 1)
+    }
+
     fn notify(&mut self, title: &str, body: &str) {
         let ok = self
             .shared
@@ -963,12 +1004,19 @@ impl Host for ProxyHost<'_> {
         let value = crate::config::toml_of(&value)
             .ok_or_else(|| format!("{key}: not a value a setting can hold"))?;
         let plugin = self.plugin.clone();
-        self.shared
-            .persist(|cfg| {
+        self.shared.persist_inner(
+            |cfg| {
                 cfg.set_plugin_setting(&plugin, key, value)
                     .map_err(|e| format!("{e:#}"))
-            })
-            .map(drop)
+            },
+            |updated| {
+                // Update live_config under config_lock so concurrent saves cannot leave an older snapshot.
+                if let Some(live) = &self.shared.live_config {
+                    *live.write().unwrap() = Arc::new(updated.clone());
+                }
+            },
+        )?;
+        Ok(())
     }
 
     fn guild_emojis(&self, guild_id: u64) -> Vec<u64> {
@@ -1245,6 +1293,87 @@ mod tests {
             std::fs::read_to_string(&shared.config_path).unwrap(),
             before
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_setting_updates_live_config_under_config_lock() {
+        use std::sync::mpsc;
+
+        let dir = temp("live-config-lock");
+        let mut shared = Shared::new(dir.join("plugins"));
+        shared.config_path = dir.join("config.toml");
+        let engine = Arc::new(crate::Engine::new(
+            phoecord_plugin_runtime::Chain::new(Vec::new()),
+            shared,
+            Config::default(),
+        ));
+
+        let guard = engine.shared.config_lock.lock().unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let eng_wait = engine.clone();
+        let t_wait = std::thread::spawn(move || {
+            let cfg = eng_wait.cfg();
+            let mut h = ProxyHost::new(&eng_wait.shared, &cfg);
+            h.begin_plugin("font_loader");
+            started_tx.send(()).unwrap();
+            h.set_setting("selectedFont", Val::Str("Inter".into()))
+                .unwrap();
+            done_tx.send(()).unwrap();
+        });
+        started_rx.recv().unwrap();
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(50)).is_err(),
+            "set_setting must hold config_lock through live_config update"
+        );
+        assert!(
+            engine
+                .cfg()
+                .plugins
+                .get("font_loader")
+                .and_then(|t| t.get("selectedFont"))
+                .is_none()
+        );
+        drop(guard);
+        done_rx.recv().unwrap();
+        t_wait.join().unwrap();
+
+        let eng_a = engine.clone();
+        let eng_b = engine.clone();
+        let t_a = std::thread::spawn(move || {
+            let cfg = eng_a.cfg();
+            let mut h = ProxyHost::new(&eng_a.shared, &cfg);
+            h.begin_plugin("font_loader");
+            h.set_setting("selectedFont", Val::Str("Roboto".into()))
+                .unwrap();
+        });
+        let t_b = std::thread::spawn(move || {
+            let cfg = eng_b.cfg();
+            let mut h = ProxyHost::new(&eng_b.shared, &cfg);
+            h.begin_plugin("font_loader");
+            h.set_setting("monoFont", Val::Str("Fira Code".into()))
+                .unwrap();
+        });
+        t_a.join().unwrap();
+        t_b.join().unwrap();
+
+        let saved = Config::load(&engine.shared.config_path).unwrap();
+        let live = engine.cfg();
+        for (key, expected) in [("selectedFont", "Roboto"), ("monoFont", "Fira Code")] {
+            assert_eq!(
+                saved.plugins["font_loader"]
+                    .get(key)
+                    .and_then(|v| v.as_str()),
+                Some(expected)
+            );
+            assert_eq!(
+                live.plugins["font_loader"]
+                    .get(key)
+                    .and_then(|v| v.as_str()),
+                Some(expected)
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

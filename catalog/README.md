@@ -12,7 +12,7 @@ phoecord remove <id>
 phoecord source add <link>    # a list of your own, see below
 ```
 
-In the installer window the same list is on the Plugins tab, under "Catalog". `PHOECORD_CATALOG_URL` points a copy of PhoeCord at a mirror.
+The same list is inside Discord (Settings, PhoeCord, Catalog) and on the Catalog page of the installer window. `PHOECORD_CATALOG_URL` points a copy of PhoeCord at a mirror.
 
 ## What a list guarantees
 

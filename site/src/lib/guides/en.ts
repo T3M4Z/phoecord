@@ -52,7 +52,7 @@ export const en: Guide[] = [
           { p: "A short list. All of them, with their settings, are on the [plugins page](/plugins)." },
           { plugins: [
             { name: "MessageLogger", note: "No separate edit history window" },
-            { name: "FakeNitro", note: "Others see a link or a picture. Stream quality: Windows" },
+            { name: "FakeNitro", note: "Others see a link or a picture. Stream quality: Windows, and Linux (not tried there yet)" },
             { name: "PinDMs", note: "With categories" },
             { name: "SpotifyControls" },
             { name: "PlatformIndicators" },
@@ -459,7 +459,7 @@ export const en: Guide[] = [
           { p: "Open MessageLogger's settings on the same page. Restart Discord after changing how messages look." },
           { ul: [
             "**{MessageLogger:setting-delete-style}**: **{MessageLogger:setting-delete-style-option-overlay}** (the default), **{MessageLogger:setting-delete-style-option-text}** or **{MessageLogger:setting-delete-style-option-off}**.",
-            "**{MessageLogger:setting-edit-history}**: **{MessageLogger:setting-edit-history-option-link}** (the default), **{MessageLogger:setting-edit-history-option-below}** or **{MessageLogger:setting-edit-history-option-off}**.",
+            "**{MessageLogger:setting-edit-history}**: **{MessageLogger:setting-edit-history-option-link}** (the default), **{MessageLogger:setting-edit-history-option-below}**, **{MessageLogger:setting-edit-history-option-above}** or **{MessageLogger:setting-edit-history-option-off}**.",
             "**{MessageLogger:setting-ignore-bots}** is on from the start, **{MessageLogger:setting-ignore-self}** is off. You can also ignore chosen people, channels and servers by their ids.",
             "**{MessageLogger:setting-keep-across-restarts}** is off from the start. With it on, history is kept for 30 days unless you change **{MessageLogger:setting-days-to-keep}**.",
           ] },
@@ -531,7 +531,7 @@ export const en: Guide[] = [
         title: "Emoji, voice and music",
         blocks: [
           { restart: true, plugins: [
-            { name: "FakeNitro", note: "Others see a link or a picture. Stream quality: Windows" },
+            { name: "FakeNitro", note: "Others see a link or a picture. Stream quality: Windows, and Linux (not tried there yet)" },
             { name: "VoiceMessages", note: "Recording from the microphone: Windows" },
             { name: "CallTimer", note: "Times of other people: Windows only" },
             { name: "VolumeBooster", note: "Above 200%: Windows only" },
@@ -570,7 +570,7 @@ export const en: Guide[] = [
     questions: [
       { q: "Are the plugins free?", a: "Yes. PhoeCord and the plugins that come with it are free." },
       { q: "Are plugins on after installing?", a: "Only a few, such as NoTrack. You switch on the others yourself." },
-      { q: "Can I install other people's plugins?", a: "Yes, in PhoeCord's own format: from the catalogue, a file or a link. Vencord userplugins do not run. See [writing a plugin](/wiki/plugin-dev)." },
+      { q: "Can I install other people's plugins?", a: "Yes, in PhoeCord's own format: from the catalog, a file or a link. Vencord userplugins do not run. See [writing a plugin](/wiki/plugin-dev)." },
     ],
   },
   {

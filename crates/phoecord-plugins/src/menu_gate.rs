@@ -30,8 +30,8 @@
 //! always drawn.
 
 use crate::{
-    decor, message_logger, status_presets, view_icons, voice_channel_log, voice_chat_utilities,
-    voice_download, wait_for_slot,
+    decor, message_logger, status_presets, translate, view_icons, voice_channel_log,
+    voice_chat_utilities, voice_download, wait_for_slot,
 };
 use phoecord_core::MenuWhen;
 use phoecord_core::message_facts::{self, bit};
@@ -80,6 +80,14 @@ pub enum Kind {
     FullChannels = 17,
     /// Channels WaitForSlot waits for: "Stop waiting" and its list are drawn on these.
     WaitedChannels = 18,
+    /// Channels Translate translates new messages of: "Stop translating new messages here" is
+    /// drawn on these, "Translate new messages here" on the others.
+    TranslatedChats = 19,
+    /// One-to-one DMs Translate translates new messages of ([`pair`] of the person and the
+    /// channel): the DM's "Stop translating new messages here" is drawn on these.
+    TranslatedDms = 20,
+    /// The other one-to-one DMs: "Translate new messages here" is drawn on these.
+    OtherDms = 21,
 }
 
 /// Two ids as the one number a set holds.
@@ -98,7 +106,7 @@ pub fn user_target(
 ) -> Option<u64> {
     match code(plugin, entry)? {
         6 => Some(pair(user, guild.unwrap_or(0))),
-        8 => Some(pair(user, channel.unwrap_or(0))),
+        8 | 13 | 14 => Some(pair(user, channel.unwrap_or(0))),
         _ => Some(user),
     }
 }
@@ -107,7 +115,7 @@ pub fn user_target(
 const WHEN_CODE: u8 = 12;
 
 impl Kind {
-    pub const ALL: [Kind; 18] = [
+    pub const ALL: [Kind; 21] = [
         Kind::VoiceMessages,
         Kind::LoggedMessages,
         Kind::NonVoiceChannels,
@@ -126,6 +134,9 @@ impl Kind {
         Kind::DeletedFrom,
         Kind::FullChannels,
         Kind::WaitedChannels,
+        Kind::TranslatedChats,
+        Kind::TranslatedDms,
+        Kind::OtherDms,
     ];
 
     /// The kind of message flag this is, `None` for the sets that are not of messages' flags.
@@ -167,6 +178,9 @@ impl Kind {
             8 => Some(Kind::DeletedFrom),
             9 => Some(Kind::FullChannels),
             10 => Some(Kind::WaitedChannels),
+            11 | 12 => Some(Kind::TranslatedChats),
+            13 => Some(Kind::TranslatedDms),
+            14 => Some(Kind::OtherDms),
             c if c > WHEN_CODE => Kind::from_u8(c - WHEN_CODE).filter(|k| k.flag().is_some()),
             _ => None,
         }
@@ -183,6 +197,8 @@ impl Kind {
             Kind::DeletedFrom => 40_000,
             Kind::NonVoiceChannels | Kind::FullChannels => 50_000,
             Kind::WaitedChannels => 64,
+            Kind::TranslatedChats | Kind::TranslatedDms => 4_096,
+            Kind::OtherDms => 20_000,
             Kind::OwnAccounts => 64,
             _ => message_facts::KEPT,
         }
@@ -202,6 +218,9 @@ pub fn snapshot(kind: Kind) -> Vec<u64> {
         Kind::DeletedFrom => message_logger::shared_marks().deleted_from(),
         Kind::FullChannels => wait_for_slot::shared_slots().full(),
         Kind::WaitedChannels => wait_for_slot::shared_slots().waited(),
+        Kind::TranslatedChats => translate::shared_translations().new_chats(),
+        Kind::TranslatedDms => translate::shared_translations().dm_pairs(true),
+        Kind::OtherDms => translate::shared_translations().dm_pairs(false),
         other => other
             .flag()
             .map(|f| message_facts::shared().ids(f))
@@ -214,6 +233,7 @@ pub fn snapshot(kind: Kind) -> Vec<u64> {
 pub fn answer_from(code: u8, target: u64, contains: impl Fn(Kind, u64) -> bool) -> bool {
     match Kind::of_code(code) {
         Some(Kind::NonVoiceChannels) => !contains(Kind::NonVoiceChannels, target),
+        Some(Kind::TranslatedChats) if code == 12 => !contains(Kind::TranslatedChats, target),
         Some(kind) => contains(kind, target),
         None => true,
     }
@@ -252,6 +272,10 @@ pub fn code(plugin: &str, entry: &str) -> Option<u8> {
         (message_logger::PLUGIN_ID, message_logger::MENU_CLEAR_DELETED) => Some(8),
         (wait_for_slot::PLUGIN_ID, wait_for_slot::MENU_WAIT) => Some(9),
         (wait_for_slot::PLUGIN_ID, wait_for_slot::MENU_STOP | wait_for_slot::MENU_LIST) => Some(10),
+        (translate::ID, translate::MENU_CHAT_OFF) => Some(11),
+        (translate::ID, translate::MENU_CHAT_ON) => Some(12),
+        (translate::ID, translate::MENU_DM_OFF) => Some(13),
+        (translate::ID, translate::MENU_DM_ON) => Some(14),
         _ => None,
     }
 }
@@ -275,6 +299,10 @@ pub fn answer(code: u8, target: u64) -> bool {
         8 => snapshot(Kind::DeletedFrom).contains(&target),
         9 => snapshot(Kind::FullChannels).contains(&target),
         10 => snapshot(Kind::WaitedChannels).contains(&target),
+        11 => translate::shared_translations().translates_new(target),
+        12 => !translate::shared_translations().translates_new(target),
+        13 => snapshot(Kind::TranslatedDms).contains(&target),
+        14 => snapshot(Kind::OtherDms).contains(&target),
         c => Kind::of_code(c)
             .and_then(Kind::flag)
             .is_none_or(|f| message_facts::shared().has(target, f)),
@@ -317,6 +345,10 @@ mod tests {
             ("wait_for_slot", "wait_for_slot"),
             ("wait_for_slot", "wait_for_slot_stop"),
             ("wait_for_slot", "wait_for_slot_list"),
+            ("translate", "translate_new_on"),
+            ("translate", "translate_new_off"),
+            ("translate", "translate_dm_on"),
+            ("translate", "translate_dm_off"),
         ] {
             assert!(code(p, e).is_some(), "{p}/{e}");
         }
@@ -404,7 +436,7 @@ mod tests {
             assert_eq!(Kind::from_u8(k as u8), Some(k));
         }
         assert_eq!(Kind::from_u8(0), None);
-        for code in 1..=10 {
+        for code in 1..=14 {
             assert!(Kind::of_code(code).is_some());
         }
     }

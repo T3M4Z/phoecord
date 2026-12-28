@@ -43,6 +43,7 @@ pub const KNOWN: &[&str] = &[
     "fake_profile_themes",
     "fix_images_quality",
     "follow_user",
+    "font_loader",
     "gif_provider_switcher",
     "greet_sticker_picker",
     "sticker_paste",
@@ -602,6 +603,26 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Bool(false),
             "setting-original-images-in-chat",
         )],
+        "font_loader" => vec![
+            SettingSpec::new(
+                crate::font_loader::SETTING_SELECTED,
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-selected-font",
+            ),
+            SettingSpec::new(
+                crate::font_loader::SETTING_APPLY_CODE,
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-apply-on-code-blocks",
+            ),
+            SettingSpec::new(
+                crate::font_loader::SETTING_MONO,
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-mono-font",
+            ),
+        ],
         "follow_user" => vec![
             SettingSpec::new(
                 "followUserId",

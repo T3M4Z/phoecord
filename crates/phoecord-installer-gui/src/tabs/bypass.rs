@@ -239,7 +239,7 @@ impl App {
             }
             ui.add_space(theme::S3);
             for ((part, _, name), health) in bypass::PARTS.iter().zip(&f.health) {
-                let (mood, words) = bypass::health_words(*part, health);
+                let (mood, words) = bypass::health_words(*part, health, &f.phase);
                 self.state_row(ui, mood, |app, ui| {
                     let name = app.tr.t(name);
                     let words = app.tr.t(words);

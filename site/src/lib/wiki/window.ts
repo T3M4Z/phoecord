@@ -10,9 +10,9 @@ export const PAGE: TPage = {
     "PhoeCord'u kurduğun pencere onun denetim masası olarak kalır. Her sekme ne yapar.",
   ],
   description: [
-    "Every tab of the PhoeCord window: installing and repairing, Discord builds, plugins and the catalog, the theme editor, settings, logs and the bypass.",
-    "Все вкладки окна PhoeCord: установка и починка, сборки Discord, плагины и каталог, редактор тем, настройки, логи и обход блокировок.",
-    "PhoeCord penceresinin bütün sekmeleri: kurma ve onarma, Discord sürümleri, eklentiler ve katalog, tema düzenleyici, ayarlar, günlükler, engel aşma.",
+    "Every tab of the PhoeCord window: installing and repairing, Discord builds, plugins and the catalog, the theme editor, settings, logs, the bypass and Android.",
+    "Все вкладки окна PhoeCord: установка и починка, сборки Discord, плагины и каталог, редактор тем, настройки, логи, обход блокировок и Android.",
+    "PhoeCord penceresinin bütün sekmeleri: kurma ve onarma, Discord sürümleri, eklentiler ve katalog, tema düzenleyici, ayarlar, günlükler, engel aşma ve Android.",
   ],
   sections: [
     {
@@ -31,9 +31,9 @@ export const PAGE: TPage = {
             "**{gui-dbuild-title}.** Stable veya Canary, başlayacak sürüm, en yenisine güncelleme ve bu bilgisayarda duran sürümler: birini başlat, varsayılan yap veya kaldır.",
           ],
           [
-            "**Getting Phoenix.** When Phoenix is not on the computer, the tab offers to install it.",
-            "**Получить Phoenix.** Если Phoenix на компьютере нет, вкладка предлагает его поставить.",
-            "**Phoenix'i edinmek.** Bilgisayarda Phoenix yoksa sekme onu kurmayı önerir.",
+            "**Getting Phoenix** (Windows and Linux). When Phoenix is not on the computer, the tab offers to install it.",
+            "**Получить Phoenix** (Windows и Linux). Если Phoenix на компьютере нет, вкладка предлагает его поставить.",
+            "**Phoenix'i edinmek** (Windows ve Linux). Bilgisayarda Phoenix yoksa sekme onu kurmayı önerir.",
           ],
           [
             "**{gui-repair}** puts back what is missing: the certificate, the shortcut, the autostart. **{gui-uninstall}** undoes everything: [Uninstalling](/guides/uninstall-phoecord).",
@@ -59,9 +59,9 @@ export const PAGE: TPage = {
             "Her eklenti için bir anahtar ve arama. Kendi eklediklerin yerleşiklerin üstünde durur. Bir eklentinin ayarları Discord Phoenix'teki kartında veya `config.toml` dosyasındadır.",
           ],
           [
-            "**Adding a plugin:** **{gui-plugins-from-file}** (a .zip or a folder), **{gui-plugins-from-link}** (`https` only), or drop it on the window. Before it is installed you see which events it reads, what it may do and which sites it connects to.",
-            "**Добавить плагин:** **{gui-plugins-from-file}** (.zip или папка), **{gui-plugins-from-link}** (только `https`) или перетащите его на окно. До установки видно, какие события он читает, что может и с какими сайтами соединяется.",
-            "**Eklenti eklemek:** **{gui-plugins-from-file}** (.zip veya klasör), **{gui-plugins-from-link}** (yalnızca `https`) ya da pencereye sürükle. Kurulmadan önce hangi olayları okuduğunu, neler yapabildiğini ve hangi sitelere bağlandığını görürsün.",
+            "**Adding a plugin:** **{gui-plugins-from-file}** (a .js file, a .zip or a plugin's folder), **{gui-plugins-from-link}** (`https` only), or drop a .zip or a folder on the window. Before it is installed you see which events it reads, what it may do and which sites it connects to.",
+            "**Добавить плагин:** **{gui-plugins-from-file}** (файл .js, .zip или папка плагина), **{gui-plugins-from-link}** (только `https`) или перетащите .zip или папку на окно. До установки видно, какие события он читает, что может и с какими сайтами соединяется.",
+            "**Eklenti eklemek:** **{gui-plugins-from-file}** (.js dosyası, .zip veya eklenti klasörü), **{gui-plugins-from-link}** (yalnızca `https`) ya da .zip dosyasını veya klasörü pencereye sürükle. Kurulmadan önce hangi olayları okuduğunu, neler yapabildiğini ve hangi sitelere bağlandığını görürsün.",
           ],
           [
             "**{gui-plugins-vencord}** and **{gui-plugins-export}** / **{gui-plugins-import}:** [Moving your settings](/wiki/updates#plugin-list).",
@@ -120,7 +120,7 @@ export const PAGE: TPage = {
         { table: {
           head: [["Setting", "Настройка", "Ayar"], ["What it does", "Что делает", "Ne yapar"]],
           rows: [
-            ["{gui-settings-lang}", ["The language of this window and PhoeCord's messages: English, Russian, Polish, Spanish or Turkish.", "Язык этого окна и сообщений PhoeCord: английский, русский, польский, испанский или турецкий.", "Bu pencerenin ve PhoeCord mesajlarının dili: İngilizce, Rusça, Lehçe, İspanyolca veya Türkçe."]],
+            ["{gui-settings-lang}", ["The language of this window and PhoeCord's messages: English, Russian, Polish, Spanish, Turkish or Indonesian.", "Язык этого окна и сообщений PhoeCord: английский, русский, польский, испанский, турецкий или индонезийский.", "Bu pencerenin ve PhoeCord mesajlarının dili: İngilizce, Rusça, Lehçe, İspanyolca, Türkçe veya Endonezce."]],
             ["{gui-settings-motion}", ["Turns off the window's animations.", "Отключает анимации в окне.", "Penceredeki animasyonları kapatır."]],
             ["{gui-settings-sounds}", ["The theme editor's click and success sounds.", "Звуки щелчков и успеха в редакторе тем.", "Tema düzenleyicinin tıklama ve başarı sesleri."]],
             ["{gui-settings-gate-only}", ["When Discord Phoenix starts without plugins: [more](/wiki/launch#gate-only).", "Когда Discord Phoenix запускается без плагинов: [подробнее](/wiki/launch#gate-only).", "Discord Phoenix'in ne zaman eklentisiz başlayacağı: [ayrıntı](/wiki/launch#gate-only)."]],
@@ -142,6 +142,17 @@ export const PAGE: TPage = {
           "For networks that block Discord. Off until you switch it on: [Blocked networks](/wiki/bypass).",
           "Для сетей, где Discord заблокирован. Выключено, пока вы не включите: [Сети с блокировкой](/wiki/bypass).",
           "Discord'u engelleyen ağlar için. Sen açana kadar kapalıdır: [Engelli ağlar](/wiki/bypass).",
+        ] },
+      ],
+    },
+    {
+      id: "tab-android",
+      title: "{gui-tab-android}",
+      blocks: [
+        { p: [
+          "Puts PhoeCord into the Discord on an Android phone connected to this computer. Android support is in beta and needs Discord Phoenix, so Nitro for now: [PhoeCord on Android](/wiki/android).",
+          "Ставит PhoeCord в Discord на Android-телефоне, подключённом к этому компьютеру. Поддержка Android пока в бета-версии и требует Discord Phoenix, то есть сейчас Nitro: [PhoeCord на Android](/wiki/android).",
+          "PhoeCord'u bu bilgisayara bağlı bir Android telefondaki Discord'a kurar. Android desteği beta aşamasındadır ve Discord Phoenix, yani şimdilik Nitro ister: [Android'de PhoeCord](/wiki/android).",
         ] },
       ],
     },

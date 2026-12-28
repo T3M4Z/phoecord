@@ -468,6 +468,7 @@ mod tests {
 
     #[test]
     fn switches_are_kept_and_two_bad_starts_turn_them_off() {
+        const FIXES: [&str; 2] = ["fix_codeblock_gap", "valid_reply"];
         let files = std::env::temp_dir().join(format!("phoecord-switches-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&files);
         let on = |engine: &Engine| {
@@ -492,8 +493,11 @@ mod tests {
         let engine = new(&files, false).unwrap();
         let enabled = |engine: &Engine| -> Vec<String> {
             let ids = plugins().into_iter().map(|p| p.manifest().id.clone());
-            ids.filter(|id| engine.cfg().is_enabled(id)).collect()
+            // The repairs that are on by default are looked at on their own, below.
+            ids.filter(|id| engine.cfg().is_enabled(id) && !FIXES.contains(&id.as_str()))
+                .collect()
         };
+        assert!(FIXES.iter().all(|id| engine.cfg().is_enabled(id)));
         assert_eq!(enabled(&engine), ["no_track", BADGES]);
         // Two bad starts turn it off too, and who switched it off keeps it off.
         assert!(enabled(&new(&files, true).unwrap()).is_empty());
@@ -711,7 +715,14 @@ mod tests {
             let was = engine.cfg().is_enabled(id);
             assert_eq!(
                 was,
-                ["no_track", MESSAGE_LOGGER, BADGES].contains(&id.as_str()),
+                [
+                    "no_track",
+                    MESSAGE_LOGGER,
+                    BADGES,
+                    "fix_codeblock_gap",
+                    "valid_reply"
+                ]
+                .contains(&id.as_str()),
                 "{id}"
             );
             let said = run(&engine, "toggle", id);

@@ -12,7 +12,7 @@
 //!    is the one listed. A build without a key, a missing or bad signature, a missing asset, a
 //!    missing sums file, a file that is not listed in it or any mismatch is refused.
 //! 2. **Apply** ([`Updater::ready`] then [`plan`], at the next start of the window or of
-//!    `phoecord run`): the downloaded file is hashed again, then handed to the OS's own installer
+//!    `phoecord run` while no Discord is open, [`apply_at_start`]): the downloaded file is hashed again, then handed to the OS's own installer
 //!    (Windows: the NSIS setup, silent; macOS: the `.app` is replaced from the `.dmg`; Linux: `dpkg`
 //!    or `rpm` through `pkexec`, from the window only, since `phoecord run` has nobody to ask for the
 //!    password).
@@ -1050,9 +1050,9 @@ pub fn plan(
             let args = if *kind == Kind::Deb {
                 vec!["dpkg".to_string(), "-i".into(), file]
             } else {
-                // The .rpm has no OpenPGP signature, and rpm 6 refuses such a package by default.
-                // The file was checked against the signed `SHA256SUMS` just before this; rpm
-                // still checks the package's own digests.
+                // Releases before 1.6.12 have no OpenPGP signature, and rpm 6 refuses such a
+                // package by default. The file was checked against the signed `SHA256SUMS` just
+                // before this; rpm still checks the package's own digests.
                 ["rpm", "-U", "--replacepkgs", "--nosignature", &file]
                     .map(String::from)
                     .to_vec()
@@ -1301,6 +1301,13 @@ pub fn apply_at_launch(auto: bool, ready: bool, client_running: bool) -> Result<
     } else {
         Ok(())
     }
+}
+
+/// Whether the window or `phoecord run` installs a waiting update as it starts: not under a running
+/// Discord, whose proxy the setup would stop. Then it waits for the client to close
+/// ([`proxy_may_apply`]) or for the next start. `by_hand`: the user pressed "Update to X".
+pub fn apply_at_start(by_hand: bool, client_running: impl FnOnce() -> bool) -> bool {
+    by_hand || !client_running()
 }
 
 /// Whether a running `phoecord run` may install a download now: nobody uses it. `loaders` is the
@@ -2452,6 +2459,13 @@ mod tests {
         assert!(warm < init.find("!insertmacro PhoeCordOneSetup").unwrap());
         assert!(warm < init.find("!insertmacro SetContext").unwrap());
         assert!(nsi.contains("Function .onInstFailed"));
+    }
+
+    #[test]
+    fn a_start_leaves_a_running_discord_alone_unless_asked_by_hand() {
+        assert!(apply_at_start(false, || false));
+        assert!(!apply_at_start(false, || true));
+        assert!(apply_at_start(true, || true));
     }
 
     #[test]

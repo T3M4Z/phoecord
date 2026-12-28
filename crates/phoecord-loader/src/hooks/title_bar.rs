@@ -38,7 +38,7 @@ use crate::hooks::view_wrap::{RenderCall, ViewHook};
 use crate::log::Logger;
 use crate::theme::elements::Elements;
 use crate::ui::bookmark_bar;
-use crate::ui::kit::{Axis, ICON_BUTTON, Node, Press, Surface, Tone};
+use crate::ui::kit::{Axis, Node, Press, Surface, Tone};
 use phoecord_core::MenuKind;
 use phoecord_plugins::channel_tabs;
 use phoecord_transport::config::Paths;
@@ -653,15 +653,7 @@ impl<M: Memory + Send + Sync + 'static> TitleBarHook<M> {
                 }
                 Some(child) => children.push(match (tip, intern(&format!("{ID}-tip-{i}"))) {
                     (Some(text), Some(group)) => {
-                        let tip = Tip {
-                            group,
-                            text,
-                            width: 16.0 + 7.0 * text.chars().count().min(30) as f32,
-                            top: 4.0,
-                            side: ICON_BUTTON,
-                            height: ICON_BUTTON,
-                            beside: true,
-                        };
+                        let tip = Tip::left_of(group, text);
                         // SAFETY: forwarded; the child is used once.
                         unsafe { hover_card::tipped(&self.builders, &self.memory, child, &tip) }
                     }

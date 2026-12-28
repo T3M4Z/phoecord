@@ -39,6 +39,12 @@ Voice climbs one step for each connection that failed, the four light recipes be
 
 Not in either: what Discord does before its window opens (its updater), and how a voice call sounds. The volunteer writes both.
 
+### What came back so far
+
+| Date | Version | Network | Result |
+|:---|:---|:---|:---|
+| 2026-12-28 | 1.6.11, Windows | provider "Интерра", the country was not said | Works without a VPN, voice too, by the volunteer's words. The window showed sign-in, chat and media on `direct`, and voice on the light step `steam`. Flow was not downloaded, so this says nothing about Flow. The Voice row still said "Blocked": it kept the outcome of an earlier call. We have pictures of the window, no `bypass-status.json` |
+
 ---
 
 ## Русский

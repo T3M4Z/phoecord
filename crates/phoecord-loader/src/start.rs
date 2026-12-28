@@ -23,6 +23,7 @@
 //! [`Clock`]: crate::transport::Clock
 //! [`SendSink`]: crate::transport::SendSink
 
+use crate::hooks::guard::LogFn;
 use crate::net::LoaderNet;
 use phoecord_plugin_runtime::{Chain, package::PackageSet, wasm::WasmRuntime};
 use phoecord_transport::{
@@ -30,7 +31,82 @@ use phoecord_transport::{
     config::{Config, Paths},
     host::{Shared, desktop_notify},
 };
-use std::sync::{Arc, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, Weak};
+use std::thread::JoinHandle;
+use std::time::{Duration, SystemTime};
+
+/// How often an in-process launch polls `config.toml` for live plugin changes.
+const CONFIG_POLL_EVERY: Duration = Duration::from_secs(2);
+
+type ConfigStamp = Option<(u64, Option<SystemTime>)>;
+
+fn config_stamp(path: &Path) -> ConfigStamp {
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    Some((meta.len(), meta.modified().ok()))
+}
+
+fn reload_config_once(engine: &Engine, path: &Path, last: &mut ConfigStamp, log: &dyn Fn(&str)) {
+    let now = config_stamp(path);
+    if now == *last {
+        return;
+    }
+    *last = now;
+    if now.is_none() {
+        return;
+    }
+    // An empty file is an editor mid-save, not a config: keep the running one.
+    if let Ok(meta) = std::fs::metadata(path)
+        && meta.len() == 0
+    {
+        return;
+    }
+    // Reload under the config lock, so a plugin saving a setting at the same
+    // moment cannot interleave with the read and lose its write.
+    let cfg = engine.shared.with_config_lock(|| Config::load(path));
+    match cfg {
+        Ok(cfg) => {
+            engine.apply(cfg);
+            let on = engine.chain.enabled_ids();
+            log(&format!(
+                "engine: config.toml changed, {} plugin(s) on ({})",
+                on.len(),
+                on.join(", ")
+            ));
+        }
+        Err(e) => log(&format!(
+            "engine: {}: {e:#}; keeping the previous config",
+            path.display()
+        )),
+    }
+}
+
+/// Polls `path` for `(size, mtime)` changes every 2 s and applies valid configs to `engine`.
+/// Keeps the last valid config on parse errors and exits once `engine` is dropped.
+pub(crate) fn spawn_config_reloader(engine: Weak<Engine>, path: PathBuf, log: LogFn) {
+    let _ = spawn_config_reloader_every(engine, path, CONFIG_POLL_EVERY, log);
+}
+
+fn spawn_config_reloader_every(
+    engine: Weak<Engine>,
+    path: PathBuf,
+    interval: Duration,
+    log: LogFn,
+) -> Option<JoinHandle<()>> {
+    let mut last = config_stamp(&path);
+    std::thread::Builder::new()
+        .name("phoecord-config-reloader".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(interval);
+                let Some(running) = engine.upgrade() else {
+                    return;
+                };
+                reload_config_once(&running, &path, &mut last, &*log);
+            }
+        })
+        .ok()
+}
 
 /// `config.toml` as `paths.config` says. A missing file means the defaults (the loader never
 /// writes one); an unreadable one is an error, so a broken file does not silently turn every
@@ -82,12 +158,20 @@ pub fn engine_from(
     shared.client_links = Arc::new(crate::client_link::Here);
     // The client's own streamer mode switch, for StreamerModeOnStream (P.73).
     shared.streamer_mode = Arc::new(crate::hooks::streamer_mode::SharedSink);
+    #[cfg(native_hooks)]
+    {
+        shared.fonts = Arc::new(crate::hooks::element_rules::fonts::LoaderFontSink::new(
+            shared.font_plugin_toggle.clone(),
+        ));
+    }
     let soundboard = cfg.is_enabled(phoecord_plugins::soundboard_to_voice::PLUGIN_ID);
     let engine = Arc::new(Engine::new(
         Chain::new(phoecord_plugins::builtin()),
         shared,
         cfg,
     ));
+    let reload_log: LogFn = Arc::new(|line: &str| crate::log::Logger::from_env().log(line));
+    spawn_config_reloader(Arc::downgrade(&engine), paths.config.clone(), reload_log);
     phoecord_plugins::register_strings(&engine.shared.strings);
     // VoiceMessages records from an input device (P.14), only while it runs; its chat bar button
     // is for the channel on screen. (On a proxy launch `phoecord.exe` lends its own.)
@@ -626,5 +710,127 @@ mod tests {
         std::fs::write(&p.config, "this is = = not toml").unwrap();
         let (_, log) = lines();
         assert!(engine_from(&p, Arc::new(LoaderNet::new()), &log).is_err());
+    }
+
+    #[derive(Default)]
+    struct ClearRecorder(Mutex<Vec<String>>);
+
+    impl phoecord_transport::fonts::FontSink for ClearRecorder {
+        fn has_cached(&self, _: &str, _: &str) -> bool {
+            false
+        }
+
+        fn apply(&self, _: &str, _: phoecord_core::FontUpdate) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn clear(&self, plugin: &str) {
+            self.0.lock().unwrap().push(plugin.to_string());
+        }
+    }
+
+    fn wait_until(pred: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !pred() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for reloader"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn in_process_config_reloader_applies_new_config_and_ignores_broken_toml() {
+        let p = paths("reloader");
+        let id = phoecord_transport::fonts::FONT_PLUGIN_ID;
+        std::fs::write(&p.config, format!("[plugins.{id}]\nenabled = true\n")).unwrap();
+        let recorder = Arc::new(ClearRecorder::default());
+        let mut shared = Shared::new(p.data.join("plugins"));
+        shared.config_path = p.config.clone();
+        shared.fonts = recorder.clone();
+        let cfg = Config::load(&p.config).unwrap();
+        let engine = Arc::new(Engine::new(Chain::new(Vec::new()), shared, cfg));
+
+        let (logged, raw_log) = lines();
+        let log: LogFn = Arc::new(move |line: &str| {
+            raw_log(line);
+        });
+        let handle = spawn_config_reloader_every(
+            Arc::downgrade(&engine),
+            p.config.clone(),
+            std::time::Duration::from_millis(15),
+            log,
+        )
+        .expect("reloader thread");
+
+        std::fs::write(&p.config, format!("[plugins.{id}]\nenabled = false\n")).unwrap();
+        wait_until(|| !recorder.0.lock().unwrap().is_empty());
+        assert_eq!(*recorder.0.lock().unwrap(), vec![id.to_string()]);
+        assert!(!engine.cfg().is_enabled(id));
+
+        // Broken TOML logs a warning and keeps the previously loaded config.
+        std::fs::write(&p.config, "this is = = not valid toml").unwrap();
+        wait_until(|| {
+            logged
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("keeping the previous config"))
+        });
+        assert!(!engine.cfg().is_enabled(id));
+        assert_eq!(recorder.0.lock().unwrap().len(), 1);
+
+        // Re-enabling works once valid TOML returns (different length avoids coarse mtime ties).
+        std::fs::write(
+            &p.config,
+            format!("[plugins.{id}]\nenabled = true # back on\n"),
+        )
+        .unwrap();
+        wait_until(|| engine.cfg().is_enabled(id));
+
+        drop(engine);
+        handle.join().unwrap();
+        let _ = std::fs::remove_dir_all(p.config.parent().unwrap());
+    }
+
+    #[test]
+    fn in_process_config_reloader_ignores_an_empty_file_mid_save() {
+        let p = paths("reloader-empty");
+        let id = phoecord_transport::fonts::FONT_PLUGIN_ID;
+        std::fs::write(&p.config, format!("[plugins.{id}]\nenabled = true\n")).unwrap();
+        let mut shared = Shared::new(p.data.join("plugins"));
+        shared.config_path = p.config.clone();
+        let cfg = Config::load(&p.config).unwrap();
+        let engine = Arc::new(Engine::new(Chain::new(Vec::new()), shared, cfg));
+        assert!(engine.cfg().is_enabled(id));
+
+        let (logged, raw_log) = lines();
+        let log: LogFn = Arc::new(move |line: &str| {
+            raw_log(line);
+        });
+        let handle = spawn_config_reloader_every(
+            Arc::downgrade(&engine),
+            p.config.clone(),
+            std::time::Duration::from_millis(15),
+            log,
+        )
+        .expect("reloader thread");
+
+        // Empty file (editor mid-save) must not clobber the running config.
+        std::fs::write(&p.config, "").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(90));
+        assert!(
+            engine.cfg().is_enabled(id),
+            "empty file must not turn the plugin off"
+        );
+        assert!(
+            logged.lock().unwrap().is_empty(),
+            "no reload should be logged"
+        );
+
+        drop(engine);
+        handle.join().unwrap();
+        let _ = std::fs::remove_dir_all(p.config.parent().unwrap());
     }
 }

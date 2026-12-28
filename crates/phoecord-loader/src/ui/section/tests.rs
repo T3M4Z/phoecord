@@ -1140,6 +1140,8 @@ fn what_is_typed_in_a_window_goes_with_one_press_only() {
         _ => vec!["no window effect".to_string()],
     };
     assert_eq!(sent("better_sessions"), ["laptop"]);
+    // The press took them: the window drawn next starts empty, so the name
+    // typed for one session is never saved to the next.
     assert!(sent("better_sessions").is_empty());
     assert_eq!(sent("other"), ["kept"]);
 }

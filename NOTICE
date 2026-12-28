@@ -78,6 +78,11 @@ Exceptions and third-party notices:
   MIT-licensed. The package itself carries zapret2 by bol-van (MIT), WinDivert by basil00
   (LGPL-3.0 or GPL-2.0) and the Cygwin DLL (LGPL-3.0-or-later); see
   packaging/flow/THIRD-PARTY.txt and packaging/flow/licenses/.
+- The FontLoader plugin (crates/phoecord-plugins/src/font_loader.rs) is ported
+  from Equicord's fontLoader plugin by vmohammad
+  (https://github.com/Equicord/Equicord, src/equicordplugins/fontLoader/index.tsx),
+  Copyright (c) 2025 Vendicated and contributors, licensed under
+  GPL-3.0-or-later; its header names the original file.
 - Code adapted from Vencord (GPL-3.0-or-later, Copyright (c) Vendicated and
   contributors) carries a header naming the original file. The icons in
   crates/phoecord-loader/assets/spotify are drawn from the paths in its

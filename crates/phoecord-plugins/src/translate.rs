@@ -50,6 +50,12 @@
 //! unknown language is told in a notification and not kept.
 //!
 //! Not ported: translating only the selected text.
+//!
+//! # New messages of a chat (#1582)
+//!
+//! "Translate new messages here" is in `translate/incoming.rs`.
+
+mod incoming;
 
 use crate::commands::{
     Invocation, Kept, Subcommand, invocation, is_interaction, kept_answer, local_message,
@@ -57,7 +63,10 @@ use crate::commands::{
 };
 use crate::music_rich_presence::encode_component;
 use crate::state::{Bounded, dispatch_data};
-use phoecord_core::plugin::HostResponse;
+pub use incoming::{
+    MENU_CHAT_OFF, MENU_CHAT_ON, MENU_DM_OFF, MENU_DM_ON, ShownChannel, shown_channel_with,
+};
+use phoecord_core::plugin::{HostResponse, TIMER_EVENT};
 use phoecord_core::route::{lists_messages, message_route_channel};
 use phoecord_core::{
     ButtonTone, Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Modal, ModalButton,
@@ -150,6 +159,8 @@ struct Entry {
     about: Option<CachedText>,
     shown: MessageTranslation,
     request: Option<u64>,
+    /// A translation nobody asked for is not shown until it is there.
+    quiet: bool,
     /// The client text to apply or already shown in place of `about`.
     content: Option<TextPatch>,
     /// Where an inline update was sent, even after its channel or source cache is full.
@@ -511,6 +522,7 @@ impl Messages {
                 about,
                 shown,
                 request: None,
+                quiet: false,
                 content: None,
                 place: None,
             },
@@ -533,7 +545,8 @@ impl Messages {
                     Refused::Replaced(source.text.clone())
                 }));
             }
-            if entry.shown == MessageTranslation::Translating {
+            // A click takes over a request nobody sees.
+            if entry.shown == MessageTranslation::Translating && !entry.quiet {
                 return Err(Refused::Busy);
             }
         }
@@ -558,6 +571,7 @@ pub struct Translations {
     in_rows: AtomicUsize,
     generation: Mutex<u64>,
     changed: Condvar,
+    chats: Mutex<incoming::Chats>,
 }
 
 impl Default for Translations {
@@ -578,6 +592,7 @@ impl Default for Translations {
             in_rows: AtomicUsize::new(0),
             generation: Mutex::new(0),
             changed: Condvar::new(),
+            chats: Mutex::default(),
         }
     }
 }
@@ -588,12 +603,16 @@ impl Translations {
     }
 
     pub fn get(&self, message: u64) -> Option<MessageTranslation> {
-        self.lock().entries.get(&message).map(|e| e.shown.clone())
+        let messages = self.lock();
+        let entry = messages.entries.get(&message).filter(|e| !e.quiet);
+        entry.map(|e| e.shown.clone())
     }
 
     /// The messages with something under them, in no particular order.
     pub fn ids(&self) -> Vec<u64> {
-        self.lock().entries.keys().copied().collect()
+        let messages = self.lock();
+        let shown = messages.entries.iter().filter(|(_, e)| !e.quiet);
+        shown.map(|(&id, _)| id).collect()
     }
 
     /// The channel of a message the client was sent (created, edited, or in a page of
@@ -733,7 +752,8 @@ impl Translations {
         {
             return false;
         }
-        let shown = messages.entries.get(&id).map(|e| &e.shown);
+        let shown = messages.entries.get(&id).filter(|e| !e.quiet);
+        let shown = shown.map(|e| &e.shown);
         match entry {
             MENU_DISMISS => matches!(shown, Some(MessageTranslation::Translated { .. })),
             // This action shares the menu transport but is offered on the card.
@@ -818,6 +838,7 @@ impl Translations {
         self.lock()
             .entries
             .iter()
+            .filter(|(_, e)| !e.quiet)
             .map(|(id, e)| (*id, e.shown.clone()))
             .collect()
     }
@@ -1019,6 +1040,7 @@ impl Translations {
 
     /// Take down translations and queue the local originals when the plugin is turned off.
     pub fn disable(&self) -> Vec<(Option<u64>, Val)> {
+        self.chats().stop();
         let mut messages = self.lock();
         let originals: Vec<_> = messages
             .undoing
@@ -1223,6 +1245,8 @@ pub struct Translate {
     settled: AtomicBool,
     /// The languages written to their settings in this run, with what each setting was before.
     moving: Mutex<HashMap<&'static str, String>>,
+    /// The channel on screen, when not as was said ([`shown_channel_with`]); for tests.
+    shown: Option<ShownChannel>,
 }
 
 impl Translate {
@@ -1255,6 +1279,18 @@ impl Translate {
                     MenuEntry::new(MENU_WINDOW, "menu-translate-window")
                         .with_icon("Language")
                         .in_menu(MenuKind::Channel),
+                    MenuEntry::new(MENU_CHAT_ON, "menu-translate-new-on")
+                        .with_icon("Language")
+                        .in_menu(MenuKind::Channel),
+                    MenuEntry::new(MENU_CHAT_OFF, "menu-translate-new-off")
+                        .with_icon("Language")
+                        .in_menu(MenuKind::Channel),
+                    MenuEntry::new(MENU_DM_ON, "menu-translate-new-on")
+                        .with_icon("Language")
+                        .in_menu(MenuKind::User),
+                    MenuEntry::new(MENU_DM_OFF, "menu-translate-new-off")
+                        .with_icon("Language")
+                        .in_menu(MenuKind::User),
                     MenuEntry::new(BUTTON, "chat-bar-translate")
                         .with_icon("Language")
                         .in_menu(MenuKind::ChatBar),
@@ -1268,6 +1304,7 @@ impl Translate {
             moving: Mutex::default(),
             scope: Mutex::default(),
             open: Mutex::default(),
+            shown: None,
         }
     }
 
@@ -2063,7 +2100,8 @@ impl Translate {
         if scoped {
             modal = modal.with(ModalItem::Muted(host.t("window-scope-hint", &[])));
         }
-        let modal = modal
+        let modal = self
+            .chat_lines(host, modal)
             .button(
                 ModalButton::new(WINDOW_SAVE, host.t("window-save", &[])).tone(ButtonTone::Primary),
             )
@@ -2246,11 +2284,11 @@ impl Translate {
                 let Some(channel) = channel else {
                     return host.t("translate-bad-message", &[]);
                 };
-                match self.translate_message(host, channel, id, &from, &to, false) {
+                match self.translate_message(host, channel, id, &from, &to, false, false) {
                     Asked::Done(result) => result,
                     // Its row keeps what it shows; the answer may be in another language.
                     Asked::Refused(Refused::Replaced(original)) => {
-                        self.provider(host, &original, &from, &to, false).0
+                        self.provider(host, &original, &from, &to, false, None).0
                     }
                     Asked::Refused(Refused::Busy) => return host.t("translate-busy", &[]),
                     Asked::Refused(Refused::Unknown) | Asked::NoText => {
@@ -2272,6 +2310,7 @@ impl Translate {
         from: &str,
         to: &str,
         inline: bool,
+        keep: Option<&str>,
     ) -> (Result<Translation, String>, Option<String>) {
         // The provider needs the words, not Discord IDs, resolved names or link targets.
         let mut protected = Vec::new();
@@ -2310,7 +2349,8 @@ impl Translate {
         let mut whole = None;
         let result = google(host, &text, from, to).map(|mut tr| {
             let mut card = restore_tokens(&tr.text, &prefix, &protected);
-            if inline {
+            // A message left as it is needs no further requests to keep its markup.
+            if inline && !keep.is_some_and(|to| incoming::unchanged(&tr, &text, to)) {
                 let restored = restore_markdown(&tr.text, &originals)
                     .filter(|text| {
                         markup
@@ -2408,7 +2448,10 @@ impl Translate {
         Some((card, TextPatch::Embed(rendered)))
     }
 
-    /// Translates message `id` of `channel` and keeps what goes under it.
+    /// Translates message `id` of `channel` and keeps what goes under it. With `auto` (nobody
+    /// asked for this message) nothing shows while it is under way, and nothing is kept for a
+    /// failure or for a message that is in the target language already.
+    #[allow(clippy::too_many_arguments)]
     fn translate_message(
         &self,
         host: &mut dyn Host,
@@ -2417,6 +2460,7 @@ impl Translate {
         from: &str,
         to: &str,
         local: bool,
+        auto: bool,
     ) -> Asked {
         let channel = if channel != 0 {
             channel
@@ -2431,9 +2475,14 @@ impl Translate {
                 Err(refused) => return Asked::Refused(refused),
             };
             let cached = messages.contents.get(&id).cloned();
+            if auto {
+                messages.entries.get_mut(&id).expect("reserved entry").quiet = true;
+            }
             (request, cached)
         };
-        self.translations.bump();
+        if !auto {
+            self.translations.bump();
+        }
         let source = match cached {
             Some(source) => source,
             None => {
@@ -2490,14 +2539,15 @@ impl Translate {
                 None => {
                     host.log("translate: inline markup refused");
                     (
-                        self.provider(host, &source.text, from, to, false).0,
+                        self.provider(host, &source.text, from, to, false, None).0,
                         false,
                         None,
                     )
                 }
             }
         } else {
-            let (result, whole) = self.provider(host, &source.text, from, to, inline);
+            let keep = auto.then_some(to);
+            let (result, whole) = self.provider(host, &source.text, from, to, inline, keep);
             let whole = whole
                 .map(|text| source.text_patch(text))
                 .filter(|patch| source.fits(patch));
@@ -2524,6 +2574,18 @@ impl Translate {
                 error: error.clone(),
             },
         };
+        if auto
+            && (!self.translations.translates_new(channel)
+                || result
+                    .as_ref()
+                    .map_or(true, |tr| incoming::unchanged(tr, &source.text, to)))
+        {
+            let mut messages = self.translations.lock();
+            if messages.is_pending(id, request) {
+                messages.entries.remove(&id);
+            }
+            return Asked::Done(result);
+        }
         // A server edit while the provider was working invalidates the response.
         {
             let mut messages = self.translations.lock();
@@ -2552,6 +2614,7 @@ impl Translate {
                     about: Some(source.clone()),
                     shown,
                     request: None,
+                    quiet: false,
                     content: candidate.clone(),
                     place: native.then(|| LocalPlace::new(host, channel)),
                 },
@@ -2590,7 +2653,7 @@ impl Translate {
                 .setting("replaceText")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
-        let result = self.translate_message(host, channel, id, &from, &to, local);
+        let result = self.translate_message(host, channel, id, &from, &to, local, false);
         host.log(match &result {
             Asked::Done(Ok(_)) => "translate: translation ready",
             Asked::Done(Err(_)) => "translate: provider failed",
@@ -2661,7 +2724,9 @@ impl Plugin for Translate {
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::RestRequest { method, route } => {
-                is_interaction(method, route) || is_send(method, route)
+                is_interaction(method, route)
+                    || is_send(method, route)
+                    || crate::jump_to_top::channel_of(method, route).is_some()
             }
             EventKind::RestResponse { method, route } => {
                 is_send(method, route) || lists_messages(method, route)
@@ -2681,12 +2746,17 @@ impl Plugin for Translate {
                         | "THREAD_UPDATE"
                         | "GUILD_ROLE_CREATE"
                         | "GUILD_ROLE_UPDATE"
+                        | "RELATIONSHIP_ADD"
+                        | "RELATIONSHIP_UPDATE"
+                        | "RELATIONSHIP_REMOVE"
+                        | TIMER_EVENT
                 )
             }
             EventKind::Ui { name } => matches!(
                 *name,
                 "menu_action"
                     | "channel_menu_action"
+                    | "user_menu_action"
                     | "chat_bar_action"
                     | "modal_field"
                     | "modal_action"
@@ -2703,6 +2773,7 @@ impl Plugin for Translate {
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         self.settle(host);
+        self.load_chats(host);
         self.remember_auto(auto_on(host));
         match event {
             Event::Ui(UiEvent::MenuAction {
@@ -2759,6 +2830,30 @@ impl Plugin for Translate {
                 self.typed_now().clear();
                 self.window(host);
             }
+            Event::Ui(UiEvent::ChannelMenuAction {
+                entry: MENU_CHAT_ON,
+                channel_id,
+                ..
+            }) => self.turn_on(host, channel_id),
+            Event::Ui(UiEvent::ChannelMenuAction {
+                entry: MENU_CHAT_OFF,
+                channel_id,
+                ..
+            }) => self.switch(host, channel_id, false),
+            Event::Ui(UiEvent::UserMenuAction {
+                entry: MENU_DM_ON,
+                channel_id: Some(channel),
+                ..
+            }) => self.turn_on(host, channel),
+            Event::Ui(UiEvent::UserMenuAction {
+                entry: MENU_DM_OFF,
+                channel_id: Some(channel),
+                ..
+            }) => self.switch(host, channel, false),
+            Event::Ui(UiEvent::ModalAction {
+                modal: incoming::CONFIRM,
+                action: incoming::CONFIRM_YES,
+            }) => self.confirmed(host),
             Event::Ui(UiEvent::ChatBarAction { entry: BUTTON }) => {
                 // The composer's button opens the window for the global settings (no channel or
                 // server override, as Vencord's modal), not wherever the channel menu last was.
@@ -2778,6 +2873,11 @@ impl Plugin for Translate {
             }) => {
                 if let Some(rest) = action.strip_prefix("lang:") {
                     self.pick_language(host, rest);
+                } else if let Some(channel) = action.strip_prefix("chat:") {
+                    if let Ok(channel) = channel.parse() {
+                        self.switch(host, channel, false);
+                        self.window(host);
+                    }
                 } else {
                     match action {
                         WINDOW_SAVE => self.save(host),
@@ -2798,15 +2898,28 @@ impl Plugin for Translate {
                 *self.open.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
             Event::Dispatch { name, payload, .. } => match name {
-                DELETED_MESSAGES => self.translations.deleted(dispatch_data(payload)),
+                DELETED_MESSAGES => {
+                    self.translations.deleted(dispatch_data(payload));
+                    self.gone(dispatch_data(payload));
+                }
+                TIMER_EVENT => {
+                    if let Some(tag) = dispatch_data(payload).str_at(&["tag"]) {
+                        self.tick(host, tag);
+                    }
+                }
+                "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" | "RELATIONSHIP_REMOVE" => {
+                    self.people(name, dispatch_data(payload));
+                }
                 LOCAL_UPDATE => return self.translations.going_out(payload),
                 "READY" | "GUILD_CREATE" | "CHANNEL_CREATE" | "CHANNEL_UPDATE"
                 | "THREAD_CREATE" | "THREAD_UPDATE" | "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => {
-                    self.translations.directory(name, dispatch_data(payload))
+                    self.translations.directory(name, dispatch_data(payload));
+                    self.people(name, dispatch_data(payload));
                 }
                 "MESSAGE_CREATE" => {
                     self.translations.seen(dispatch_data(payload), false);
-                    self.translations.named(dispatch_data(payload))
+                    self.translations.named(dispatch_data(payload));
+                    self.arrived(host, dispatch_data(payload));
                 }
                 "MESSAGE_UPDATE" => {
                     let message = dispatch_data(payload);
@@ -2815,7 +2928,8 @@ impl Plugin for Translate {
                     {
                         self.translations.seen(message, true);
                     }
-                    self.translations.updated(message)
+                    self.translations.updated(message);
+                    self.edited(host, message);
                 }
                 _ => {}
             },
@@ -2838,8 +2952,14 @@ impl Plugin for Translate {
             Event::RestRequest {
                 method,
                 route,
+                body: None,
+            } => self.opened(method, route),
+            Event::RestRequest {
+                method,
+                route,
                 body: Some(body),
             } => {
+                self.opened(method, route);
                 if is_send(method, route) {
                     if self.outgoing(host, route, body) {
                         return Verdict::Changed;

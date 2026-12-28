@@ -46,3 +46,14 @@ window-received-input = Language incoming messages are translated from
 window-received-output = Language incoming messages are translated to
 window-sent-input = Language your messages are translated from
 window-sent-output = Language your messages are translated to
+
+# Translate new messages of a chat (#1582)
+menu-translate-new-on = Translate new messages here (all sent to Google)
+menu-translate-new-off = Stop translating new messages here
+new-chat-confirm-title = Translate new messages here?
+new-chat-confirm-body = The text of all new messages in this chat will be sent to Google to be translated, without asking for each one.
+new-chat-confirm-yes = Translate
+new-chat-confirm-no = Cancel
+window-new-chats = Translating new messages in these chats (their text goes to Google). Click one to switch it off.
+translate-new-failed-title = New messages not translated
+translate-new-failed = Google did not answer ({ $error }). PhoeCord will try again later.

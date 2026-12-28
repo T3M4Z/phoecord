@@ -155,4 +155,4 @@ None: this plan is closed. New work goes to [Phase 4](../phase-4/README.md).
 
 ## Where things are
 
-The code: [`docs/CODE_MAP.md`](../CODE_MAP.md). Open tasks: [`docs/phase-3/`](../phase-3/README.md).
+The code: [`docs/CODE_MAP.md`](../CODE_MAP.md). New tasks are made in [Phase 4](../phase-4/README.md).

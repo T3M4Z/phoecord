@@ -150,7 +150,7 @@ Order: 1.0 → 1.1 → (1.2 and 1.3 in parallel) → 1.4. Stages 1.5 and 1.6 do 
 
 ## How to start
 
-Nothing is open in this phase; open tasks are in [`docs/phase-3/`](../phase-3/README.md).
+Nothing is open in this phase; new tasks are made in [Phase 4](../phase-4/README.md).
 
 ## Where things are
 

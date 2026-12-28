@@ -1,4 +1,4 @@
-import { CANARY, MACOS, STABLE, STABLE_OLDER, list } from "../builds.ts";
+import { CANARY, CANARY_FILES_ONLY, MACOS, STABLE, STABLE_OLDER, list } from "../builds.ts";
 import { DOCS, REPO, type TPage } from "./types.ts";
 
 const stable = [STABLE, ...STABLE_OLDER];
@@ -30,9 +30,9 @@ export const PAGE: TPage = {
         ] },
         { ul: [
           [
-            "**Plugins:** {#built} of them are built in, most named and set up as in Vencord. Only NoTrack and GlobalBadges are on from the start, you pick the rest. The list by topic: [Plugins](/wiki/plugins).",
-            "**Плагины:** встроено {#built}, большинство называется и настраивается как в Vencord. Сразу включены только NoTrack и GlobalBadges, остальное выбираете вы. Список по темам: [Плагины](/wiki/plugins).",
-            "**Eklentiler:** {#built} tanesi yerleşik, çoğunun adı ve ayarları Vencord'daki gibi. Baştan yalnızca NoTrack ve GlobalBadges açıktır, gerisini sen seçersin. Konulara göre liste: [Eklentiler](/wiki/plugins).",
+            "**Plugins:** {#built} of them are built in, most named and set up as in Vencord. Only a few are on from the start, such as NoTrack and GlobalBadges, you pick the rest. Plugins other people published are in the catalog, in the window and in Discord Phoenix. The list by topic: [Plugins](/wiki/plugins).",
+            "**Плагины:** встроено {#built}, большинство называется и настраивается как в Vencord. Сразу включены лишь несколько, например NoTrack и GlobalBadges, остальное выбираете вы. Плагины от других людей лежат в каталоге, в окне и в Discord Phoenix. Список по темам: [Плагины](/wiki/plugins).",
+            "**Eklentiler:** {#built} tanesi yerleşik, çoğunun adı ve ayarları Vencord'daki gibi. Baştan yalnızca birkaçı açıktır, örneğin NoTrack ve GlobalBadges; gerisini sen seçersin. Başkalarının yayımladığı eklentiler katalogdadır: pencerede ve Discord Phoenix'te. Konulara göre liste: [Eklentiler](/wiki/plugins).",
           ],
           [
             "**Looks:** ready themes, themes from a link, your own CSS rules, icon packs and moving backgrounds: [Themes](/wiki/themes).",
@@ -101,9 +101,9 @@ export const PAGE: TPage = {
               "**Плагины**",
               "**Eklentiler**",
             ], [
-              "One Plugin API; built-in Rust plugins and sandboxed WASM packages from third parties",
-              "Один Plugin API; встроенные плагины на Rust и сторонние WASM-пакеты в песочнице",
-              "Tek bir Plugin API; yerleşik Rust eklentileri ve başkalarının korumalı alanda çalışan WASM paketleri",
+              "One Plugin API; built-in Rust plugins and sandboxed WASM or JavaScript packages from third parties",
+              "Один Plugin API; встроенные плагины на Rust и сторонние пакеты на WASM или JavaScript в песочнице",
+              "Tek bir Plugin API; yerleşik Rust eklentileri ve başkalarının korumalı alanda çalışan WASM veya JavaScript paketleri",
             ], [
               "Frozen at v1, so old plugins keep loading",
               "Заморожен на v1, старые плагины продолжают загружаться",
@@ -170,6 +170,11 @@ export const PAGE: TPage = {
           "На странице каждого плагина написано, где он работает. Если на вашей сборке Discord часть плагина выключена, об этом говорит его карточка.",
           "Her eklentinin sayfası nerede çalıştığını yazar. Discord sürümünde bir bölümü kapalı olan eklenti bunu kartında söyler.",
         ] },
+        { p: [
+          "Phones: PhoeCord for Android is in beta and needs Discord Phoenix, so Nitro for now. Without Nitro the ordinary Discord opens and nothing of PhoeCord shows. Its plugins were seen working in an emulator, not yet in Phoenix on a real phone. On an iPhone there is an experiment through `phoecord dev phone`, in Discord's old client only. More: [PhoeCord on Android](/wiki/android).",
+          "Телефоны: PhoeCord для Android пока в бета-версии и требует Discord Phoenix, то есть сейчас Nitro. Без Nitro открывается обычный Discord и ничего от PhoeCord не видно. Работу плагинов видели в эмуляторе, в Phoenix на настоящем телефоне ещё нет. Для iPhone есть эксперимент через `phoecord dev phone`, только в старом клиенте Discord. Подробнее: [PhoeCord на Android](/wiki/android).",
+          "Telefonlar: Android için PhoeCord beta aşamasındadır ve Discord Phoenix, yani şimdilik Nitro ister. Nitro yoksa normal Discord açılır ve PhoeCord'dan hiçbir şey görünmez. Eklentilerin çalıştığı bir emülatörde görüldü, gerçek bir telefondaki Phoenix'te henüz görülmedi. iPhone için `phoecord dev phone` üzerinden bir deneme var, yalnızca Discord'un eski istemcisinde. Daha fazlası: [Android'de PhoeCord](/wiki/android).",
+        ] },
       ],
     },
     {
@@ -214,9 +219,9 @@ export const PAGE: TPage = {
         } },
         { ul: [
           [
-            `**Phoenix on Windows:** Stable ${STABLE}, also the early-access one; ${list(STABLE_OLDER, "en")} work too. Canary ${list(CANARY, "en")}.`,
-            `**Phoenix на Windows:** Stable ${STABLE}, это и ранний доступ; ${list(STABLE_OLDER, "ru")} тоже работают. Canary ${list(CANARY, "ru")}.`,
-            `**Windows'ta Phoenix:** Stable ${STABLE}, erken erişim sürümü de budur; ${list(STABLE_OLDER, "tr")} da çalışır. Canary ${list(CANARY, "tr")}.`,
+            `**Phoenix on Windows:** Stable ${STABLE}, also the early-access one; ${list(STABLE_OLDER, "en")} work too. Canary ${list(CANARY, "en")} (${list(CANARY_FILES_ONLY, "en")} were checked in Discord's files only, not in a running client).`,
+            `**Phoenix на Windows:** Stable ${STABLE}, это и ранний доступ; ${list(STABLE_OLDER, "ru")} тоже работают. Canary ${list(CANARY, "ru")} (${list(CANARY_FILES_ONLY, "ru")} проверены только по файлам Discord, в запущенном клиенте не смотрели).`,
+            `**Windows'ta Phoenix:** Stable ${STABLE}, erken erişim sürümü de budur; ${list(STABLE_OLDER, "tr")} da çalışır. Canary ${list(CANARY, "tr")} (${list(CANARY_FILES_ONLY, "tr")} yalnızca Discord'un dosyalarında kontrol edildi, çalışan istemcide denenmedi).`,
           ],
           [
             `**Phoenix on Linux (x86_64):** Stable ${list(stable, "en")}.`,

@@ -457,23 +457,36 @@ pub fn encode_body(body: Option<&Val>) -> Result<Option<Vec<u8>>, String> {
 }
 
 /// The body of a `fetch` and its content type: bytes ([`Val::Bin`]) as they are, of the type the
-/// plugin's own `Content-Type` header says (taken out of `headers`); anything else as JSON.
+/// plugin's own `Content-Type` header says (taken out of `headers`); anything else as JSON, of the
+/// type the plugin's own `Content-Type` header says, or `application/json` when it sent none.
 pub fn fetch_body(
     body: Option<&Val>,
     headers: &mut Vec<(String, String)>,
 ) -> Result<Option<(Vec<u8>, String)>, String> {
-    let Some(Val::Bin(bytes)) = body else {
-        return Ok(encode_body(body)?.map(|b| (b, "application/json".to_string())));
+    if !matches!(body, Some(Val::Bin(_))) {
+        let Some(bytes) = encode_body(body)? else {
+            return Ok(None);
+        };
+        let kind = take_content_type(headers).unwrap_or_else(|| "application/json".to_string());
+        return Ok(Some((bytes, kind)));
+    }
+    let Val::Bin(bytes) = body.unwrap() else {
+        unreachable!("checked above")
     };
     if bytes.len() > MAX_REQUEST {
         return Err(format!("request body over {MAX_REQUEST} bytes"));
     }
-    let own = headers.iter().position(|(n, _)| n == "content-type");
-    let kind = own.map_or_else(
-        || "application/octet-stream".to_string(),
-        |at| headers.remove(at).1,
-    );
+    let kind = take_content_type(headers).unwrap_or_else(|| "application/octet-stream".to_string());
     Ok(Some((bytes.clone(), kind)))
+}
+
+/// Take the plugin's `Content-Type` header out of `headers`, so the body is sent with it
+/// instead of a duplicate: callers re-add it from the returned kind.
+fn take_content_type(headers: &mut Vec<(String, String)>) -> Option<String> {
+    headers
+        .iter()
+        .position(|(n, _)| n == "content-type")
+        .map(|at| headers.remove(at).1)
 }
 
 /// A random multipart boundary (no `rand` dependency: time and a counter are enough for a
@@ -840,6 +853,34 @@ mod tests {
         assert_eq!(json, Some((b"true".to_vec(), "application/json".into())));
     }
 
+    #[test]
+    fn json_body_keeps_the_plugins_content_type() {
+        let mut headers = fetch_headers(&[
+            ("Content-Type", "application/json+protobuf"),
+            ("Accept", "a"),
+        ])
+        .unwrap();
+        let sent = fetch_body(
+            Some(&Val::from_json(serde_json::json!([["Roboto", null]]))),
+            &mut headers,
+        )
+        .unwrap();
+        assert_eq!(
+            sent,
+            Some((
+                b"[[\"Roboto\",null]]".to_vec(),
+                "application/json+protobuf".to_string()
+            ))
+        );
+        assert!(!headers.iter().any(|(n, _)| n == "content-type"));
+    }
+
+    #[test]
+    fn json_body_without_a_content_type_still_defaults() {
+        let mut headers = fetch_headers(&[("Accept", "a")]).unwrap();
+        let sent = fetch_body(Some(&Val::Bool(true)), &mut headers).unwrap();
+        assert_eq!(sent, Some((b"true".to_vec(), "application/json".into())));
+    }
     #[test]
     fn fetch_targets_need_the_list() {
         let list = [

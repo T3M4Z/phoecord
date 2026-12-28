@@ -27,9 +27,9 @@ export const PAGE: TPage = {
           "Böyle bir paket, `wit/phoecord.wit` arayüzüne göre derlenmiş tek bir **WASM bileşeni** (world `plugin`, paket `phoecord:plugin@1.0.0`) ve yanındaki `plugin.toml` dosyasından oluşur; veri klasöründeki `plugins/<id>/` içinde durur. Plugin API **v1'de donduruldu**: bugün derlenen bir eklenti sonraki bütün 1.x sürümlerinde yüklenir.",
         ] },
         { code: [
-          "my_plugin/\n├── plugin.toml        # id, api = 1, events, rights, fetch hosts, [[menu]], [[setting]]\n├── plugin.wasm        # the component\n└── i18n/              # optional: en, ru, pl, es, tr\n    ├── en.ftl\n    └── ru.ftl",
-          "my_plugin/\n├── plugin.toml        # id, api = 1, events, rights, fetch hosts, [[menu]], [[setting]]\n├── plugin.wasm        # компонент\n└── i18n/              # необязательно: en, ru, pl, es, tr\n    ├── en.ftl\n    └── ru.ftl",
-          "my_plugin/\n├── plugin.toml        # id, api = 1, events, rights, fetch hosts, [[menu]], [[setting]]\n├── plugin.wasm        # bileşen\n└── i18n/              # isteğe bağlı: en, ru, pl, es, tr\n    ├── en.ftl\n    └── ru.ftl",
+          "my_plugin/\n├── plugin.toml        # id, api = 1, events, rights, fetch hosts, [[menu]], [[setting]]\n├── plugin.wasm        # the component\n└── i18n/              # optional: en, ru, pl, es, tr, id\n    ├── en.ftl\n    └── ru.ftl",
+          "my_plugin/\n├── plugin.toml        # id, api = 1, events, rights, fetch hosts, [[menu]], [[setting]]\n├── plugin.wasm        # компонент\n└── i18n/              # необязательно: en, ru, pl, es, tr, id\n    ├── en.ftl\n    └── ru.ftl",
+          "my_plugin/\n├── plugin.toml        # id, api = 1, events, rights, fetch hosts, [[menu]], [[setting]]\n├── plugin.wasm        # bileşen\n└── i18n/              # isteğe bağlı: en, ru, pl, es, tr, id\n    ├── en.ftl\n    └── ru.ftl",
         ] },
         { ul: [
           [
@@ -205,9 +205,9 @@ export const PAGE: TPage = {
           ["`apps`", ["The apps button", "Кнопку приложений", "Uygulamalar düğmesini"]],
         ] } },
         { p: [
-          "It works on Windows, Linux and macOS on Apple Silicon. Where it can not, the plugin runs and the log says so. A name your user's PhoeCord does not know is left out and the rest runs. PhoeCord 1.6.11 and earlier do not install a plugin with `hide`.",
-          "Работает на Windows, Linux и macOS на Apple Silicon. Где не получается, плагин всё равно работает, а в лог пишется об этом. Имя, которого не знает PhoeCord пользователя, пропускается, остальное работает. PhoeCord 1.6.11 и старше плагин с `hide` не установит.",
-          "Windows, Linux ve Apple Silicon üzerinde macOS'ta çalışır. Yapılamadığı yerde eklenti yine çalışır ve bu günlüğe yazılır. Kullanıcının PhoeCord'unun bilmediği bir ad atlanır, gerisi çalışır. PhoeCord 1.6.11 ve öncesi `hide` içeren bir eklentiyi kurmaz.",
+          "It is made for Windows, Linux and macOS on Apple Silicon; so far it was seen working on Windows, not tried on Linux and Mac yet. Where it can not, the plugin runs and the log says so. A name your user's PhoeCord does not know is left out and the rest runs. PhoeCord 1.6.11 and earlier do not install a plugin with `hide`.",
+          "Сделано для Windows, Linux и macOS на Apple Silicon; пока это видели в работе только на Windows, на Linux и Mac ещё не проверяли. Где не получается, плагин всё равно работает, а в лог пишется об этом. Имя, которого не знает PhoeCord пользователя, пропускается, остальное работает. PhoeCord 1.6.11 и старше плагин с `hide` не установит.",
+          "Windows, Linux ve Apple Silicon üzerinde macOS için yapıldı; şimdilik çalıştığı Windows'ta görüldü, Linux ve Mac'te henüz denenmedi. Yapılamadığı yerde eklenti yine çalışır ve bu günlüğe yazılır. Kullanıcının PhoeCord'unun bilmediği bir ad atlanır, gerisi çalışır. PhoeCord 1.6.11 ve öncesi `hide` içeren bir eklentiyi kurmaz.",
         ] },
         { ul: [
           [

@@ -14,6 +14,7 @@ use crate::hooks::element::{
     intern,
 };
 use crate::hooks::style::{Direction, Edges, Hsla, Justify, Length, Style};
+use crate::ui::kit::ICON_BUTTON;
 
 /// What is shown over the element.
 #[derive(Clone, Copy, Debug)]
@@ -92,6 +93,25 @@ pub struct Tip<'a> {
     pub height: f32,
     /// Left of the control instead of centred over it (the title bar cuts off what is outside).
     pub beside: bool,
+}
+
+/// The longest text a [`Tip::left_of`] has on one line, in characters; a longer one gets a second.
+const LINE: usize = 40;
+
+impl<'a> Tip<'a> {
+    /// The tip of an icon button ([`ICON_BUTTON`]) whose surroundings cut off what is above it: to
+    /// its left, as high as the button and as wide as its text.
+    pub fn left_of(group: &'static str, text: &'a str) -> Tip<'a> {
+        Tip {
+            group,
+            text,
+            width: 16.0 + 7.0 * text.chars().count().min(LINE) as f32,
+            top: 4.0,
+            side: ICON_BUTTON,
+            height: ICON_BUTTON,
+            beside: true,
+        }
+    }
 }
 
 /// `element`, a control of [`Tip::side`] by [`Tip::height`], with `tip` over it while the pointer is on
@@ -225,6 +245,21 @@ mod tests {
             looks
                 .iter()
                 .any(|l| l.group.as_deref() == Some("test-card"))
+        );
+    }
+
+    #[test]
+    fn a_tip_left_of_its_button_stays_as_high_as_the_button() {
+        /// The text's line with the tip's padding above and below.
+        const HIGH: f32 = 12.0 * 1.62 + 2.0 * 3.0;
+        for text in ["Silent typing", "Тихий набор текста"] {
+            let tip = Tip::left_of("test-tip", text);
+            assert!(tip.beside && tip.top >= 0.0 && tip.top + HIGH <= tip.height);
+            assert!(tip.width > 6.5 * text.chars().count() as f32);
+        }
+        assert_eq!(
+            Tip::left_of("test-tip", &"a".repeat(LINE)).width,
+            Tip::left_of("test-tip", &"a".repeat(LINE + 20)).width
         );
     }
 

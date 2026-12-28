@@ -46,3 +46,14 @@ window-received-input = Gelen mesajların çevrildiği dil
 window-received-output = Gelen mesajların çevrildiği hedef dil
 window-sent-input = Mesajlarınızın çevrildiği dil
 window-sent-output = Mesajlarınızın çevrildiği hedef dil
+
+# Translate new messages of a chat (#1582)
+menu-translate-new-on = Buradaki yeni mesajları çevir (hepsi Google'a gider)
+menu-translate-new-off = Buradaki yeni mesajları çevirme
+new-chat-confirm-title = Buradaki yeni mesajlar çevrilsin mi?
+new-chat-confirm-body = Bu sohbetteki tüm yeni mesajların metni, her biri için ayrıca sorulmadan çeviri için Google'a gönderilecek.
+new-chat-confirm-yes = Çevir
+new-chat-confirm-no = İptal
+window-new-chats = Bu sohbetlerde yeni mesajlar çevriliyor (metinleri Google'a gider). Kapatmak için sohbete tıklayın.
+translate-new-failed-title = Yeni mesajlar çevrilmedi
+translate-new-failed = Google yanıt vermedi ({ $error }). PhoeCord daha sonra yeniden deneyecek.
