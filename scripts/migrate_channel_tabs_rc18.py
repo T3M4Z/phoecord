@@ -11,6 +11,10 @@ import tomllib
 MAX_BOOKMARKS = 96
 MAX_GROUPS = 32
 MAX_EXPORT_BYTES = 768 * 1024
+# Limits of PhoeCord's plugin-list importer (phoecord-installer/src/plugin_list.rs).
+MAX_IMPORT_BYTES = 1 << 20
+MAX_IMPORT_TEXT = 4096
+MAX_IMPORT_LIST = 1000
 DISCORD_CHANNEL_PREFIXES = (
     "https://discord.com/channels/",
     "https://ptb.discord.com/channels/",
@@ -27,7 +31,7 @@ def snowflake(value):
 
 
 def parse_id(text):
-    part = text.strip().removeprefix("+")
+    part = text.strip().removeprefix("+").lstrip("0")
     if part.isascii() and part.isdecimal() and len(part) <= 20:
         value = int(part)
         if 0 < value < 2**64:
@@ -48,6 +52,29 @@ def channel_from_link(text):
                 return parse_id(parts[1])
             return None
     return None
+
+
+def member_ids(text):
+    ids = (parse_id(member) or channel_from_link(member.strip())
+           for member in text.split(","))
+    return tuple(dict.fromkeys(i for i in ids if i))
+
+
+def import_values(settings):
+    """Keep long lists of pasted member links within the importer's size limits."""
+    groups = []
+    for entry in settings["bookmarkGroups"]:
+        if len(entry) > MAX_IMPORT_TEXT and "=" in entry:
+            name, members = entry.rsplit("=", 1)
+            ids = ", ".join(map(str, member_ids(members)[:MAX_BOOKMARKS]))
+            entry = f"{name.strip()} = {ids}"
+        groups.append(entry)
+    result = {**settings, "bookmarkGroups": groups}
+    for key, value in result.items():
+        items = value if isinstance(value, list) else [value]
+        if len(items) > MAX_IMPORT_LIST or any(len(item) > MAX_IMPORT_TEXT for item in items):
+            raise ValueError(f"{key} exceeds the PhoeCord plugin-list import limit.")
+    return result
 
 
 def convert(session, existing, include_tabs, start_with_tabs=False):
@@ -77,9 +104,7 @@ def convert(session, existing, include_tabs, start_with_tabs=False):
     for group in groups:
         if "=" in group:
             name, members = group.rsplit("=", 1)
-            ids = (parse_id(member) or channel_from_link(member.strip())
-                   for member in members.split(","))
-            membership.setdefault(name.strip(), tuple(dict.fromkeys(i for i in ids if i)))
+            membership.setdefault(name.strip(), member_ids(members)[:MAX_BOOKMARKS])
 
     def save(route):
         channel = snowflake(route["channel"])
@@ -207,10 +232,13 @@ def main():
         lines = []
         if args.plugin_list:
             lines.extend(["phoecord_plugins = 1", "", "[plugins.channel_tabs]"])
+            values = import_values(values)
         for key, items in values.items():
             literal = json.dumps(items, ensure_ascii=False).replace("\x7f", r"\u007f")
             lines.append(f"{key} = {literal}")
         text = "\n".join(lines) + "\n"
+        if args.plugin_list and len(text.encode("utf-8")) > MAX_IMPORT_BYTES:
+            raise ValueError("The generated settings exceed the PhoeCord plugin-list file size limit.")
         if args.output is None:
             sys.stdout.reconfigure(encoding="utf-8")
             sys.stdout.write(text)

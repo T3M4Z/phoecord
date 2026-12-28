@@ -9,7 +9,7 @@ import tempfile
 import tomllib
 import unittest
 
-from migrate_channel_tabs_rc18 import convert, MAX_BOOKMARKS
+from migrate_channel_tabs_rc18 import convert, import_values, MAX_BOOKMARKS
 
 
 PHOECORD_CLI = os.environ.get("PHOECORD_TEST_CLI")
@@ -88,6 +88,23 @@ class Migration(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "Invalid bookmark reference"):
             convert(session, {}, False)
+
+    def test_long_groups_of_pasted_links_fit_in_the_import_file(self):
+        first = 1000000000000000000
+        channels = range(first, first + MAX_BOOKMARKS)
+        links = [f"https://discord.com/channels/1/{channel}" for channel in channels]
+        existing = {
+            "bookmarks": links,
+            "bookmarkGroups": [f"Work = {', '.join(links)}"],
+        }
+        source = {"version": 9}
+        settings = convert(source, existing, False)
+        compacted = import_values(settings)
+        self.assertEqual(compacted["bookmarks"], links)
+        self.assertEqual(compacted["bookmarkGroups"], [
+            f"Work = {', '.join(map(str, channels))}",
+        ])
+        self.assertEqual(settings["bookmarkGroups"], existing["bookmarkGroups"])
 
     def test_import_the_edited_bookmark_order_and_append_unlisted_roots(self):
         source = {

@@ -33,7 +33,7 @@ python scripts/migrate_channel_tabs_rc18.py rc18.export.json --config config.tom
 
 Back up the current config, then replace the corresponding rows under `[plugins.channel_tabs]` with the printed settings. If the file uses `bookmark_groups`, replace that row with `bookmarkGroups`. Existing bookmark names, groups and order are kept. New bookmarks are appended in their display order from RC18. Each parent group includes the bookmarks from its subgroups in their original order. Subgroups can also be opened separately under their full path. Imported bookmarks use channel IDs as labels until renamed.
 
-You can also import the settings through PhoeCord. Generate a plugin-list file against the config you plan to import into, then use **Import list** on the Plugins page or the CLI command below. PhoeCord previews the changes before saving and keeps the plugin's current enabled state and bookmark bar preference.
+You can also import the settings through PhoeCord. Generate a plugin-list file against the config you plan to import into, then use **Import list** on the Plugins page or the CLI command below. PhoeCord previews the changes before saving and keeps the plugin's current enabled state and bookmark bar preference. Oversized group rows are shortened to the equivalent list of channel IDs for import.
 
 ```sh
 python scripts/migrate_channel_tabs_rc18.py rc18.export.json --config config.toml --include-tabs --plugin-list --output channel-tabs-import.toml
