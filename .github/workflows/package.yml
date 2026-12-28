@@ -164,6 +164,11 @@ jobs:
         run: cargo build --release --locked -p phoecord-installer-gui -p phoecord-cli -p phoecord-loader ${{ matrix.targets }}
         env:
           PHOECORD_JS_ENGINE: ${{ github.workspace }}/target/js-engine/phoecord_js_engine.wasm
+      - name: Check RC18 import with the built CLI
+        if: inputs.windows-only && matrix.part == 'cli-loader'
+        env:
+          PHOECORD_TEST_CLI: target/release/phoecord.exe
+        run: python -B scripts/test_migrate_channel_tabs_rc18.py
       - name: Collect
         shell: bash
         run: tar -cf "built-${{ matrix.part }}.tar" -C target/release ${{ matrix.files }}

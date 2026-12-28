@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -9,6 +10,9 @@ import tomllib
 import unittest
 
 from migrate_channel_tabs_rc18 import convert, MAX_BOOKMARKS
+
+
+PHOECORD_CLI = os.environ.get("PHOECORD_TEST_CLI")
 
 
 class Migration(unittest.TestCase):
@@ -126,6 +130,56 @@ class Migration(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "Invalid group reference"):
             convert(session, {}, False)
+
+    @unittest.skipUnless(PHOECORD_CLI, "set PHOECORD_TEST_CLI to test the real importer")
+    def test_import_the_converted_file_with_phoecord(self):
+        source = {
+            "version": 9,
+            "desk": {"name": "Work"},
+            "tabs": [{"route": {"guild": 1, "channel": 2}}],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = root / "rc18.json"
+            session.write_text(json.dumps(source), encoding="utf-8")
+            config = root / "config.toml"
+            config.write_text(
+                '[plugins.channel_tabs]\nenabled = false\nbookmarkBar = false\n'
+                'bookmarks = ["@me/4/Friend"]\nbookmark_groups = ["Work = 4"]\n'
+                'bookmark_group_on_start = "Work"\n'
+                '[plugins.clear_urls]\nenabled = true\n',
+                encoding="utf-8",
+            )
+            saved_config = config.read_bytes()
+            plugin_list = root / "channel-tabs-import.toml"
+            converter = Path(__file__).with_name("migrate_channel_tabs_rc18.py")
+            subprocess.run(
+                [
+                    sys.executable, converter, session, "--config", config,
+                    "--start-with-tabs", "--plugin-list", "--output", plugin_list,
+                ],
+                check=True, capture_output=True,
+            )
+            command = [Path(PHOECORD_CLI).resolve(), "plugins", "import", plugin_list]
+            env = {**os.environ, "PHOECORD_CONFIG": str(config), "PHOECORD_DATA": str(root / "data")}
+            declined = subprocess.run(command, env=env, input=b"", capture_output=True)
+            self.assertNotEqual(declined.returncode, 0)
+            self.assertEqual(config.read_bytes(), saved_config)
+
+            subprocess.run([*command, "--yes"], env=env, check=True, capture_output=True)
+            applied_config = config.read_bytes()
+            subprocess.run([*command, "--yes"], env=env, check=True, capture_output=True)
+            self.assertEqual(config.read_bytes(), applied_config)
+            plugins = tomllib.loads(config.read_text(encoding="utf-8"))["plugins"]
+
+        self.assertTrue(plugins["clear_urls"]["enabled"])
+        self.assertEqual(plugins["channel_tabs"], {
+            "enabled": False,
+            "bookmarkBar": False,
+            "bookmarks": ["@me/4/Friend", "1/2"],
+            "bookmarkGroups": ["Work = 4", "Work (2) = 2"],
+            "bookmarkGroupOnStart": "Work (2)",
+        })
 
 
 if __name__ == "__main__":
