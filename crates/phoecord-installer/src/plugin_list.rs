@@ -88,6 +88,16 @@ impl Plan {
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty()
     }
+
+    /// A planned setting now has a value different from both the preview and the import.
+    pub fn has_conflicts(&self, cfg: &Config) -> bool {
+        self.changes.iter().any(|change| {
+            change.settings.iter().any(|setting| {
+                let current = current_setting(cfg, &change.id, &setting.key);
+                current != setting.old.as_ref() && current != Some(&setting.new)
+            })
+        })
+    }
 }
 
 fn plain(id: &str) -> bool {
@@ -137,6 +147,16 @@ fn fit(spec: &SettingSpec, value: &toml::Value) -> Option<toml::Value> {
         }
         _ => None,
     }
+}
+
+fn current_setting<'a>(cfg: &'a Config, id: &str, key: &str) -> Option<&'a toml::Value> {
+    let table = cfg.plugins.get(id)?;
+    table.get(key).or_else(|| {
+        table
+            .iter()
+            .find(|(other, _)| same_setting(other, key))
+            .map(|(_, value)| value)
+    })
 }
 
 /// The plugins and settings of `cfg` as a list file. Only plugins this install knows, and in
@@ -232,13 +252,7 @@ pub fn plan(text: &str, cfg: &Config, known: &[KnownPlugin]) -> Result<Plan> {
                 plan.skipped += 1;
                 continue;
             };
-            let old = cfg.plugins.get(id).and_then(|t| {
-                t.get(&spec.key).or_else(|| {
-                    t.iter()
-                        .find(|(o, _)| same_setting(o, &spec.key))
-                        .map(|(_, v)| v)
-                })
-            });
+            let old = current_setting(cfg, id, &spec.key);
             if old == Some(&new) {
                 plan.unchanged += 1;
             } else {
@@ -453,6 +467,29 @@ mod tests {
         // The same file again changes nothing.
         let again = plan(&text, &dst, &known()).unwrap();
         assert!(again.is_empty());
+    }
+
+    #[test]
+    fn a_review_conflicts_with_an_edit_to_a_planned_list_setting() {
+        let file = r#"
+            phoecord_plugins = 1
+            [plugins.message_logger]
+            ignored = ["2"]
+        "#;
+        let mut cfg = config("[plugins.message_logger]\nignored = ['1']");
+        let preview = plan(file, &cfg, &known()).unwrap();
+
+        cfg.set_plugin_setting("message_logger", "limit", 5.into())
+            .unwrap();
+        assert!(!preview.has_conflicts(&cfg));
+
+        cfg.set_plugin_setting("message_logger", "ignored", vec!["3"].into())
+            .unwrap();
+        assert!(preview.has_conflicts(&cfg));
+
+        cfg.set_plugin_setting("message_logger", "ignored", vec!["2"].into())
+            .unwrap();
+        assert!(!preview.has_conflicts(&cfg));
     }
 
     #[test]

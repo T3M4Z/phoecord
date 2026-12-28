@@ -106,7 +106,7 @@ pub fn import(
             return Ok(());
         }
         if current.changes != plan.changes {
-            bail!("{}", l.t("cli-plist-changed-since-review"));
+            bail!("{}", l.t("plist-changed-since-review"));
         }
     }
     plugin_list::apply(&mut cfg, &plan)?;

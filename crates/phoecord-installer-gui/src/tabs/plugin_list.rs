@@ -139,12 +139,16 @@ impl App {
     }
 
     fn apply_plugin_list(&mut self, ctx: &egui::Context, plan: &Plan) {
-        let result = Config::load_or_init(&self.store.config).and_then(|mut cfg| {
+        let result = Config::load(&self.store.config).and_then(|mut cfg| {
+            if plan.has_conflicts(&cfg) {
+                return Ok(false);
+            }
             plugin_list::apply(&mut cfg, plan)?;
-            cfg.save(&self.store.config)
+            cfg.save(&self.store.config)?;
+            Ok(true)
         });
         match result {
-            Ok(()) => {
+            Ok(true) => {
                 self.reload_plugins();
                 let t = format!(
                     "{} {}",
@@ -156,6 +160,7 @@ impl App {
                 );
                 self.toast(ctx, t, Tone::Ok);
             }
+            Ok(false) => self.toast(ctx, self.tr.t("plist-changed-since-review"), Tone::Danger),
             Err(e) => self.plist_failed(ctx, &e),
         }
     }

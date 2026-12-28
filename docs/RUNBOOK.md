@@ -259,9 +259,9 @@ Commit `packaging/phoecord-rpm.asc`, and keep the private key and its revocation
 | "rpmsign failed" | The passphrase does not fit the key, or the secret is not the armored private key |
 | "is not signed by the key in …" | The public file and the secret are of different keys (or the file was not exported again after a change) |
 
-### Terminal plugin-list import reports that settings changed during confirmation
+### Plugin-list import reports that settings changed during confirmation
 
-Run `phoecord plugins import <file>` again to review the updated list of changes. PhoeCord stops before saving when the current changes differ from the preview you confirmed.
+Import the file again via the Plugins tab or `phoecord plugins import <file>` to review the updated changes. PhoeCord stops before overwriting an edit made to the imported settings while the confirmation was open.
 
 ## 3g. New Phoenix builds in CI (`Discord build watch`)
 
