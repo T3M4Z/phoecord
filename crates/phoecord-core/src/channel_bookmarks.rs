@@ -98,6 +98,7 @@ pub const EDIT_GROUPS: &str = "bookmark_groups_editor";
 pub const EDIT_FAILED: &str = "group-edit-failed";
 pub const NEW_GROUP_NAME: &str = "new-group-name";
 pub const CREATE_GROUP: &str = "create-group";
+pub const CREATE_GROUP_WITH_NAME: &str = "create-group:";
 pub const CREATE_FAILED: &str = "group-create-failed";
 pub const GROUPS_ALIAS: &str = "bookmark_groups";
 pub const MAX_GROUP_NAME_BYTES: usize = 96;

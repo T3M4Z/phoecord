@@ -120,7 +120,6 @@ pub struct Engine {
     /// the config enables, and every later [`Engine::apply`] keeps to it.
     only: Option<Vec<String>>,
     translate_cleanup: OnceLock<TranslateCleanup>,
-    bookmark_group_names: modal::BookmarkGroupNames,
 }
 
 impl Engine {
@@ -151,7 +150,6 @@ impl Engine {
             packages: Mutex::new(None),
             only,
             translate_cleanup: OnceLock::new(),
-            bookmark_group_names: Default::default(),
         };
         engine.apply(cfg);
         // The dev console (1.3.9) hears about every plugin run; with nobody attached this is a

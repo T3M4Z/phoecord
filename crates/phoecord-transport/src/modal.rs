@@ -9,8 +9,6 @@
 use crate::{Effects, Engine};
 use phoecord_core::channel_bookmarks as bookmarks;
 use phoecord_core::{CloseReason, Modal, UiEvent};
-use std::collections::HashMap;
-use std::sync::Mutex;
 
 /// Where a plugin's modal is shown. `plugin` is the opening plugin's id: it names the modal
 /// together with its id, and is who the answers go back to.
@@ -48,27 +46,6 @@ pub(crate) fn modal_of<'a>(event: &UiEvent<'a>) -> Option<&'a str> {
     }
 }
 
-type BookmarkEditor = (Option<u64>, u64);
-
-/// A field value arrives immediately before its modal action.
-#[derive(Default)]
-pub(crate) struct BookmarkGroupNames(Mutex<HashMap<BookmarkEditor, String>>);
-
-impl BookmarkGroupNames {
-    fn remember(&self, editor: BookmarkEditor, name: &str) {
-        let name = name.trim();
-        let mut names = self.0.lock().unwrap();
-        names.remove(&editor);
-        if name.len() <= bookmarks::MAX_GROUP_NAME_BYTES && names.len() < bookmarks::MAX_BOOKMARKS {
-            names.insert(editor, name.into());
-        }
-    }
-
-    fn take(&self, editor: BookmarkEditor) -> Option<String> {
-        self.0.lock().unwrap().remove(&editor)
-    }
-}
-
 impl Engine {
     /// A modal event (`ModalField`, `ModalAction`, `ModalClosed`) for `plugin` alone. What the
     /// plugin queues is returned for the transport to deliver at once. A plugin that is off or
@@ -76,7 +53,8 @@ impl Engine {
     pub fn modal_event(&self, plugin: &str, event: UiEvent<'_>) -> Result<Effects, String> {
         let account = self.ui_session(plugin, &event);
         if plugin == bookmarks::PLUGIN_ID
-            && let Some(result) = self.bookmark_group_event(account, &event)
+            && let UiEvent::ModalAction { modal, action } = event
+            && let Some(result) = self.bookmark_group_action(account, modal, action)
         {
             return result;
         }
@@ -90,76 +68,51 @@ impl Engine {
         self.ui_event_as(account, plugin, event)
     }
 
-    fn bookmark_group_event(
+    fn bookmark_group_action(
         &self,
         account: Option<u64>,
-        event: &UiEvent<'_>,
+        modal: &str,
+        action: &str,
     ) -> Option<Result<Effects, String>> {
-        let modal = modal_of(event)?;
         let channel = bookmarks::modal_channel(modal)?;
-        let editor = (account, channel);
-        match *event {
-            UiEvent::ModalField {
-                field: bookmarks::NEW_GROUP_NAME,
-                value,
-                ..
-            } => {
-                self.bookmark_group_names.remember(editor, value);
-                Some(Ok(Effects::default()))
-            }
-            UiEvent::ModalAction { action, .. } => {
-                let name = self.bookmark_group_names.take(editor);
-                let (saved, failure) = if action == bookmarks::CREATE_GROUP {
-                    let saved = name
-                        .ok_or_else(|| "no bookmark group name was entered".to_owned())
-                        .and_then(|name| {
-                            self.persist_bookmark_groups(channel, |rows| {
-                                let texts =
-                                    rows.iter().map(|value| value.as_str().unwrap_or_default());
-                                let new = bookmarks::new_group_row(texts, &name, channel)?;
-                                if let Some(row) = new {
-                                    rows.push(row.into());
-                                    return Ok(true);
-                                }
-                                Ok(false)
-                            })
-                        });
-                    (saved, bookmarks::CREATE_FAILED)
-                } else {
-                    let edit = bookmarks::GroupEdit::from_action(modal, action)?;
-                    let saved = self.persist_bookmark_groups(channel, |rows| {
-                        let texts = rows.iter().map(|value| value.as_str().unwrap_or_default());
-                        if let Some((index, row)) = edit.replacement(texts)? {
-                            rows[index] = row.into();
-                            return Ok(true);
-                        }
-                        Ok(false)
-                    });
-                    (saved, bookmarks::EDIT_FAILED)
-                };
-                Some(match saved {
-                    Ok(()) => self.ui_event_as(
-                        account,
-                        bookmarks::PLUGIN_ID,
-                        UiEvent::ModalAction { modal, action },
-                    ),
-                    Err(error) => {
-                        let failed = UiEvent::ModalAction {
-                            modal,
-                            action: failure,
-                        };
-                        let _ = self.ui_event_as(account, bookmarks::PLUGIN_ID, failed);
-                        Err(error)
+        let (saved, action, failure) =
+            if let Some(name) = action.strip_prefix(bookmarks::CREATE_GROUP_WITH_NAME) {
+                let saved = self.persist_bookmark_groups(channel, |rows| {
+                    let texts = rows.iter().map(|value| value.as_str().unwrap_or_default());
+                    if let Some(row) = bookmarks::new_group_row(texts, name, channel)? {
+                        rows.push(row.into());
+                        return Ok(true);
                     }
-                })
+                    Ok(false)
+                });
+                (saved, bookmarks::CREATE_GROUP, bookmarks::CREATE_FAILED)
+            } else {
+                let edit = bookmarks::GroupEdit::from_action(modal, action)?;
+                let saved = self.persist_bookmark_groups(channel, |rows| {
+                    let texts = rows.iter().map(|value| value.as_str().unwrap_or_default());
+                    if let Some((index, row)) = edit.replacement(texts)? {
+                        rows[index] = row.into();
+                        return Ok(true);
+                    }
+                    Ok(false)
+                });
+                (saved, action, bookmarks::EDIT_FAILED)
+            };
+        Some(match saved {
+            Ok(()) => self.ui_event_as(
+                account,
+                bookmarks::PLUGIN_ID,
+                UiEvent::ModalAction { modal, action },
+            ),
+            Err(error) => {
+                let failed = UiEvent::ModalAction {
+                    modal,
+                    action: failure,
+                };
+                let _ = self.ui_event_as(account, bookmarks::PLUGIN_ID, failed);
+                Err(error)
             }
-            UiEvent::ModalClosed { .. } => {
-                // Replacement can resend the outgoing field, but the new window is empty.
-                self.bookmark_group_names.take(editor);
-                None
-            }
-            _ => None,
-        }
+        })
     }
 
     fn persist_bookmark_groups(
@@ -377,9 +330,9 @@ mod tests {
     }
 
     #[test]
-    fn channel_tabs_creates_the_first_group_from_the_matching_modal_field() {
+    fn channel_tabs_creates_the_first_group_from_the_submitted_name() {
         use phoecord_core::channel_bookmarks::{
-            BOOKMARK_GROUPS, CREATE_GROUP, NEW_GROUP_NAME, PLUGIN_ID, group_modal_id,
+            BOOKMARK_GROUPS, CREATE_GROUP_WITH_NAME, PLUGIN_ID, group_modal_id,
         };
         use phoecord_plugins::channel_tabs::ChannelTabs;
 
@@ -400,53 +353,26 @@ mod tests {
         shared.modals = Arc::new(Recorder::default());
         let engine = Engine::new(Chain::new(vec![Box::new(ChannelTabs::new())]), shared, cfg);
         let modal = group_modal_id(2);
-        let other_modal = group_modal_id(3);
-        let field = |id: &str, value: &str| {
-            engine
-                .modal_event(
-                    PLUGIN_ID,
-                    UiEvent::ModalField {
-                        modal: id,
-                        field: NEW_GROUP_NAME,
-                        value,
-                    },
-                )
-                .unwrap()
-        };
-        let create = || {
+        let create = |modal: &str, name: &str| {
+            let action = format!("{CREATE_GROUP_WITH_NAME}{name}");
             engine.modal_event(
                 PLUGIN_ID,
                 UiEvent::ModalAction {
-                    modal: &modal,
-                    action: CREATE_GROUP,
+                    modal,
+                    action: &action,
                 },
             )
         };
-        field(&other_modal, "Another channel");
-        assert!(create().is_err());
-        for reason in [CloseReason::Escape, CloseReason::Replaced] {
-            // The loader also sends the old field when it replaces a window.
-            field(&modal, "Discarded");
-            engine
-                .modal_event(
-                    PLUGIN_ID,
-                    UiEvent::ModalClosed {
-                        modal: &modal,
-                        reason,
-                    },
-                )
-                .unwrap();
-            assert!(create().is_err());
-        }
+        assert!(create(&group_modal_id(77), "Unstarred channel").is_err());
+        assert!(create(&modal, " ").is_err());
         for _ in 0..2 {
-            field(&modal, "  Work = Проект  ");
-            create().unwrap();
+            create(&modal, "  Work: Проект = Design  ").unwrap();
         }
-        assert!(create().is_err());
+        assert!(create(&modal, "").is_err());
         let saved = Config::load(&config_path).unwrap();
         assert_eq!(
             saved.plugins[PLUGIN_ID][BOOKMARK_GROUPS],
-            toml::Value::from(vec!["Work = Проект = 2"]),
+            toml::Value::from(vec!["Work: Проект = Design = 2"]),
         );
         assert_eq!(engine.cfg().plugins[PLUGIN_ID], saved.plugins[PLUGIN_ID]);
     }

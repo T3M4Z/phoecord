@@ -14,12 +14,12 @@
 //! transport to deliver off the UI thread): for each non-empty text field a
 //! [`Outgoing::Field`], then a [`Outgoing::Action`] (a button) or [`Outgoing::Closed`] (Escape,
 //! a click outside, a replacing modal). A modal the plugin closes itself ([`Modals::close`]) says
-//! nothing.
+//! nothing. The ChannelTabs group editor sends its name together with the create action.
 //!
 //! **Keys.** A click is reported as a number ([`click_key`]) that names the modal it was drawn
 //! for and what was clicked, so a click on a frame that is already gone does nothing.
 
-use phoecord_core::{CloseReason, Modal, ModalButton, ModalItem, UiEvent};
+use phoecord_core::{CloseReason, Modal, ModalButton, ModalItem, UiEvent, channel_bookmarks};
 use phoecord_transport::modal::ModalSink;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -100,6 +100,13 @@ struct Open {
     /// The key of each field's state in the client's text input, by field id.
     field_keys: HashMap<String, FieldKey>,
     typed: HashMap<String, String>,
+}
+
+impl Open {
+    fn is_bookmark_group_editor(&self) -> bool {
+        self.plugin == channel_bookmarks::PLUGIN_ID
+            && channel_bookmarks::modal_channel(&self.modal.id).is_some()
+    }
 }
 
 /// Which state of the client's text input a field uses.
@@ -300,7 +307,25 @@ impl Modals {
                 let Some(button) = top.modal.buttons.get(slot - 1) else {
                     return false;
                 };
-                let (action, keep) = (button.id.clone(), button.keep_open);
+                let keep = button.keep_open;
+                let action = if top.is_bookmark_group_editor()
+                    && button.id == channel_bookmarks::CREATE_GROUP
+                {
+                    // This name and click travel together, even across a redraw or an IPC relay.
+                    let name = top
+                        .typed
+                        .get(channel_bookmarks::NEW_GROUP_NAME)
+                        .map_or("", String::as_str)
+                        .trim();
+                    let name = if name.len() <= channel_bookmarks::MAX_GROUP_NAME_BYTES {
+                        name
+                    } else {
+                        ""
+                    };
+                    format!("{}{name}", channel_bookmarks::CREATE_GROUP_WITH_NAME)
+                } else {
+                    button.id.clone()
+                };
                 self.say_fields(at);
                 let top = &self.open[at];
                 self.out.push(Outgoing::Action {
@@ -395,8 +420,10 @@ impl Modals {
     /// The `Field` events of the modal at `at`: each non-empty field, in body order.
     fn say_fields(&mut self, at: usize) {
         let open = &self.open[at];
+        let bookmark_group_editor = open.is_bookmark_group_editor();
         for item in &open.modal.body {
             if let ModalItem::Field { id, .. } = item
+                && !(bookmark_group_editor && id == channel_bookmarks::NEW_GROUP_NAME)
                 && let Some(value) = open.typed.get(id).filter(|v| !v.is_empty())
             {
                 self.out.push(Outgoing::Field {
@@ -715,6 +742,31 @@ mod tests {
         assert_eq!(m.top().unwrap().body[1].typed, "");
         assert!(m.click(click_key(seq, Slot::Button(1))));
         assert_eq!(names(&m.take_outgoing()), ["action copy"]);
+    }
+
+    #[test]
+    fn channel_tabs_submits_only_the_group_name_in_the_current_editor() {
+        use channel_bookmarks::{CREATE_GROUP, NEW_GROUP_NAME, PLUGIN_ID, group_modal_id};
+
+        let mut m = Modals::new();
+        let editor = || {
+            Modal::new(group_modal_id(2), "Bookmark groups")
+                .field(NEW_GROUP_NAME, "New group name")
+                .button(ModalButton::new(CREATE_GROUP, "Create group").keep_open())
+        };
+        m.open(PLUGIN_ID, editor()).unwrap();
+        let seq = m.top().unwrap().seq;
+        m.typed(seq, NEW_GROUP_NAME, "  Проект: Work  ");
+        assert!(m.click(click_key(seq, Slot::Button(0))));
+        assert_eq!(
+            names(&m.take_outgoing()),
+            ["action create-group:Проект: Work"]
+        );
+        m.open(PLUGIN_ID, editor()).unwrap();
+        assert_eq!(names(&m.take_outgoing()), ["closed replaced"]);
+        let seq = m.top().unwrap().seq;
+        assert!(m.click(click_key(seq, Slot::Button(0))));
+        assert_eq!(names(&m.take_outgoing()), ["action create-group:"]);
     }
 
     #[test]
