@@ -11,6 +11,13 @@ import tomllib
 MAX_BOOKMARKS = 96
 MAX_GROUPS = 32
 MAX_EXPORT_BYTES = 768 * 1024
+DISCORD_CHANNEL_PREFIXES = (
+    "https://discord.com/channels/",
+    "https://ptb.discord.com/channels/",
+    "https://canary.discord.com/channels/",
+    "https://discordapp.com/channels/",
+    "discord://-/channels/",
+)
 
 
 def snowflake(value):
@@ -28,6 +35,21 @@ def parse_id(text):
     return None
 
 
+def channel_from_link(text):
+    """Recognize the same Discord channel and message URLs as the bookmark settings."""
+    for prefix in DISCORD_CHANNEL_PREFIXES:
+        if text.startswith(prefix):
+            parts = text.removeprefix(prefix).removesuffix("/").split("/")
+            if len(parts) not in (2, 3):
+                return None
+            start = 1 if parts[0] == "@me" else 0
+            if all(part.isascii() and part.isdecimal() and parse_id(part)
+                   for part in parts[start:]):
+                return parse_id(parts[1])
+            return None
+    return None
+
+
 def convert(session, existing, include_tabs):
     if session.get("version") != 9:
         raise ValueError("Expected a version 9 session from RC18.")
@@ -42,6 +64,10 @@ def convert(session, existing, include_tabs):
 
     channels = set()
     for bookmark in bookmarks:
+        channel = channel_from_link(bookmark.partition("|")[0].strip())
+        if channel is not None:
+            channels.add(channel)
+            continue
         parts = bookmark.split("/", 2)
         if len(parts) >= 2 and (parts[0].strip() == "@me" or parse_id(parts[0]) is not None):
             channel = parse_id(parts[1])
@@ -51,7 +77,8 @@ def convert(session, existing, include_tabs):
     for group in groups:
         if "=" in group:
             name, members = group.rsplit("=", 1)
-            ids = (parse_id(member) for member in members.split(","))
+            ids = (parse_id(member) or channel_from_link(member.strip())
+                   for member in members.split(","))
             membership.setdefault(name.strip(), tuple(dict.fromkeys(i for i in ids if i)))
 
     def save(route):

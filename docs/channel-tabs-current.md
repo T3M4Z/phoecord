@@ -8,14 +8,14 @@ The [RC18 acceptance record](https://github.com/T3M4Z/phoecord/blob/feat/channel
 
 ## Bookmark groups
 
-Edit **Bookmark groups** in ChannelTabs settings. Each row has a name and a list of IDs from the existing bookmarks. Click a group name on the bar to show its bookmarks in group order. Click it again to see every bookmark.
+Edit **Bookmarks** and **Bookmark groups** in ChannelTabs settings. You can paste a Discord channel or message link into Bookmarks. Add `| Name` after the link to label it. A message link opens the channel that contains the message. In Bookmark groups, add a group name and list its bookmark links or channel IDs after the equals sign. Click a group on the bar to show its bookmarks in group order. Click it again to see every bookmark.
 
 ```toml
 [plugins.channel_tabs]
 enabled = true
 bookmarkBar = true
-bookmarks = ["101/201/General", "101/202/Releases", "@me/203/Friend"]
-bookmarkGroups = ["Work = 202, 201", "Direct messages = 203"]
+bookmarks = ["101/201/General", "https://discord.com/channels/101/202 | Releases", "@me/203/Friend"]
+bookmarkGroups = ["Work = https://discord.com/channels/101/202, 201", "Direct messages = 203"]
 ```
 
 The config supports up to 96 bookmarks and 32 groups. Membership follows the channel ID, so editing a bookmark name or moving it in the main list preserves its membership. A newly starred bookmark appears in the full list and joins a group when its ID is added to that group's setting.

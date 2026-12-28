@@ -11,6 +11,7 @@
 use crate::ui::kit::{Node, Press, Tone};
 use phoecord_plugins::channel_tabs::{
     BAR, BOOKMARK_GROUPS, BOOKMARKS, Bookmark, MAX_BOOKMARKS, PLUGIN_ID, bookmarks_of,
+    group_channel,
 };
 use phoecord_transport::config::{Config, snake_of};
 use std::path::PathBuf;
@@ -117,11 +118,8 @@ pub fn bar_of(config: &Config) -> Option<Bar> {
             continue;
         }
         let mut ids = Vec::new();
-        for id in channels
-            .split(',')
-            .filter_map(|part| part.trim().parse::<u64>().ok())
-        {
-            if id != 0 && !ids.contains(&id) {
+        for id in channels.split(',').filter_map(group_channel) {
+            if !ids.contains(&id) {
                 ids.push(id);
                 if ids.len() == MAX_BOOKMARKS {
                     break;
@@ -336,8 +334,8 @@ mod tests {
             r#"
             [plugins.channel_tabs]
             enabled = true
-            bookmarks = ["1/2/general", "1/3/releases", "@me/4/Friend"]
-            bookmark_groups = ["Work = 3, 2, 3, 0", "DMs = 4, 99", "Work = 4", "bad"]
+            bookmarks = ["1/2/general", "https://discord.com/channels/1/3 | releases", "@me/4/Friend"]
+            bookmark_groups = ["Work = https://discord.com/channels/1/3, 2, 3, 0", "DMs = discord://-/channels/@me/4, 99", "Work = 4", "bad"]
         "#,
         ))
         .unwrap();

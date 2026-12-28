@@ -11,9 +11,9 @@
 //! change applies after a restart.
 //!
 //! **Bookmarks.** The client has none. They are kept in the setting `bookmarks`, one text per
-//! bookmark: `<server or @me>/<channel>/<name>` ([`Bookmark`]). "Bookmark" in a channel's menu adds
-//! the channel or takes it out; the bar's first button does the same for the channel on screen, a
-//! direct message too. The loader draws the bar under the tabs; a click on a bookmark comes back
+//! bookmark: `<server or @me>/<channel>/<name>` or a Discord link ([`Bookmark`]). "Bookmark" in a
+//! channel's menu adds the channel or takes it out; the bar's first button does the same for the
+//! channel or direct message on screen. The loader draws the bar under the tabs; a click comes back
 //! as the title bar entry [`OPEN_BOOKMARK`] with the bookmark's channel ID and opens it with
 //! `Host::open_link_in_client`.
 //!
@@ -22,6 +22,7 @@
 
 use crate::experiment_data::{self as data, Overrides, Seen};
 use crate::state::dispatch_data_mut;
+use phoecord_core::client_link::ClientLink;
 use phoecord_core::{
     Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, UiEvent, Val, Verdict,
 };
@@ -74,9 +75,19 @@ pub struct Bookmark {
 }
 
 impl Bookmark {
-    /// Reads `<server or @me>/<channel>/<name>`; without a name the channel's id is shown.
+    /// Reads `<server or @me>/<channel>/<name>` or a Discord link with an optional `| label`.
+    /// Without a name the channel's ID is shown.
     pub fn parse(text: &str) -> Option<Bookmark> {
-        let mut parts = text.trim().splitn(3, '/');
+        let text = text.trim();
+        let (url, label) = text.split_once('|').unwrap_or((text, ""));
+        if let Some(link) = ClientLink::parse(url.trim()) {
+            return Some(Bookmark {
+                guild: link.guild,
+                channel: link.channel,
+                name: clean(label).unwrap_or_else(|| link.channel.to_string()),
+            });
+        }
+        let mut parts = text.splitn(3, '/');
         let guild = match parts.next()?.trim() {
             "@me" => None,
             id => Some(id.parse().ok().filter(|id| *id != 0)?),
@@ -104,6 +115,15 @@ impl Bookmark {
     fn link(&self) -> String {
         format!("https://discord.com/channels/{}", self.place())
     }
+}
+
+/// Reads a channel ID or a Discord link in a bookmark group's member list.
+pub fn group_channel(text: &str) -> Option<u64> {
+    let text = text.trim();
+    if let Some(link) = ClientLink::parse(text) {
+        return Some(link.channel);
+    }
+    text.parse().ok().filter(|id| *id != 0)
 }
 
 /// The bookmarks of a `bookmarks` setting's texts: what does not read as one is left out, and so
@@ -543,6 +563,27 @@ mod tests {
         click(&mut h, &entry_of(1), None);
         click(&mut h, &entry_of(2), None);
         let urls: Vec<String> = h.client_links.iter().map(|l| l.app_url()).collect();
+        assert_eq!(
+            urls,
+            ["discord://-/channels/1/2", "discord://-/channels/@me/3"]
+        );
+    }
+
+    #[test]
+    fn pasted_discord_links_open_the_channel_and_keep_optional_labels() {
+        let links = [
+            " https://ptb.discord.com/channels/1/2/99 | Release | Notes ",
+            "discord://-/channels/@me/3",
+            "https://discord.com.example.com/channels/1/4",
+        ];
+        let bookmarks = bookmarks_of(links);
+        assert_eq!(bookmarks.len(), 2);
+        assert_eq!(bookmarks[0].text(), "1/2/Release | Notes");
+        assert_eq!(bookmarks[1].text(), "@me/3/3");
+        let mut h = Rec::default().with(BOOKMARKS, kept(&links));
+        click(&mut h, OPEN_BOOKMARK, Some(2));
+        click(&mut h, OPEN_BOOKMARK, Some(3));
+        let urls: Vec<_> = h.client_links.iter().map(|link| link.app_url()).collect();
         assert_eq!(
             urls,
             ["discord://-/channels/1/2", "discord://-/channels/@me/3"]

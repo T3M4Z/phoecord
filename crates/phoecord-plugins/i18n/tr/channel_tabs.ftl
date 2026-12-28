@@ -8,4 +8,5 @@ channel_tabs-not-opened = Yer imi açılmadı: { $error }
 
 # Ayar etiketleri
 setting-channel-tabs-bookmark-bar = Yer imi çubuğunu göster
-setting-channel-tabs-bookmarks = Yer imleri, her satırda bir tane: sunucu/kanal/ad (direkt mesaj için sunucu yerine @me). Sırayı ve adları değiştirebilirsin
+setting-channel-tabs-bookmarks = Her satıra bir yer imi yaz. Bir Discord bağlantısı yapıştır ve istersen sonuna | Ad ekle. Sunucu/kanal/ad biçimini de kullanabilirsin (direkt mesajlar için @me).
+setting-channel-tabs-bookmark-groups = Her satıra grup adını, = işaretini ve virgülle ayrılmış kanal bağlantılarını veya kimliklerini yaz. Çubuğu filtrelemek için gruba tıkla, tüm yer imlerini görmek için tekrar tıkla.

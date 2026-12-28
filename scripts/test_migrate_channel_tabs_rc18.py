@@ -33,7 +33,7 @@ class Migration(unittest.TestCase):
             config = Path(directory) / "config.toml"
             config.write_text(
                 '[plugins.channel_tabs]\nbookmarkBar = false\n'
-                'bookmarks = ["1/2/Keep this name"]\n'
+                'bookmarks = ["https://discord.com/channels/1/2 | Keep this name"]\n'
                 'bookmark_groups = ["Existing = 2"]\n',
                 encoding="utf-8",
             )
@@ -43,11 +43,15 @@ class Migration(unittest.TestCase):
                 check=True, capture_output=True, encoding="utf-8",
             )
             settings = tomllib.loads(result.stdout)
-        self.assertEqual(settings["bookmarks"], ["1/2/Keep this name", "@me/3", "1/5", "@me/4"])
+        self.assertEqual(settings["bookmarks"], [
+            "https://discord.com/channels/1/2 | Keep this name", "@me/3", "1/5", "@me/4",
+        ])
         self.assertEqual(
             settings["bookmarkGroups"],
             ["Existing = 2", "Проект 🎨 = 2, 3, 5", "Проект 🎨 / DMs = 3", "Open tabs = 4"],
         )
+        self.assertEqual(convert(source, settings, True), settings)
+        settings["bookmarkGroups"][1] = "Проект 🎨 = discord://-/channels/1/2, 3, 5"
         self.assertEqual(convert(source, settings, True), settings)
 
     def test_refuse_to_truncate_data(self):
