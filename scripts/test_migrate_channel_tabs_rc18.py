@@ -15,9 +15,13 @@ class Migration(unittest.TestCase):
     def test_merge_a_nested_group_and_tabs_with_an_existing_config(self):
         source = {
             "version": 9,
-            "favorites": [{"guild": 1, "channel": 2}, {"guild": None, "channel": 3}],
+            "favorites": [
+                {"guild": 1, "channel": 2},
+                {"guild": None, "channel": 3},
+                {"guild": 1, "channel": 5},
+            ],
             "groups": [
-                {"name": "Проект 🎨", "members": [{"Bookmark": 0}, {"Group": 1}]},
+                {"name": "Проект 🎨", "members": [{"Bookmark": 0}, {"Group": 1}, {"Bookmark": 2}]},
                 {"name": "DMs", "members": [{"Divider": 2}, {"Bookmark": 1}]},
             ],
             "order": [{"Group": 0}],
@@ -39,10 +43,10 @@ class Migration(unittest.TestCase):
                 check=True, capture_output=True, encoding="utf-8",
             )
             settings = tomllib.loads(result.stdout)
-        self.assertEqual(settings["bookmarks"], ["1/2/Keep this name", "@me/3", "@me/4"])
+        self.assertEqual(settings["bookmarks"], ["1/2/Keep this name", "@me/3", "1/5", "@me/4"])
         self.assertEqual(
             settings["bookmarkGroups"],
-            ["Existing = 2", "Проект 🎨 = 2", "Проект 🎨 / DMs = 3", "Open tabs = 4"],
+            ["Existing = 2", "Проект 🎨 = 2, 3, 5", "Проект 🎨 / DMs = 3", "Open tabs = 4"],
         )
         self.assertEqual(convert(source, settings, True), settings)
 
@@ -61,6 +65,18 @@ class Migration(unittest.TestCase):
             "order": [{"Group": 0}],
         }
         with self.assertRaisesRegex(ValueError, "Invalid bookmark reference"):
+            convert(session, {}, False)
+
+    def test_refuse_a_cycle_in_nested_groups(self):
+        session = {
+            "version": 9,
+            "groups": [
+                {"name": "A", "members": [{"Group": 1}]},
+                {"name": "B", "members": [{"Group": 0}]},
+            ],
+            "order": [{"Group": 0}],
+        }
+        with self.assertRaisesRegex(ValueError, "Invalid group reference"):
             convert(session, {}, False)
 
 

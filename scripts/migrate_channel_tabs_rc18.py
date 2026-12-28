@@ -82,7 +82,10 @@ def convert(session, existing, include_tabs):
 
     favorites = [save(route) for route in session.get("favorites", [])]
     folders = session.get("groups", [])
+    if len(folders) > MAX_GROUPS:
+        raise ValueError(f"The RC18 session exceeds the bar's capacity of {MAX_GROUPS} groups.")
     visited = set()
+    flattened = []
 
     def visit(index, parent):
         if type(index) is not int or not 0 <= index < len(folders) or index in visited:
@@ -91,7 +94,7 @@ def convert(session, existing, include_tabs):
         folder = folders[index]
         name = " / ".join([*parent, folder["name"]])
         members = []
-        children = []
+        flattened.append((name, members))
         for item in folder["members"]:
             if "Bookmark" in item:
                 slot = item["Bookmark"]
@@ -99,10 +102,8 @@ def convert(session, existing, include_tabs):
                     raise ValueError("Invalid bookmark reference in the RC18 session.")
                 members.append(favorites[slot])
             elif "Group" in item:
-                children.append(item["Group"])
-        add_group(name, members)
-        for child in children:
-            visit(child, [*parent, folder["name"]])
+                members.extend(visit(item["Group"], [*parent, folder["name"]]))
+        return members
 
     for item in session.get("order", []):
         if "Group" in item:
@@ -115,6 +116,8 @@ def convert(session, existing, include_tabs):
             visit(index, [])
     if len(visited) != len(folders):
         raise ValueError("The RC18 session contains groups outside its ordered tree.")
+    for name, members in flattened:
+        add_group(name, members)
 
     if include_tabs:
         spaces = [(session.get("desk", {}), session["tabs"])]

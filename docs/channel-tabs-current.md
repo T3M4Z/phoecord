@@ -1,6 +1,6 @@
 # ChannelTabs on current PhoeCord
 
-This integration includes upstream PhoeCord [v1.6.11](https://github.com/Nanda070/phoecord/releases/tag/v1.6.11). The existing `channel_tabs` plugin enables Phoenix's own channel tabs and draws a bookmark bar. Phoenix handles tab clicks, scroll positions and drafts.
+This integration includes upstream PhoeCord [v1.6.12](https://github.com/Nanda070/phoecord/releases/tag/v1.6.12). The existing `channel_tabs` plugin enables Phoenix's own channel tabs and draws a bookmark bar. Phoenix handles tab clicks, scroll positions and drafts.
 
 Windows builds of this branch use the upstream installer workflow. Before each build, CI resolves the latest stable release from `Nanda070/phoecord` and checks that its release commit is an ancestor of the build. When a new release is available, update the integration branch to that tag and run the checks with the integration changes in place. The build runs the ChannelTabs and bookmark bar tests before packaging.
 
@@ -28,6 +28,12 @@ With Python 3.11 or later, give the migration tool one RC18 version 9 session or
 python scripts/migrate_channel_tabs_rc18.py rc18.export.json --config config.toml --include-tabs
 ```
 
-Back up the current config, then replace the `bookmarks` and `bookmarkGroups` rows under `[plugins.channel_tabs]` with the printed settings. If the file uses `bookmark_groups`, replace that row with `bookmarkGroups`. Existing bookmark names and groups are kept. Nested RC18 groups become named groups using their full paths. Imported bookmarks use channel IDs as labels until renamed.
+Back up the current config, then replace the `bookmarks` and `bookmarkGroups` rows under `[plugins.channel_tabs]` with the printed settings. If the file uses `bookmark_groups`, replace that row with `bookmarkGroups`. Existing bookmark names and groups are kept. Each parent group includes the bookmarks from its subgroups in their original order. Subgroups can also be opened separately under their full path. Imported bookmarks use channel IDs as labels until renamed.
 
 The optional `--include-tabs` flag saves RC18 tab destinations as bookmark groups by workspace. Open those destinations from the bar to rebuild a tab session in Phoenix. The old selected tab, pinned and minimized state, scroll positions, drafts, shortcut settings and group appearance stay in RC18. Use an export from your own account, since the current bookmark settings are shared by the installation. If the merged data exceeds the bar's limits, the converter exits without printing settings.
+
+## Check in Windows Phoenix
+
+1. Enable ChannelTabs and restart Phoenix. Ctrl-click a server channel and a direct message. Switch between their tabs and confirm each keeps its own draft.
+2. Select an imported parent group. Confirm its direct bookmarks and the bookmarks in its subgroups appear in order. Select a subgroup to see its bookmarks separately.
+3. Open a bookmark in each group and confirm it leads to the expected channel or DM. Click the selected group again to show all bookmarks.
