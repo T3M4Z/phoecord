@@ -17,13 +17,19 @@ retry() {
     return 1
 }
 
-tag=$(retry gh api repos/Nanda070/phoecord/releases/latest --jq .tag_name)
+if ! tag=$(retry gh api repos/Nanda070/phoecord/releases/latest --jq .tag_name); then
+    printf '::error::Could not verify the latest stable release of Nanda070/phoecord. Packaging requires access to the upstream release.\n'
+    exit 1
+fi
 if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     printf '::error::Unexpected upstream PhoeCord release tag %s.\n' "$tag"
     exit 1
 fi
 
-retry git fetch --no-tags https://github.com/Nanda070/phoecord.git "refs/tags/$tag"
+if ! retry git fetch --no-tags https://github.com/Nanda070/phoecord.git "refs/tags/$tag"; then
+    printf '::error::Could not fetch upstream PhoeCord %s. Packaging requires verification that the release is in this branch.\n' "$tag"
+    exit 1
+fi
 release=$(git rev-parse 'FETCH_HEAD^{commit}')
 if ! git merge-base --is-ancestor "$release" HEAD; then
     printf '::error::Update this branch to upstream PhoeCord %s (%s) before packaging.\n' "$tag" "$release"

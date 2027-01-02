@@ -29,12 +29,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Test RC18 bookmark migration
+        run: python3 -B scripts/test_migrate_channel_tabs_rc18.py
       - name: Check the latest stable tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/check_channel_tabs_base.sh
-      - name: Test RC18 bookmark migration
-        run: python3 -B scripts/test_migrate_channel_tabs_rc18.py
 
   windows:
     name: Build and verify Windows installer
