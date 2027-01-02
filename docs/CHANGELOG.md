@@ -27,6 +27,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - The bookmark bar clears when its config file is removed. An active bar also refreshes edits on filesystems with coarse timestamps, including changes that keep the file the same size.
 - The bookmark bar keeps the current filter when a group is renamed.
 - The RC18 converter reports conflicts when the same channel ID has different server or DM destinations.
+- The RC18 converter reports unusable names in the export and counts only usable names in the current config toward the group limit.
 
 ## [1.6.13] - 2026-12-28
 

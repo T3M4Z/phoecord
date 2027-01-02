@@ -91,6 +91,19 @@ class Migration(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid bookmark reference"):
             convert(session, {}, False)
 
+    def test_group_capacity_counts_only_names_the_bar_can_show(self):
+        source = {
+            "version": 9,
+            "groups": [{"name": "New", "members": []}],
+        }
+        unusable = [f"{'Long' * 25} {i} = 2" for i in range(MAX_GROUPS)]
+        settings = convert(source, {"bookmarkGroups": unusable}, False)
+        self.assertEqual(settings["bookmarkGroups"], [*unusable, "New = "])
+
+        source["groups"][0]["name"] = "Broken\x01Name"
+        with self.assertRaisesRegex(ValueError, "contains a control character"):
+            convert(source, {}, False)
+
     def test_refuse_conflicting_routes_for_the_same_channel(self):
         source = {"version": 9, "favorites": [{"guild": 1, "channel": 2}]}
         for bookmark in ("8/2/Old server", "https://discord.com/channels/@me/2/7 | Friend"):

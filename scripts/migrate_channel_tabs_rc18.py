@@ -6,11 +6,13 @@ import json
 from pathlib import Path
 import sys
 import tomllib
+import unicodedata
 
 
 MAX_BOOKMARKS = 96
 MAX_GROUPS = 64
 MAX_RC18_GROUPS = 32
+MAX_GROUP_NAME_BYTES = 96
 MAX_EXPORT_BYTES = 768 * 1024
 # Limits of PhoeCord's plugin-list importer (phoecord-installer/src/plugin_list.rs).
 MAX_IMPORT_BYTES = 1 << 20
@@ -84,6 +86,10 @@ def member_ids(text):
     return tuple(ids)
 
 
+def has_control_characters(text):
+    return any(unicodedata.category(char) == "Cc" for char in text)
+
+
 def import_values(settings):
     """Keep long lists of pasted member links within the importer's size limits."""
     groups = []
@@ -126,7 +132,10 @@ def convert(session, existing, include_tabs, start_with_tabs=False, *,
     for group in groups:
         if "=" in group:
             name, members = group.rsplit("=", 1)
-            membership.setdefault(name.strip(), member_ids(members)[:MAX_BOOKMARKS])
+            name = name.strip()
+            if (name and len(name.encode("utf-8")) <= MAX_GROUP_NAME_BYTES
+                    and not has_control_characters(name)):
+                membership.setdefault(name, member_ids(members)[:MAX_BOOKMARKS])
 
     def save(route):
         channel = snowflake(route["channel"])
@@ -145,11 +154,15 @@ def convert(session, existing, include_tabs, start_with_tabs=False, *,
     def add_group(name, members):
         # A flattened path can be longer than a single RC18 group name.
         name = name.strip() or "Bookmarks"
+        if has_control_characters(name):
+            raise ValueError("A group or workspace name contains a control character.")
+        name_bytes = name.encode("utf-8")
         suffix = ""
         index = 1
         ordered_ids = tuple(dict.fromkeys(members))
         while True:
-            capped = name.encode()[:96 - len(suffix)].decode(errors="ignore").rstrip() + suffix
+            capped = name_bytes[:MAX_GROUP_NAME_BYTES - len(suffix)].decode(errors="ignore").rstrip()
+            capped += suffix
             if capped not in membership:
                 break
             if membership[capped] == ordered_ids:
