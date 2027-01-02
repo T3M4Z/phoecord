@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 /// The bar's element ID (element rules: `#phoecord-bookmark-bar`).
 pub const ID: &str = "phoecord-bookmark-bar";
@@ -241,8 +241,15 @@ pub fn nodes(
         .collect()
 }
 
-/// The config's modification time and length, and the bar it had.
-type Kept = (Option<(SystemTime, u64)>, Option<Bar>);
+/// Coarse filesystem clocks can give two equal-sized configs the same modification time.
+const CONFIG_RECHECK: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+struct Kept {
+    stamp: Option<(SystemTime, u64)>,
+    bar: Option<Bar>,
+    checked: Option<Instant>,
+}
 
 /// Follows a `config.toml`; without one there is no bar.
 #[derive(Default)]
@@ -267,6 +274,10 @@ impl Follower {
 
     /// The last readable config while the file exists.
     pub fn look(&self) -> Option<Bar> {
+        self.look_at(Instant::now())
+    }
+
+    fn look_at(&self, now: Instant) -> Option<Bar> {
         let path = self.path.as_ref()?;
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let metadata = match std::fs::metadata(path) {
@@ -275,15 +286,21 @@ impl Follower {
                 *kept = Kept::default();
                 return None;
             }
-            Err(_) => return kept.1.clone(),
+            Err(_) => return kept.bar.clone(),
         };
         let stamp = metadata.modified().ok().map(|time| (time, metadata.len()));
-        if (stamp.is_none() || stamp != kept.0)
-            && let Ok(config) = Config::load(path)
-        {
-            *kept = (stamp, bar_of(&config));
+        let recheck = kept.bar.is_some()
+            && kept
+                .checked
+                .is_some_and(|checked| now.saturating_duration_since(checked) >= CONFIG_RECHECK);
+        if stamp.is_none() || stamp != kept.stamp || recheck {
+            kept.checked = Some(now);
+            if let Ok(config) = Config::load(path) {
+                kept.stamp = stamp;
+                kept.bar = bar_of(&config);
+            }
         }
-        kept.1.clone()
+        kept.bar.clone()
     }
 }
 
@@ -354,6 +371,32 @@ mod tests {
         assert_eq!(bar.look(), None);
         write(&on.replace("1/2/a", "1/5/Another one"), 3_000);
         assert_eq!(bar.look(), Some(ungrouped(&["1/5/Another one"])));
+    }
+
+    #[test]
+    fn the_active_bar_rechecks_equal_sized_writes_with_the_same_timestamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let stamp = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        let write = |name| {
+            std::fs::write(
+                &path,
+                format!("[plugins.channel_tabs]\nenabled = true\nbookmarks = [\"1/2/{name}\"]\n"),
+            )
+            .unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(stamp).unwrap();
+        };
+        let now = Instant::now();
+        let follower = Follower::of(path.clone());
+        write("old");
+        assert_eq!(follower.look_at(now), Some(ungrouped(&["1/2/old"])));
+        write("new");
+        assert_eq!(follower.look_at(now), Some(ungrouped(&["1/2/old"])));
+        assert_eq!(
+            follower.look_at(now + CONFIG_RECHECK),
+            Some(ungrouped(&["1/2/new"]))
+        );
     }
 
     #[test]
