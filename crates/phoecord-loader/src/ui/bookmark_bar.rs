@@ -69,6 +69,26 @@ impl Bar {
         self.initial_group.as_deref()
     }
 
+    /// Recognize a single name change when the groups keep their order and members.
+    pub fn renamed_group<'old, 'new>(
+        &'old self,
+        next: &'new Self,
+    ) -> Option<(&'old str, &'new str)> {
+        if self.groups.len() != next.groups.len() {
+            return None;
+        }
+        let mut changed = self
+            .groups
+            .iter()
+            .zip(&next.groups)
+            .filter(|(old, new)| old != new);
+        let (old, new) = changed.next()?;
+        if old.name == new.name || old.channels != new.channels || changed.next().is_some() {
+            return None;
+        }
+        Some((&old.name, &new.name))
+    }
+
     /// Keep each bookmark's click key tied to its place in the full list, even
     /// when a group shows only some bookmarks or shows them in a different order.
     fn visible(&self, selected: Option<&str>) -> Vec<(usize, &Bookmark)> {

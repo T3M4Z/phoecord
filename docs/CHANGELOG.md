@@ -24,6 +24,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - The terminal plugin-list import preserves unrelated edits made while it waits for confirmation. Both the terminal and the PhoeCord window ask for a new review if applying the list would overwrite a recent edit to an imported setting.
 - Starring or unstarring a channel preserves the other bookmarks as entered, including pasted Discord URLs.
 - The bookmark bar clears when its config file is removed and notices a changed file length on filesystems with coarse timestamps.
+- The bookmark bar keeps the current filter when a group is renamed.
 - The RC18 converter reports conflicts when the same channel ID has different server or DM destinations.
 
 ## [1.6.13] - 2026-12-28

@@ -185,14 +185,26 @@ impl BookmarkState {
         if self.bar == bar {
             return false;
         }
+        let previous_default = self.bar.as_ref().and_then(bookmark_bar::Bar::initial_group);
         let next_default = bar.as_ref().and_then(bookmark_bar::Bar::initial_group);
-        let default_changed =
-            self.bar.as_ref().and_then(bookmark_bar::Bar::initial_group) != next_default;
+        let renamed = self
+            .bar
+            .as_ref()
+            .zip(bar.as_ref())
+            .and_then(|(old, new)| old.renamed_group(new));
+        let startup_renamed = renamed
+            .is_some_and(|(old, new)| previous_default == Some(old) && next_default == Some(new));
         let selected_removed = self
             .selected_group
             .as_deref()
             .is_some_and(|group| bar.as_ref().is_none_or(|bar| !bar.has_group(group)));
-        if default_changed || selected_removed {
+        if previous_default != next_default && !startup_renamed {
+            self.selected_group = next_default.map(str::to_owned);
+        } else if let Some((old, new)) = renamed
+            && self.selected_group.as_deref() == Some(old)
+        {
+            self.selected_group = Some(new.to_owned());
+        } else if selected_removed {
             self.selected_group = next_default.map(str::to_owned);
         }
         self.generation = (self.generation + 1) % BOOKMARK_GENERATIONS;
@@ -1002,6 +1014,37 @@ mod tests {
 
         assert!(state.update(bar(&config.replace(r#"= "DMs""#, r#"= "Unknown""#))));
         assert_eq!(state.selected_group, None);
+    }
+
+    #[test]
+    fn renaming_a_group_preserves_the_active_filter() {
+        let config = r#"
+            [plugins.channel_tabs]
+            enabled = true
+            bookmarks = ["1/2/general", "@me/3/friend"]
+            bookmarkGroups = ["Work = 2", "DMs = 3"]
+            bookmarkGroupOnStart = "DMs"
+        "#;
+        let bar = |text: &str| bookmark_bar::bar_of(&toml::from_str(text).unwrap());
+        let mut state = BookmarkState::default();
+        assert!(state.update(bar(config)));
+        state.selected_group = Some("Work".into());
+
+        let renamed = config.replace("Work", "Design");
+        assert!(state.update(bar(&renamed)));
+        assert_eq!(state.selected_group.as_deref(), Some("Design"));
+
+        let startup_renamed = renamed.replace("DMs", "Friends");
+        assert!(state.update(bar(&startup_renamed)));
+        assert_eq!(state.selected_group.as_deref(), Some("Design"));
+
+        let startup_changed = startup_renamed.replace(
+            r#"bookmarkGroupOnStart = "Friends""#,
+            r#"bookmarkGroupOnStart = "Design""#,
+        );
+        state.selected_group = None;
+        assert!(state.update(bar(&startup_changed)));
+        assert_eq!(state.selected_group.as_deref(), Some("Design"));
     }
 
     #[test]
