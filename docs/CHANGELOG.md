@@ -11,6 +11,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - ChannelTabs accepts copied Discord links in bookmark and group settings. A message link bookmarks its channel.
 - The ChannelTabs RC18 converter can generate a file for PhoeCord's existing plugin-list import, with a preview of the bookmark changes.
 - Add `--include-shelves` when migrating RC18 to save shared and workspace-local bookmarks as separate groups.
+- Add `--start-with-shelf` to open the imported shared, local or combined shelf from the active RC18 workspace.
 - ChannelTabs can show a chosen bookmark group when the bar opens. Leave the startup group blank to show all bookmarks.
 - Use the bookmark bar's **Bookmark groups** button to create a group with the current bookmark or add and remove it from existing groups.
 - Open **Rename bookmark** from the group editor to label the current bookmark. Renaming preserves its link, order and group membership.

@@ -56,6 +56,8 @@ The optional `--include-tabs` flag saves RC18 tab destinations as bookmark group
 
 If you used workspace-local shelves in RC18, add `--include-shelves` to create a **Shared bookmarks** group and a **Bookmarks / Workspace name** group for each workspace with local bookmarks. These groups keep the shelf order, including bookmarks from nested folders. Select the corresponding group on the bar to view a shelf. This option also works with `--include-tabs` or `--start-with-tabs`.
 
+Use `--start-with-shelf` to restore the active workspace's shelf as the initial view. It includes the shelf groups and selects the shared, local or combined group according to the workspace's RC18 mode. Use `--include-tabs` alongside it to save tab destinations too. Choose one startup option.
+
 ## Check in Windows Phoenix
 
 1. Enable ChannelTabs and restart Phoenix. Ctrl-click a server channel and a direct message. Switch between their tabs and confirm each keeps its own draft.

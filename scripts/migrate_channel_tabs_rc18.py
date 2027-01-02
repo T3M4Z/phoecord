@@ -101,9 +101,12 @@ def import_values(settings):
     return result
 
 
-def convert(session, existing, include_tabs, start_with_tabs=False, *, include_shelves=False):
+def convert(session, existing, include_tabs, start_with_tabs=False, *,
+            include_shelves=False, start_with_shelf=False):
     if session.get("version") != 9:
         raise ValueError("Expected a version 9 session from RC18.")
+    if start_with_tabs and start_with_shelf:
+        raise ValueError("Choose one startup group option.")
 
     bookmarks = existing.get("bookmarks", [])
     groups = existing.get("bookmarkGroups", existing.get("bookmark_groups", []))
@@ -210,7 +213,13 @@ def convert(session, existing, include_tabs, start_with_tabs=False, *, include_s
     for name, members in flattened:
         add_group(name, members)
 
-    if include_shelves and session.get("local"):
+    startup_group = None
+    if start_with_shelf or (include_shelves and session.get("local")):
+        startup_mode = None
+        if start_with_shelf:
+            startup_mode = session.get("prefs", {}).get("mode") or session.get("shelf", "Shared")
+            if startup_mode not in ("Shared", "Local", "Combined"):
+                raise ValueError("Invalid shelf mode in the active RC18 workspace.")
         styles = [space["style"] for space in session.get("others", [])]
         current = session.get("current", 0)
         if type(current) is not int or not 0 <= current <= len(styles):
@@ -218,7 +227,7 @@ def convert(session, existing, include_tabs, start_with_tabs=False, *, include_s
         # RC18 saves the active workspace separately from the other logical slots.
         styles.insert(current, session.get("desk", {}))
         owners = {}
-        for item, owner in session["local"]:
+        for item, owner in session.get("local", []):
             entry = entry_key(item)
             if (entry not in roots or entry in owners
                     or type(owner) is not int or not 0 <= owner < len(styles)):
@@ -227,19 +236,28 @@ def convert(session, existing, include_tabs, start_with_tabs=False, *, include_s
 
         shelves = [[] for _ in styles]
         shared = []
+        combined = []
         for entry, members in roots.items():
             owner = owners.get(entry)
             shelf = shared if owner is None else shelves[owner]
             shelf.extend(members)
-        if any(shelves):
-            if shared:
-                add_group("Shared bookmarks", shared)
-            for index, (style, shelf) in enumerate(zip(styles, shelves)):
-                if shelf:
-                    name = style.get("name") or f"Workspace {index + 1}"
-                    add_group(f"Bookmarks / {name}", shelf)
+            if startup_mode == "Combined" and owner in (None, current):
+                combined.extend(members)
+        if any(shelves) or startup_mode:
+            if shared or startup_mode == "Shared":
+                group = add_group("Shared bookmarks", shared)
+                if startup_mode == "Shared":
+                    startup_group = group
+            names = [style.get("name") or f"Workspace {i + 1}" for i, style in enumerate(styles)]
+            for index, (name, shelf) in enumerate(zip(names, shelves)):
+                selected = startup_mode == "Local" and index == current
+                if shelf or selected:
+                    group = add_group(f"Bookmarks / {name}", shelf)
+                    if selected:
+                        startup_group = group
+            if startup_mode == "Combined":
+                startup_group = add_group(f"Shared and local / {names[current]}", combined)
 
-    startup_group = None
     if start_with_tabs and not session["tabs"]:
         raise ValueError("The active RC18 workspace has no tabs to show at startup.")
     if include_tabs or start_with_tabs:
@@ -273,9 +291,14 @@ def main():
         "--include-shelves", action="store_true",
         help="Save the shared shelf and each workspace's local shelf as bookmark groups",
     )
-    parser.add_argument(
+    startup = parser.add_mutually_exclusive_group()
+    startup.add_argument(
         "--start-with-tabs", action="store_true",
         help="Save old tabs and select the active workspace's group when the bookmark bar opens",
+    )
+    startup.add_argument(
+        "--start-with-shelf", action="store_true",
+        help="Save the shelves and show the active workspace's RC18 shelf when the bar opens",
     )
     parser.add_argument(
         "--plugin-list", action="store_true",
@@ -295,7 +318,7 @@ def main():
                 existing = tomllib.load(file).get("plugins", {}).get("channel_tabs", {})
         values = convert(
             session, existing, args.include_tabs, args.start_with_tabs,
-            include_shelves=args.include_shelves,
+            include_shelves=args.include_shelves, start_with_shelf=args.start_with_shelf,
         )
         lines = []
         if args.plugin_list:

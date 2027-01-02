@@ -193,6 +193,37 @@ class Migration(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid group reference"):
             convert(session, {}, False)
 
+    def test_select_the_active_rc18_shelf_on_startup(self):
+        source = {
+            "version": 9,
+            "current": 1,
+            "desk": {"name": "Work"},
+            "others": [{"style": {"name": "Studio"}}],
+            "shelf": "Shared",
+            "favorites": [{"guild": 1, "channel": n} for n in (2, 3, 4)],
+            "order": [{"Bookmark": 2}, {"Bookmark": 1}, {"Bookmark": 0}],
+            "local": [[{"Bookmark": 0}, 0], [{"Bookmark": 2}, 1]],
+        }
+        cases = [
+            (None, "Shared bookmarks", "3"),
+            ("Local", "Bookmarks / Work", "4"),
+            ("Combined", "Shared and local / Work", "4, 3"),
+        ]
+        for mode, name, members in cases:
+            with self.subTest(mode=mode):
+                settings = convert(
+                    {**source, "prefs": {"mode": mode}}, {}, False, start_with_shelf=True,
+                )
+                self.assertEqual(settings["bookmarkGroupOnStart"], name)
+                self.assertIn(f"{name} = {members}", settings["bookmarkGroups"])
+        empty = convert(
+            {**source, "local": [], "prefs": {"mode": "Local"}},
+            {}, False, start_with_shelf=True,
+        )
+        self.assertIn("Bookmarks / Work = ", empty["bookmarkGroups"])
+        with self.assertRaisesRegex(ValueError, "Choose one startup group option"):
+            convert(source, {}, False, start_with_tabs=True, start_with_shelf=True)
+
     def test_import_shelves_and_tabs_alongside_all_rc18_groups(self):
         workspaces = [
             {"style": {"name": f"Workspace {i + 1}"},
