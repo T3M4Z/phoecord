@@ -2,8 +2,11 @@
 
 use super::{bookmarks, clean, say};
 use phoecord_core::channel_bookmarks::{
-    BOOKMARK_GROUPS, CREATE_GROUP, EDIT_GROUPS, GROUPS_ALIAS, MAX_GROUPS, NEW_BOOKMARK_NAME,
-    NEW_GROUP_NAME, RENAME_BOOKMARK, SAVE_BOOKMARK_NAME, group_modal_id, groups_of,
+    BOOKMARK_GROUPS, BookmarkGroup, CREATE_FAILED, CREATE_GROUP, EDIT_FAILED, EDIT_GROUPS,
+    GROUPS_ALIAS, GroupEdit, MAX_BOOKMARK_NAME, MAX_GROUPS, NEW_BOOKMARK_NAME, NEW_GROUP_NAME,
+    PICK_GROUP_TO_RENAME, RENAME_BOOKMARK, RENAME_BOOKMARK_FAILED, RENAME_GROUP_FAILED,
+    RENAME_GROUP_PREFIX, SAVE_BOOKMARK_NAME, SAVE_GROUP_NAME, group_modal_id, group_rename_modal,
+    group_rename_target, groups_of, modal_channel,
 };
 use phoecord_core::{ButtonTone, Host, Modal, ModalButton, ModalItem, Val};
 
@@ -32,11 +35,7 @@ pub(super) fn show(host: &mut dyn Host, channel: u64) {
     let Some(mut modal) = editor(host, channel, "channel_tabs-groups-title") else {
         return;
     };
-    let rows = host
-        .setting(BOOKMARK_GROUPS)
-        .or_else(|| host.setting(GROUPS_ALIAS));
-    let rows = rows.as_ref().map(Val::as_list).unwrap_or_default();
-    let groups = groups_of(rows.iter().filter_map(Val::as_str));
+    let groups = read_groups(host);
     if groups.is_empty() {
         modal = modal.with(ModalItem::Muted(host.t("channel_tabs-groups-empty", &[])));
     } else {
@@ -51,6 +50,13 @@ pub(super) fn show(host: &mut dyn Host, channel: u64) {
                 .tone(ButtonTone::Primary)
                 .keep_open(),
         );
+    }
+    if !groups.is_empty() {
+        let rename = ModalButton::new(
+            PICK_GROUP_TO_RENAME,
+            host.t("channel_tabs-rename-group", &[]),
+        );
+        modal = modal.button(rename.keep_open());
     }
     for group in groups {
         let selected = group.channels.contains(&channel);
@@ -67,7 +73,15 @@ pub(super) fn show(host: &mut dyn Host, channel: u64) {
     open(host, modal.button(rename.keep_open()));
 }
 
-pub(super) fn rename_bookmark(host: &mut dyn Host, channel: u64) {
+fn read_groups(host: &dyn Host) -> Vec<BookmarkGroup> {
+    let rows = host
+        .setting(BOOKMARK_GROUPS)
+        .or_else(|| host.setting(GROUPS_ALIAS));
+    let rows = rows.as_ref().map(Val::as_list).unwrap_or_default();
+    groups_of(rows.iter().filter_map(Val::as_str))
+}
+
+fn rename_bookmark(host: &mut dyn Host, channel: u64) {
     let Some(modal) = editor(host, channel, "channel_tabs-rename-bookmark") else {
         return;
     };
@@ -77,15 +91,81 @@ pub(super) fn rename_bookmark(host: &mut dyn Host, channel: u64) {
             host.t("channel_tabs-new-bookmark-name", &[]),
         )
         .button(
-            ModalButton::new(
-                SAVE_BOOKMARK_NAME,
-                host.t("channel_tabs-save-bookmark-name", &[]),
-            )
-            .tone(ButtonTone::Primary)
-            .keep_open(),
+            ModalButton::new(SAVE_BOOKMARK_NAME, host.t("channel_tabs-save-name", &[]))
+                .tone(ButtonTone::Primary)
+                .keep_open(),
         )
         .button(
             ModalButton::new(EDIT_GROUPS, host.t("channel_tabs-groups-title", &[])).keep_open(),
         );
     open(host, modal);
+}
+
+fn choose_group(host: &mut dyn Host, channel: u64) {
+    let Some(mut modal) = editor(host, channel, "channel_tabs-choose-group-to-rename") else {
+        return;
+    };
+    for group in read_groups(host) {
+        modal = modal.with(ModalItem::Entry {
+            action: format!("{RENAME_GROUP_PREFIX}{}", group.name),
+            label: group.name,
+            color: None,
+            icon: None,
+            selected: false,
+        });
+    }
+    let back = ModalButton::new(EDIT_GROUPS, host.t("channel_tabs-groups-title", &[]));
+    open(host, modal.button(back.keep_open()));
+}
+
+fn rename_group(host: &mut dyn Host, channel: u64, old: &str) {
+    if !read_groups(host).iter().any(|group| group.name == old) {
+        return say(host, "channel_tabs-group-not-renamed", &[]);
+    }
+    let modal = Modal::new(
+        group_rename_modal(channel, old),
+        host.t("channel_tabs-rename-group", &[]),
+    )
+    .text(old)
+    .field(NEW_GROUP_NAME, host.t("channel_tabs-new-group-name", &[]))
+    .button(
+        ModalButton::new(SAVE_GROUP_NAME, host.t("channel_tabs-save-name", &[]))
+            .tone(ButtonTone::Primary)
+            .keep_open(),
+    );
+    open(host, modal);
+}
+
+pub(super) fn action(host: &mut dyn Host, modal: &str, action: &str) {
+    if let Some((channel, _)) = group_rename_target(modal) {
+        match action {
+            SAVE_GROUP_NAME => {
+                host.close_modal(modal);
+                show(host, channel);
+            }
+            RENAME_GROUP_FAILED => say(host, "channel_tabs-group-not-renamed", &[]),
+            _ => {}
+        }
+        return;
+    }
+    let Some(channel) = modal_channel(modal) else {
+        return;
+    };
+    match action {
+        EDIT_FAILED => say(host, "channel_tabs-groups-not-saved", &[]),
+        CREATE_FAILED => say(host, "channel_tabs-group-not-created", &[]),
+        RENAME_BOOKMARK_FAILED => {
+            let max = MAX_BOOKMARK_NAME.to_string();
+            say(host, "channel_tabs-bookmark-not-renamed", &[("max", &max)]);
+        }
+        RENAME_BOOKMARK => rename_bookmark(host, channel),
+        PICK_GROUP_TO_RENAME => choose_group(host, channel),
+        CREATE_GROUP | SAVE_BOOKMARK_NAME | EDIT_GROUPS => show(host, channel),
+        action if GroupEdit::from_action(modal, action).is_some() => show(host, channel),
+        action => {
+            if let Some(group) = action.strip_prefix(RENAME_GROUP_PREFIX) {
+                rename_group(host, channel, group);
+            }
+        }
+    }
 }

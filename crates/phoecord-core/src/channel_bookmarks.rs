@@ -5,6 +5,8 @@ use crate::client_link::ClientLink;
 pub const PLUGIN_ID: &str = "channel_tabs";
 pub const BOOKMARKS: &str = "bookmarks";
 pub const BOOKMARK_GROUPS: &str = "bookmarkGroups";
+/// The group to select when the bookmark bar opens.
+pub const GROUP_ON_START: &str = "bookmarkGroupOnStart";
 pub const MAX_BOOKMARKS: usize = 96;
 pub const MAX_BOOKMARK_NAME: usize = 100;
 pub const RENAME_BOOKMARK: &str = "rename-bookmark";
@@ -126,9 +128,15 @@ pub const NEW_GROUP_NAME: &str = "new-group-name";
 pub const CREATE_GROUP: &str = "create-group";
 pub const CREATE_GROUP_WITH_NAME: &str = "create-group:";
 pub const CREATE_FAILED: &str = "group-create-failed";
+pub const PICK_GROUP_TO_RENAME: &str = "pick-group-to-rename";
+pub const RENAME_GROUP_PREFIX: &str = "rename-group:";
+pub const SAVE_GROUP_NAME: &str = "save-group-name";
+pub const SAVE_GROUP_WITH_NAME: &str = "save-group-name:";
+pub const RENAME_GROUP_FAILED: &str = "group-rename-failed";
 pub const GROUPS_ALIAS: &str = "bookmark_groups";
 pub const MAX_GROUP_NAME_BYTES: usize = 96;
 const EDITOR: &str = "channel-tabs-groups:";
+const RENAME_EDITOR: &str = "channel-tabs-rename-group:";
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct BookmarkGroup {
@@ -223,6 +231,42 @@ pub fn modal_channel(modal: &str) -> Option<u64> {
         .parse()
         .ok()
         .filter(|id| *id != 0)
+}
+
+pub fn group_rename_modal(channel: u64, group: &str) -> String {
+    format!("{RENAME_EDITOR}{channel}:{group}")
+}
+
+pub fn group_rename_target(modal: &str) -> Option<(u64, &str)> {
+    let (channel, group) = modal.strip_prefix(RENAME_EDITOR)?.split_once(':')?;
+    let channel = channel.parse().ok().filter(|id| *id != 0)?;
+    valid_name(group).then_some((channel, group))
+}
+
+/// Keep the current row's place and member spelling when changing its name.
+pub fn rename_group_row<'a>(
+    rows: impl Iterator<Item = &'a str> + Clone,
+    old: &str,
+    new: &str,
+) -> Result<Option<(usize, String)>, &'static str> {
+    let new = new.trim();
+    if !valid_name(new) {
+        return Err("invalid bookmark group name");
+    }
+    let (index, members, _) = indexed_groups(rows.clone())
+        .into_iter()
+        .find(|(_, _, group)| group.name == old)
+        .ok_or("the bookmark group no longer exists")?;
+    if new == old {
+        return Ok(None);
+    }
+    if rows
+        .filter_map(|row| row.rsplit_once('='))
+        .any(|(name, _)| name.trim() == new)
+    {
+        return Err("a bookmark group already uses that name");
+    }
+    Ok(Some((index, format!("{new} ={members}"))))
 }
 
 impl<'a> GroupEdit<'a> {

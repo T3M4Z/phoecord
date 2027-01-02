@@ -105,7 +105,8 @@ struct Open {
 impl Open {
     fn is_bookmark_editor(&self) -> bool {
         self.plugin == channel_bookmarks::PLUGIN_ID
-            && channel_bookmarks::modal_channel(&self.modal.id).is_some()
+            && (channel_bookmarks::modal_channel(&self.modal.id).is_some()
+                || channel_bookmarks::group_rename_target(&self.modal.id).is_some())
     }
 }
 
@@ -312,11 +313,15 @@ impl Modals {
                     use channel_bookmarks::{
                         CREATE_GROUP, CREATE_GROUP_WITH_NAME, MAX_BOOKMARK_NAME,
                         MAX_GROUP_NAME_BYTES, NEW_BOOKMARK_NAME, NEW_GROUP_NAME,
-                        SAVE_BOOKMARK_NAME, SAVE_BOOKMARK_WITH_NAME,
+                        SAVE_BOOKMARK_NAME, SAVE_BOOKMARK_WITH_NAME, SAVE_GROUP_NAME,
+                        SAVE_GROUP_WITH_NAME,
                     };
                     match button.id.as_str() {
                         CREATE_GROUP => {
                             Some((NEW_GROUP_NAME, CREATE_GROUP_WITH_NAME, MAX_GROUP_NAME_BYTES))
+                        }
+                        SAVE_GROUP_NAME => {
+                            Some((NEW_GROUP_NAME, SAVE_GROUP_WITH_NAME, MAX_GROUP_NAME_BYTES))
                         }
                         SAVE_BOOKMARK_NAME => Some((
                             NEW_BOOKMARK_NAME,
@@ -798,6 +803,29 @@ mod tests {
         assert_eq!(
             names(&m.take_outgoing()),
             ["action save-bookmark-name:Новости | Work"]
+        );
+    }
+
+    #[test]
+    fn channel_tabs_submits_the_group_rename_to_the_group_it_opened() {
+        use channel_bookmarks::{NEW_GROUP_NAME, PLUGIN_ID, SAVE_GROUP_NAME, group_rename_modal};
+
+        let mut m = Modals::new();
+        let target = group_rename_modal(2, "Work: Archive");
+        let editor = Modal::new(target.clone(), "Rename group")
+            .field(NEW_GROUP_NAME, "New group name")
+            .button(ModalButton::new(SAVE_GROUP_NAME, "Save name").keep_open());
+        m.open(PLUGIN_ID, editor).unwrap();
+        let seq = m.top().unwrap().seq;
+        m.typed(seq, NEW_GROUP_NAME, "  Релизы = Work  ");
+        assert!(m.click(click_key(seq, Slot::Button(0))));
+        assert_eq!(
+            m.take_outgoing(),
+            [Outgoing::Action {
+                plugin: PLUGIN_ID.into(),
+                modal: target,
+                action: "save-group-name:Релизы = Work".into(),
+            }]
         );
     }
 

@@ -6,6 +6,7 @@
 //! [`NoModals`], which refuses. What the user does with a modal comes back through
 //! [`Engine::modal_event`], which runs the `UiEvent` for the opening plugin only.
 
+use crate::config::Config;
 use crate::{Effects, Engine};
 use phoecord_core::channel_bookmarks as bookmarks;
 use phoecord_core::{CloseReason, Modal, UiEvent};
@@ -74,37 +75,47 @@ impl Engine {
         modal: &str,
         action: &str,
     ) -> Option<Result<Effects, String>> {
-        let channel = bookmarks::modal_channel(modal)?;
-        let (saved, action, failure) =
-            if let Some(name) = action.strip_prefix(bookmarks::SAVE_BOOKMARK_WITH_NAME) {
-                let saved = self.persist_bookmark_name(channel, name);
-                (
-                    saved,
-                    bookmarks::SAVE_BOOKMARK_NAME,
-                    bookmarks::RENAME_BOOKMARK_FAILED,
-                )
-            } else if let Some(name) = action.strip_prefix(bookmarks::CREATE_GROUP_WITH_NAME) {
-                let saved = self.persist_bookmark_groups(channel, |rows| {
-                    let texts = rows.iter().map(|value| value.as_str().unwrap_or_default());
-                    if let Some(row) = bookmarks::new_group_row(texts, name, channel)? {
-                        rows.push(row.into());
-                        return Ok(true);
-                    }
-                    Ok(false)
-                });
-                (saved, bookmarks::CREATE_GROUP, bookmarks::CREATE_FAILED)
-            } else {
-                let edit = bookmarks::GroupEdit::from_action(modal, action)?;
-                let saved = self.persist_bookmark_groups(channel, |rows| {
-                    let texts = rows.iter().map(|value| value.as_str().unwrap_or_default());
-                    if let Some((index, row)) = edit.replacement(texts)? {
-                        rows[index] = row.into();
-                        return Ok(true);
-                    }
-                    Ok(false)
-                });
-                (saved, action, bookmarks::EDIT_FAILED)
-            };
+        let rename = bookmarks::group_rename_target(modal);
+        let channel = rename
+            .map(|(channel, _)| channel)
+            .or_else(|| bookmarks::modal_channel(modal))?;
+        let (saved, action, failure) = if let Some((_, group)) = rename {
+            let name = action.strip_prefix(bookmarks::SAVE_GROUP_WITH_NAME)?;
+            let saved = self.persist_group_name(channel, group, name);
+            (
+                saved,
+                bookmarks::SAVE_GROUP_NAME,
+                bookmarks::RENAME_GROUP_FAILED,
+            )
+        } else if let Some(name) = action.strip_prefix(bookmarks::SAVE_BOOKMARK_WITH_NAME) {
+            let saved = self.persist_bookmark_name(channel, name);
+            (
+                saved,
+                bookmarks::SAVE_BOOKMARK_NAME,
+                bookmarks::RENAME_BOOKMARK_FAILED,
+            )
+        } else if let Some(name) = action.strip_prefix(bookmarks::CREATE_GROUP_WITH_NAME) {
+            let saved = self.persist_bookmark_groups(channel, |_, rows| {
+                let texts = rows.iter().map(|value| value.as_str().unwrap_or_default());
+                if let Some(row) = bookmarks::new_group_row(texts, name, channel)? {
+                    rows.push(row.into());
+                    return Ok(true);
+                }
+                Ok(false)
+            });
+            (saved, bookmarks::CREATE_GROUP, bookmarks::CREATE_FAILED)
+        } else {
+            let edit = bookmarks::GroupEdit::from_action(modal, action)?;
+            let saved = self.persist_bookmark_groups(channel, |_, rows| {
+                let texts = rows.iter().map(|value| value.as_str().unwrap_or_default());
+                if let Some((index, row)) = edit.replacement(texts)? {
+                    rows[index] = row.into();
+                    return Ok(true);
+                }
+                Ok(false)
+            });
+            (saved, action, bookmarks::EDIT_FAILED)
+        };
         Some(match saved {
             Ok(()) => self.ui_event_as(
                 account,
@@ -154,10 +165,34 @@ impl Engine {
         })
     }
 
+    fn persist_group_name(&self, channel: u64, group: &str, name: &str) -> Result<(), String> {
+        use crate::config::snake_of;
+        use bookmarks::{GROUP_ON_START, PLUGIN_ID, rename_group_row};
+
+        self.persist_bookmark_groups(channel, |cfg, rows| {
+            let texts = rows.iter().map(|value| value.as_str().unwrap_or_default());
+            let Some((index, renamed)) = rename_group_row(texts, group, name)? else {
+                return Ok(false);
+            };
+            rows[index] = renamed.into();
+            let startup = cfg.plugins.get(PLUGIN_ID).and_then(|table| {
+                table
+                    .get(GROUP_ON_START)
+                    .or_else(|| table.get(&snake_of(GROUP_ON_START)))
+                    .and_then(toml::Value::as_str)
+            });
+            if startup.is_some_and(|startup| startup.trim() == group) {
+                cfg.set_plugin_setting(PLUGIN_ID, GROUP_ON_START, name.trim().into())
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(true)
+        })
+    }
+
     fn persist_bookmark_groups(
         &self,
         channel: u64,
-        edit: impl FnOnce(&mut Vec<toml::Value>) -> Result<bool, String>,
+        edit: impl FnOnce(&mut Config, &mut Vec<toml::Value>) -> Result<bool, String>,
     ) -> Result<(), String> {
         use bookmarks::{BOOKMARK_GROUPS, BOOKMARKS, GROUPS_ALIAS, PLUGIN_ID, bookmarks_of};
         // Compute the change against the file under the same lock as other plugin settings.
@@ -186,7 +221,7 @@ impl Engine {
                 Some(_) => return Err("bookmark groups are not a list".into()),
                 None => Vec::new(),
             };
-            if edit(&mut rows)? {
+            if edit(cfg, &mut rows)? {
                 cfg.set_plugin_setting(PLUGIN_ID, BOOKMARK_GROUPS, rows.into())
                     .map_err(|error| error.to_string())?;
             }
@@ -226,7 +261,6 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
     use crate::host::{ProxyHost, Shared};
     use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
     use phoecord_plugin_runtime::Chain;
@@ -485,6 +519,74 @@ mod tests {
         assert!(save(" ").is_err());
         assert!(save(&"Я".repeat(MAX_BOOKMARK_NAME + 1)).is_err());
         assert_eq!(std::fs::read(&config_path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn channel_tabs_renames_a_group_and_updates_its_startup_setting() {
+        use phoecord_core::channel_bookmarks::{
+            BOOKMARK_GROUPS, PLUGIN_ID, SAVE_GROUP_WITH_NAME, group_rename_modal,
+        };
+        use phoecord_plugins::channel_tabs::{ChannelTabs, GROUP_ON_START};
+
+        let root = dir("channel-tabs-rename-group");
+        std::fs::create_dir_all(&root).unwrap();
+        let config_path = root.join("config.toml");
+        let mut cfg: Config = toml::from_str(
+            r#"
+            [plugins.channel_tabs]
+            enabled = true
+            bookmarks = ["1/2/general", "@me/3/friend"]
+            bookmark_group_on_start = " Work: Archive "
+            bookmark_groups = ["Work: Archive = https://discord.com/channels/1/2", "Friends = 3"]
+        "#,
+        )
+        .unwrap();
+        cfg.save(&config_path).unwrap();
+        let mut shared = Shared::with_notifier(root.join("plugins"), Box::new(|_, _| {}));
+        shared.config_path = config_path.clone();
+        shared.modals = Arc::new(Recorder::default());
+        let engine = Engine::new(
+            Chain::new(vec![Box::new(ChannelTabs::new())]),
+            shared,
+            cfg.clone(),
+        );
+        cfg.set_plugin_setting(
+            PLUGIN_ID,
+            BOOKMARK_GROUPS,
+            toml::Value::from(vec![
+                "Work: Archive = https://discord.com/channels/1/2,  3",
+                "Friends = 3",
+            ]),
+        )
+        .unwrap();
+        cfg.save(&config_path).unwrap();
+        let modal = group_rename_modal(2, "Work: Archive");
+        let save = |name: &str| {
+            let action = format!("{SAVE_GROUP_WITH_NAME}{name}");
+            engine.modal_event(
+                PLUGIN_ID,
+                UiEvent::ModalAction {
+                    modal: &modal,
+                    action: &action,
+                },
+            )
+        };
+        let bytes = std::fs::read(&config_path).unwrap();
+        assert!(save("Friends").is_err());
+        assert_eq!(std::fs::read(&config_path).unwrap(), bytes);
+        save("  Релизы = Work  ").unwrap();
+        let saved = Config::load(&config_path).unwrap();
+        let settings = &saved.plugins[PLUGIN_ID];
+        assert_eq!(
+            settings[BOOKMARK_GROUPS],
+            toml::Value::from(vec![
+                "Релизы = Work = https://discord.com/channels/1/2,  3",
+                "Friends = 3",
+            ])
+        );
+        assert_eq!(settings[GROUP_ON_START].as_str(), Some("Релизы = Work"));
+        assert!(!settings.contains_key("bookmark_group_on_start"));
+        assert_eq!(&engine.cfg().plugins[PLUGIN_ID], settings);
     }
 
     #[test]

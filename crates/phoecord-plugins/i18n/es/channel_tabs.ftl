@@ -17,8 +17,11 @@ channel_tabs-create-group = Crear grupo
 channel_tabs-group-not-created = No se pudo crear el grupo. Elige un nombre que no esté en uso y comprueba que el marcador siga existiendo.
 channel_tabs-rename-bookmark = Cambiar nombre del marcador
 channel_tabs-new-bookmark-name = Nuevo nombre del marcador
-channel_tabs-save-bookmark-name = Guardar nombre
+channel_tabs-save-name = Guardar nombre
 channel_tabs-bookmark-not-renamed = No se pudo cambiar el nombre del marcador. Introduce un nombre de hasta { $max } caracteres y comprueba que el marcador siga existiendo.
+channel_tabs-rename-group = Cambiar nombre del grupo
+channel_tabs-choose-group-to-rename = Elige un grupo para cambiarle el nombre
+channel_tabs-group-not-renamed = No se pudo cambiar el nombre del grupo. Elige un nombre que no esté en uso y comprueba que el grupo siga existiendo.
 
 # Etiquetas de los ajustes
 setting-channel-tabs-bookmark-bar = Mostrar la barra de marcadores

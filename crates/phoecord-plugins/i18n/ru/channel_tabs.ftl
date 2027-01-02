@@ -17,8 +17,11 @@ channel_tabs-create-group = Создать группу
 channel_tabs-group-not-created = Не удалось создать группу. Введите свободное название и проверьте, что закладка ещё существует.
 channel_tabs-rename-bookmark = Переименовать закладку
 channel_tabs-new-bookmark-name = Новое название закладки
-channel_tabs-save-bookmark-name = Сохранить название
+channel_tabs-save-name = Сохранить название
 channel_tabs-bookmark-not-renamed = Не удалось переименовать закладку. Введите название длиной до { $max } символов и проверьте, что закладка ещё существует.
+channel_tabs-rename-group = Переименовать группу
+channel_tabs-choose-group-to-rename = Выберите группу для переименования
+channel_tabs-group-not-renamed = Не удалось переименовать группу. Введите свободное название и проверьте, что группа ещё существует.
 
 # Подписи настроек
 setting-channel-tabs-bookmark-bar = Показывать панель закладок

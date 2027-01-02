@@ -17,8 +17,11 @@ channel_tabs-create-group = Create group
 channel_tabs-group-not-created = The group could not be created. Enter an unused name and make sure the bookmark still exists.
 channel_tabs-rename-bookmark = Rename bookmark
 channel_tabs-new-bookmark-name = New bookmark name
-channel_tabs-save-bookmark-name = Save name
+channel_tabs-save-name = Save name
 channel_tabs-bookmark-not-renamed = The bookmark could not be renamed. Enter a name of up to { $max } characters and check that the bookmark still exists.
+channel_tabs-rename-group = Rename group
+channel_tabs-choose-group-to-rename = Choose a group to rename
+channel_tabs-group-not-renamed = The group could not be renamed. Enter an unused name and check that the group still exists.
 
 # Settings tab labels
 setting-channel-tabs-bookmark-bar = Show the bar of bookmarks

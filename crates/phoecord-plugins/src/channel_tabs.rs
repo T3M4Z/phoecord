@@ -23,13 +23,9 @@
 use crate::experiment_data::{self as data, Overrides, Seen};
 use crate::state::dispatch_data_mut;
 pub use phoecord_core::channel_bookmarks::{
-    BOOKMARK_GROUPS, BOOKMARKS, Bookmark, MAX_BOOKMARKS, PLUGIN_ID, bookmarks_of,
+    BOOKMARK_GROUPS, BOOKMARKS, Bookmark, GROUP_ON_START, MAX_BOOKMARKS, PLUGIN_ID, bookmarks_of,
 };
-use phoecord_core::channel_bookmarks::{
-    CREATE_FAILED, CREATE_GROUP, EDIT_FAILED, EDIT_GROUPS, GroupEdit, MAX_BOOKMARK_NAME,
-    RENAME_BOOKMARK, RENAME_BOOKMARK_FAILED, SAVE_BOOKMARK_NAME, clean_name as clean,
-    modal_channel,
-};
+use phoecord_core::channel_bookmarks::{EDIT_GROUPS, clean_name as clean};
 use phoecord_core::{
     Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, UiEvent, Val, Verdict,
 };
@@ -42,8 +38,6 @@ pub const EXPERIMENT: &str = "2026-12-desktop-channel-tabs";
 /// Its first variant with the tabs; every higher one has them too.
 const WITH_TABS: i64 = 1;
 
-/// The group to select when the bookmark bar opens.
-pub const GROUP_ON_START: &str = "bookmarkGroupOnStart";
 /// The setting that shows the bar.
 pub const BAR: &str = "bookmarkBar";
 
@@ -300,22 +294,7 @@ impl Plugin for ChannelTabs {
                 Verdict::Pass
             }
             Event::Ui(UiEvent::ModalAction { modal, action }) => {
-                if let Some(channel) = modal_channel(modal) {
-                    if action == EDIT_FAILED {
-                        say(host, "channel_tabs-groups-not-saved", &[]);
-                    } else if action == CREATE_FAILED {
-                        say(host, "channel_tabs-group-not-created", &[]);
-                    } else if action == RENAME_BOOKMARK_FAILED {
-                        let max = MAX_BOOKMARK_NAME.to_string();
-                        say(host, "channel_tabs-bookmark-not-renamed", &[("max", &max)]);
-                    } else if action == RENAME_BOOKMARK {
-                        groups::rename_bookmark(host, channel);
-                    } else if matches!(action, CREATE_GROUP | SAVE_BOOKMARK_NAME | EDIT_GROUPS)
-                        || GroupEdit::from_action(modal, action).is_some()
-                    {
-                        groups::show(host, channel);
-                    }
-                }
+                groups::action(host, modal, action);
                 Verdict::Pass
             }
             _ => Verdict::Pass,
@@ -327,6 +306,9 @@ impl Plugin for ChannelTabs {
 mod tests {
     use super::*;
     use crate::testutil::{Rec, j};
+    use phoecord_core::channel_bookmarks::{
+        CREATE_GROUP, RENAME_BOOKMARK, SAVE_BOOKMARK_NAME, modal_channel,
+    };
 
     fn ready(p: &ChannelTabs, h: &mut Rec, payload: &mut Val) -> Verdict {
         p.on_event(
@@ -608,6 +590,46 @@ mod tests {
         modal.check().unwrap();
         assert_eq!(modal.item_actions().len(), MAX_GROUPS);
         assert!(modal.buttons.iter().all(|button| button.id != CREATE_GROUP));
+    }
+
+    #[test]
+    fn the_bookmark_group_editor_renames_the_group_selected_in_the_picker() {
+        use phoecord_core::channel_bookmarks::{
+            PICK_GROUP_TO_RENAME, SAVE_GROUP_NAME, group_modal_id, group_rename_target,
+        };
+
+        let plugin = ChannelTabs::new();
+        let mut h = Rec::default()
+            .with(BOOKMARKS, kept(&["@me/3/Friend"]))
+            .with(BOOKMARK_GROUPS, kept(&["Work: Archive = 3", "Other = 2"]));
+        h.draws_modals = true;
+        let modal = group_modal_id(3);
+        let mut event = |action| {
+            plugin.on_event(
+                &mut h,
+                Event::Ui(UiEvent::ModalAction {
+                    modal: &modal,
+                    action,
+                }),
+            )
+        };
+        event(PICK_GROUP_TO_RENAME);
+        event("rename-group:Work: Archive");
+        assert_eq!(
+            h.modals[0].item_actions(),
+            ["rename-group:Work: Archive", "rename-group:Other"]
+        );
+        assert_eq!(
+            group_rename_target(&h.modals[1].id),
+            Some((3, "Work: Archive"))
+        );
+        assert!(
+            h.modals[1]
+                .buttons
+                .iter()
+                .any(|button| button.id == SAVE_GROUP_NAME)
+        );
+        assert!(h.written.is_empty());
     }
 
     #[test]

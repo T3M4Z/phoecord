@@ -25,6 +25,8 @@ To change a channel or DM's groups from the bar, star it and click **Bookmark gr
 
 Use **Rename bookmark** in the same editor to change the current bookmark's label. Its destination, position and groups stay with it.
 
+Use **Rename group** to choose an existing group and enter a new name. The group keeps its members and order. If it is the startup group, PhoeCord updates the startup name with it.
+
 Enter an existing group's full name as **Group to show on startup** if you want to open the bar on that group. Leave it blank to show all bookmarks. You can still change the filter at any time on the bar.
 
 ## Bring bookmarks over from RC18
@@ -59,3 +61,4 @@ If you used workspace-local shelves in RC18, add `--include-shelves` to create a
 3. Open a bookmark in each group and confirm it leads to the expected channel or DM. Click the selected group again to show all bookmarks.
 4. Open a starred channel or DM and click **Bookmark groups**. Create a group and confirm it contains the bookmark. Remove the bookmark from that group and confirm it remains in the full list.
 5. From **Bookmark groups**, rename an imported bookmark that shows a channel ID. Confirm the new label appears and the bookmark opens the same channel.
+6. Rename the startup group and restart Phoenix. Confirm the bar opens on the same set of bookmarks with the new group name.
