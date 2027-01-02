@@ -73,6 +73,18 @@ impl Mode {
         }
     }
 
+    /// The main config and data folder, also in a window a profile's Discord opened.
+    pub fn main_paths(&self) -> Paths {
+        let from = |name| std::env::var_os(name).map(PathBuf::from);
+        match (
+            from(phoecord_core::profile::ENV_MAIN_CONFIG),
+            from(phoecord_core::profile::ENV_MAIN_DATA),
+        ) {
+            (Some(config), Some(data)) if !self.is_dry() => Paths { config, data },
+            _ => self.paths(),
+        }
+    }
+
     /// Where the installer works. `proxy_exe` is the `phoecord` binary next to this window's
     /// binary (autostart and the shortcut run it), not the window itself.
     pub fn env(&self) -> Result<Env> {
@@ -316,6 +328,8 @@ pub struct Status {
     pub proxy_exe_found: bool,
     /// PhoeCord's Run value that opens Discord at sign-in is in place (Windows).
     pub discord_autostart: bool,
+    /// Discord's own shortcuts start it through PhoeCord (Windows, `discord_shortcuts`).
+    pub discord_shortcuts: bool,
     /// Portable mode: nothing is installed on the PC, so every listed client is ready to open
     /// and there is nothing to repair or remove.
     pub portable: bool,
@@ -427,6 +441,9 @@ pub fn read_status(mode: &Mode) -> Status {
                     mode.system().as_ref(),
                 )
             }),
+        discord_shortcuts: env
+            .as_ref()
+            .is_some_and(phoecord_installer::discord_shortcuts::is_on),
         portable,
         phoenix_blocked,
         safe: phoecord_loader::safe_mode::waiting(&paths.data),
@@ -457,6 +474,8 @@ pub enum Msg {
     UninstallDone(Result<Box<UninstallReport>, String>),
     /// [`Backend::set_discord_autostart`] finished.
     DiscordAutostart(Result<(), String>),
+    /// [`Backend::set_discord_shortcuts`] finished.
+    DiscordShortcuts(Result<(), String>),
     Launched(Result<(), Box<LaunchFailure>>),
     Plugin(crate::packages::Msg),
     /// A theme's link was fetched (`tabs/theme_link.rs`).
@@ -473,6 +492,8 @@ pub enum Msg {
     FlowDriver(FlowEvent),
     /// The Android page (`crate::android`).
     Android(crate::android::Event),
+    /// A job on a profile (`tabs/profiles.rs`).
+    Profile(crate::tabs::profiles::Done),
 }
 
 /// How the job on the Flow driver goes.
@@ -617,6 +638,27 @@ impl Backend {
         });
     }
 
+    /// Turn "Discord's own shortcuts open PhoeCord" on or off, and say how it went.
+    pub fn set_discord_shortcuts(&self, on: bool) {
+        self.spawn("discord-shortcuts", move |b| {
+            let r = (|| -> Result<()> {
+                use phoecord_installer::discord_shortcuts as ds;
+                let env = b.mode.env()?;
+                let sys = b.mode.system();
+                std::fs::create_dir_all(&env.data_dir)?;
+                let log = InstallLog::in_dir(&env.data_dir);
+                if on {
+                    let clients = b.mode.clients();
+                    let desktop = dirs::desktop_dir();
+                    ds::enable(&env, sys.as_ref(), &log, &clients, desktop.as_deref()).map(|_| ())
+                } else {
+                    ds::disable(&env, sys.as_ref(), &log)
+                }
+            })();
+            b.send(Msg::DiscordShortcuts(r.map_err(|e| format!("{e:#}"))));
+        });
+    }
+
     /// Ask how big the Flow download is ([`FlowEvent::Size`]).
     pub fn flow_size(&self) {
         let dry = self.mode.is_dry();
@@ -707,6 +749,32 @@ impl Backend {
                     channel,
                     client.as_deref(),
                     build.as_deref(),
+                    None,
+                )
+                .map_err(Box::new)
+            };
+            b.send(Msg::Launched(r));
+        });
+    }
+
+    /// `phoecord launch --profile <name>`, watched like any other start ([`Msg::Launched`]).
+    pub fn launch_profile(&self, name: String) {
+        self.spawn("launch-profile", move |b| {
+            let r = if b.mode.is_dry() {
+                Ok(())
+            } else {
+                let dir = phoecord_core::profile::dir(&b.mode.main_paths().data, &name);
+                let paths = Paths {
+                    config: dir.join("config.toml"),
+                    data: dir,
+                };
+                start_client(
+                    &paths,
+                    &proxy_exe(),
+                    Channel::Phoenix,
+                    None,
+                    None,
+                    Some(&name),
                 )
                 .map_err(Box::new)
             };
@@ -763,6 +831,7 @@ fn start_client(
     channel: Channel,
     client: Option<&Path>,
     build: Option<&str>,
+    profile: Option<&str>,
 ) -> Result<(), LaunchFailure> {
     let early = |e: anyhow::Error| LaunchFailure {
         said: format!("{e:#}"),
@@ -778,7 +847,11 @@ fn start_client(
         .try_clone()
         .with_context(|| format!("opening {}", log.display()))
         .map_err(early)?;
-    let mut args = vec!["launch", "--channel", channel.name()];
+    let mut args = vec!["launch"];
+    match profile {
+        Some(name) => args.extend(["--profile", name]),
+        None => args.extend(["--channel", channel.name()]),
+    }
     if let Some(client) = client {
         args.extend(["--client", client.to_str().unwrap_or_default()]);
     }
@@ -971,7 +1044,7 @@ mod tests {
             t.path(),
             "echo \"listening\"; echo \"phoecord: error: Discord canary is not installed ($*)\" >&2; exit 1",
         );
-        let f = start_client(&paths, &exe, Channel::Canary, None, None).unwrap_err();
+        let f = start_client(&paths, &exe, Channel::Canary, None, None, None).unwrap_err();
         assert_eq!(
             f.said,
             "listening\nphoecord: error: Discord canary is not installed (launch --channel canary)"
@@ -984,10 +1057,10 @@ mod tests {
     fn a_launch_that_quits_without_a_proxy_is_a_failure() {
         let t = tempfile::tempdir().unwrap();
         let (paths, exe) = fake_launch(t.path(), "exit 0");
-        let f = start_client(&paths, &exe, Channel::Stable, None, None).unwrap_err();
+        let f = start_client(&paths, &exe, Channel::Stable, None, None, None).unwrap_err();
         assert_eq!(f.said, "");
         let (paths, exe) = fake_launch(t.path(), "exit 3");
-        let f = start_client(&paths, &exe, Channel::Stable, None, None).unwrap_err();
+        let f = start_client(&paths, &exe, Channel::Stable, None, None, None).unwrap_err();
         assert!(f.said.contains('3'), "{}", f.said);
     }
 
@@ -1018,7 +1091,7 @@ mod tests {
                 let _ = s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nphoecord test");
             }
         });
-        start_client(&paths, &exe, Channel::Stable, None, None).unwrap();
+        start_client(&paths, &exe, Channel::Stable, None, None, None).unwrap();
     }
 
     #[cfg(unix)]
@@ -1026,9 +1099,9 @@ mod tests {
     fn phoenix_started_in_process_quits_without_a_proxy_and_that_is_fine() {
         let t = tempfile::tempdir().unwrap();
         let (paths, exe) = fake_launch(t.path(), "exit 0");
-        start_client(&paths, &exe, Channel::Phoenix, None, None).unwrap();
+        start_client(&paths, &exe, Channel::Phoenix, None, None, None).unwrap();
         let (paths, exe) = fake_launch(t.path(), "exit 1");
-        assert!(start_client(&paths, &exe, Channel::Phoenix, None, None).is_err());
+        assert!(start_client(&paths, &exe, Channel::Phoenix, None, None, None).is_err());
     }
 
     #[test]
@@ -1042,6 +1115,7 @@ mod tests {
             &paths,
             &t.path().join("missing"),
             Channel::Stable,
+            None,
             None,
             None,
         )

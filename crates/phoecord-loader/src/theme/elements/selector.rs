@@ -333,6 +333,11 @@ impl Selector {
         by_names(&parts).then_some(Self { parts })
     }
 
+    /// Whether every part is a plain name, but the last, which may name nothing.
+    pub(crate) fn by_names(&self) -> bool {
+        by_names(&self.parts)
+    }
+
     pub(crate) fn target(&self) -> Target {
         self.last().target
     }

@@ -1,11 +1,17 @@
 import type { Help } from "./types.ts";
 
 export const SERVERS: Record<string, Help> = {
+  HideChannels: {
+    group: "servers",
+    en: "**{:menu-hide-channel}** in a channel's menu takes that channel out of your channel list, for you alone, and it stays out after a restart. You stay in the channel and its pings still reach you; nothing is sent to Discord. The **{:hide-channels-page}** page in PhoeCord's settings lists them, and a click brings one back, maybe marked unread. Categories and threads cannot be hidden.",
+    ru: "**{:menu-hide-channel}** в меню канала убирает этот канал из вашего списка каналов, только для вас, и он не возвращается после перезапуска. Вы остаётесь в канале, его пинги до вас доходят, в Discord ничего не уходит. Страница **{:hide-channels-page}** в настройках PhoeCord показывает скрытые, по нажатию канал вернётся, возможно непрочитанным. Категории и ветки скрыть нельзя.",
+    tr: "Kanal menüsündeki **{:menu-hide-channel}** o kanalı yalnızca senin kanal listenden kaldırır ve yeniden başlatmadan sonra da geri gelmez. Kanalda kalırsın, bildirimleri yine gelir; Discord'a hiçbir şey gitmez. PhoeCord ayarlarındaki **{:hide-channels-page}** sayfası gizlenenleri listeler; tıklayınca kanal geri gelir, okunmamış görünebilir. Kategoriler ve alt başlıklar gizlenemez.",
+  },
   PinDMs: {
     group: "servers",
-    en: "Right-click a DM: all lines are in one **{:menu-pin-dms}** submenu. Pinned DMs stand on top, in up to 15 categories with a name and a colour. A click on a category's header folds or opens it. A DM you closed comes back while it is pinned. DMs cannot be reordered inside a category, and an empty category has no header. If the headers make trouble, switch them off in the settings.",
-    ru: "Щёлкните ЛС правой кнопкой: все пункты лежат в подменю **{:menu-pin-dms}**. Закреплённые ЛС стоят сверху, до 15 категорий с именем и цветом. Щелчок по заголовку сворачивает или раскрывает категорию. Закрытый ЛС возвращается, пока закреплён. Порядок внутри категории не меняется, у пустой категории заголовка нет. Если заголовки мешают, их можно выключить в настройках.",
-    tr: "Bir DM'e sağ tıkla: tüm satırlar tek bir **{:menu-pin-dms}** alt menüsündedir. Sabitlenen DM'ler, adı ve rengi olan en çok 15 kategoride üstte durur. Kategori başlığına tıklamak onu kapatır veya açar. Kapattığın DM sabitliyken geri gelir. Kategori içinde sıralama değiştirilemez, boş kategorinin başlığı olmaz. Başlıklar sorun çıkarırsa ayarlardan kapat.",
+    en: "Right-click a DM or a group chat: all lines are in one **{:menu-pin-dms}** submenu. Pinned DMs stand on top, in up to 15 categories with a name and a colour. A click on a category's header folds or opens it. A DM you closed comes back while it is pinned; a group you left does not. **{:menu-pin-dm-move-up}** and **{:menu-pin-dm-move-down}** reorder a DM inside its category, or a line in the category's dialog keeps the newest message first. With **{:setting-muted-category}** on, muted DMs and groups sit in a folded section at the bottom. An empty category has no header. If the headers make trouble, switch them off in the settings.",
+    ru: "Щёлкните ЛС или группу правой кнопкой: все пункты лежат в подменю **{:menu-pin-dms}**. Закреплённые ЛС стоят сверху, до 15 категорий с именем и цветом. Щелчок по заголовку сворачивает или раскрывает категорию. Закрытый ЛС возвращается, пока закреплён, а группа, из которой вы вышли, не возвращается. **{:menu-pin-dm-move-up}** и **{:menu-pin-dm-move-down}** меняют порядок внутри категории, а строка в окне категории ставит сначала новые сообщения. С настройкой **{:setting-muted-category}** заглушённые ЛС и группы лежат в свёрнутом разделе внизу. У пустой категории заголовка нет. Если заголовки мешают, их можно выключить в настройках.",
+    tr: "Bir DM'e veya gruba sağ tıkla: tüm satırlar tek bir **{:menu-pin-dms}** alt menüsündedir. Sabitlenen DM'ler, adı ve rengi olan en çok 15 kategoride üstte durur. Kategori başlığına tıklamak onu kapatır veya açar. Kapattığın DM sabitliyken geri gelir; ayrıldığın grup gelmez. **{:menu-pin-dm-move-up}** ve **{:menu-pin-dm-move-down}** kategori içindeki sırayı değiştirir; kategori penceresindeki bir satır ise en yeni mesajı öne alır. **{:setting-muted-category}** açıkken sessize alınan DM ve gruplar altta kapalı bir bölümde durur. Boş kategorinin başlığı olmaz. Başlıklar sorun çıkarırsa ayarlardan kapat.",
   },
   ReadAllNotificationsButton: {
     group: "servers",
@@ -51,9 +57,9 @@ export const SERVERS: Record<string, Help> = {
   },
   BetterFolders: {
     group: "servers", on: "YYN",
-    en: "Open a folder and its servers stand in a column of their own beside the server list. Close it and the column is gone. The settings can close the other folders when you open one, close all of them on Home, or open a server's folder when you go to the server. Restart Discord after a change. With HorizontalServerList on, the row shows the servers itself and there is no column.",
-    ru: "Откройте папку, и её серверы встанут в отдельную колонку рядом со списком серверов. Закройте, и колонка исчезнет. В настройках можно закрывать остальные папки при открытии одной, закрывать все на главной или открывать папку сервера при переходе на него. После изменений перезапустите Discord. Вместе с HorizontalServerList колонки нет: серверы показывает сам ряд.",
-    tr: "Bir klasörü aç, sunucuları sunucu listesinin yanında ayrı bir sütunda dursun. Kapatınca sütun gider. Ayarlarla bir klasör açınca diğerlerini, ana sayfada hepsini kapatabilir veya geçtiğin sunucunun klasörünü açabilirsin. Değişiklikten sonra Discord'u yeniden başlat. HorizontalServerList açıkken sütun olmaz, sunucuları sıra kendisi gösterir.",
+    en: "Open a folder and its servers stand in a column of their own beside the server list. Close it and the column is gone. The settings can close the other folders when you open one, close all of them on Home, or open a server's folder when you go to the server. Server list columns puts the server list itself in two or three columns side by side, an open folder's column right of them. Restart Discord after a change. With HorizontalServerList on, the row shows the servers itself and there is no column.",
+    ru: "Откройте папку, и её серверы встанут в отдельную колонку рядом со списком серверов. Закройте, и колонка исчезнет. В настройках можно закрывать остальные папки при открытии одной, закрывать все на главной или открывать папку сервера при переходе на него. «Колонки списка серверов» ставят сам список серверов в две или три колонки рядом, колонка открытой папки справа от них. После изменений перезапустите Discord. Вместе с HorizontalServerList колонки нет: серверы показывает сам ряд.",
+    tr: "Bir klasörü aç, sunucuları sunucu listesinin yanında ayrı bir sütunda dursun. Kapatınca sütun gider. Ayarlarla bir klasör açınca diğerlerini, ana sayfada hepsini kapatabilir veya geçtiğin sunucunun klasörünü açabilirsin. “Sunucu listesi sütunları” sunucu listesinin kendisini yan yana iki ya da üç sütuna koyar, açık klasörün sütunu onların sağında durur. Değişiklikten sonra Discord'u yeniden başlat. HorizontalServerList açıkken sütun olmaz, sunucuları sıra kendisi gösterir.",
   },
   QuickSwitcherFilter: {
     group: "servers", on: "YYN",
@@ -81,9 +87,9 @@ export const SERVERS: Record<string, Help> = {
   },
   PermissionFreeWill: {
     group: "servers",
-    en: "**{:pfw-menu}** in a channel's menu opens PhoeCord's own editor of its permissions, without Discord's checks that stop you. Switch the two settings off and it warns you before a risky save. Discord's own editor is not changed.",
-    ru: "**{:pfw-menu}** в меню канала открывает редактор прав PhoeCord, без проверок Discord, которые вас останавливают. Если выключить две настройки, перед рискованным сохранением будет предупреждение. Редактор самого Discord не меняется.",
-    tr: "Kanal menüsündeki **{:pfw-menu}** PhoeCord'un kendi izin düzenleyicisini, Discord'un seni durduran denetimleri olmadan açar. İki ayarı kapatırsan riskli kayıttan önce uyarır. Discord'un kendi düzenleyicisi değişmez.",
+    en: "**{:pfw-menu}** in a channel's menu opens PhoeCord's own editor of its permissions, without Discord's checks that stop you. Switch the two settings off and it warns you before a risky save. On Windows and Linux the same two settings also take the checks out of Discord's own permission editor, after a restart.",
+    ru: "**{:pfw-menu}** в меню канала открывает редактор прав PhoeCord, без проверок Discord, которые вас останавливают. Если выключить две настройки, перед рискованным сохранением будет предупреждение. На Windows и Linux те же две настройки убирают проверки и из редактора прав самого Discord, после перезапуска.",
+    tr: "Kanal menüsündeki **{:pfw-menu}** PhoeCord'un kendi izin düzenleyicisini, Discord'un seni durduran denetimleri olmadan açar. İki ayarı kapatırsan riskli kayıttan önce uyarır. Windows ve Linux'ta aynı iki ayar, yeniden başlattıktan sonra Discord'un kendi izin düzenleyicisindeki denetimleri de kaldırır.",
   },
   NoOnboardingDelay: {
     group: "servers",
@@ -105,9 +111,9 @@ export const SERVERS: Record<string, Help> = {
   },
   AccountPanelServerProfile: {
     group: "servers", on: "YNN",
-    en: "Right-click your name at the bottom left to open your profile for the open server; on Home it is your ordinary profile. A setting makes the left click do the same. It is not found on every Discord build.",
-    ru: "Правый клик по вашему имени слева внизу открывает ваш профиль для открытого сервера, а на «Домой» обычный. Настройка делает то же для левого клика. Есть не на каждой сборке Discord.",
-    tr: "Sol alttaki adına sağ tıklamak açık sunucudaki profilini açar; Ana Sayfa'da normal profilindir. Bir ayar sol tıklamayı da öyle yapar. Her Discord derlemesinde bulunmaz.",
+    en: "Right-click your name at the bottom left to open your profile for the open server; on Home it is your ordinary profile. A setting makes the left click do the same. It is not found on every Discord build. With that setting on, the right click opens your ordinary profile instead.",
+    ru: "Правый клик по вашему имени слева внизу открывает ваш профиль для открытого сервера, а на «Домой» обычный. Настройка делает то же для левого клика. Есть не на каждой сборке Discord. С этой настройкой правый клик открывает, наоборот, обычный профиль.",
+    tr: "Sol alttaki adına sağ tıklamak açık sunucudaki profilini açar; Ana Sayfa'da normal profilindir. Bir ayar sol tıklamayı da öyle yapar. Her Discord derlemesinde bulunmaz. Bu ayar açıkken sağ tık bunun yerine normal profilini açar.",
   },
   FriendInvites: {
     group: "servers",

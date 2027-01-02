@@ -112,6 +112,14 @@ fn undo(env: &Env, step: &Step, entries: &[Entry], sys: &dyn System) -> Result<O
         Step::DiscordOpenOnStartup { path } => {
             crate::discord_autostart::restore_setting(path).map(|()| Outcome::Removed)
         }
+        Step::DiscordShortcutRouted { path, .. } => {
+            let was = crate::discord_shortcuts::link_of(step).map(|(_, l)| l);
+            match was {
+                Some(was) => crate::discord_shortcuts::restore_one(env, sys, path, &was)
+                    .map(|()| Outcome::Removed),
+                None => Ok(Outcome::Removed),
+            }
+        }
         Step::LaunchAgent { plist, .. } => {
             // Unloading a plist that is already gone fails; that is not worth failing the step.
             if plist.exists() {
@@ -338,6 +346,7 @@ fn remove_own_ca_files(env: &Env, entries: &[Entry], report: &mut UninstallRepor
         phoecord_core::verbose::MARKER,
         "onboarded",
         crate::discord_autostart::OPT_OUT_FILE,
+        crate::discord_shortcuts::ON_FILE,
         // `phoecord-cli`: what a start without a window and `phoenix-update` print.
         "phoecord.log",
         "phoenix-update.log",
@@ -350,6 +359,10 @@ fn remove_own_ca_files(env: &Env, entries: &[Entry], report: &mut UninstallRepor
         if std::fs::remove_file(&path).is_ok() {
             report.removed.push(Step::File { path });
         }
+    }
+    // The copy's own keychain off the search list and closed before its folder goes (macOS).
+    if env.os == crate::system::Os::MacOs {
+        crate::mac_sign::forget(&env.data_dir.join(crate::mac_copy::COPY_DIR));
     }
     // Whole folders only PhoeCord writes to: downloads and unpacked builds of Discord waiting to be
     // installed, check results, and the re-signed copy of Discord on macOS (its account data is in
@@ -401,6 +414,28 @@ fn remove_loader_files(env: &Env, ended: bool, report: &mut UninstallReport) {
                 report.removed.push(Step::File { path });
             }
         }
+    }
+    // The signed plugin data bundle and the signature table written from it
+    // (docs/plugin-updates.md): PhoeCord's by definition, never logged.
+    let signatures = env.loader_dir.join("signatures");
+    for entry in std::fs::read_dir(&signatures)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name();
+        if name
+            .to_string_lossy()
+            .starts_with(phoecord_loader::signatures::DATA_PREFIX)
+            && remove_file_of(&entry.path(), ended)
+        {
+            report.removed.push(Step::File { path: entry.path() });
+        }
+    }
+    let _ = std::fs::remove_dir(&signatures);
+    let bundle = env.data_dir.join("signed");
+    if std::fs::remove_dir_all(&bundle).is_ok() {
+        report.removed.push(Step::Dir { path: bundle });
     }
     if env.loader_dir != env.data_dir && std::fs::remove_dir(&env.loader_dir).is_ok() {
         report.removed.push(Step::Dir {

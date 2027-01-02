@@ -1,0 +1,13 @@
+shc-name = لا وصول
+shc-kind-text = قناة نصية مخفية
+shc-kind-voice = قناة صوتية مخفية
+shc-kind-stage = قناة منصة مخفية
+shc-kind-announcement = قناة إعلانات مخفية
+shc-kind-forum = منتدى مخفي
+shc-kind-media = قناة وسائط مخفية
+shc-why = لا يمكنك الوصول إليها، لذا يخفي Discord اسمها ومحتواها.
+shc-category = الفئة: { $name }
+shc-category-none = بلا فئة
+shc-category-hidden = مخفية
+shc-created = تاريخ الإنشاء: { $date }
+setting-shc-voice-only = القنوات الصوتية وقنوات المنصة فقط

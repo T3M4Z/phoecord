@@ -8,7 +8,8 @@
 # The picture is the theme's own, "Moonlit Dusk" (2018), drawn by its author (the file they publish
 # with the theme names them as its creator). It is loaded from where the theme loads it, at 4000 x
 # 3000; PhoeCord does not ship it. Put any https link or a picture file here (next to the theme
-# file, or an absolute path) to use your own; delete [background] for none.
+# file, or an absolute path) to use your own; delete [background] for none. `color` lies under the
+# picture: it is what shows where the picture does not load (Imgur is blocked in some countries).
 #
 # Needs Discord's Dark appearance (Settings > Appearance).
 
@@ -16,6 +17,7 @@ name = "Discord+"
 
 [background]
 image = "https://i.imgur.com/3AiL3yN.png"
+color = "#170812"
 
 [colors]
 # The surfaces Phoenix fills the window with are see-through: every panel's own colour is an element

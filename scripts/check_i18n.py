@@ -9,6 +9,10 @@ Other translations (`pl`, `es`, `tr`, ...) may be partial: a missing message fal
 files must still have an English source, and every message they do have must exist in English
 with the same set of `{ $variables }`.
 
+Arabic (`ar`) has every message today, so a gap (a missing message, or a bundle with no `ar` file)
+is reported as a warning, which CI shows as an annotation. It does not fail the check: the app falls
+back to English.
+
 Plugin bundles (`crates/phoecord-plugins/i18n/<lang>/<plugin id>.ftl`, behind `Host::t`) get two
 more checks: a translated file without an `en` source is an error, and every bundle must be listed
 in `I18N` in `crates/phoecord-plugins/src/lib.rs`, or the plugin would never see its strings.
@@ -17,6 +21,7 @@ Usage: python -I scripts/check_i18n.py
 Exit code 1 and a list of problems when a check fails.
 """
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -96,6 +101,22 @@ def check_partial_translations(errors, warnings):
                 errors.append(f"{rel}: `{key}` uses {fmt(names)}, but English uses {fmt(en[key])}")
 
 
+def check_arabic(warnings):
+    """Warn about every English message with no Arabic one, one warning per file."""
+    for en_path in sorted(ROOT.glob("crates/*/i18n/en/*.ftl")):
+        ar_path = en_path.parent.parent / "ar" / en_path.name
+        rel = ar_path.relative_to(ROOT).as_posix()
+        en = parse(en_path.read_text(encoding="utf-8"))
+        ar = parse(ar_path.read_text(encoding="utf-8")) if ar_path.is_file() else {}
+        missing = [key for key in en if key not in ar]
+        if not missing:
+            continue
+        message = f"{rel}: no Arabic for {len(missing)} message(s): {', '.join(missing)}"
+        warnings.append(message)
+        if os.environ.get("GITHUB_ACTIONS"):
+            print(f"::warning title=Missing Arabic::{message}")
+
+
 def main():
     errors, warnings, checked = [], [], 0
     for en_path in sorted(ROOT.glob("crates/*/i18n/en/*.ftl")):
@@ -121,6 +142,7 @@ def main():
 
     check_partial_translations(errors, warnings)
     check_plugin_bundles(errors)
+    check_arabic(warnings)
 
     for w in warnings:
         print(f"warning: {w}")

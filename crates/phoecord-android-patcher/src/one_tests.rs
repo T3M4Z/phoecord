@@ -145,15 +145,22 @@ fn one(discord: &Discord, names: &[&str], way: Way) -> anyhow::Result<Vec<u8>> {
         .map(|name| &discord.apks.iter().find(|apk| apk.0 == *name).unwrap().1[..])
         .collect();
     let mut out = Vec::new();
-    merge(&mut apks, &tiny_elf(&["libc.so"]), way, &pair(), |part| {
-        match part {
-            Part::Copy { input, range } => {
-                out.extend(&inputs[input][range.start as usize..range.end as usize]);
+    merge(
+        &mut apks,
+        &tiny_elf(&["libc.so"]),
+        way,
+        &pair(),
+        None,
+        |part| {
+            match part {
+                Part::Copy { input, range } => {
+                    out.extend(&inputs[input][range.start as usize..range.end as usize]);
+                }
+                Part::Bytes(bytes) => out.extend(bytes),
             }
-            Part::Bytes(bytes) => out.extend(bytes),
-        }
-        Ok(())
-    })?;
+            Ok(())
+        },
+    )?;
     Ok(out)
 }
 
@@ -392,12 +399,19 @@ fn large_files_go_through_in_pieces() {
         })
         .collect();
     let mut largest = 0;
-    merge(&mut apks, &tiny_elf(&[]), Way::Beside, &pair(), |part| {
-        if let Part::Bytes(bytes) = part {
-            largest = largest.max(bytes.len());
-        }
-        Ok(())
-    })
+    merge(
+        &mut apks,
+        &tiny_elf(&[]),
+        Way::Beside,
+        &pair(),
+        None,
+        |part| {
+            if let Part::Bytes(bytes) = part {
+                largest = largest.max(bytes.len());
+            }
+            Ok(())
+        },
+    )
     .unwrap();
     assert!(
         *most.borrow() <= 2 << 20,

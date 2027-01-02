@@ -245,16 +245,23 @@ fn built_flags(ix: &Index<'_>, steps: &[Step]) -> Found<([isize; 2], isize)> {
     let [(item, len)] = items[..] else {
         return Err(format!("the avatar item is copied {} times", items.len()));
     };
+    // x86 stores the constants as they are; arm64 from a register it set to one.
+    let arm64 = ix.isa == crate::index::Isa::Aarch64;
+    let imm = |value: Value, at: usize| match value {
+        Value::Imm(value) => Some(value),
+        Value::Reg(_) if arm64 => crate::index::flow::imm_of(value, &regs[at]),
+        Value::Reg(_) => None,
+    };
     let mut zoom = steps
         .iter()
         .enumerate()
         .filter_map(|(at, step)| match step.op {
             Op::Store {
-                value: Value::Imm(1),
+                value,
                 base,
                 offset,
                 size: 4,
-            } => Some(frame(at, base)? + offset - item),
+            } if imm(value, at) == Some(1) => Some(frame(at, base)? + offset - item),
             _ => None,
         })
         .filter(|&offset| (0..len - 4).contains(&offset))
@@ -268,23 +275,36 @@ fn built_flags(ix: &Index<'_>, steps: &[Step]) -> Found<([isize; 2], isize)> {
     };
     // The register returned at the end holds the `ViewerStart`.
     let ret = ix.isa.ret();
-    let start = steps
-        .iter()
-        .rev()
-        .find_map(|step| match step.op {
-            Op::Move { dst, src } if dst == ret => Some(src),
-            _ => None,
-        })
-        .ok_or("the avatar builder returns no register")?;
+    // arm64 builds it where `x8` points, which it keeps in another register (Stable 2.0.102170).
+    let start = if arm64 {
+        let slot = ix.isa.sret();
+        steps
+            .iter()
+            .find_map(|step| match step.op {
+                Op::Move { dst, src } if src == slot => Some(dst),
+                _ => None,
+            })
+            .unwrap_or(slot)
+    } else {
+        steps
+            .iter()
+            .rev()
+            .find_map(|step| match step.op {
+                Op::Move { dst, src } if dst == ret => Some(src),
+                _ => None,
+            })
+            .ok_or("the avatar builder returns no register")?
+    };
     let mut hide = Vec::new();
-    for step in steps {
+    for (at, step) in steps.iter().enumerate() {
         if let Op::Store {
-            value: Value::Imm(value),
+            value,
             base,
             offset,
             size: size @ 1..=2,
         } = step.op
             && base == start
+            && let Some(value) = imm(value, at)
         {
             for byte in 0..size {
                 if value >> (8 * byte) & 0xFF == 1 {
@@ -316,6 +336,14 @@ fn names_avatar(ix: &Index<'_>, steps: &[Step]) -> bool {
         } if value == want && len == size => Some((base, offset)),
         _ => None,
     };
+    if ix.isa == crate::index::Isa::Aarch64 {
+        // arm64 sets a register to each part and stores it, with other steps between.
+        let stores = crate::locate::imm_stores(steps);
+        return copied
+            || stores.iter().any(|&(value, size, base, at)| {
+                value == AVAT && size == 4 && stores.contains(&(AR, 2, base, at + 4))
+            });
+    }
     copied
         || steps.windows(2).any(|pair| {
             let forwards = store(&pair[0], AVAT, 4).zip(store(&pair[1], AR, 2));

@@ -1,5 +1,5 @@
-//! GameActivityToggle: while on, your status does not show the game you are playing
-//! (Vencord: GameActivityToggle). From what is sent it strips the "Playing" activities alone: the
+//! GameActivityToggle: your status does not show the game you are playing
+//! (Vencord: GameActivityToggle), while the plugin is on and [`HIDE_GAME`] is not `false`. From what is sent it strips the "Playing" activities alone: the
 //! other types (Listening, Watching, Streaming, Competing, the custom status) stay, what other
 //! PhoeCord plugins add among them. Which of those the client itself still puts in while its own
 //! setting (below) is off is up to the client, and has not been checked.
@@ -7,18 +7,18 @@
 //! The client says who you are in two gateway frames, identify (`op 2`, `d.presence`) and
 //! presence update (`op 3`, `d`), see [`crate::presence`]. Both lose their `type 0` ("Playing")
 //! activities here. The proxy keeps the newest presence the client sent, as the client made it,
-//! and sends it again through the chain whenever the set of enabled plugins changes, so
-//! `phoecord toggle game_activity_toggle`, the settings page's switch, the controller button left
-//! of the account panel's mute button (the loader's `hooks::panel_buttons`, #1159; hidden by
-//! `showButton = false`) and the account panel's quick toggle (`[plugins.quick_toggles]`, task
-//! 2.3.17) hide the game, and show it again, at once.
+//! and sends it again through the chain whenever the set of enabled plugins or [`HIDE_GAME`]
+//! changes, so `phoecord toggle game_activity_toggle`, the settings page's switches, the account
+//! panel's quick toggle (`[plugins.quick_toggles]`, task 2.3.17) and the controller button left
+//! of the account panel's mute button (the loader's `hooks::panel_buttons`, #1159; there while
+//! the plugin is on, unless `showButton = false`) hide the game, and show it again, at once.
 //!
 //! The gateway never tells a client its own presence, so to your own client that alone changed
-//! nothing: it went on showing you the game. A switch of the plugin therefore also turns off
+//! nothing: it went on showing you the game. Hiding the game therefore also turns off
 //! Discord's own setting, as Vencord's button does ("Share my activity",
 //! `PreloadedUserSettings.status.show_current_game`), and the client follows it ([`sync`], called
 //! by the proxy, on a switch and after each `READY`). That setting covers every detected activity,
-//! not games alone. It is turned on again with the plugin's switch only if the plugin turned it off
+//! not games alone. It is turned on again when the game is shown again only if the plugin turned it off
 //! ([`KV_HID`]): someone who shares nothing anyway keeps it so.
 
 use crate::outside::{self, Toast, ToastKind};
@@ -28,6 +28,9 @@ use crate::volume_booster::{base64, proto};
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 
 pub const PLUGIN_ID: &str = "game_activity_toggle";
+/// The setting the account panel's button flips: whether the game is hidden now. On unless set
+/// to `false`, so switching the plugin on hides the game at once.
+pub const HIDE_GAME: &str = "hideGame";
 /// `StatusSettings.show_current_game`, a `BoolValue`; left out it is on.
 const SHOW_CURRENT_GAME: u64 = 3;
 /// The accounts whose setting this plugin turned off: this and the account's id.
@@ -94,15 +97,21 @@ fn set_sharing(host: &mut dyn Host, on: bool) -> Result<bool, String> {
     Err("the settings keep changing".into())
 }
 
-/// Brings Discord's setting in line with the plugin's switch, for the account of `host`. Called
-/// when the switch changed, also to off, which the plugin itself is not told, and after each
+/// [`HIDE_GAME`] as `host`, acting for this plugin, has it.
+fn hide_game(host: &dyn Host) -> bool {
+    host.setting(HIDE_GAME).and_then(|v| v.as_bool()) != Some(false)
+}
+
+/// Brings Discord's setting in line with the plugin's switch and [`HIDE_GAME`], for the account
+/// of `host`. Called when either changed, also to off, which the plugin itself is not told, and after each
 /// `READY`: the switch may have changed while the account was not connected. Calls have to come
 /// one at a time, each with a host that reads the switch as it is by then. A plugin that is off and
 /// hid nothing for the account makes no request.
 pub fn sync(host: &mut dyn Host) {
-    let (Some(me), Some(hide)) = (host.self_id(), host.plugin_enabled(PLUGIN_ID)) else {
+    let (Some(me), Some(on)) = (host.self_id(), host.plugin_enabled(PLUGIN_ID)) else {
         return;
     };
+    let hide = on && hide_game(host);
     let key = format!("{KV_HID}{me}");
     let hid = host.kv_get(&key).and_then(|v| v.as_bool()) == Some(true);
     if !hide && !hid {
@@ -141,7 +150,7 @@ impl GameActivityToggle {
                     PLUGIN_ID,
                     "GameActivityToggle",
                     env!("CARGO_PKG_VERSION"),
-                    "While on, your status doesn't show the game you're playing",
+                    "Hide the game you're playing from your status, switched by a button beside mute or the plugin's settings",
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("GameActivityToggle".into());
@@ -184,9 +193,9 @@ impl Plugin for GameActivityToggle {
         true
     }
 
-    fn on_event(&self, _host: &mut dyn Host, event: Event<'_>) -> Verdict {
+    fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         match event {
-            Event::Send { op, payload } if carries_presence(op) => {
+            Event::Send { op, payload } if carries_presence(op) && hide_game(host) => {
                 if strip_games(payload) {
                     Verdict::Changed
                 } else {
@@ -334,6 +343,40 @@ mod tests {
         h.plugins.insert(PLUGIN_ID.into(), false);
         sync(&mut h);
         assert_eq!(h.rest_calls.len(), calls + 1, "one read, no write");
+    }
+
+    #[test]
+    fn a_game_shown_by_the_button_stays_in_the_presence_and_in_discords_setting() {
+        use crate::testutil::Rec;
+        let chain = Chain::new(vec![Box::new(GameActivityToggle::new())]);
+        let mut h = Rec {
+            self_id: Some(5),
+            ..Rec::default()
+        };
+        h.settings.insert(HIDE_GAME.into(), Val::Bool(false));
+        let mut p = json(UPDATE);
+        assert_eq!(chain.send(&mut h, 3, &mut p), Outcome::Untouched);
+        assert_eq!(p, json(UPDATE));
+        // On, and showing: Discord's setting is not touched.
+        h.plugins.insert(PLUGIN_ID.into(), true);
+        sync(&mut h);
+        assert!(h.rest_calls.is_empty());
+
+        // Hidden, then shown by the button: the setting goes off and comes back.
+        let mut status = Vec::new();
+        proto::put_message(&mut status, 1, b"\x0a\x03dnd");
+        let hidden = with_sharing(&status, false).unwrap();
+        let mut h = h
+            .answer("GET", ROUTE, 200, &settings(&status))
+            .answer("PATCH", ROUTE, 200, "{}");
+        h.settings.insert(HIDE_GAME.into(), Val::Bool(true));
+        sync(&mut h);
+        let mut h = h.answer("GET", ROUTE, 200, &settings(&hidden));
+        h.settings.insert(HIDE_GAME.into(), Val::Bool(false));
+        sync(&mut h);
+        let body = h.rest_calls.last().unwrap().1.clone().unwrap();
+        let sent = message(&settings_of(Some(&body)).unwrap(), STATUS).unwrap();
+        assert_eq!(shares(&sent), Some(true));
     }
 
     #[test]

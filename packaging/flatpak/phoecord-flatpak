@@ -1,0 +1,15 @@
+#!/bin/sh
+# The Flatpak of PhoeCord carries the programs to the computer and runs them there, outside the
+# sandbox (`flatpak-spawn --host`): PhoeCord starts the user's own Discord with a library
+# preloaded, writes a systemd user service and menu entries, and trusts a certificate in the
+# user's stores. With no argument the PhoeCord window, with arguments the `phoecord` command.
+# `--unpack` only copies the files.
+set -eu
+# Inside the sandbox XDG_DATA_HOME is the app's own; HOST_XDG_DATA_HOME is the user's.
+dest="${HOST_XDG_DATA_HOME:-$HOME/.local/share}/phoecord/flatpak"
+/app/lib/phoecord/unpack.sh /app/lib/phoecord "$dest"
+case "${1:-}" in
+    --unpack) exit 0 ;;
+    "") exec flatpak-spawn --host "$dest/phoecord-installer" ;;
+    *) exec flatpak-spawn --host "$dest/phoecord" "$@" ;;
+esac

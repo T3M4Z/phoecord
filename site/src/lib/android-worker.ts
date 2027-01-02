@@ -6,7 +6,7 @@ export type Request =
   | { do: "load"; dir: string }
   | { do: "add"; file: Blob }
   | { do: "forget" }
-  | { do: "build"; loader: ArrayBuffer; key: Uint8Array<ArrayBuffer>; beside: boolean }
+  | { do: "build"; loader: ArrayBuffer; key: Uint8Array<ArrayBuffer>; beside: boolean; font?: Uint8Array; bold?: Uint8Array }
   | { do: "newKey" }
   | { do: "checkKey"; key: Uint8Array<ArrayBuffer> };
 
@@ -25,7 +25,15 @@ interface Discord {
   lacks(): string | undefined;
   splits(): string[];
   version(): number | undefined;
-  build(loader: Uint8Array, key: Uint8Array, beside: boolean, progress: (share: number) => void): Blob;
+  build(
+    loader: Uint8Array,
+    key: Uint8Array,
+    beside: boolean,
+    font: Uint8Array | undefined,
+    bold: Uint8Array | undefined,
+    progress: (share: number) => void,
+  ): Blob;
+  fontsReplaced(): number;
   free(): void;
   madeUp?(certificate: string): void;
 }
@@ -64,8 +72,10 @@ async function work(request: Request): Promise<unknown> {
       return { lacks: discord.lacks() ?? null, splits: discord.splits(), version: discord.version() ?? null } satisfies State;
     case "forget":
       return fresh();
-    case "build":
-      return discord.build(new Uint8Array(request.loader), request.key, request.beside, tell);
+    case "build": {
+      const apk = discord.build(new Uint8Array(request.loader), request.key, request.beside, request.font, request.bold, tell);
+      return { apk, fonts: discord.fontsReplaced() };
+    }
     case "newKey":
       return patcher.newKey();
     case "checkKey":

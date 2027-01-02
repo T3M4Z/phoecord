@@ -318,7 +318,7 @@ Source: `docs/phase-3/ai/ledger.md`, decisions: 21.
 
 ## Phase 4. Users' wishes
 
-Source: `docs/phase-4/ai/ledger.md`, decisions: 18.
+Source: `docs/phase-4/ai/ledger.md`, decisions: 20.
 
 - Ruling: Phase 4 holds everything picked on 2026-12-25 for 1.5.12, every task owned by Nanda; new tasks are made there (owner Nanda, 2026-12-25, "все что мы щас делаем включая QA делай в phase4 исполнитель везде Я" (translated: "everything we do now, the picked ideas included, goes to phase 4, I am the owner of all of it")) — why: Phase 3 is done but for two locator tasks — risk: none
 - Ruling: safe mode is on by default and must be easy to switch off (owner Nanda, 2026-12-25, "сделай так что ыб его легко можно было выключить" (translated: "make it easy to switch off")) — why: it protects from a crash loop — risk: a false alarm turns plugins off for one start
@@ -338,6 +338,8 @@ Source: `docs/phase-4/ai/ledger.md`, decisions: 18.
 - Ruling: the release .rpm gets an OpenPGP signature with a key of its own, kept in the repository's secrets and made by the owner (owner Nanda, 2026-12-28) - why: rpm 6 refuses unsigned packages, also for dnf install - risk: whoever gets the secret can sign a package that users who imported the key would trust
 - Ruling: StickerServerIcons, FixCodeblockGap and ValidReply are on by default from 1.6.13, on Android too where they exist; ValidUser stays off (owner Nanda, 2026-12-28, "да, включай эти три, ValidUser оставь выключенным" (translated: "yes, switch these three on, leave ValidUser off")) - why: they only repair mistakes of Discord's own - risk: they come on for everybody who never touched their switch, and ValidReply asks Discord for missing messages (at most 30 a minute)
 - Ruling: FontLoader replaces FontChanger, one plugin under Equicord's name, keeping selectedFont, applyOnCodeBlocks and monoFont (empty means the theme's or Discord's font); additive Host methods are fine outside the frozen WIT, with default bodies (owner Nanda, 2026-12-27, https://github.com/Nanda070/phoecord/issues/1521#issuecomment-8121551518) — why: installed/system fonts come later as an option of this same plugin, not a second plugin — risk: FontLoader needs network on search or apply, so the READY path only re-applies cached fonts
+- Ruling: PhoeCord gets its own profile banners, on by default for everybody like the badges: people ask in #banners, one yes of anybody of the team is enough, the bot posts each one in #banner-gallery (owner Nanda, 2026-12-29, "1. Да 2. Да ... сделать можно тоже как и с бэйджиком phoecord чтобы все видели" (translated: "1. Yes 2. Yes ... it can be done as with the phoecord badge, so that everybody sees it")) - why: people wait a long time for USRBG to take their banner - risk: we answer for the pictures we host, so somebody looks at each and a report button takes one down
+- Ruling: both lists live in the plugin USRBG, not in a new one; the list of USRBG stays off by default as a setting, and who had the plugin on keeps it (owner Nanda, 2026-12-29, "А если не переносить а добавить поддержку сразу двух. И наших и их баннеров" (translated: "And what if we do not move them but support both at once, ours and theirs") and "Ты новый плагин делаешь? Не легче старый применять?" (translated: "Are you making a new plugin? Is it not easier to use the old one?")) - why: one place for banners - risk: the plugin's name says USRBG while its first list is ours
 
 ## Phase 5. PhoeCord on Android
 

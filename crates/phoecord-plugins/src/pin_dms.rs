@@ -42,6 +42,15 @@
 //! last message is not known, so it sorts as an old DM until one comes; the loader still puts it
 //! with the pinned ones. Through the proxy's gateway path; not run on Phoenix (2.5.1).
 //!
+//! **Group chats (#1584).** A group is pinned like a DM: every pin is a channel, and the list,
+//! the headers and the categories only know channels. A group's menu names no user, so its click
+//! comes with the user id 0 and the group's channel. Which pins are groups is kept in
+//! [`KV_GROUPS`], since a group differs in one thing: one the account has left must not come
+//! back, so its pin goes away. Leaving is seen as the gateway's `CHANNEL_DELETE` of the group (the
+//! one of a DM only closes it: that pin stays). One left while PhoeCord was off is missing from
+//! `READY`, and Discord is then asked (`GET /channels/{id}`): only its "no" takes the pin away, so a
+//! list that came short loses none. A group another account of yours is still in stays pinned.
+//!
 //! **Several accounts.** Each pin belongs to the accounts that have the DM ([`KV_OWNERS`]): the
 //! ones whose `READY` or `CHANNEL_CREATE` held it, or whose menu pinned it. Only an owner gets a
 //! closed DM back; before 1.4.4 every account did, so one account's DMs appeared in another's
@@ -61,7 +70,7 @@ use phoecord_core::{
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const PLUGIN_ID: &str = "pin_dms";
 /// "Pin DMs › New category".
@@ -69,6 +78,18 @@ const MENU_NEW: &str = "pin_dm_new";
 /// "Pin DMs › <name>": this prefix and the category's index.
 const MENU_TO: &str = "pin_dm_to_";
 const MENU_UNPIN: &str = "unpin_dm";
+/// "Pin DMs › Move up" and "Move down": the DM inside its category.
+const MENU_MOVE_UP: &str = "pin_dm_move_up";
+const MENU_MOVE_DOWN: &str = "pin_dm_move_down";
+/// The id of the "Muted" section, which is drawn as a category but never stored as one.
+pub const MUTED_ID: &str = "\u{1}muted";
+/// The setting that puts muted DMs into a section of their own.
+pub const SETTING_MUTED: &str = "mutedCategory";
+/// The store's key of the muted DMs to show: `{name, channels}`, each channel with the second
+/// its mute ends (0: never). Empty while [`SETTING_MUTED`] is off.
+pub const KV_MUTED: &str = "muted";
+/// The store's key of whether the "Muted" section is open (closed at first).
+pub const KV_MUTED_OPEN: &str = "muted_open";
 pub const MENU_EDIT: &str = "edit_category";
 /// "Pin DMs › Edit categories": the list of all categories, empty ones too.
 const MENU_MANAGE: &str = "manage_categories";
@@ -96,6 +117,11 @@ pub const KV_SAVED: &str = "pinned_recipients";
 /// The store's key of whose each pinned DM is: a map of channel id to a map of account id to
 /// whether the account has that DM.
 pub const KV_OWNERS: &str = "owners";
+/// The store's key of the pinned channels that are group chats, a list of ids (strings).
+pub const KV_GROUPS: &str = "pinned_groups";
+/// Discord's channel types of a one-to-one DM and of a group chat.
+const ONE_TO_ONE: i64 = 1;
+const GROUP: i64 = 3;
 /// The timer that asks whose the closed pins of before are, how long after `READY` and between
 /// rounds, and how many are asked about in one (the host allows 5 requests in 5 s).
 const OWNERS_TAG: &str = "pin_dms_owners";
@@ -136,6 +162,8 @@ const SAVE: &str = "save";
 const UP: &str = "up";
 const DOWN: &str = "down";
 const DELETE: &str = "delete";
+/// The dialog's line that switches the category between pin order and newest message.
+const SORT: &str = "sort";
 const CANCEL: &str = "cancel";
 
 /// One line PinDMs adds to a DM's menu, or a click on a header that comes back as one.
@@ -147,6 +175,10 @@ pub enum Line {
     To(usize),
     /// "Pin DMs › Unpin DM".
     Unpin,
+    /// "Pin DMs › Move up": one place up inside its category.
+    MoveUp,
+    /// "Pin DMs › Move down".
+    MoveDown,
     /// "Pin DMs › Edit category": the dialog of the DM's category (Vencord's header menu).
     Edit,
     /// "Pin DMs › Edit categories": every category in a list, so one with no DM (no header, no
@@ -165,6 +197,8 @@ impl Line {
             Line::New => MENU_NEW.into(),
             Line::To(i) => format!("{MENU_TO}{i}"),
             Line::Unpin => MENU_UNPIN.into(),
+            Line::MoveUp => MENU_MOVE_UP.into(),
+            Line::MoveDown => MENU_MOVE_DOWN.into(),
             Line::Edit => MENU_EDIT.into(),
             Line::Manage => MENU_MANAGE.into(),
             Line::Collapse => MENU_COLLAPSE.into(),
@@ -177,6 +211,8 @@ impl Line {
         Some(match entry {
             MENU_NEW => Line::New,
             MENU_UNPIN => Line::Unpin,
+            MENU_MOVE_UP => Line::MoveUp,
+            MENU_MOVE_DOWN => Line::MoveDown,
             MENU_EDIT => Line::Edit,
             MENU_MANAGE => Line::Manage,
             MENU_COLLAPSE => Line::Collapse,
@@ -192,10 +228,16 @@ impl Line {
 /// The lines of a DM's menu, in order: Vencord's "Pin DMs" submenu. On a DM not pinned (or not
 /// known: the click looks it up), "New category" and one line per category, the first
 /// `categories` (at most [`MENU_CATEGORIES`]; the rest are reached by moving them up in the
-/// dialog); on a pinned one "Unpin DM" and "Edit category"; both end with "Edit categories".
+/// dialog); on a pinned one "Unpin DM", "Move up" and "Move down" where the DM can move inside
+/// its category, and "Edit category"; both end with "Edit categories".
 pub fn menu_lines(cats: &[Category], channel: Option<u64>, categories: usize) -> Vec<Line> {
-    if channel.is_some_and(|c| categories::is_pinned(cats, c)) {
-        return vec![Line::Unpin, Line::Edit, Line::Manage];
+    if let Some(c) = channel.filter(|&c| categories::is_pinned(cats, c)) {
+        let mut lines = vec![Line::Unpin];
+        let can = |step| categories::can_move_channel(cats, c, step, &|_| true);
+        lines.extend(can(-1).then_some(Line::MoveUp));
+        lines.extend(can(1).then_some(Line::MoveDown));
+        lines.extend([Line::Edit, Line::Manage]);
+        return lines;
     }
     let mut lines = vec![Line::New];
     lines.extend((0..cats.len().min(categories.min(MENU_CATEGORIES))).map(Line::To));
@@ -221,6 +263,8 @@ pub struct Header {
     /// `0xRRGGBB`.
     pub color: u32,
     pub collapsed: bool,
+    /// The "Muted" section: no dialog to open.
+    pub fixed: bool,
 }
 
 #[derive(Default)]
@@ -228,6 +272,42 @@ struct State {
     loaded: bool,
     cats: Vec<Category>,
     version: u64,
+    muted: Muted,
+    /// A "Move up" or "Move down" [`Pins::click_now`] applied, which the plugin must not apply a
+    /// second time where it shares this model.
+    moved: Option<(u64, Line)>,
+}
+
+/// The "Muted" section.
+#[derive(Default)]
+struct Muted {
+    name: String,
+    /// The DMs muted now, by id.
+    channels: Vec<u64>,
+    open: bool,
+    /// A click applied here the store may not show yet, and until when it wins.
+    held: Option<(bool, Instant)>,
+}
+
+/// The "Muted" section, where it has a DM that is not pinned.
+fn muted_section(state: &State) -> Option<Category> {
+    let channels: Vec<u64> = (state.muted.channels.iter().copied())
+        .filter(|&c| !categories::is_pinned(&state.cats, c))
+        .collect();
+    (!channels.is_empty()).then(|| {
+        let mut muted = Category::new(MUTED_ID, state.muted.name.clone());
+        muted.channels = channels;
+        muted.collapsed = !state.muted.open;
+        muted.recent = true;
+        muted
+    })
+}
+
+/// The categories with the "Muted" section at the end.
+fn sections_of(state: &State) -> Vec<Category> {
+    let mut out = state.cats.clone();
+    out.extend(muted_section(state));
+    out
 }
 
 /// The pinned DM channels, in their categories.
@@ -239,9 +319,9 @@ pub struct Pins {
     /// no channel. In the loader the read-only engine fills it, so the menu hook can tell which
     /// entry to show.
     dms: Mutex<HashMap<u64, Vec<Dm>>>,
-    /// The channels the DM list holds, as the list hook last saw it (`None`: not seen, every pin
-    /// counts as listed).
-    listed: Mutex<Option<HashSet<u64>>>,
+    /// The channels the DM list holds and their places in it, as the list hook last saw it
+    /// (`None`: not seen, every pin counts as listed).
+    listed: Mutex<Option<HashMap<u64, usize>>>,
     /// The categories as a click applied here left them ([`Pins::click_now`]), and until when a
     /// store read that does not show them yet is skipped ([`HOLD`]).
     hold: Mutex<Option<(Vec<Category>, Instant)>>,
@@ -287,6 +367,54 @@ impl Pins {
     /// The categories, in order.
     pub fn categories(&self) -> Vec<Category> {
         self.lock().cats.clone()
+    }
+
+    /// The categories as the DM list draws them: with the "Muted" section at the end.
+    pub fn sections(&self) -> Vec<Category> {
+        sections_of(&self.lock())
+    }
+
+    /// Every channel a section holds: the pinned ones and the muted section's.
+    pub fn placed(&self) -> Vec<u64> {
+        categories::flatten(&self.sections())
+    }
+
+    /// Takes the muted DMs as the plugin keeps them ([`KV_MUTED`]; those whose mute has ended
+    /// are left out) and whether their section is open ([`KV_MUTED_OPEN`]). `None` keeps what is
+    /// here.
+    pub fn refresh_muted(&self, muted: Option<Val>, open: Option<Val>) {
+        let mut state = self.lock();
+        let before = sections_of(&state);
+        if let Some(muted) = muted {
+            state.muted.name = muted.str_at(&["name"]).unwrap_or("Muted").to_string();
+            state.muted.channels = muted_now(&muted);
+        }
+        if let Some(open) = open.as_ref().and_then(Val::as_bool) {
+            let held = (state.muted.held)
+                .is_some_and(|(held, until)| held != open && Instant::now() < until);
+            if !held {
+                state.muted.held = None;
+                state.muted.open = open;
+            }
+        }
+        if sections_of(&state) != before {
+            state.version += 1;
+        }
+    }
+
+    /// Whether the "Muted" section is open.
+    pub fn muted_open(&self) -> bool {
+        self.lock().muted.open
+    }
+
+    /// Whether [`Pins::click_now`] applied this move already (asked once).
+    fn take_moved(&self, channel: u64, line: Line) -> bool {
+        let mut state = self.lock();
+        let applied = state.moved == Some((channel, line));
+        if applied {
+            state.moved = None;
+        }
+        applied
     }
 
     fn dms(&self) -> MutexGuard<'_, HashMap<u64, Vec<Dm>>> {
@@ -341,16 +469,41 @@ impl Pins {
     }
 
     /// Applies `line` to `channel` where that needs nothing but the categories: pin into a
-    /// category, unpin, collapse, open. "New category" and "Edit category" are the plugin's
+    /// category, unpin, move inside the category, collapse, open. "New category" and "Edit category" are the plugin's
     /// ([`PinDms`]): the one names the category in the user's language, the other opens a dialog.
     fn apply(&self, line: Line, channel: u64) -> bool {
+        if matches!(line, Line::Collapse | Line::Expand) && self.is_muted_row(channel) {
+            let open = line == Line::Expand;
+            let mut state = self.lock();
+            if state.muted.open == open {
+                return false;
+            }
+            state.muted.open = open;
+            state.version += 1;
+            return true;
+        }
+        let listed = self.listed();
+        let shown = |c: u64| listed.as_ref().is_none_or(|l| l.contains_key(&c));
         self.update(|cats| match line {
             Line::To(i) => categories::pin_to(cats, i, channel),
             Line::Unpin => categories::unpin(cats, channel),
+            Line::MoveUp => categories::move_channel(cats, channel, -1, &shown),
+            Line::MoveDown => categories::move_channel(cats, channel, 1, &shown),
             Line::Collapse => categories::set_collapsed(cats, channel, true),
             Line::Expand => categories::set_collapsed(cats, channel, false),
             Line::New | Line::Edit | Line::Manage => false,
         })
+    }
+
+    /// Whether `channel` is in the "Muted" section.
+    fn is_muted_row(&self, channel: u64) -> bool {
+        let state = self.lock();
+        state.muted.channels.contains(&channel) && !categories::is_pinned(&state.cats, channel)
+    }
+
+    /// [`Pins::listed`]'s guard. Taken before the state's where both are.
+    fn listed(&self) -> MutexGuard<'_, Option<HashMap<u64, usize>>> {
+        self.listed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A click in the user menu or on a header, applied in the loader at once so the list can be
@@ -370,8 +523,15 @@ impl Pins {
         let Some(channel) = channel.or_else(|| self.dm_of(user)) else {
             return false;
         };
+        let muted = self.is_muted_row(channel);
         let changed = guild.is_none() && self.apply(line, channel);
-        if changed {
+        if changed && muted && matches!(line, Line::Collapse | Line::Expand) {
+            let mut state = self.lock();
+            state.muted.held = Some((state.muted.open, Instant::now() + HOLD));
+        } else if changed {
+            if matches!(line, Line::MoveUp | Line::MoveDown) {
+                self.lock().moved = Some((channel, line));
+            }
             self.hold_until(Instant::now() + HOLD);
         }
         changed
@@ -392,7 +552,7 @@ impl Pins {
     pub fn dm_of(&self, user: u64) -> Option<u64> {
         let seen = self.dms().get(&user).cloned()?;
         let listed = self.listed.lock().unwrap_or_else(PoisonError::into_inner);
-        let shown = |dm: &&Dm| listed.as_ref().is_some_and(|l| l.contains(&dm.channel));
+        let shown = |dm: &&Dm| (listed.as_ref()).is_some_and(|l| l.contains_key(&dm.channel));
         (seen.iter().rev().find(shown))
             .or(seen.last())
             .map(|dm| dm.channel)
@@ -436,7 +596,15 @@ impl Pins {
             return false;
         };
         let channel = channel.or_else(|| self.dm_of(user));
-        guild.is_none() && menu_lines(&self.lock().cats, channel, categories).contains(&line)
+        let listed = self.listed();
+        let shown = |c: u64| listed.as_ref().is_none_or(|l| l.contains_key(&c));
+        let cats = &self.lock().cats;
+        let movable = match (line, channel) {
+            (Line::MoveUp, Some(c)) => categories::can_move_channel(cats, c, -1, &shown),
+            (Line::MoveDown, Some(c)) => categories::can_move_channel(cats, c, 1, &shown),
+            _ => true,
+        };
+        guild.is_none() && movable && menu_lines(cats, channel, categories).contains(&line)
     }
 
     /// The label entry `entry` shows, made from its translated label `base`: "Pin DMs ›" and
@@ -517,30 +685,34 @@ impl Pins {
         }
     }
 
-    /// The DM list's ids as the list hook was given them: which pinned DMs it holds, so a
-    /// category's header goes above the first of them.
+    /// The DM list's ids as the list hook was given them: which pinned DMs it holds and in which
+    /// order, so a category's header goes above the first of them.
     /// The other ids tell the shown account's DM with a user from another account's
     /// ([`Pins::dm_of`]).
     pub fn note_listed(&self, ids: &[u64]) {
-        let listed = ids.iter().copied().collect();
+        let listed = ids.iter().enumerate().map(|(at, &id)| (id, at)).collect();
         *self.listed.lock().unwrap_or_else(PoisonError::into_inner) = Some(listed);
     }
 
-    /// How the DM row of `channel` is drawn: `None` when it is not pinned. The header goes above
-    /// the first DM of the category the list holds; a collapsed category's DMs are hidden.
+    /// How the DM row of `channel` is drawn: `None` when no section has it. The header goes above
+    /// the first DM of the section the list shows; a collapsed one's DMs are hidden.
     pub fn row(&self, channel: u64) -> Option<Row> {
-        let listed = self.listed.lock().unwrap_or_else(PoisonError::into_inner);
+        let listed = self.listed();
         let state = self.lock();
-        let index = categories::category_of(&state.cats, channel)?;
-        let cat = &state.cats[index];
-        let first = cat
-            .channels
-            .iter()
-            .find(|c| listed.as_ref().is_none_or(|l| l.contains(c)));
-        let header = (first == Some(&channel)).then(|| Header {
+        let muted;
+        let (index, cat) = match categories::category_of(&state.cats, channel) {
+            Some(i) => (i, &state.cats[i]),
+            None => {
+                state.muted.channels.binary_search(&channel).ok()?;
+                muted = muted_section(&state)?;
+                (state.cats.len(), &muted)
+            }
+        };
+        let header = (first_listed(cat, listed.as_ref()) == Some(channel)).then(|| Header {
             name: cat.name.clone(),
             color: cat.color,
             collapsed: cat.collapsed,
+            fixed: cat.id == MUTED_ID,
         });
         Some(Row {
             index,
@@ -549,17 +721,67 @@ impl Pins {
         })
     }
 
-    /// The first listed DM of the category at `index`: what a click on its header names, since
+    /// The first listed DM of the section at `index`: what a click on its header names, since
     /// the click goes as a user-menu click of a channel.
     pub fn header_channel(&self, index: usize) -> Option<u64> {
-        let listed = self.listed.lock().unwrap_or_else(PoisonError::into_inner);
+        let listed = self.listed();
         let state = self.lock();
-        let cat = state.cats.get(index)?;
-        cat.channels
-            .iter()
-            .copied()
-            .find(|c| listed.as_ref().is_none_or(|l| l.contains(c)))
+        match state.cats.get(index) {
+            Some(cat) => first_listed(cat, listed.as_ref()),
+            None if index == state.cats.len() => {
+                first_listed(&muted_section(&state)?, listed.as_ref())
+            }
+            None => None,
+        }
     }
+}
+
+/// The first DM of `cat` the list shows ([`in_list_order`]).
+fn first_listed(cat: &Category, listed: Option<&HashMap<u64, usize>>) -> Option<u64> {
+    let mut channels = cat.channels.iter().copied();
+    match listed {
+        None => channels.next(),
+        Some(listed) if cat.recent => channels
+            .filter_map(|c| Some((listed.get(&c)?, c)))
+            .min()
+            .map(|(_, c)| c),
+        Some(listed) => channels.find(|c| listed.contains_key(c)),
+    }
+}
+
+/// The DMs of `cat` the list holds, in the order it shows them: pin order, or the client's own
+/// (newest message first) for a category sorted so. `listed` is each channel's place in the
+/// client's list.
+fn in_list_order(cat: &Category, listed: &HashMap<u64, usize>) -> Vec<u64> {
+    let mut out = cat.channels.clone();
+    out.retain(|c| listed.contains_key(c));
+    if cat.recent {
+        out.sort_by_key(|c| listed.get(c).copied());
+    }
+    out
+}
+
+/// The muted DMs of [`KV_MUTED`] whose mute still holds, by id.
+fn muted_now(value: &Val) -> Vec<u64> {
+    let now = unix_now();
+    let Some(Val::Map(items)) = value.get("channels") else {
+        return Vec::new();
+    };
+    let mut out: Vec<u64> = (items.iter())
+        .filter_map(|(k, until)| {
+            let id: u64 = k.as_str()?.parse().ok()?;
+            let until = until.as_i64().unwrap_or(0);
+            (until == 0 || until > now).then_some(id)
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 /// The categories the store and the setting hold: [`KV_CATEGORIES`] when it is a list, else the
@@ -582,47 +804,43 @@ pub fn shared_pins() -> Arc<Pins> {
     SHARED.get_or_init(Arc::default).clone()
 }
 
-/// The DM list's channels `ids` with the pinned ones first, in pin order; the others keep the
-/// client's order. A pinned channel the list does not hold is left out. `None` when nothing
-/// moves.
-pub fn order(ids: &[u64], pinned: &[u64]) -> Option<Vec<u64>> {
-    let first: Vec<u64> = pinned.iter().copied().filter(|p| ids.contains(p)).collect();
-    if first.is_empty() || ids.starts_with(&first) {
-        return None;
+/// The DM list with PinDMs' sections: the categories' DMs first, in pin order or newest first as
+/// each says, then the others in the client's order, then the "Muted" section's. A section's DMs
+/// the list does not hold are left out.
+///
+/// With `collapse` (headers drawn), the DMs of a collapsed section, all but the one its header is
+/// drawn on (its first, as [`Pins::row`] picks it), go to the very end of the list. The client
+/// gives every DM row the same height and indexes the list with its own row count, so a hidden
+/// row cannot be removed, only drawn empty: left in place it kept its height and the collapsed
+/// category showed as a gap (a user, 2026-12-13). At the end that space is below the last DM.
+/// `None` when nothing moves.
+pub fn arrange(ids: &[u64], cats: &[Category], collapse: bool) -> Option<Vec<u64>> {
+    let listed: HashMap<u64, usize> = ids.iter().enumerate().map(|(at, &id)| (id, at)).collect();
+    let (mut top, mut bottom, mut tails) = (Vec::new(), Vec::new(), Vec::new());
+    let mut taken = HashSet::new();
+    for cat in cats {
+        let mut channels = in_list_order(cat, &listed);
+        taken.extend(channels.iter().copied());
+        if collapse && cat.collapsed && channels.len() > 1 {
+            tails.extend(channels.split_off(1));
+        }
+        if cat.id == MUTED_ID {
+            bottom.extend(channels);
+        } else {
+            top.extend(channels);
+        }
     }
-    let mut out = first.clone();
-    out.extend(ids.iter().copied().filter(|id| !first.contains(id)));
-    Some(out)
-}
-
-/// The DM list's order with PinDMs' sections drawn ([`order`] first): the DMs of a collapsed
-/// category, all but the one its header is drawn on (its first listed DM, as [`Pins::row`]
-/// picks it), go to the end of the list. The client gives every DM row the same height and
-/// indexes the list with its own row count, so a hidden row cannot be removed, only drawn empty:
-/// left in place it kept its height and the collapsed category showed as a gap (a user, 2026-12-13).
-/// At the end that space is below the last DM. `None` when nothing moves.
-pub fn section_order(ids: &[u64], cats: &[Category]) -> Option<Vec<u64>> {
-    let out = order(ids, &categories::flatten(cats)).unwrap_or_else(|| ids.to_vec());
-    let tail: HashSet<u64> = cats
-        .iter()
-        .filter(|c| c.collapsed)
-        .flat_map(|c| {
-            c.channels
-                .iter()
-                .copied()
-                .filter(|ch| ids.contains(ch))
-                .skip(1)
-        })
-        .collect();
-    let (mut out, moved): (Vec<u64>, Vec<u64>) = out.into_iter().partition(|id| !tail.contains(id));
-    out.extend(moved);
-    (out != ids).then_some(out)
+    let mut out = top;
+    out.extend(ids.iter().copied().filter(|id| !taken.contains(id)));
+    out.extend(bottom);
+    out.extend(tails);
+    (out.len() == ids.len() && out != ids).then_some(out)
 }
 
 impl Pins {
-    /// [`section_order`] on the current categories.
+    /// [`arrange`] on the current sections, with collapsed ones folded.
     pub fn section_order(&self, ids: &[u64]) -> Option<Vec<u64>> {
-        section_order(ids, &self.lock().cats)
+        arrange(ids, &self.sections(), true)
     }
 }
 
@@ -652,7 +870,7 @@ fn ids_of(v: &Val) -> Vec<u64> {
 /// The one recipient of a one-to-one DM `channel`: from its `recipients`, else its
 /// `recipient_ids` looked up in `users` (`READY`'s), keeping only [`USER_FIELDS`].
 pub fn recipient(channel: &Val, users: &[Val]) -> Option<Val> {
-    if channel.get("type").and_then(Val::as_i64) != Some(1) {
+    if channel.get("type").and_then(Val::as_i64) != Some(ONE_TO_ONE) {
         return None;
     }
     let whole = channel
@@ -685,7 +903,7 @@ fn kept_fields(user: &Val) -> Val {
 pub fn channel_create(frame: &Val, channel: u64, user: &Val) -> Val {
     let mut d = Val::map();
     d.set("id", Val::Str(channel.to_string()));
-    d.set("type", Val::Int(1));
+    d.set("type", Val::Int(ONE_TO_ONE));
     d.set("flags", Val::Int(0));
     d.set("recipients", Val::List(vec![user.clone()]));
     let mut p = Val::map();
@@ -758,8 +976,16 @@ pub struct PinDms {
     users: Mutex<HashMap<Option<u64>, Vec<Val>>>,
     /// The pinned DMs' recipients, as the store keeps them; `None` until read.
     saved: Mutex<Option<HashMap<u64, Val>>>,
+    /// The group chats seen in this run.
+    groups: Mutex<HashSet<u64>>,
+    /// Each account's pinned groups its last `READY` lacked: Discord is asked whether it left them.
+    missing: Mutex<HashMap<u64, Vec<u64>>>,
     /// The category dialog that is open.
     dialog: Mutex<Option<Dialog>>,
+    /// The muted DMs and groups, each with the second its mute ends (0: never): from `READY`'s
+    /// `user_guild_settings` and `USER_GUILD_SETTINGS_UPDATE`, the entry of no server. `None`
+    /// until read.
+    mutes: Mutex<Option<HashMap<u64, i64>>>,
     /// Whether the store was checked for categories (and the flat pins of before written as
     /// one, when it had none).
     migrated: Mutex<bool>,
@@ -789,6 +1015,8 @@ impl PinDms {
         );
         m.menu.extend([
             user(Line::Unpin, "menu-unpin-dm").with_icon("PinUprightSlash"),
+            user(Line::MoveUp, "menu-pin-dm-move-up").with_icon("ArrowLargeUp"),
+            user(Line::MoveDown, "menu-pin-dm-move-down").with_icon("ArrowLargeDown"),
             user(Line::Edit, "menu-edit-category").with_icon("Wrench"),
             user(Line::Manage, "menu-manage-categories").with_icon("Wrench"),
             user(Line::Collapse, "menu-collapse-category").with_icon("EyeSlash"),
@@ -800,9 +1028,66 @@ impl PinDms {
             recipients: Mutex::new(HashMap::new()),
             users: Mutex::new(HashMap::new()),
             saved: Mutex::new(None),
+            groups: Mutex::new(HashSet::new()),
+            missing: Mutex::new(HashMap::new()),
             dialog: Mutex::new(None),
+            mutes: Mutex::new(None),
             migrated: Mutex::new(false),
         }
+    }
+
+    fn groups(&self) -> MutexGuard<'_, HashSet<u64>> {
+        self.groups.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn missing(&self) -> MutexGuard<'_, HashMap<u64, Vec<u64>>> {
+        self.missing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn note_group(&self, channel: u64) {
+        let mut groups = self.groups();
+        if groups.len() < MAX_DMS {
+            groups.insert(channel);
+        }
+    }
+
+    /// The pinned channels that are group chats: the ones seen in this run or kept in the store.
+    fn pinned_groups(&self, host: &dyn Host) -> Vec<u64> {
+        let kept = host.kv_get(KV_GROUPS).as_ref().map(ids_of);
+        let kept = kept.unwrap_or_default();
+        let seen = self.groups();
+        let mut pins = self.pins.pinned();
+        pins.retain(|c| seen.contains(c) || kept.contains(c));
+        pins
+    }
+
+    /// Keeps which pins are group chats; the store is written when that changed.
+    fn keep_groups(&self, host: &mut dyn Host) {
+        let now = self.pinned_groups(host);
+        let before = host.kv_get(KV_GROUPS).as_ref().map(ids_of);
+        if now != before.unwrap_or_default() {
+            let ids = now.iter().map(|id| Val::Str(id.to_string())).collect();
+            host.kv_set(KV_GROUPS, Val::List(ids));
+        }
+    }
+
+    /// `account` is no longer in the group chat `channel`: its pin goes away, unless another
+    /// account of yours is still in it.
+    fn left_group(&self, host: &mut dyn Host, account: Option<u64>, channel: u64) {
+        if !self.pins.is_pinned(channel) {
+            return;
+        }
+        self.note_group(channel);
+        self.note_owner(host, account, [(channel, false)]);
+        if owned(&owners(host), channel) {
+            self.keep_groups(host);
+            return;
+        }
+        self.pins.update(|cats| categories::unpin(cats, channel));
+        host.log(&format!(
+            "pin_dms: the group {channel} was left, its pin is gone"
+        ));
+        self.save(host);
     }
 
     fn note_recipient(&self, channel: u64, user: Val) {
@@ -903,12 +1188,15 @@ impl PinDms {
 
     /// Asks Discord, as the account signed in, about a few closed pins nobody is known to have. One
     /// it may read is its own and comes back as after `READY`; one it may not is another
-    /// account's and stays pinned for that one.
+    /// account's and stays pinned for that one. Then about its groups `READY` lacked: one it may
+    /// not read was left ([`PinDms::left_group`]).
     fn ask_owners(&self, host: &mut dyn Host) {
         let Some(account) = host.self_id() else {
             return;
         };
-        let asked = self.unowned(host, account);
+        let mut asked = self.unowned(host, account);
+        let missing = self.missing().get(&account).cloned().unwrap_or_default();
+        asked.extend(missing.iter().filter(|c| self.pins.is_pinned(**c)));
         for &channel in asked.iter().take(OWNERS_AT_ONCE) {
             match host.rest("GET", &format!("/channels/{channel}"), None) {
                 Ok(r) if r.status == 200 => {
@@ -918,6 +1206,9 @@ impl PinDms {
                         host.emit_dispatch(channel_create(&Val::Null, channel, &user));
                         self.note_recipient(channel, user);
                     }
+                }
+                Ok(r) if matches!(r.status, 403 | 404) && missing.contains(&channel) => {
+                    self.left_group(host, Some(account), channel);
                 }
                 Ok(r) if matches!(r.status, 403 | 404) => {
                     self.note_owner(host, Some(account), [(channel, false)]);
@@ -931,6 +1222,9 @@ impl PinDms {
                     return;
                 }
             }
+            if let Some(left) = self.missing().get_mut(&account) {
+                left.retain(|c| *c != channel);
+            }
         }
         self.keep_saved(host);
         if asked.len() > OWNERS_AT_ONCE {
@@ -938,10 +1232,17 @@ impl PinDms {
         }
     }
 
-    /// Remembers `channel` of `account` if it is a one-to-one DM.
+    /// Remembers `channel` of `account` if it is a one-to-one DM, and which are group chats.
     fn see_channel(&self, account: Option<u64>, channel: &Val) {
-        if channel.get("type").and_then(Val::as_i64) != Some(1) {
-            return;
+        match channel.get("type").and_then(Val::as_i64) {
+            Some(ONE_TO_ONE) => {}
+            Some(GROUP) => {
+                if let Some(id) = channel.id_at(&["id"]) {
+                    self.note_group(id);
+                }
+                return;
+            }
+            _ => return,
         }
         let other = recipient_ids(channel).first().copied();
         if let (Some(id), Some(user)) = (channel.id_at(&["id"]), other) {
@@ -978,7 +1279,14 @@ impl PinDms {
             open.len(),
             self.pins.dms().len()
         ));
+        if let Some(missing) = account.and_then(|a| self.missing().remove(&a)) {
+            let missing: Vec<u64> = (missing.into_iter())
+                .filter(|c| !open.contains(c))
+                .collect();
+            self.missing().extend(account.map(|a| (a, missing)));
+        }
         self.note_owner(host, account, open.into_iter().map(|id| (id, true)));
+        self.keep_groups(host);
         host.kv_set(KV_DMS, self.pins.dms_value());
         self.keep_saved(host);
     }
@@ -1022,6 +1330,19 @@ impl PinDms {
         let mut migrated = self.migrated.lock().unwrap_or_else(PoisonError::into_inner);
         if !*migrated {
             *migrated = true;
+            // The mutes of before: a `READY` that names only what changed keeps the rest.
+            if let Some(Val::Map(items)) = host
+                .kv_get(KV_MUTED)
+                .as_ref()
+                .and_then(|v| v.get("channels"))
+            {
+                let kept = (items.iter())
+                    .filter_map(|(k, v)| Some((k.as_str()?.parse().ok()?, v.as_i64()?)))
+                    .collect();
+                self.mutes().get_or_insert(kept);
+            }
+            self.pins
+                .refresh_muted(host.kv_get(KV_MUTED), host.kv_get(KV_MUTED_OPEN));
             let cats = self.pins.categories();
             if stored.is_none() && !cats.is_empty() {
                 host.log(&format!(
@@ -1045,7 +1366,67 @@ impl PinDms {
             .collect();
         host.kv_set(KV_PINNED, Val::List(flat));
         self.keep_saved(host);
+        self.keep_groups(host);
         self.note_owner(host, None, []);
+    }
+
+    fn mutes(&self) -> MutexGuard<'_, Option<HashMap<u64, i64>>> {
+        self.mutes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes the muted DMs of the entry of no server among `entries` (notification settings, one
+    /// per server). With `whole` (a `READY` with every entry) no such entry means none are muted.
+    fn learn_mutes<'a>(&self, entries: impl IntoIterator<Item = &'a Val>, whole: bool) {
+        let direct = entries
+            .into_iter()
+            .find(|e| e.get("channel_overrides").is_some() && e.id_at(&["guild_id"]).is_none());
+        let Some(overrides) = direct.and_then(|e| e.get("channel_overrides")) else {
+            if whole {
+                *self.mutes() = Some(HashMap::new());
+            }
+            return;
+        };
+        let muted = (overrides.as_list().iter())
+            .filter(|o| o.at(&["muted"]).and_then(Val::as_bool) == Some(true))
+            .filter_map(|o| {
+                let until = o.str_at(&["mute_config", "end_time"]);
+                let until = until.and_then(crate::friend_invites::iso_unix);
+                let until = until.unwrap_or(0);
+                Some((o.id_at(&["channel_id"])?, until))
+            })
+            .take(MAX_DMS)
+            .collect();
+        *self.mutes() = Some(muted);
+    }
+
+    /// Hands the muted DMs to the DM list ([`KV_MUTED`]): none while the setting is off. The
+    /// store is written when that changed. Nothing before the mutes are known.
+    fn publish_mutes(&self, host: &mut dyn Host) {
+        let on = host.setting(SETTING_MUTED).and_then(|v| v.as_bool()) == Some(true);
+        let mut mutes: Vec<(u64, i64)> = match self.mutes().as_ref() {
+            Some(m) if on => m.iter().map(|(&c, &until)| (c, until)).collect(),
+            Some(_) => Vec::new(),
+            None => return,
+        };
+        mutes.sort_unstable();
+        let kept = host.kv_get(KV_MUTED);
+        if kept.is_none() && mutes.is_empty() {
+            return;
+        }
+        let mut value = Val::map();
+        value.set("name", Val::Str(host.t("pin-dms-muted-category", &[])));
+        value.set(
+            "channels",
+            Val::Map(
+                (mutes.iter())
+                    .map(|&(c, until)| (Val::Str(c.to_string()), Val::Int(until)))
+                    .collect(),
+            ),
+        );
+        if kept.as_ref() != Some(&value) {
+            host.kv_set(KV_MUTED, value.clone());
+        }
+        self.pins.refresh_muted(Some(value), None);
     }
 
     fn dialog(&self) -> MutexGuard<'_, Option<Dialog>> {
@@ -1082,6 +1463,20 @@ impl PinDms {
                 picked,
             })
             .field(FIELD_COLOR, host.t("pin-dms-field-color", &[]))
+            .with(ModalItem::Entry {
+                action: SORT.into(),
+                label: host.t(
+                    if cat.recent {
+                        "pin-dms-sort-recent"
+                    } else {
+                        "pin-dms-sort-manual"
+                    },
+                    &[],
+                ),
+                color: None,
+                icon: None,
+                selected: cat.recent,
+            })
             .button(ModalButton::new(SAVE, host.t("pin-dms-save", &[])).tone(ButtonTone::Primary));
         if categories::can_move(&cats, index, -1) {
             modal = modal.button(ModalButton::new(UP, host.t("pin-dms-move-up", &[])).keep_open());
@@ -1168,6 +1563,16 @@ impl PinDms {
                     before != (cat.name.clone(), cat.color)
                 });
             }
+            SORT => {
+                self.pins.update(|cats| {
+                    let Some(i) = at(cats) else { return false };
+                    cats[i].recent = !cats[i].recent;
+                    true
+                });
+                self.save(host);
+                self.open_dialog(host, dialog);
+                return;
+            }
             UP | DOWN => {
                 let step = if action == UP { -1 } else { 1 };
                 self.pins.update(|cats| {
@@ -1215,6 +1620,10 @@ impl PinDms {
             host.notify(&title, &body);
             return;
         };
+        // A group's menu names no user (nor does a header, which only draws what is pinned).
+        if user == 0 && matches!(line, Line::New | Line::To(_)) {
+            self.note_group(channel);
+        }
         host.kv_set(KV_DMS, self.pins.dms_value());
         host.log(&format!("pin_dms: {} {channel}", line.entry()));
         match line {
@@ -1223,20 +1632,69 @@ impl PinDms {
                 let name = host.t("pin-dms-category-name", &[("n", &n)]);
                 self.pins
                     .update(|cats| categories::new_category(cats, channel, &name).is_some());
+                if self.full(host, channel) {
+                    return;
+                }
                 self.save(host);
                 self.note_owner(host, account, [(channel, true)]);
                 self.edit(host, channel, true);
             }
             Line::Edit => self.edit(host, channel, false),
             Line::Manage => self.manage(host),
+            // The "Muted" section opened or closed: it is no stored category.
+            Line::Collapse | Line::Expand if !self.pins.is_pinned(channel) => {
+                self.pins.apply(line, channel);
+                host.kv_set(KV_MUTED_OPEN, Val::Bool(line == Line::Expand));
+            }
+            // A move is not to be made twice: the loader that shares this model made it.
+            Line::MoveUp | Line::MoveDown if self.pins.take_moved(channel, line) => {
+                self.save(host);
+            }
+            Line::MoveUp | Line::MoveDown => {
+                let owners = owners(host);
+                let shown = |c: u64| match account.and_then(|a| owners.get(&c)?.get(&a)) {
+                    Some(&has) => has,
+                    None => !owned(&owners, c),
+                };
+                let step = if line == Line::MoveUp { -1 } else { 1 };
+                self.pins
+                    .update(|cats| categories::move_channel(cats, channel, step, &shown));
+                self.save(host);
+            }
             // Applied by the loader already where it shares this model: whatever it returns,
             // the store is written.
             _ => {
                 self.pins.apply(line, channel);
+                if matches!(line, Line::To(_)) && self.full(host, channel) {
+                    return;
+                }
                 self.save(host);
                 self.note_owner(host, account, [(channel, true)]);
             }
         }
+    }
+
+    /// Whether a click that pins left `channel` out because a limit is reached
+    /// ([`categories::MAX_PINNED`], [`categories::MAX_CATEGORIES`]); the user is told which.
+    fn full(&self, host: &mut dyn Host, channel: u64) -> bool {
+        let cats = self.pins.categories();
+        if categories::is_pinned(&cats, channel) {
+            return false;
+        }
+        let (key, n) = if categories::flatten(&cats).len() >= MAX_PINNED {
+            ("pin-dms-full", MAX_PINNED)
+        } else if cats.len() >= categories::MAX_CATEGORIES {
+            ("pin-dms-full-categories", categories::MAX_CATEGORIES)
+        } else {
+            return false;
+        };
+        host.log(&format!(
+            "pin_dms: {channel} not pinned: {n} is the most ({key})"
+        ));
+        let title = host.t("menu-pin-dms", &[]);
+        let body = host.t(key, &[("n", &n.to_string())]);
+        host.notify(&title, &body);
+        true
     }
 
     /// Opens the list of all categories: a button each (its dialog has Delete), so an empty
@@ -1312,7 +1770,12 @@ impl Plugin for PinDms {
             EventKind::Dispatch { name } => {
                 matches!(
                     *name,
-                    "READY" | "READY_SUPPLEMENTAL" | "CHANNEL_CREATE" | TIMER_EVENT
+                    "READY"
+                        | "READY_SUPPLEMENTAL"
+                        | "CHANNEL_CREATE"
+                        | "CHANNEL_DELETE"
+                        | "USER_GUILD_SETTINGS_UPDATE"
+                        | TIMER_EVENT
                 )
             }
             EventKind::Ui { name } => matches!(
@@ -1343,6 +1806,13 @@ impl Plugin for PinDms {
                 }
             } else if name == "READY" {
                 let account = data.id_at(&["user", "id"]).or_else(|| host.self_id());
+                // An array, or `{entries, partial}` with a versioned settings state.
+                if let Some(settings) = data.get("user_guild_settings") {
+                    let whole = settings.get("partial").and_then(Val::as_bool) != Some(true);
+                    let entries = settings.get("entries").unwrap_or(settings);
+                    self.learn_mutes(entries.as_list(), whole);
+                    self.publish_mutes(host);
+                }
                 let users = data.get("users").map(Val::as_list).unwrap_or_default();
                 let open = self.see_login(account, data, users);
                 let users = users.iter().map(kept_fields).collect();
@@ -1373,19 +1843,38 @@ impl Plugin for PinDms {
                 ));
                 host.kv_set(KV_DMS, self.pins.dms_value());
                 self.keep_saved(host);
-                if account.is_some_and(|a| !self.unowned(host, a).is_empty()) {
+                self.keep_groups(host);
+                let mut missing = self.pinned_groups(host);
+                missing.retain(|&c| account.is_some() && !open.contains(&c) && mine(c));
+                let mut ask = !missing.is_empty();
+                if let Some(a) = account {
+                    self.missing().insert(a, missing);
+                    ask |= !self.unowned(host, a).is_empty();
+                }
+                if ask {
                     // A read-only host has no timers, and nothing to bring back.
                     let _ = host.schedule_as_event(OWNERS_MS, OWNERS_TAG);
                 }
+            } else if name == "USER_GUILD_SETTINGS_UPDATE" {
+                self.learn_mutes([data], false);
+                self.publish_mutes(host);
             } else if name == "READY_SUPPLEMENTAL" {
                 self.ready_rest(host, data);
+            } else if name == "CHANNEL_DELETE" {
+                // A group's says it was left; a DM's only that it was closed.
+                if data.get("type").and_then(Val::as_i64) == Some(GROUP)
+                    && let Some(id) = data.id_at(&["id"])
+                {
+                    let account = host.self_id();
+                    self.left_group(host, account, id);
+                }
             } else {
                 let account = host.self_id();
                 self.see_channel(account, data);
                 if let Some(id) = data.id_at(&["id"]) {
                     self.note_owner(host, account, [(id, true)]);
                 }
-                if data.get("type").and_then(Val::as_i64) == Some(1) {
+                if data.get("type").and_then(Val::as_i64) == Some(ONE_TO_ONE) {
                     if let (Some(id), Some(user)) = (data.id_at(&["id"]), recipient(data, &[])) {
                         self.note_recipient(id, user);
                     }
@@ -1904,6 +2393,9 @@ mod tests {
     #[test]
     fn pinned_dms_go_first_in_pin_order_and_the_rest_keep_theirs() {
         let ids = [1, 2, 3, 4, 5];
+        let order = |ids: &[u64], pinned: &[u64]| {
+            arrange(ids, &categories::migrate(pinned.to_vec()), false)
+        };
         assert_eq!(order(&ids, &[4, 2]), Some(vec![4, 2, 1, 3, 5]));
         // A pin the list does not hold is left out; nothing to move gives `None`.
         assert_eq!(order(&ids, &[9, 3]), Some(vec![3, 1, 2, 4, 5]));
@@ -2386,7 +2878,8 @@ mod tests {
             Some(Header {
                 name: "B".into(),
                 color: 0x123456,
-                collapsed: true
+                collapsed: true,
+                fixed: false
             })
         );
         assert!(pins.row(21).unwrap().hidden);
@@ -2470,14 +2963,365 @@ mod tests {
         // Open categories: the plain pin order.
         a.collapsed = false;
         let open = vec![a, b];
-        assert_eq!(
-            section_order(&ids, &open),
-            order(&ids, &[10, 11, 12, 20, 21])
-        );
+        assert_eq!(section_order(&ids, &open), arrange(&ids, &open, false));
         // Nothing to move.
         assert_eq!(section_order(&[10, 11, 12, 20, 21, 1], &open), None);
         assert_eq!(section_order(&[1, 2], &cats), None);
         // A collapsed category with one listed DM keeps it in place under its header.
         assert_eq!(section_order(&[11, 20, 21, 1], &cats), None);
+    }
+
+    fn section_order(ids: &[u64], cats: &[Category]) -> Option<Vec<u64>> {
+        arrange(ids, cats, true)
+    }
+
+    #[test]
+    fn a_category_sorted_by_message_follows_the_clients_order() {
+        let pins = Pins::default();
+        pins.update(|c| {
+            let mut a = Category::new("1", "A");
+            a.channels = vec![10, 11, 12];
+            a.recent = true;
+            c.push(a);
+            true
+        });
+        let ids = [12, 5, 10, 11];
+        assert_eq!(pins.section_order(&ids), Some(vec![12, 10, 11, 5]));
+        pins.note_listed(&ids);
+        assert!(pins.row(12).unwrap().header.is_some(), "the newest one");
+        assert_eq!(pins.header_channel(0), Some(12));
+        // A new message in 11: the client lists it first.
+        let ids = [11, 12, 5, 10];
+        assert_eq!(pins.section_order(&ids), Some(vec![11, 12, 10, 5]));
+        pins.note_listed(&ids);
+        assert!(pins.row(11).unwrap().header.is_some());
+        assert!(pins.row(12).unwrap().header.is_none());
+    }
+
+    #[test]
+    fn the_menu_moves_a_dm_inside_its_category() {
+        let pins = Arc::new(Pins::default());
+        let p = PinDms::with_model(pins.clone());
+        let mut h = Rec::default();
+        click(&p, &mut h, NEW, None, Some(30));
+        click(&p, &mut h, TO0, None, Some(31));
+        assert!(!pins.shows(MENU_MOVE_UP, 0, None, Some(30)));
+        assert!(pins.shows(MENU_MOVE_DOWN, 0, None, Some(30)));
+        assert!(pins.shows(MENU_MOVE_UP, 0, None, Some(31)));
+        assert!(!pins.shows(MENU_MOVE_UP, 0, None, Some(99)), "not pinned");
+        click(&p, &mut h, MENU_MOVE_UP, None, Some(31));
+        assert_eq!(stored(&h)[0].channels, [31, 30]);
+        // In one process the loader applies the click first: the plugin does not move twice.
+        assert!(pins.click_now(MENU_MOVE_DOWN, 0, None, Some(31)));
+        click(&p, &mut h, MENU_MOVE_DOWN, None, Some(31));
+        assert_eq!(stored(&h)[0].channels, [30, 31]);
+        // The loader goes by the list on screen: 77 is another account's and is passed over.
+        click(&p, &mut h, TO0, None, Some(77));
+        click(&p, &mut h, TO0, None, Some(78));
+        let loader = Pins::default();
+        loader.refresh(h.kv_get(KV_CATEGORIES), None);
+        loader.note_listed(&[30, 31, 78]);
+        assert!(!loader.shows(MENU_MOVE_DOWN, 0, None, Some(78)), "the last");
+        assert!(loader.click_now(MENU_MOVE_UP, 0, None, Some(78)));
+        assert_eq!(loader.pinned(), [30, 78, 77, 31]);
+    }
+
+    #[test]
+    fn the_dialog_switches_a_category_to_newest_first() {
+        let (p, mut h) = dialog_open();
+        action(&p, &mut h, SORT);
+        assert!(stored(&h)[0].recent);
+        let selected = |h: &Rec| {
+            h.modals
+                .last()
+                .unwrap()
+                .body
+                .iter()
+                .any(|item| matches!(item, ModalItem::Entry { selected: true, .. }))
+        };
+        assert!(selected(&h), "drawn again, marked");
+        assert!(!p.pins.shows(MENU_MOVE_DOWN, 0, None, Some(10)));
+        action(&p, &mut h, SORT);
+        assert!(!stored(&h)[0].recent);
+        assert!(!selected(&h));
+    }
+
+    /// A `READY` with the DMs 10 (muted), 20 and 30, and `entries` of notification settings.
+    fn ready_muted(partial: bool, entries: &str) -> Val {
+        let mut r = ready(&[(10, 1), (20, 2), (30, 3)]);
+        r.get_mut("d").unwrap().set(
+            "user_guild_settings",
+            j(&format!(r#"{{"partial":{partial},"entries":{entries}}}"#)),
+        );
+        r
+    }
+
+    const MUTED_10: &str = r#"[{"guild_id":"5","channel_overrides":[{"channel_id":"55","muted":true}]},
+        {"guild_id":null,"channel_overrides":[{"channel_id":"10","muted":true},
+        {"channel_id":"20","muted":false},
+        {"channel_id":"30","muted":true,"mute_config":{"end_time":"2001-01-01T00:00:00+00:00"}}]}]"#;
+
+    #[test]
+    fn muted_dms_get_a_folded_section_at_the_bottom() {
+        let mut h = Rec::default().with(SETTING_MUTED, Val::Bool(true));
+        let pins = Arc::new(Pins::default());
+        let p = PinDms::with_model(pins.clone());
+        feed_ready(&p, &mut h, &mut ready_muted(false, MUTED_10));
+        // 30's mute has ended; 55 is a server's channel.
+        assert_eq!(pins.placed(), [10]);
+        assert_eq!(pins.section_order(&[10, 20, 30]), Some(vec![20, 30, 10]));
+        pins.note_listed(&[10, 20, 30]);
+        let row = pins.row(10).unwrap();
+        assert!(row.hidden, "closed at first");
+        let header = row.header.unwrap();
+        assert_eq!((header.name.as_str(), header.fixed), ("Muted", true));
+        assert!(!pins.shows(MENU_UNPIN, 0, None, Some(10)));
+        assert!(pins.shows(MENU_NEW, 0, None, Some(10)));
+        // Opened by a click on its header, and kept so.
+        assert!(pins.click_now(MENU_EXPAND, 0, None, Some(10)));
+        click(&p, &mut h, MENU_EXPAND, None, Some(10));
+        assert_eq!(h.kv_get(KV_MUTED_OPEN), Some(Val::Bool(true)));
+        assert!(!pins.row(10).unwrap().hidden);
+        // The loader's copy reads the same from the store.
+        let loader = Pins::default();
+        loader.refresh_muted(h.kv_get(KV_MUTED), h.kv_get(KV_MUTED_OPEN));
+        assert_eq!((loader.placed(), loader.muted_open()), (vec![10], true));
+        // A pinned DM stays in its category, muted or not.
+        click(&p, &mut h, NEW, None, Some(10));
+        assert_eq!(pins.sections().len(), 1);
+        click(&p, &mut h, MENU_UNPIN, None, Some(10));
+        // Unmuted: back among the others.
+        feed(
+            &p,
+            &mut h,
+            "USER_GUILD_SETTINGS_UPDATE",
+            r#"{"guild_id":null,"channel_overrides":[]}"#,
+        );
+        assert_eq!(pins.section_order(&[10, 20, 30]), None);
+        assert!(pins.row(10).is_none());
+        // A server's settings say nothing about DMs.
+        feed(
+            &p,
+            &mut h,
+            "USER_GUILD_SETTINGS_UPDATE",
+            r#"{"guild_id":null,"channel_overrides":[{"channel_id":"20","muted":true}]}"#,
+        );
+        feed(
+            &p,
+            &mut h,
+            "USER_GUILD_SETTINGS_UPDATE",
+            r#"{"guild_id":"5","channel_overrides":[]}"#,
+        );
+        assert_eq!(pins.placed(), [20]);
+    }
+
+    #[test]
+    fn a_partial_ready_keeps_the_mutes_and_the_switch_off_shows_none() {
+        let mut h = Rec::default().with(SETTING_MUTED, Val::Bool(true));
+        let p = PinDms::with_model(Arc::new(Pins::default()));
+        feed_ready(&p, &mut h, &mut ready_muted(false, MUTED_10));
+        // The next start: only what changed, which is no DM setting.
+        let pins = Arc::new(Pins::default());
+        let p = PinDms::with_model(pins.clone());
+        feed_ready(&p, &mut h, &mut ready_muted(true, "[]"));
+        assert_eq!(pins.placed(), [10]);
+        // A whole list without one: nothing is muted.
+        feed_ready(&p, &mut h, &mut ready_muted(false, "[]"));
+        assert!(pins.placed().is_empty());
+        let mut h = Rec::default();
+        let pins = Arc::new(Pins::default());
+        let p = PinDms::with_model(pins.clone());
+        feed_ready(&p, &mut h, &mut ready_muted(false, MUTED_10));
+        assert!(pins.placed().is_empty(), "off by default");
+        assert_eq!(h.kv_get(KV_MUTED), None);
+    }
+
+    /// One event of the gateway, as the account of `h`.
+    fn feed(p: &PinDms, h: &mut Rec, name: &'static str, d: &str) {
+        let mut payload = j(&format!(r#"{{"op":0,"s":2,"t":"{name}","d":{d}}}"#));
+        p.on_event(
+            h,
+            Event::Dispatch {
+                name,
+                payload: &mut payload,
+                extra: &mut Vec::new(),
+            },
+        );
+    }
+
+    fn tick(p: &PinDms, h: &mut Rec) {
+        let mut tick = Rec::timer_frame(OWNERS_TAG);
+        p.on_event(
+            h,
+            Event::Dispatch {
+                name: TIMER_EVENT,
+                payload: &mut tick,
+                extra: &mut Vec::new(),
+            },
+        );
+    }
+
+    /// A `READY` of `account` with the DM 10 and the group chats `groups`.
+    fn ready_with_groups(account: u64, groups: &[u64]) -> Val {
+        let mut r = ready_of(account, &[(10, 7)]);
+        let d = r.get_mut("d").unwrap();
+        let mut channels = d.get("private_channels").unwrap().as_list().to_vec();
+        channels.extend(groups.iter().map(|g| {
+            j(&format!(
+                r#"{{"id":"{g}","type":3,"recipient_ids":["7","8"]}}"#
+            ))
+        }));
+        d.set("private_channels", Val::List(channels));
+        r
+    }
+
+    /// A click in a group chat's menu, which names no user.
+    fn group_click(p: &PinDms, h: &mut Rec, entry: &str, group: u64) {
+        p.on_event(
+            h,
+            Event::Ui(UiEvent::UserMenuAction {
+                entry,
+                user_id: 0,
+                guild_id: None,
+                channel_id: Some(group),
+            }),
+        );
+    }
+
+    #[test]
+    fn a_pin_over_the_limit_says_so() {
+        let pins = Arc::new(Pins::default());
+        let p = PinDms::with_model(pins.clone());
+        let mut h = Rec::default();
+        let most = MAX_PINNED as u64;
+        for channel in 1..=most {
+            pins.update(|cats| match cats.is_empty() {
+                true => categories::new_category(cats, channel, "a").is_some(),
+                false => categories::pin_to(cats, 0, channel),
+            });
+        }
+        let full = h.t("pin-dms-full", &[("n", &most.to_string())]);
+        for entry in [TO0, NEW] {
+            h.notes.clear();
+            click(&p, &mut h, entry, None, Some(most + 1));
+            assert!(!pins.is_pinned(most + 1));
+            assert_eq!(h.notes.len(), 1, "told why");
+            assert_eq!(h.notes[0].1, full);
+        }
+        h.notes.clear();
+        click(&p, &mut h, MENU_UNPIN, None, Some(1));
+        click(&p, &mut h, TO0, None, Some(most + 1));
+        assert!(pins.is_pinned(most + 1), "room again");
+        assert!(h.notes.is_empty());
+    }
+
+    /// The DM 10 and the group 50 of account 1, in one category.
+    fn dm_and_group() -> (PinDms, Rec) {
+        let mut h = Rec {
+            self_id: Some(1),
+            ..Rec::default()
+        };
+        let p = PinDms::with_model(Arc::new(Pins::default()));
+        feed_ready(&p, &mut h, &mut ready_with_groups(1, &[50]));
+        click(&p, &mut h, NEW, None, Some(10));
+        group_click(&p, &mut h, TO0, 50);
+        assert_eq!(p.pins.pinned(), [10, 50]);
+        (p, h)
+    }
+
+    #[test]
+    fn a_group_chat_is_pinned_moved_and_unpinned_like_a_dm() {
+        let (p, mut h) = dm_and_group();
+        assert_eq!(stored(&h)[0].channels, [10, 50], "one category for both");
+        assert_eq!(h.kv_get(KV_GROUPS), Some(j(r#"["50"]"#)), "the DM is none");
+        assert!(h.kv_get(KV_SAVED).unwrap().get("50").is_none());
+        // Its row, its header and its menu are a DM's.
+        p.pins.note_listed(&[30, 50]);
+        let row = p.pins.row(50).unwrap();
+        assert!(row.header.is_some(), "the first listed one of its category");
+        assert_eq!(p.pins.header_channel(0), Some(50));
+        assert_eq!(p.pins.section_order(&[30, 50]), Some(vec![50, 30]));
+        assert!(p.pins.shows(MENU_UNPIN, 0, None, Some(50)));
+        assert!(!p.pins.shows(MENU_NEW, 0, None, Some(50)));
+        assert!(p.pins.shows(MENU_NEW, 0, None, Some(51)), "another group");
+        // Moved: out, then into a category of its own.
+        group_click(&p, &mut h, MENU_UNPIN, 50);
+        assert_eq!(p.pins.pinned(), [10]);
+        assert_eq!(h.kv_get(KV_GROUPS), Some(j("[]")));
+        group_click(&p, &mut h, NEW, 50);
+        let cats = stored(&h);
+        assert_eq!(
+            (&cats[0].channels[..], &cats[1].channels[..]),
+            (&[10][..], &[50][..])
+        );
+        assert_eq!(h.rest_calls.len(), 0, "no DM is looked up for a group");
+    }
+
+    #[test]
+    fn a_group_left_loses_its_pin_and_a_closed_dm_keeps_it() {
+        let (p, mut h) = dm_and_group();
+        feed(&p, &mut h, "CHANNEL_DELETE", r#"{"id":"10","type":1}"#);
+        assert_eq!(p.pins.pinned(), [10, 50], "a DM is only closed");
+        feed(&p, &mut h, "CHANNEL_DELETE", r#"{"id":"51","type":3}"#);
+        assert_eq!(p.pins.pinned(), [10, 50], "a group that is not pinned");
+        feed(&p, &mut h, "CHANNEL_DELETE", r#"{"id":"50","type":3}"#);
+        assert_eq!(p.pins.pinned(), [10]);
+        assert_eq!(stored(&h)[0].channels, [10]);
+        assert_eq!(h.kv_get(KV_GROUPS), Some(j("[]")));
+        assert!(h.kv_get(KV_OWNERS).unwrap().get("50").is_none());
+        // The next start brings the DM back, never the group.
+        let p = PinDms::with_model(Arc::new(Pins::default()));
+        let extra = feed_ready(&p, &mut h, &mut ready_of(1, &[]));
+        assert_eq!(brought(&extra), [10]);
+    }
+
+    #[test]
+    fn a_group_left_while_phoecord_was_off_loses_its_pin_once_discord_says_so() {
+        for (status, body, pinned) in [
+            (404, "{}", &[10][..]),
+            (403, "{}", &[10]),
+            (500, "{}", &[10, 50]),
+            (200, r#"{"id":"50","type":3}"#, &[10, 50]),
+        ] {
+            let (_, h) = dm_and_group();
+            let mut h = h.answer("GET", "/channels/50", status, body);
+            let p = PinDms::with_model(Arc::new(Pins::default()));
+            let extra = feed_ready(&p, &mut h, &mut ready_with_groups(1, &[]));
+            assert!(extra.is_empty(), "a group is never brought back");
+            assert_eq!(p.pins.pinned(), [10, 50], "a short list proves nothing");
+            assert_eq!(h.scheduled, [(OWNERS_MS, OWNERS_TAG.to_string())]);
+            tick(&p, &mut h);
+            assert_eq!(p.pins.pinned(), pinned, "status {status}");
+            assert!(h.dispatched.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_group_ready_supplemental_names_is_not_asked_about() {
+        let (_, mut h) = dm_and_group();
+        let p = PinDms::with_model(Arc::new(Pins::default()));
+        feed_ready(&p, &mut h, &mut ready_with_groups(1, &[]));
+        feed(
+            &p,
+            &mut h,
+            "READY_SUPPLEMENTAL",
+            r#"{"lazy_private_channels":[{"id":"50","type":3,"recipient_ids":["7"]}]}"#,
+        );
+        tick(&p, &mut h);
+        assert!(h.rest_calls.is_empty(), "{:?}", h.rest_calls);
+        assert_eq!(p.pins.pinned(), [10, 50]);
+    }
+
+    #[test]
+    fn a_group_another_account_is_still_in_stays_pinned() {
+        let (p, mut h) = dm_and_group();
+        h.self_id = Some(2);
+        feed_ready(&p, &mut h, &mut ready_with_groups(2, &[50]));
+        h.self_id = Some(1);
+        feed(&p, &mut h, "CHANNEL_DELETE", r#"{"id":"50","type":3}"#);
+        assert_eq!(p.pins.pinned(), [10, 50]);
+        h.self_id = Some(2);
+        feed(&p, &mut h, "CHANNEL_DELETE", r#"{"id":"50","type":3}"#);
+        assert_eq!(p.pins.pinned(), [10]);
     }
 }

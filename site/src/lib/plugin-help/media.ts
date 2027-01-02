@@ -57,9 +57,15 @@ export const MEDIA: Record<string, Help> = {
   },
   DirectFileDownload: {
     group: "media",
-    en: "**{:menu-download-attachments}** in a message's menu saves every attachment to your Downloads folder under its own name, never over a file that is there. With an upstream proxy set, the links open in the browser instead.",
-    ru: "**{:menu-download-attachments}** в меню сообщения сохраняет все вложения в папку «Загрузки» под их именами и никогда не затирает существующий файл. Если задан вышестоящий прокси, ссылки вместо этого открываются в браузере.",
-    tr: "Mesaj menüsündeki **{:menu-download-attachments}** tüm ekleri kendi adlarıyla İndirilenler klasörüne kaydeder, var olan bir dosyanın üzerine yazmaz. Üst proxy ayarlıysa bağlantılar bunun yerine tarayıcıda açılır.",
+    en: "**{:menu-download-attachments}** in a message's menu saves every attachment to your Downloads folder under its own name, never over a file that is there. On Windows, after a restart, Discord's own download button on a file saves it the same way instead of opening the browser, and so does a click on the file's link. Pictures and videos open as before (the media viewer's Save keeps them) unless you turn that on in the settings. With an upstream proxy set, the links open in the browser instead.",
+    ru: "**{:menu-download-attachments}** в меню сообщения сохраняет все вложения в папку «Загрузки» под их именами и никогда не затирает существующий файл. В Windows после перезапуска так же сохраняет файл и собственная кнопка скачивания Discord вместо открытия браузера, и нажатие на ссылку файла тоже. Картинки и видео открываются как раньше (их сохраняет кнопка сохранения в просмотрщике), пока вы не включите это в настройках. Если задан вышестоящий прокси, ссылки вместо этого открываются в браузере.",
+    tr: "Mesaj menüsündeki **{:menu-download-attachments}** tüm ekleri kendi adlarıyla İndirilenler klasörüne kaydeder, var olan bir dosyanın üzerine yazmaz. Windows'ta yeniden başlattıktan sonra Discord'un kendi indirme düğmesi de dosyayı tarayıcıda açmak yerine aynı şekilde kaydeder; dosyanın bağlantısına tıklamak da öyle. Resim ve videolar, ayarlardan açmadıkça eskisi gibi açılır (medya görüntüleyicisindeki kaydetme düğmesi onları zaten kaydeder). Üst proxy ayarlıysa bağlantılar bunun yerine tarayıcıda açılır.",
+  },
+  FileUpload: {
+    group: "media", on: "YYS",
+    en: "Press the cloud button in the chat bar and pick a file. A window shows its name, size and the host, and nothing is sent until you press **{:file-upload-yes}**. The link then goes into the message box, and you send it as any message. Pick the host in the settings: Litterbox takes up to 1 GB and keeps a file for 1 to 72 hours, Catbox takes up to 200 MB and keeps it. Anyone with the link can open the file, and it is not encrypted. Discord's own refusal of a large file does not start it yet.",
+    ru: "Нажмите кнопку с облаком в панели чата и выберите файл. Окно покажет имя, размер и сервис, и ничего не уйдёт, пока вы не нажмёте **{:file-upload-yes}**. Ссылка попадёт в поле сообщения, и вы отправите её как обычное сообщение. Сервис выбирается в настройках: Litterbox принимает до 1 ГБ и хранит файл от 1 до 72 часов, Catbox принимает до 200 МБ и хранит его. Открыть файл может любой, у кого есть ссылка, и он не шифруется. Сам отказ Discord принять большой файл загрузку пока не запускает.",
+    tr: "Sohbet çubuğundaki bulut düğmesine bas ve bir dosya seç. Bir pencere adını, boyutunu ve hizmeti gösterir; **{:file-upload-yes}** düğmesine basana kadar hiçbir şey gönderilmez. Bağlantı mesaj kutusuna gelir ve onu her mesaj gibi gönderirsin. Hizmeti ayarlardan seç: Litterbox 1 GB'a kadar alır ve dosyayı 1 ile 72 saat saklar, Catbox 200 MB'a kadar alır ve saklar. Bağlantıya sahip herkes dosyayı açabilir ve dosya şifrelenmez. Discord'un büyük dosyayı reddetmesi bunu henüz kendiliğinden başlatmaz.",
   },
   PdfPreview: {
     group: "media", on: "YNN",
@@ -93,9 +99,9 @@ export const MEDIA: Record<string, Help> = {
   },
   BetterGifAltText: {
     group: "media",
-    en: "A GIF file without a description gets one made from its file name, for screen readers. GIFs from Discord's GIF picker have none. There is nothing to set.",
-    ru: "GIF-файл без описания получает описание из имени файла, для программ чтения с экрана. У GIF из окна выбора Discord его нет. Настроек нет.",
-    tr: "Açıklaması olmayan GIF dosyası, ekran okuyucular için dosya adından bir açıklama alır. Discord'un GIF seçicisindeki GIF'lerde yoktur. Ayarı yok.",
+    en: "A GIF file without a description gets one made from its file name, for screen readers. A GIF from the GIF picker or a Tenor, GIPHY or Klipy link gets one made from the words in its address. There is nothing to set.",
+    ru: "GIF-файл без описания получает описание из имени файла, для программ чтения с экрана. GIF из окна выбора или по ссылке Tenor, GIPHY или Klipy получает описание из слов в адресе. Настроек нет.",
+    tr: "Açıklaması olmayan GIF dosyası, ekran okuyucular için dosya adından bir açıklama alır. GIF seçicisinden veya Tenor, GIPHY, Klipy bağlantısından gelen GIF, adresindeki sözcüklerden bir açıklama alır. Ayarı yok.",
   },
   AlwaysAnimate: {
     group: "media",

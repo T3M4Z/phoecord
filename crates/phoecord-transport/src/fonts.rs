@@ -884,7 +884,7 @@ mod tests {
 
         fn apply(&self, _: &str, _: FontUpdate) -> Result<(), String> {
             let _op = self.op.lock().unwrap();
-            if self.toggle.load(Ordering::Acquire) % 2 == 0 {
+            if self.toggle.load(Ordering::Acquire).is_multiple_of(2) {
                 return Err("font_loader is off".into());
             }
             self.events.lock().unwrap().push("apply".to_string());

@@ -46,8 +46,9 @@ const LISTS: &[(&str, &str)] = &[
     ("hide", "hide"),
     ("layers", "layers"),
 ];
-/// Tags with one `key = { ... }` table: a `[[setting]]` or `[[menu]]` of `plugin.toml`.
-const TABLES: &[(&str, &str)] = &[("setting", "key"), ("menu", "id")];
+/// Tags with one `key = { ... }` table: a `[[setting]]`, `[[menu]]` or `[[command]]` of
+/// `plugin.toml`.
+const TABLES: &[(&str, &str)] = &[("setting", "key"), ("menu", "id"), ("command", "name")];
 
 fn is_known(tag: &str) -> bool {
     TEXT.contains(&tag)
@@ -518,6 +519,16 @@ mod tests {
         };
         assert!(p.events.matches(&create));
         assert!(!p.events.matches(&EventKind::Dispatch { name: "READY" }));
+    }
+
+    #[test]
+    fn a_command_in_a_header() {
+        let p = parse(
+            "/**\n * @name P\n * @events ui:slash_command\n * @command hello = { description = \"Hi\" }\n */",
+        )
+        .unwrap();
+        assert_eq!(p.manifest.commands.len(), 1);
+        assert_eq!(p.manifest.commands[0].name, "hello");
     }
 
     #[test]

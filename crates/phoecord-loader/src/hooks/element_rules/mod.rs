@@ -23,6 +23,7 @@
 //! rest of the run: every hook passes its calls on and is taken out, the log says why, and the
 //! theme's colours apply as before.
 
+mod blur;
 pub mod fonts;
 pub mod layout;
 pub(crate) mod paint;
@@ -159,6 +160,8 @@ pub(crate) struct InEffect {
     pub mode: ThemeMode,
     /// What [`GENERATION`] was when these were published.
     pub generation: u64,
+    /// Whether a rule blurs a backdrop ([`blur`]).
+    pub blur: bool,
 }
 
 impl std::ops::Deref for InEffect {
@@ -240,7 +243,7 @@ pub fn start(log: &Logger, base: usize, image_len: usize) {
         names: path::Names::new(rules.ids.layout.names, image),
         rules,
     });
-    if ROW.load(Ordering::Acquire) {
+    if ROW.load(Ordering::Acquire) || LENS.load(Ordering::Acquire) {
         sync(None, log);
     }
     if let Some(theme) = PENDING
@@ -249,6 +252,16 @@ pub fn start(log: &Logger, base: usize, image_len: usize) {
         .take()
     {
         apply_elements(theme.0.as_ref(), theme.1.as_deref(), log);
+    }
+    // PhoeCord's own rules set before the engine started: a theme without rules (or one equal to
+    // the last) puts nothing in effect above, so they are put in here.
+    let own = OWN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(Option::is_some);
+    if own {
+        put_in_effect(log);
     }
 }
 
@@ -307,11 +320,22 @@ pub enum Owner {
     Bookmarks,
     /// What plugins hide ([`crate::hooks::plugin_parts`]).
     PluginParts,
+    /// The backgrounds cleared over a profile background
+    /// ([`crate::hooks::profile_background::RULES`]).
+    ProfileBackgrounds,
 }
 
 impl Owner {
-    const COUNT: usize = 3;
+    const COUNT: usize = 4;
 }
+
+/// The owners' names for the log, in [`Owner`]'s order.
+const OWNERS: [&str; Owner::COUNT] = [
+    "CollapsibleUI",
+    "bookmarks",
+    "plugin parts",
+    "profile backgrounds",
+];
 
 /// Puts `owner`'s rules over the theme's, whatever theme is or comes in effect, and takes
 /// them away with `None`: they are read after the theme's, so they win. While there are any, the
@@ -359,6 +383,17 @@ pub fn zoom() -> f32 {
 fn put_in_effect(log: &Logger) {
     let _putting = PUTTING.lock().unwrap_or_else(PoisonError::into_inner);
     let own = OWN.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let counts: Vec<String> = own
+        .iter()
+        .zip(OWNERS)
+        .filter_map(|(o, who)| o.as_ref().map(|o| format!("{who} {}", o.dark.rules.len())))
+        .collect();
+    if !counts.is_empty() {
+        log.log(&format!(
+            "element rules: PhoeCord's own in the set: {}",
+            counts.join(", ")
+        ));
+    }
     let elements = own
         .into_iter()
         .fold(theme_rules(), |under, own| match (under, own) {
@@ -383,11 +418,13 @@ fn put_in_effect(log: &Logger) {
     let published = elements.filter(|_| has_rules).map(|elements| {
         let rules = elements.dark.rules.len();
         log.log(&format!("element rules: {rules} rules in effect"));
+        // Phoenix's own light and dark switch is not read yet: the dark sheet applies.
+        let mode = ThemeMode::Dark;
         Arc::new(InEffect {
             elements: Arc::clone(elements),
-            // Phoenix's own light and dark switch is not read yet: the dark sheet applies.
-            mode: ThemeMode::Dark,
+            mode,
             generation: GENERATION.load(Ordering::Acquire) + 1,
+            blur: blur::wanted(elements.get(mode)),
         })
     });
     if published.is_none() {
@@ -414,6 +451,29 @@ pub(crate) fn want_row(log: &Logger) {
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
     sync(now, log);
+}
+
+/// Whether ImageZoom's lens needs the painted pictures ([`crate::lens_source`]), whatever the
+/// theme's rules need.
+static LENS: AtomicBool = AtomicBool::new(false);
+
+/// Keeps `paint_image` hooked from now on, for the lens: where the viewer draws its picture.
+/// Before [`start`] located it, it goes in as `start` does.
+#[cfg(windows)]
+pub(crate) fn want_lens(log: &Logger) {
+    if LENS.swap(true, Ordering::AcqRel) || FOUND.get().is_none() {
+        return;
+    }
+    let now = PUBLISHED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    sync(now, log);
+}
+
+/// Whether the lens looks at pictures as they are painted.
+pub(crate) fn lens_wanted() -> bool {
+    LENS.load(Ordering::Relaxed) && !IS_OFF.load(Ordering::Relaxed)
 }
 
 /// Whether the container layout's hook runs for the server list in a row.
@@ -504,6 +564,9 @@ fn wanted(sheet: Option<&Sheet>, found: &Found) -> Wanted {
         let turns = |paints: &phoecord_sigs::locate::paint::Paints| paints.clips.is_some();
         wanted.paints[paint::QUAD] |= found.rules.paints.as_ref().is_ok_and(turns);
     }
+    if LENS.load(Ordering::Acquire) {
+        wanted.paints[paint::IMAGE] |= found.rules.paints.is_ok();
+    }
     wanted
 }
 
@@ -536,7 +599,12 @@ fn wanted_for(sheet: Option<&Sheet>, paints: bool, nodes: bool, svg: bool) -> Wa
                     .iter()
                     .any(Option::is_some)),
         svg: svg && ending(Target::Svg),
-        paints: paint::ENDINGS.map(|target| paints && ending(target)),
+        paints: {
+            let mut wanted = paint::ENDINGS.map(|target| paints && ending(target));
+            // A backdrop blur is pushed around the box's quad as it is painted.
+            wanted[paint::QUAD] |= paints && blur::wanted(sheet);
+            wanted
+        },
     }
 }
 
@@ -729,6 +797,7 @@ mod tests {
         let elements = elements(css);
         let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
         let now = Arc::new(InEffect {
+            blur: blur::wanted(&elements.dark),
             elements: elements.clone(),
             mode: ThemeMode::Dark,
             generation,

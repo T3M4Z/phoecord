@@ -370,6 +370,9 @@ pub struct VoiceUserRow;
 #[derive(Debug, PartialEq, Eq)]
 pub struct UserPanel {
     pub wrap_rva: Option<u32>,
+    /// Where the render gives a UI node back (Canary 2.0.102293 on): the RVAs of its caller's
+    /// call making the element, and of the `into_any` it calls. Then there is no wrapper.
+    pub node: Option<(u32, u32)>,
 }
 /// The builder of a member list row (ForceOwnerCrown).
 #[derive(Debug, PartialEq, Eq)]
@@ -612,12 +615,14 @@ pub enum View {
     Avatar4,
     /// `features_ui::profile_banner::BaseUserProfileBanner`, a profile's or a popout's banner
     /// (P.1): a component like [`View::Avatar`], whose cell the closure gets through a pointer.
-    /// The client compiles up to four copies of the closure (four on Linux 2.0.101652); each is a
-    /// view of its own.
+    /// The client compiles up to six copies of the closure (four on Linux 2.0.101652, six on
+    /// macOS 2.0.102170); each is a view of its own.
     Banner,
     Banner2,
     Banner3,
     Banner4,
+    Banner5,
+    Banner6,
     /// The builder of a profile's roles section, the one function loading "Collapse Roles"
     /// (P.1): no view render, but its first arguments are a render's (`out`, then the
     /// `ProfileView`), and it writes the section's element to `out`. Stable 2.0.101321's takes 13
@@ -670,10 +675,14 @@ pub enum View {
     /// `discord_desktop_quests::nav::quest_bar_bounty::QuestBarBountyView`, the other form of
     /// that card (HideNitroClutter). Found structurally only.
     QuestBarBounty,
+    /// `discord_desktop_profile_view::full_profile::FullProfileView`, the full profile window
+    /// "View Full Profile" opens (USRBG's profile backgrounds read whose profile it is,
+    /// `hooks::full_profile_card`). Found structurally only.
+    FullProfile,
 }
 
 impl View {
-    pub const ALL: [View; 42] = [
+    pub const ALL: [View; 45] = [
         View::Composer,
         View::AccountPanel,
         View::MediaViewer,
@@ -701,6 +710,8 @@ impl View {
         View::Banner2,
         View::Banner3,
         View::Banner4,
+        View::Banner5,
+        View::Banner6,
         View::ProfileRoles,
         View::Typing,
         View::ComposerButtons,
@@ -716,6 +727,7 @@ impl View {
         View::VideoPlayer,
         View::QuestBar,
         View::QuestBarBounty,
+        View::FullProfile,
     ];
 
     /// The name of the signature that finds this view's render function.
@@ -748,6 +760,8 @@ impl View {
             View::Banner2 => "banner_render_2",
             View::Banner3 => "banner_render_3",
             View::Banner4 => "banner_render_4",
+            View::Banner5 => "banner_render_5",
+            View::Banner6 => "banner_render_6",
             View::ProfileRoles => "profile_roles_render",
             View::Typing => "typing_render",
             View::ComposerButtons => "composer_buttons_render",
@@ -763,6 +777,7 @@ impl View {
             View::VideoPlayer => "video_player_render",
             View::QuestBar => "quest_bar_render",
             View::QuestBarBounty => "quest_bar_bounty_render",
+            View::FullProfile => "full_profile_render",
         }
     }
 }
@@ -1269,6 +1284,12 @@ impl Scan<'_> {
             rva: self.rva(USER_PANEL_RENDER)?,
             target: UserPanel {
                 wrap_rva: self.rva(USER_PANEL_WRAP).ok(),
+                node: self
+                    .structural
+                    .and_then(|s| s.targets.user_panel_node.as_ref().ok())
+                    .and_then(|n| {
+                        Some((u32::try_from(n.call).ok()?, u32::try_from(n.into_any).ok()?))
+                    }),
             },
         })
     }
@@ -1626,6 +1647,23 @@ impl Scan<'_> {
             rva,
             target: VolumeLoad { site },
         })
+    }
+
+    /// Where a Mac build makes the volume menu's slider again when its volume changed elsewhere
+    /// (since Canary 2.0.102344): that slider's maximum, then the menu's own clamps of a user's
+    /// and a stream's volume. `None` on a build that does not.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn volume_menu_renewal(&self) -> Result<Option<[u32; 3]>, LocatorError> {
+        let [slider, user, stream] = [
+            "volume_menu_slider_renew",
+            "volume_menu_user_compare",
+            "volume_menu_stream_compare",
+        ]
+        .map(|name| self.located(name).map(|(rva, _)| rva));
+        match (slider, user, stream) {
+            (Err(_), Err(_), Err(_)) => Ok(None),
+            (slider, user, stream) => Ok(Some([slider?, user?, stream?])),
+        }
     }
 
     /// The load of the avatar crop slider's maximum ([`AvatarCropZoom`]).
@@ -2837,8 +2875,8 @@ mod view_tests {
         // The chat input's button row, the server tooltip and the chat's voice and video players are
         // found structurally only (2.0.x);
         // on 0.1.0.x the chat bar keeps its place over the whole composer. The avatar closure's twin exists only
-        // where the client compiles a second copy (Linux 2.0.101321), the banner's fourth only where
-        // it compiles four (Linux 2.0.101652).
+        // where the client compiles a second copy (Linux 2.0.101321), the banner's fourth to
+        // sixth only where it compiles that many (Linux 2.0.101652, macOS 2.0.102170).
         for view in View::ALL.into_iter().filter(|v| {
             !matches!(
                 v,
@@ -2854,11 +2892,14 @@ mod view_tests {
                     | View::Avatar3
                     | View::Avatar4
                     | View::Banner4
+                    | View::Banner5
+                    | View::Banner6
                     | View::GifPicker
                     | View::VoiceMessage
                     | View::VideoPlayer
                     | View::QuestBar
                     | View::QuestBarBounty
+                    | View::FullProfile
             )
         }) {
             assert!(
@@ -2991,6 +3032,42 @@ mod volume_tests {
         assert_eq!(locate(&text[..23], ""), refused);
         text[19] = 0xE9;
         assert_eq!(locate(&text, ""), refused);
+    }
+
+    #[test]
+    fn the_menus_renewed_slider_is_there_whole_or_not_at_all() {
+        let version = crate::version::ClientVersion {
+            file_version: Some("1".into()),
+            text_hash: "00".into(),
+            text_rva: 0x1000,
+            text_len: 0,
+        };
+        let renewal = |names: &[&str]| {
+            let mut table = String::from("[build.\"1\"]\nother = { aob = \"AA\" }\n");
+            for name in names {
+                table.push_str(&format!("{name} = {{ aob = \"11 22\" }}\n"));
+            }
+            let set = SignatureSet::parse(&table).unwrap();
+            let (_, sigs) = set.select(&version).unwrap();
+            Scan {
+                sigs,
+                text: &[0x11, 0x22],
+                text_rva: 0x1000,
+                image_len: 0x2000,
+                structural: None,
+                build: "",
+            }
+            .volume_menu_renewal()
+        };
+        let all = [
+            "volume_menu_slider_renew",
+            "volume_menu_user_compare",
+            "volume_menu_stream_compare",
+        ];
+        assert_eq!(renewal(&[]), Ok(None));
+        assert_eq!(renewal(&all), Ok(Some([0x1000; 3])));
+        // One of them missed: the slider would go back to 200 %, so none is raised.
+        assert_eq!(renewal(&all[..2]), Err(LocatorError::Missing(all[2])));
     }
 }
 

@@ -8,6 +8,8 @@ Needs Discord's Dark appearance; the theme's light half is not ported. Run live 
 
 "Moonlit Dusk" (2018) is the theme author's own drawing: the file they publish as the theme's default (`i.ibb.co/1yMXFFr/Moonlit-Dusk-2018.webp`) names PlusInsta as its creator and gives that title. No licence is written for the picture by itself. PhoeCord does not ship it: the theme links to it, as the original does. The link is the smaller copy the original's stylesheet names (`i.imgur.com/3AiL3yN.png`, 4000 x 3000), because the newer one is 8000 x 6000, about 190 MB once decoded. Imgur sees the request, and where Imgur is not reachable no picture shows. Change it in the theme file, or delete `[background]` for none.
 
+Under the picture lies the theme's own dark plum, `color = "#170812"` in `[background]` (the original has a single picture and no such colour). It is what shows where the picture does not load, so the panels, their gaps and their corners still read as the theme; with the picture there it is covered. An edited copy of the theme keeps its text: add the line to it by hand.
+
 ## The same
 
 | Discord+ | Here |

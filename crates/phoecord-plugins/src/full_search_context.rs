@@ -13,12 +13,13 @@
 //! in the server list ([`MenuKind::ServerList`]) lists them on the left; the one picked shows its
 //! author, time and text on the right, with the message menu's actions as lines: Copy Text, Copy
 //! Message Link, Copy Message ID, Copy Author ID (Vencord's addition), Copy Channel ID, Pin or
-//! Unpin Message, and Delete Message (a second click confirms). Copies go to the clipboard, else
-//! to a notification; pins and deletes are Discord's calls, which refuse without the permission.
+//! Unpin Message, Mark Unread and Delete Message (a second click confirms). A field with Send
+//! Reply, Add Reaction and, on your own messages, Save Edit does what the client's Reply, reaction
+//! picker and editor do. Copies go to the clipboard, else to a notification; everything else is
+//! Discord's call, which refuses without the permission. Each runs only on your click.
 //!
-//! Not ported: the menu on the client's own result (not located); the entries that need the
-//! client (Reply, Forward, Add Reaction, Mark Unread, Edit, Speak) and other plugins' message
-//! menu entries.
+//! Not ported: the menu on the client's own result (not located), Forward and Speak, and other
+//! plugins' message menu entries.
 
 use crate::jump_to_top::message_link;
 use crate::outside;
@@ -43,6 +44,14 @@ const COPY_CHANNEL: &str = "copy_channel_id";
 const PIN: &str = "pin";
 const UNPIN: &str = "unpin";
 const DELETE: &str = "delete";
+const UNREAD: &str = "unread";
+const REPLY: &str = "reply";
+const REACT: &str = "react";
+const EDIT: &str = "edit";
+/// The one field of Reply, Add Reaction and Edit.
+const FIELD: &str = "text";
+/// The most characters a message holds without Nitro.
+const MAX_MESSAGE: usize = 2000;
 
 /// The most results kept from a search (Discord's page is 25).
 pub const MAX_RESULTS: usize = 25;
@@ -143,6 +152,10 @@ struct Window {
     /// A delete asked for once: the next click deletes.
     confirm_delete: bool,
     note: Option<(String, bool)>,
+    /// What was typed in the field.
+    typed: String,
+    /// The account on screen, for Edit.
+    me: Option<u64>,
 }
 
 pub struct FullSearchContext {
@@ -187,6 +200,7 @@ impl FullSearchContext {
             host.notify(&title, &body);
             return;
         }
+        let me = host.self_id();
         self.show(
             host,
             Window {
@@ -194,6 +208,8 @@ impl FullSearchContext {
                 picked: 0,
                 confirm_delete: false,
                 note: None,
+                typed: String::new(),
+                me,
             },
         );
     }
@@ -227,6 +243,7 @@ impl FullSearchContext {
                 w.picked = i;
                 w.confirm_delete = false;
                 w.note = None;
+                w.typed.clear();
             }
         } else if let Some(hit) = w.hits.get(w.picked).cloned() {
             if action != DELETE {
@@ -255,6 +272,17 @@ fn run(host: &mut dyn Host, w: &mut Window, hit: &Hit, action: &str) -> Option<(
         }
     };
     match action {
+        UNREAD => {
+            // As the client's own Mark Unread: the channel is read up to the message before.
+            let route = format!("/channels/{}/messages/{}/ack", hit.channel, hit.id - 1);
+            let mut body = Val::map();
+            body.set("manual", Val::Bool(true));
+            body.set("mention_count", Val::Int(0));
+            let answer = host.rest("POST", &route, Some(&body)).map(|r| r.status);
+            outcome(host, answer, |host| host.t("fsc-unread-done", &[]))
+        }
+        REPLY | EDIT => send_text(host, w, hit, action),
+        REACT => react(host, w, hit),
         COPY_TEXT => copied(host, &hit.content),
         COPY_LINK => copied(host, &message_link(hit.guild, hit.channel, hit.id)),
         COPY_ID => copied(host, &hit.id.to_string()),
@@ -286,6 +314,87 @@ fn run(host: &mut dyn Host, w: &mut Window, hit: &Hit, action: &str) -> Option<(
         }
         _ => None,
     }
+}
+
+/// Sends the field's text as a reply to `hit`, or writes it over your own `hit`.
+fn send_text(
+    host: &mut dyn Host,
+    w: &mut Window,
+    hit: &Hit,
+    action: &str,
+) -> Option<(String, bool)> {
+    let text = w.typed.trim().to_string();
+    if text.is_empty() {
+        return Some((host.t("fsc-type-first", &[]), true));
+    }
+    if text.chars().count() > MAX_MESSAGE {
+        return Some((host.t("fsc-too-long", &[]), true));
+    }
+    let mut body = Val::map();
+    body.set("content", Val::Str(text.clone()));
+    let answer = if action == REPLY {
+        let mut reference = Val::map();
+        reference.set("channel_id", Val::Str(hit.channel.to_string()));
+        reference.set("message_id", Val::Str(hit.id.to_string()));
+        body.set("message_reference", reference);
+        let route = format!("/channels/{}/messages", hit.channel);
+        host.rest("POST", &route, Some(&body))
+    } else if w.me == Some(hit.author) {
+        let route = format!("/channels/{}/messages/{}", hit.channel, hit.id);
+        host.rest("PATCH", &route, Some(&body))
+    } else {
+        return None;
+    };
+    let answer = answer.map(|r| r.status);
+    outcome(host, answer, |host| {
+        w.typed.clear();
+        if action == EDIT {
+            for h in w.hits.iter_mut().filter(|h| h.id == hit.id) {
+                h.content.clone_from(&text);
+            }
+            host.t("fsc-edited", &[])
+        } else {
+            host.t("fsc-replied", &[])
+        }
+    })
+}
+
+/// The emoji of a reaction's address: `name:id` for a custom one (from `<:name:id>` or typed so),
+/// else the emoji itself, percent-encoded. `None` for text that is no single emoji.
+fn reaction(typed: &str) -> Option<String> {
+    let text = typed.trim();
+    let custom = text
+        .strip_prefix('<')
+        .and_then(|t| t.strip_suffix('>'))
+        .map_or(text, |t| t.trim_start_matches('a').trim_start_matches(':'));
+    if let Some((name, id)) = custom.split_once(':') {
+        let plain = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        let ok = !name.is_empty() && plain(name) && id.parse::<u64>().is_ok();
+        return ok.then(|| format!("{name}:{id}"));
+    }
+    // A word is not an emoji: emoji have no ASCII letters or spaces.
+    let emoji = !text.is_empty()
+        && text.chars().count() <= 16
+        && !text.is_ascii()
+        && !text
+            .chars()
+            .any(|c| c.is_ascii_alphabetic() || c.is_whitespace());
+    emoji.then(|| outside::encode_uri_component(text))
+}
+
+fn react(host: &mut dyn Host, w: &mut Window, hit: &Hit) -> Option<(String, bool)> {
+    let Some(emoji) = reaction(&w.typed) else {
+        return Some((host.t("fsc-not-emoji", &[]), true));
+    };
+    let route = format!(
+        "/channels/{}/messages/{}/reactions/{emoji}/@me",
+        hit.channel, hit.id
+    );
+    let answer = host_call(host, "PUT", &route);
+    outcome(host, answer, |host| {
+        w.typed.clear();
+        host.t("fsc-reacted", &[])
+    })
 }
 
 fn host_call(host: &mut dyn Host, method: &str, route: &str) -> Result<u16, String> {
@@ -373,6 +482,7 @@ fn render(host: &dyn Host, w: &Window) -> Modal {
         (COPY_AUTHOR, "fsc-copy-author-id", None),
         (COPY_CHANNEL, "fsc-copy-channel-id", None),
         (pin.0, pin.1, None),
+        (UNREAD, "fsc-unread", None),
         (DELETE, delete, Some(0xF23F43)),
     ];
     for (action, key, color) in lines {
@@ -383,6 +493,14 @@ fn render(host: &dyn Host, w: &Window) -> Modal {
             icon: None,
             selected: false,
         });
+    }
+    let send = |id: &str, key: &str| ModalButton::new(id, host.t(key, &[])).keep_open();
+    modal = modal
+        .field(FIELD, host.t("fsc-field", &[]))
+        .button(send(REPLY, "fsc-reply"))
+        .button(send(REACT, "fsc-react"));
+    if w.me == Some(hit.author) {
+        modal = modal.button(send(EDIT, "fsc-edit"));
     }
     modal.button(ModalButton::new(CLOSE, host.t("fsc-close", &[])).tone(ButtonTone::Corner))
 }
@@ -397,7 +515,7 @@ impl Plugin for FullSearchContext {
             EventKind::RestResponse { method, route } => search_of(method, route).is_some(),
             EventKind::Ui { name } => matches!(
                 *name,
-                "server_list_action" | "modal_action" | "modal_closed"
+                "server_list_action" | "modal_action" | "modal_field" | "modal_closed"
             ),
             _ => false,
         }
@@ -420,6 +538,15 @@ impl Plugin for FullSearchContext {
                 modal: WINDOW,
                 action,
             }) => self.act(host, action),
+            Event::Ui(UiEvent::ModalField {
+                modal: WINDOW,
+                field: FIELD,
+                value,
+            }) => {
+                if let Some(w) = self.window().as_mut() {
+                    value.clone_into(&mut w.typed);
+                }
+            }
             // "Replaced" is this plugin drawing the window again: it is still open.
             Event::Ui(UiEvent::ModalClosed {
                 modal: WINDOW,
@@ -488,6 +615,41 @@ mod tests {
     }
 
     #[test]
+    fn an_emoji_or_a_custom_one_is_a_reaction_and_a_word_is_not() {
+        assert_eq!(reaction("\u{1F44D}").as_deref(), Some("%F0%9F%91%8D"));
+        assert_eq!(reaction("<a:wave:123>").as_deref(), Some("wave:123"));
+        assert_eq!(reaction("<:ok:5>").as_deref(), Some("ok:5"));
+        assert_eq!(reaction("hello"), None);
+        assert_eq!(reaction("../x:1"), None);
+        assert_eq!(reaction(""), None);
+    }
+
+    #[test]
+    fn a_reply_and_mark_unread_call_discord_on_a_click() {
+        let p = FullSearchContext::new();
+        let mut h = host();
+        searched(&p, &mut h, "/guilds/9/messages/search");
+        open(&p, &mut h);
+        click(&p, &mut h, UNREAD);
+        assert_eq!(h.rest_calls[0].0, "POST /channels/20/messages/10/ack");
+        p.on_event(
+            &mut h,
+            Event::Ui(UiEvent::ModalField {
+                modal: WINDOW,
+                field: FIELD,
+                value: "hi",
+            }),
+        );
+        click(&p, &mut h, REPLY);
+        assert_eq!(h.rest_calls[1].0, "POST /channels/20/messages");
+        let body = h.rest_calls[1].1.as_ref().unwrap();
+        assert_eq!(
+            body.str_at(&["message_reference", "message_id"]),
+            Some("11")
+        );
+    }
+
+    #[test]
     fn search_routes_are_known_by_their_place() {
         assert_eq!(
             search_of("GET", "/guilds/9/messages/search?content=hi"),
@@ -544,6 +706,7 @@ mod tests {
                 "Copy Author ID",
                 "Copy Channel ID",
                 "Pin Message",
+                "Mark Unread",
                 "Delete Message"
             ]
         );

@@ -66,7 +66,28 @@ pub(super) fn list_with(
     extra: usize,
     local: &catalog::Local,
 ) -> Vec<Node> {
+    let config = installed(config, extra);
+    with_source(&config, extra, |src| plugins(state, src, true, local, &ui))
+}
+
+/// The page with `config` as it is, nothing turned on for the test.
+pub(super) fn as_saved(
+    state: &State,
+    config: &Config,
+    extra: usize,
+    local: &catalog::Local,
+) -> Vec<Node> {
     with_source(config, extra, |src| plugins(state, src, true, local, &ui))
+}
+
+/// `config` with every plugin it says nothing of turned on.
+pub(super) fn installed(config: &Config, extra: usize) -> Config {
+    let mut config = config.clone();
+    for m in manifests(extra) {
+        let table = config.plugins.entry(m.id).or_default();
+        table.entry(String::from("enabled")).or_insert(true.into());
+    }
+    config
 }
 
 /// Every text on the page, however deep.
@@ -129,7 +150,7 @@ pub(super) fn words(nodes: &[Node]) -> Vec<String> {
                     out.extend(row.buttons.iter().map(|b| b.label.clone()));
                 }
             }
-            Node::Swatches(_) => {}
+            Node::Swatches(_) | Node::Picture { .. } => {}
         }
     }
     out
@@ -274,8 +295,9 @@ fn the_plugin_list_is_one_list_of_equal_cards_two_to_a_row_and_filtered() {
             _ => None,
         })
         .collect();
-    assert_eq!(rows.len(), 16, "32 plugins, two to a row");
-    assert!(rows.iter().all(|r| r.len() == 2));
+    // The package under "Added by you", then the 31 built-ins, two to a row.
+    assert_eq!(rows.len(), 17);
+    assert_eq!(rows.iter().map(|r| r.len()).sum::<usize>(), 32);
     let tiles: Vec<&PluginTile> = rows
         .iter()
         .flat_map(|r| r.iter())
@@ -289,9 +311,16 @@ fn the_plugin_list_is_one_list_of_equal_cards_two_to_a_row_and_filtered() {
     assert_eq!(tiles[0].icon, CardIcon::Info);
     assert_eq!(tiles[1].icon, CardIcon::Settings);
     assert_eq!(tiles[1].open, Press::Cog("every_kind".into()));
-    assert_eq!(tiles[1].enable, Press::Enable("every_kind".into()));
+    assert_eq!(
+        tiles[1].enable,
+        Press::Turn {
+            plugin: "every_kind".into(),
+            on: false
+        }
+    );
 
-    state.press(&Press::Filter(Filter::On), true);
+    // Nothing is a favorite, so this filter leaves none.
+    state.press(&Press::Filter(Filter::Favorites), true);
     let on = list(&state, &config, 30);
     assert!(words(&on).contains(&"phoenix-settings-no-match".to_string()));
 }
@@ -323,7 +352,11 @@ fn the_search_text_filters_once_something_can_type_it() {
     let mut state = State::default();
     assert!(state.typed(&FieldId::Search, "every").is_none());
     let page = list(&state, &Config::default(), 0);
-    assert!(has(&page, &Press::Enable("every_kind".into())));
+    let turn_off = Press::Turn {
+        plugin: "every_kind".into(),
+        on: false,
+    };
+    assert!(has(&page, &turn_off));
     assert!(!has(&page, &Press::Enable("hello_wasm".into())));
 }
 
@@ -451,13 +484,16 @@ fn all_plugins_go_off_after_a_confirm_and_come_back_with_one_click() {
     let mut state = State::default();
     let mut config = Config::default();
     assert!(
-        !has(&list(&state, &config, 2), &Press::AskAllOff),
+        !has(
+            &as_saved(&state, &config, 2, &Default::default()),
+            &Press::AskAllOff
+        ),
         "none of these is on"
     );
     config.set_enabled("p00", true).unwrap();
     // The filter hides it; it goes off all the same.
     state.press(&Press::Filter(Filter::Off), true);
-    let page = list(&state, &config, 2);
+    let page = as_saved(&state, &config, 2, &Default::default());
     assert!(has(&page, &Press::AskAllOff) && !has(&page, &Press::BackOn));
     assert!(!has(
         &with_source(&config, 2, |src| plugins(
@@ -471,7 +507,7 @@ fn all_plugins_go_off_after_a_confirm_and_come_back_with_one_click() {
     ));
 
     assert!(state.press(&Press::AskAllOff, true).is_none(), "asks first");
-    let page = list(&state, &config, 2);
+    let page = as_saved(&state, &config, 2, &Default::default());
     assert_unique(&page);
     let modal = modal_of(&page).expect("confirm");
     assert_eq!(modal.title, "phoenix-plugins-all-off-title");
@@ -484,12 +520,12 @@ fn all_plugins_go_off_after_a_confirm_and_come_back_with_one_click() {
     ));
 
     config.turn_all_off(["p00", "p01"]).unwrap();
-    let page = list(&state, &config, 2);
+    let page = as_saved(&state, &config, 2, &Default::default());
     assert!(has(&page, &Press::BackOn) && !has(&page, &Press::AskAllOff));
     assert!(words(&page).contains(&"phoenix-plugins-back-on-about[count=1]".to_string()));
     // One turned on by hand meanwhile: both are there.
     config.set_enabled("p01", true).unwrap();
-    let page = list(&state, &config, 2);
+    let page = as_saved(&state, &config, 2, &Default::default());
     assert!(has(&page, &Press::BackOn) && has(&page, &Press::AskAllOff));
     assert_unique(&page);
     assert!(matches!(
@@ -538,20 +574,32 @@ fn the_tags_filter_picks_several_and_stays_open_while_picking() {
     };
     assert!(names(&state));
     state.press(&Press::TagMenu, true);
-    state.press(&Press::Tag(Layer::Network), true);
+    use crate::ui::plugins_page::Tag;
+    state.press(&Press::Tag(Tag::Layer(Layer::Network)), true);
     assert!(
         state.tags_open && names(&state),
         "every test plugin is a network one"
     );
-    state.press(&Press::Tag(Layer::Theme), true);
+    state.press(&Press::Tag(Tag::Layer(Layer::Theme)), true);
     assert!(!names(&state), "it has to have every picked tag");
-    state.press(&Press::Tag(Layer::Theme), true);
+    state.press(&Press::Tag(Tag::Layer(Layer::Theme)), true);
     assert!(names(&state));
     let open = |state: &State| {
         list(state, &config, 1)
             .iter()
             .any(|n| has_dropdown(n, true))
     };
+    // "All Tags" drops every picked one and keeps the list open.
+    state.press(&Press::Tag(Tag::FixesDiscord), true);
+    assert!(!names(&state));
+    state.press(&Press::AllTags, true);
+    assert!(state.tags_open && state.view.tags.is_empty() && names(&state));
+    let themes = Tag::Layer(Layer::Theme);
+    assert!(
+        crate::ui::plugins_page::TAGS
+            .iter()
+            .all(|(t, _)| *t != themes)
+    );
     // The dropdowns share a row: an open one is still found, so its list is faded in.
     assert!(open(&state), "tags");
     state.press(&Press::FilterMenu, true);
@@ -619,17 +667,13 @@ fn removing_a_package_asks_from_its_modal_and_no_goes_back_to_it() {
         name: "Hello".into(),
     };
     assert!(
-        !has(&list(&state, &Config::default(), 0), &ask),
-        "only in the modal"
+        has(&list(&state, &Config::default(), 0), &ask),
+        "on its card"
     );
     state.press(&Press::Cog("every_kind".into()), true);
     let builtin = list(&state, &Config::default(), 0);
-    assert!(
-        !builtin
-            .iter()
-            .any(|n| format!("{n:?}").contains("AskRemove")),
-        "built-in"
-    );
+    let modal = modal_of(&builtin).expect("its modal");
+    assert!(!format!("{modal:?}").contains("AskRemove"), "built-in");
     state.press(&Press::Cog("hello_wasm".into()), true);
     let page = list(&state, &Config::default(), 0);
     assert!(has(&modal_of(&page).unwrap().children, &ask));
@@ -826,7 +870,7 @@ fn the_animated_background_shows_its_settings_only_while_it_may_move() {
             choice,
             ..Settings::default()
         };
-        vec![backdrop_card(&View { settings, status }, &ui)]
+        vec![backdrop_card(&View { settings, status }, None, &ui)]
     };
     let off = card(Choice::Off, Status::Idle);
     for choice in Choice::all() {
@@ -836,7 +880,7 @@ fn the_animated_background_shows_its_settings_only_while_it_may_move() {
     let stars = card(Choice::Effect(Moving::Stars), Status::Failed);
     assert_unique(&stars);
     for edit in [Edit::Fps(-5), Edit::Panels(5), Edit::PauseUnfocused(false)] {
-        assert!(has(&stars, &Press::Backdrop(edit)), "{edit:?}");
+        assert!(has(&stars, &Press::Backdrop(edit.clone())), "{edit:?}");
     }
     assert!(words(&stars).iter().any(|w| w.contains("backdrop-failed")));
     // A theme with a picture has set its own panels.
@@ -844,9 +888,51 @@ fn the_animated_background_shows_its_settings_only_while_it_may_move() {
     assert!(!has(&theme, &Press::Backdrop(Edit::Panels(5))));
     let edit = Edit::Choice(Choice::Off);
     assert!(matches!(
-        State::default().press(&Press::Backdrop(edit), true),
+        State::default().press(&Press::Backdrop(edit.clone()), true),
         Some(Effect::Own(crate::ui::phoecord_page::Edit::Backdrop(e))) if e == edit
     ));
+}
+
+#[test]
+fn the_wallpaper_list_opens_looks_and_takes_a_video() {
+    use crate::backdrop::Status;
+    use crate::backdrop::settings::{Edit, Settings, View};
+    use crate::backdrop::wallpapers::{Found, Wallpaper};
+    let mut state = State::default();
+    state.enter(SectionPage::Themes);
+    assert!(matches!(
+        state.press(&Press::Wallpapers, true),
+        Some(Effect::Wallpapers)
+    ));
+    let view = View {
+        settings: Settings::default(),
+        status: Status::Idle,
+    };
+    let card = |state: &State| vec![backdrop_card(&view, state.wallpapers.as_ref(), &ui)];
+    let said = |state: &State, key: &str| words(&card(state)).iter().any(|w| w.contains(key));
+    assert!(has(&card(&state), &Press::BackdropPick));
+    assert!(said(&state, "wallpapers-looking"));
+    let item = |n: usize| Wallpaper {
+        id: n.to_string(),
+        title: format!("title {n}"),
+        video: format!("{n}.mp4").into(),
+        preview: None,
+        preview_url: Some(format!("http://127.0.0.1:1/phoecord/icons/we{n}.png")),
+    };
+    state.wallpapers.as_mut().unwrap().found = Some(Found {
+        items: (0..WALLPAPERS_PER_PAGE + 1).map(item).collect(),
+        steam: true,
+    });
+    let first = card(&state);
+    assert_unique(&first);
+    assert!(said(&state, "wallpapers-only"));
+    let take = |n: usize| Press::Backdrop(Edit::Video(format!("{n}.mp4").into()));
+    assert!(has(&first, &take(0)) && !has(&first, &take(WALLPAPERS_PER_PAGE)));
+    assert!(state.press(&Press::WallpapersPage(1), true).is_none());
+    let second = card(&state);
+    assert!(has(&second, &take(WALLPAPERS_PER_PAGE)) && !has(&second, &take(0)));
+    assert!(state.press(&Press::Wallpapers, true).is_none(), "closed");
+    assert!(state.wallpapers.is_none());
 }
 
 #[test]
@@ -1076,7 +1162,7 @@ fn a_windows_rows_and_dropdown_press_their_actions() {
     let nodes = plugin_window(
         &State::default(),
         "experiments",
-        "n",
+        "n".to_string(),
         Some(&window),
         false,
         &ui,
@@ -1171,7 +1257,7 @@ fn a_windows_list_lines_and_side_pane_are_on_its_page() {
     let nodes = plugin_window(
         &State::default(),
         "quest_master",
-        "n",
+        "n".to_string(),
         Some(&window),
         false,
         &ui,
@@ -1355,6 +1441,8 @@ fn text_replace_card_has_settings_cog_and_modal_renders_tester_and_sections() {
         "1.0.0",
         "Replace text",
     )];
+    cfg.set_enabled(phoecord_plugins::text_replace::PLUGIN_ID, true)
+        .unwrap();
     let src = Source {
         manifests: &manifests,
         packages: &[],
@@ -1439,4 +1527,111 @@ fn a_safe_start_has_its_card_on_the_pages_until_a_choice_is_made() {
         off,
         Some(Effect::Own(phoecord_page::Edit::SafeMode(false)))
     ));
+}
+
+#[test]
+fn the_one_page_lists_every_plugin_with_its_own_buttons() {
+    let mut config = Config::default();
+    config.set_enabled("p00", true).unwrap();
+    let state = State::default();
+    let page = as_saved(&state, &config, 2, &Default::default());
+    assert_unique(&page);
+    let turn = |plugin: &str, on| Press::Turn {
+        plugin: plugin.into(),
+        on,
+    };
+    // Built-ins say "Turn on" / "Turn off", on and off alike.
+    assert!(has(&page, &turn("p00", false)));
+    assert!(has(&page, &turn("p01", true)));
+    assert!(has(&page, &Press::Cog("p01".into())));
+    // A package has its switch and "Remove".
+    assert!(has(&page, &Press::Enable("hello_wasm".into())));
+    assert!(presses(&page).iter().any(|p| matches!(
+        p,
+        Press::AskRemove { id, .. } if id == "hello_wasm"
+    )));
+    let said = words(&page);
+    for key in ["gui-plugins-yours", "gui-plugins-builtin"] {
+        assert!(said.contains(&key.to_string()), "{key}");
+    }
+    let mut state = State::default();
+    assert!(matches!(
+        state.press(&turn("p01", true), true),
+        Some(Effect::Plugin(settings::Edit::Enable { on: true, .. }))
+    ));
+}
+
+#[test]
+fn the_filters_cut_the_one_list() {
+    use crate::ui::plugins_page::{Origin, Tag};
+    let mut config = Config::default();
+    config.set_enabled("p00", true).unwrap();
+    let mut state = State::default();
+    let on = |id: &str| Press::Turn {
+        plugin: id.into(),
+        on: false,
+    };
+    let off = |id: &str| Press::Turn {
+        plugin: id.into(),
+        on: true,
+    };
+    let package = Press::Enable("hello_wasm".into());
+    let draw = |state: &State| as_saved(state, &config, 2, &Default::default());
+    let mut page = |press: Press| {
+        state.press(&press, true);
+        draw(&state)
+    };
+    let only_on = page(Press::Filter(Filter::On));
+    assert!(has(&only_on, &on("p00")) && !has(&only_on, &off("p01")));
+    let only_off = page(Press::Filter(Filter::Off));
+    assert!(has(&only_off, &off("p01")) && !has(&only_off, &on("p00")));
+    let packages = page(Press::Filter(Filter::User));
+    assert!(has(&packages, &package) && !has(&packages, &off("p01")));
+    assert!(
+        words(&page(Press::Filter(Filter::Favorites)))
+            .contains(&"phoenix-settings-no-match".to_string())
+    );
+    page(Press::Filter(Filter::All));
+    let built_in = page(Press::Origin(Origin::BuiltIn));
+    assert!(has(&built_in, &on("p00")) && !has(&built_in, &package));
+    assert!(!words(&built_in).contains(&"gui-catalog-loading".to_string()));
+    let community = page(Press::Origin(Origin::Community));
+    assert!(has(&community, &package) && !has(&community, &on("p00")));
+    assert!(words(&community).contains(&"gui-catalog-loading".to_string()));
+    let fixes = page(Press::Tag(Tag::FixesDiscord));
+    assert!(!has(&fixes, &package));
+    assert!(words(&fixes).contains(&"phoenix-settings-no-match".to_string()));
+}
+
+#[test]
+fn an_open_filter_list_is_over_the_other_row() {
+    let config = Config::default();
+    let mut state = State::default();
+    let rows = |state: &State| {
+        list(state, &config, 1)
+            .iter()
+            .filter(|n| has_dropdown(n, false))
+            .map(|n| has_dropdown(n, true))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&state), [false, false]);
+    state.press(&Press::SourceMenu, true);
+    assert_eq!(rows(&state), [true, false]);
+    state.press(&Press::TagMenu, true);
+    assert_eq!(rows(&state), [false, true]);
+    state.press(&Press::FilterMenu, true);
+    assert_eq!(rows(&state), [true, false]);
+}
+
+#[test]
+fn escape_closes_an_open_filter_list_and_nothing_else() {
+    let mut state = State::default();
+    assert!(!state.dropdown_open());
+    for toggle in [Press::FilterMenu, Press::SourceMenu, Press::TagMenu] {
+        state.press(&toggle, true);
+        assert!(state.dropdown_open() && !state.modal_open(), "{toggle:?}");
+        assert!(state.escape(), "{toggle:?}: the list takes the Escape");
+        assert!(!state.dropdown_open(), "{toggle:?}");
+        assert!(!state.escape(), "{toggle:?}: the next one is Discord's");
+    }
 }

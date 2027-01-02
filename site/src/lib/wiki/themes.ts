@@ -67,9 +67,9 @@ export const PAGE: TPage = {
         ] },
         { ul: [
           [
-            "**From a CSS theme only the colours come over** (its colour variables). Layout, fonts and pictures belong to the web Discord and have nothing to act on here.",
-            "**Из темы CSS переходят только цвета** (её цветовые переменные). Расположение, шрифты и картинки сделаны для веб-версии Discord, здесь им не на что действовать.",
-            "**Bir CSS temasından yalnızca renkler gelir** (renk değişkenleri). Yerleşim, yazı tipleri ve resimler web Discord'u içindir, burada etki edecekleri bir şey yoktur.",
+            "**From a CSS theme the colours come over**, and its rules on Discord's main parts (server list, channel list, chat, message box, user panel, member list and a few more): backgrounds, text colours, borders, rounded corners, hiding. Other selectors, layout, fonts and pictures belong to the web Discord and have nothing to act on here; the new theme file lists them at its top.",
+            "**Из темы CSS переходят цвета** и правила для основных частей Discord (список серверов, список каналов, чат, поле ввода, панель пользователя, список участников и ещё несколько): фоны, цвет текста, рамки, скругления, скрытие. Остальные селекторы, расположение, шрифты и картинки сделаны для веб-версии Discord, здесь им не на что действовать; новый файл темы перечисляет их в начале.",
+            "**Bir CSS temasından renkler gelir**, ayrıca Discord'un ana bölümlerine ait kurallar (sunucu listesi, kanal listesi, sohbet, mesaj kutusu, kullanıcı paneli, üye listesi ve birkaçı daha): arka planlar, metin rengi, kenarlıklar, yuvarlak köşeler, gizleme. Diğer seçiciler, yerleşim, yazı tipleri ve resimler web Discord'u içindir; yeni tema dosyası bunları başında listeler.",
           ],
           [
             "**Updates:** **{phoenix-themes-linked-check}** fetches the theme again. It updates by itself, once a day, only if you switch that on. A theme you edited is never overwritten by itself.",
@@ -173,9 +173,29 @@ export const PAGE: TPage = {
             "**{phoenix-themes-backdrop-title}** (Windows): temanın renklerinde **{phoenix-themes-backdrop-gradient}**, **{phoenix-themes-backdrop-waves}**, **{phoenix-themes-backdrop-stars}** veya **{phoenix-themes-backdrop-aurora}** ya da temadan hareketli bir GIF, WebP veya APNG dosyası. Sayfada saniyedeki en çok kare (10 ile 60 arası, başta 30) ve panellerin doluluğu (başta %65) ayarlanır. Discord'un Nitro renk teması onu örter: Discord'un kendi Koyu veya Açık temasını seç.",
           ],
           [
+            "**A video of your own** (Windows): **{phoenix-themes-backdrop-video}** picks an MP4, WebM or MOV file on your PC, up to 500 MB. It loops without sound, at most 30 frames a second, is scaled to cover the window and shown at 1080p at most. Panels get thinner over it, as over an effect. If Windows cannot decode it, the theme's still picture stays and `loader.log` says why.",
+            "**Своё видео** (Windows): **{phoenix-themes-backdrop-video}** берёт файл MP4, WebM или MOV с вашего компьютера, до 500 МБ. Оно идёт по кругу без звука, не больше 30 кадров в секунду, растягивается на всё окно и показывается не крупнее 1080p. Панели над ним становятся прозрачнее, как над эффектом. Если Windows не может его декодировать, остаётся неподвижная картинка темы, а причина записана в `loader.log`.",
+            "**Kendi videon** (Windows): **{phoenix-themes-backdrop-video}** bilgisayarındaki en çok 500 MB'lık bir MP4, WebM veya MOV dosyasını alır. Ses olmadan döngüde oynar, saniyede en çok 30 kare, pencereyi kaplayacak şekilde ölçeklenir ve en çok 1080p gösterilir. Efektte olduğu gibi üstündeki paneller incelir. Windows onu çözemezse temanın durgun resmi kalır ve nedeni `loader.log` dosyasına yazılır.",
+          ],
+          [
+            "**{phoenix-themes-backdrop-wallpapers}**: the button lists the video wallpapers of your Wallpaper Engine workshop subscriptions, with preview and title, and a click takes one. Scene and web wallpapers are not supported. Nothing is copied or sent anywhere: only the path of the file is kept.",
+            "**{phoenix-themes-backdrop-wallpapers}**: кнопка показывает видеообои из ваших подписок в мастерской Wallpaper Engine, с превью и названием, щелчок выбирает. Обои типов «сцена» и «веб» не поддерживаются. Ничего не копируется и никуда не отправляется: сохраняется только путь к файлу.",
+            "**{phoenix-themes-backdrop-wallpapers}**: düğme, Wallpaper Engine atölye aboneliklerindeki video duvar kâğıtlarını önizleme ve adlarıyla listeler, biri tıklanınca seçilir. Sahne ve web duvar kâğıtları desteklenmez. Hiçbir şey kopyalanmaz veya gönderilmez: yalnızca dosyanın yolu saklanır.",
+          ],
+          [
+            "**Text over it** (Windows): while a backdrop shows, Discord draws text with grayscale smoothing instead of ClearType, so text stays readable on panels the theme made fully transparent. It goes back to ClearType once the backdrop is off.",
+            "**Текст над ним** (Windows): пока идёт фон, Discord сглаживает текст в оттенках серого вместо ClearType, поэтому текст виден и на панелях, которые тема сделала полностью прозрачными. Когда фон выключен, снова ClearType.",
+            "**Üstündeki yazı** (Windows): arka plan görünürken Discord yazıları ClearType yerine gri tonlamalı yumuşatmayla çizer, böylece temanın tamamen saydam yaptığı panellerde de yazı okunur. Arka plan kapanınca yine ClearType kullanılır.",
+          ],
+          [
             "**It stands still** while you use another program (you can change that), while Discord is minimized or covered, while a full-screen game runs, and when Windows shows no animations. Discord itself draws nothing more because of it.",
             "**Он замирает**, пока вы в другой программе (это можно изменить), пока Discord свёрнут или закрыт другим окном, пока идёт полноэкранная игра и когда в Windows отключены анимации. Сам Discord из-за него ничего лишнего не рисует.",
             "Başka bir program kullanırken (değiştirebilirsin), Discord simge durumundayken veya üstü kapalıyken, tam ekran oyun çalışırken ve Windows animasyon göstermezken **durur**. Discord bunun için fazladan bir şey çizmez.",
+          ],
+          [
+            "**macOS, a trial**: a video (MP4, MOV or M4V) or a moving GIF can play behind Discord. Start Discord with `PHOECORD_MAC_TRY=backdrop`. A theme's GIF moves then; a video is set in `config.toml`: `[background_effect]` with `effect = \"video\"` and `video = \"/path/to/file.mp4\"`. The effects and the page's picker are not there. It has not been tried on a Mac yet. On Linux the background stays still.",
+            "**macOS, пробный режим**: за Discord может идти видео (MP4, MOV или M4V) или движущийся GIF. Запустите Discord с `PHOECORD_MAC_TRY=backdrop`. GIF из темы тогда движется; видео задаётся в `config.toml`: `[background_effect]` с `effect = \"video\"` и `video = \"/path/to/file.mp4\"`. Эффектов и выбора на странице нет. На Mac это ещё не проверяли. На Linux фон остаётся неподвижным.",
+            "**macOS, deneme**: Discord'un arkasında bir video (MP4, MOV veya M4V) ya da hareketli bir GIF oynayabilir. Discord'u `PHOECORD_MAC_TRY=backdrop` ile başlat. Temadaki GIF o zaman hareket eder; video `config.toml` içinde ayarlanır: `effect = \"video\"` ve `video = \"/path/to/file.mp4\"` içeren `[background_effect]`. Efektler ve sayfadaki seçici yoktur. Henüz bir Mac'te denenmedi. Linux'ta arka plan hareketsiz kalır.",
           ],
         ] },
       ],

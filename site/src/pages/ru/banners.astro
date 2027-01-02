@@ -1,0 +1,9 @@
+---
+import Base from "../../layouts/Base.astro";
+import Banners from "../../components/Banners.astro";
+import { banners } from "../../lib/banners";
+import { plain } from "../../lib/richtext";
+---
+<Base lang="ru" path="/banners" title={banners.ru.head} description={plain(banners.ru.lead)}>
+  <Banners lang="ru" />
+</Base>

@@ -5,12 +5,16 @@ menu-pin-dm-new = DM'leri sabitle › Yeni kategori
 # A category's line: the category's name follows.
 menu-pin-dm-to = DM'leri sabitle ›
 menu-unpin-dm = DM'leri sabitle › Sabitlemeyi kaldır
+menu-pin-dm-move-up = DM'leri sabitle › Yukarı taşı
+menu-pin-dm-move-down = DM'leri sabitle › Aşağı taşı
 menu-edit-category = DM'leri sabitle › Kategoriyi düzenle
 # Clicks on a category's header in the DM list; never shown in a menu.
 menu-collapse-category = Kategoriyi daralt
 menu-expand-category = Kategoriyi genişlet
 pin-dms-not-a-dm = Sabitlemek için bu menüyü bir DM'de aç.
 pin-dms-not-a-dm-unpin = Sabitlemesini kaldırmak için bu menüyü bir DM'de aç.
+pin-dms-full = { $n } sohbet sabitli, en fazla bu kadar olabilir. Önce birinin sabitlemesini kaldır.
+pin-dms-full-categories = { $n } kategorin var, en fazla bu kadar olabilir. Önce birini sil.
 # Categories (Vencord's names).
 pin-dms-category-name = Sabit kategori { $n }
 pin-dms-new-category = Yeni kategori
@@ -31,3 +35,7 @@ pin-dms-list-hint = Adını veya rengini değiştirmek, taşımak ya da silmek i
 pin-dms-list-empty = Henüz kategori yok. Bir DM'nin menüsündeki "Yeni kategori" seçeneğini kullan.
 pin-dms-list-item = { $name } ({ $n })
 pin-dms-close = Kapat
+pin-dms-sort-manual = Sıra: senin dizdiğin gibi
+pin-dms-sort-recent = Sıra: en yeni mesaj önce
+pin-dms-muted-category = Sessizdekiler
+setting-muted-category = Sessize alınan DM ve gruplar altta kapalı bir "Sessizdekiler" bölümünde (yeniden başlatınca)

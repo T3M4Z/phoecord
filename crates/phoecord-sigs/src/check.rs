@@ -19,7 +19,9 @@ pub fn desktop(image: &Image<'_>, ix: &Index<'_>) -> (Vec<Line>, Targets) {
     let mut lines: Vec<Line> = Vec::new();
     let mut report = |name: &str, found: Found<String>| lines.push((name.to_owned(), found));
     let at = |addr: usize| format!("{addr:#x}");
-    let macho = false;
+    // VA-API (`va scaler lookup`) exists on Linux only; the macOS GStreamer build names
+    // `vapostproc` in an element-name table, with no lookup to skip.
+    let macho = image.format == crate::image::Format::MachO;
     let registry = ix.registry();
     let gateway_send = locate::gateway::send(ix);
     let ok_hint = gateway_send.as_ref().ok().map(|gw| gw.ok_tag);
@@ -247,8 +249,9 @@ fn modal_line(found: &locate::modal::Modal) -> String {
 pub const MENU_ITEM_SIZES: &[usize] = &[0x210, 0x218, 0x220, 0x270];
 
 /// The 2.0.x server menu record sizes the loader has a shape for
-/// (`ui::context_menu::RecordShape::server`): 2.0.101321, 2.0.101441, 2.0.101989, 2.0.102222.
-pub const SERVER_RECORD_SIZES: &[usize] = &[0x488, 0x498, 0x4b0, 0x500];
+/// (`ui::context_menu::RecordShape::server`): 2.0.101321, 2.0.101441, 2.0.101989, 2.0.102222,
+/// 2.0.102280.
+pub const SERVER_RECORD_SIZES: &[usize] = &[0x488, 0x498, 0x4b0, 0x500, 0x548];
 
 /// Signature-table names that a build has or does without: alternatives to another name or
 /// layout (a menu push helper or the grow of an inlined push, a member row builder or the member
@@ -271,6 +274,8 @@ pub const OPTIONAL_TABLE: &[&str] = &[
     "channel_menu_anchor",
     "dm_menu_builder",
     "dm_menu_inline",
+    "group_menu_builder",
+    "group_menu_anchor",
     "user_panel_wrap",
     "settings_sidebar_clone_context",
     "avatar_render_2",
@@ -280,15 +285,28 @@ pub const OPTIONAL_TABLE: &[&str] = &[
     "banner_render_2",
     "banner_render_3",
     "banner_render_4",
+    "banner_render_5",
+    "banner_render_6",
     "edit_field_render",
     "message_body_render_2",
     "message_body_render_3",
     "reaction_command_step_twin",
+    // A node's `style_mut` on arm64, for the clip of the status bubble's box; `node style` is it
+    // on x86-64.
+    "node_style_mut",
+    // The volume menu's slider made again, on arm64 since Canary 2.0.102344.
+    "volume_menu_slider_renew",
+    "volume_menu_user_compare",
+    "volume_menu_stream_compare",
 ];
 
 /// View renders a build may not have: 2.0.x draws member rows as UI nodes (the `member nodes`
 /// layout) instead of `MemberRowView`.
 pub const OPTIONAL_VIEWS: &[&str] = &["member_row_render"];
+
+/// View renders no hook stands on, needed only while the build has the view: Canary 2.0.102293
+/// has no `ChannelListView`.
+const UNHOOKED_VIEWS: &[&str] = &["channel_list_render"];
 
 /// Targets of one platform only, a miss of which is listed apart elsewhere: the access screen's
 /// patches (macOS), and what only the Windows loader has a use for (task 2.4.34): the taskbar and
@@ -297,7 +315,9 @@ pub const OPTIONAL_VIEWS: &[&str] = &["member_row_render"];
 /// card in the new channel list and PlatformIndicators' phone in every status. By the names of the
 /// locators, the layouts, the plugin targets and the signature table.
 const WINDOWS_ONLY: &[&str] = &[
-    // GlobalBadges' animated badges (`hooks::badge_play`).
+    // ImageZoom's lens reads the viewer's entry on screen (`hooks::image_zoom`, `lens_source`).
+    "viewer entries",
+    // GlobalBadges' animated badges (`hooks::badge_play`), tried on macOS too.
     "media picture",
     "taskbar_overlay",
     "tray_icon",
@@ -307,6 +327,10 @@ const WINDOWS_ONLY: &[&str] = &[
     "go_live",
     "go_live_cameras",
     "self_mute",
+    // VoicePing's `others` (`hooks::voice_gateway`): the voice engine's packets are read on
+    // Windows only.
+    "voice gateway text",
+    "voice_gateway",
     "attach button",
     "modifier state",
     "modifier_update",
@@ -322,11 +346,26 @@ const WINDOWS_ONLY: &[&str] = &[
     "dm_list_row",
     "dm_list_scroll_to",
     "window_view_stack",
+    // Mouse button keybinds with the window in front (`hooks::ptt_mouse`): only Windows builds
+    // check the window in front.
+    "keybind key",
+    "global_key",
 ];
-const MACOS_ONLY: &[&str] = &["access_gate", "access_enforced"];
-/// Plugin targets of Linux only (NoMiddleClickPaste's primary selection): elsewhere, and on a
+const MACOS_ONLY: &[&str] = &[
+    "access_gate",
+    "access_enforced",
+    "row owners",
+    "composer_draft",
+    "edit_last",
+];
+/// Targets of Linux only (NoMiddleClickPaste's primary selection, WebScreenShare's stream): elsewhere, and on a
 /// System V image that is not an ELF, their misses are listed apart.
-const LINUX_ONLY: &[&str] = &["read_from_primary", "middle_press"];
+const LINUX_ONLY: &[&str] = &[
+    "read_from_primary",
+    "middle_press",
+    // WebScreenShare's sound of one app; on Windows it is part of `stream policy`.
+    "linux stream sound",
+];
 
 /// What the loader needs at runtime beyond the locators [`desktop`] reports: every plugin
 /// target ([`Targets::tweaks`] and the others apart from [`Targets::report`]), the
@@ -352,7 +391,8 @@ pub fn runtime(image: &Image<'_>, targets: &Targets) -> Runtime {
     {
         let elsewhere = elsewhere(name, abi, elf);
         // A build from before the new channel list has no voice name view.
-        let older = matches!(&found, Err(e) if e == crate::locate::voice_name_view::NO_VIEW);
+        let older = matches!(&found, Err(e) if e == crate::locate::voice_name_view::NO_VIEW
+            || e.ends_with(crate::locate::home_nav::GONE));
         let line = (format!("plugin {name}"), found);
         if elsewhere || older {
             optional.push(line);
@@ -379,8 +419,19 @@ pub fn runtime(image: &Image<'_>, targets: &Targets) -> Runtime {
         }
     }
     for (name, found) in &targets.view_renders {
-        let line = (format!("view {name}"), hex(found));
-        if OPTIONAL_VIEWS.contains(&name.as_str()) {
+        let mut line = (format!("view {name}"), hex(found));
+        if targets.traced_views.contains(name) {
+            line.1 = line
+                .1
+                .map(|found| format!("{found} (traced: gives the AnyElement)"));
+        }
+        // The render that gives a node back is found on its own there.
+        let of_nodes = name == "rail_view_render" && targets.server_row_nodes.is_ok();
+        let gone = UNHOOKED_VIEWS.contains(&name.as_str())
+            && found
+                .as_ref()
+                .is_err_and(|e| e.ends_with(crate::locate::views::GONE));
+        if of_nodes || gone || OPTIONAL_VIEWS.contains(&name.as_str()) {
             optional.push(line);
         } else {
             required.push(line);
@@ -432,6 +483,12 @@ fn other_bubble(name: &str, table: &[(String, Found<usize>)]) -> bool {
     }
 }
 
+/// What the macOS client has in another shape, found under a name of its own there.
+const NOT_MACOS: &[&str] = &[
+    // MessageLogger's Up arrow: the walk has the predicate inlined, `edit_last` takes its place.
+    "last_editable_pick",
+];
+
 /// Takes the lines of another platform's targets out of `lines`, which count as needed: they are
 /// only listed on `image`.
 pub fn take_elsewhere(image: &Image<'_>, lines: &mut Vec<Line>) -> Vec<Line> {
@@ -446,6 +503,7 @@ pub fn take_elsewhere(image: &Image<'_>, lines: &mut Vec<Line>) -> Vec<Line> {
 /// only listed.
 fn elsewhere(name: &str, abi: x86::Abi, elf: bool) -> bool {
     (LINUX_ONLY.contains(&name) && !(elf && abi == x86::Abi::SysV))
+        || (NOT_MACOS.contains(&name) && !elf && abi == x86::Abi::SysV)
         || match abi {
             x86::Abi::Win64 => MACOS_ONLY.contains(&name),
             x86::Abi::SysV => MACOS_ONLY.contains(&name) || WINDOWS_ONLY.contains(&name),
@@ -515,7 +573,16 @@ fn server_menu(
     }
     let rva = table("server_menu_records")
         .map_err(|e| format!("no push helper and no record pass ({e})"))?;
-    let base = image.pdata.map_or(0, |p| p.image_base);
+    // RVAs count from the image base on Windows, from `__TEXT` on macOS ([`Targets::locate`]).
+    let base = image.pdata.map_or_else(
+        || {
+            image
+                .function_starts
+                .as_ref()
+                .map_or(0, |starts| starts.text)
+        },
+        |p| p.image_base,
+    );
     let size = record_pass_size(image, abi, base.wrapping_add(rva))
         .ok_or("the record pass multiplies by no record size")?;
     if SERVER_RECORD_SIZES.contains(&size) {
@@ -531,6 +598,10 @@ fn server_menu(
 /// its first 0x60 bytes, as the loader reads it (`hooks::context_menu::record_pass_size`).
 fn record_pass_size(image: &Image<'_>, abi: x86::Abi, entry: usize) -> Option<usize> {
     const PROLOGUE: usize = 0x60;
+    // macOS Phoenix is arm64: the records in `x0`, past the return slot `x8`.
+    if image.format == crate::image::Format::MachO {
+        return crate::arm64::vec_stride(image.read(entry, PROLOGUE)?, 0);
+    }
     let records = match abi {
         x86::Abi::Win64 => x86::Register::RDX,
         x86::Abi::SysV => x86::Register::RSI,
@@ -613,6 +684,15 @@ mod runtime_tests {
             assert!(!elsewhere(name, x86::Abi::SysV, true));
         }
         assert!(!elsewhere("tray_icon", x86::Abi::Win64, false));
+    }
+
+    #[test]
+    fn what_macos_has_under_another_name_is_required_elsewhere() {
+        for name in NOT_MACOS {
+            assert!(elsewhere(name, x86::Abi::SysV, false));
+            assert!(!elsewhere(name, x86::Abi::SysV, true));
+            assert!(!elsewhere(name, x86::Abi::Win64, false));
+        }
     }
 
     #[test]

@@ -17,6 +17,7 @@ use crate::log::Logger;
 use crate::voice_flow::{
     DISCOVERY_LEN, Event, Events, Files, Judge, RECIPES, answer_ssrc, recipe_of, request_ssrc,
 };
+use crate::voice_ping;
 use phoecord_transport::config::Paths;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -90,6 +91,65 @@ unsafe fn head(packet: *const u8, len: usize) -> Option<[u8; 8]> {
     Some(unsafe { packet.cast::<[u8; 8]>().read_unaligned() })
 }
 
+/// VoicePing is on: the engine's keepalives are noted.
+static PING: AtomicBool = AtomicBool::new(false);
+
+/// Starts noting the keepalives (VoicePing is on).
+pub fn note_pings() {
+    PING.store(true, Ordering::Relaxed);
+}
+
+/// VoicePing's `others` is on: the headers of the voice packets that come in are noted.
+static OTHERS: AtomicBool = AtomicBool::new(false);
+
+/// Starts noting the voice packets that come in (VoicePing's `others`).
+pub fn note_voices() {
+    OTHERS.store(true, Ordering::Relaxed);
+}
+
+/// A packet of `len` bytes came in: its RTP header, when it is a voice packet and `others` is on.
+///
+/// # Safety
+/// `packet` is null or readable for `len` bytes.
+#[inline]
+unsafe fn note_voice(packet: *const u8, len: usize) {
+    if len < 12 || packet.is_null() || !OTHERS.load(Ordering::Relaxed) {
+        return;
+    }
+    // SAFETY: 12 readable bytes (caller's contract); no alignment is asked of them.
+    let head = unsafe { packet.cast::<[u8; 12]>().read_unaligned() };
+    if let Some(rtp) = crate::voice_quality::rtp(&head) {
+        let now = crate::voice_quality::clock_us();
+        crate::voice_quality::shared()
+            .get_or_insert_with(Default::default)
+            .packet(rtp, now);
+    }
+}
+
+/// The keepalive in a packet of eight bytes, when VoicePing is on.
+///
+/// # Safety
+/// `packet` is null or readable for `len` bytes.
+#[inline]
+unsafe fn keepalive(packet: *const u8, len: usize) -> Option<(voice_ping::Kind, u32)> {
+    if len != 8 || packet.is_null() || !PING.load(Ordering::Relaxed) {
+        return None;
+    }
+    // SAFETY: 8 readable bytes (caller's contract); no alignment is asked of them.
+    voice_ping::packet(unsafe { packet.cast::<[u8; 8]>().read_unaligned() })
+}
+
+/// A request that leaves `socket`.
+///
+/// # Safety
+/// As [`keepalive`].
+unsafe fn note_sent(socket: SOCKET, packet: *const u8, len: usize) {
+    // SAFETY: forwarded from the caller.
+    if let Some((voice_ping::Kind::Request, number)) = unsafe { keepalive(packet, len) } {
+        voice_ping::shared().sent(socket, number, voice_ping::clock());
+    }
+}
+
 /// A packet of the discovery's length is about to leave `socket` for `to`: when it is a discovery
 /// packet, the recipe's fakes leave first.
 ///
@@ -138,6 +198,7 @@ unsafe extern "system" fn send_to(
         if let Some(head) = head(buf, len as usize) {
             before_send(socket, head, to, to_len);
         }
+        note_sent(socket, buf, len as usize);
         let send: SendTo = std::mem::transmute(SEND_TO.original.load(Ordering::Relaxed));
         send(socket, buf, len, flags, to, to_len)
     }
@@ -157,9 +218,11 @@ unsafe extern "system" fn send_msg(
         if let Some(m) = msg.as_ref()
             && m.dwBufferCount == 1
             && let Some(b) = m.lpBuffers.as_ref()
-            && let Some(head) = head(b.buf, b.len as usize)
         {
-            before_send(socket, head, m.name, m.namelen);
+            if let Some(head) = head(b.buf, b.len as usize) {
+                before_send(socket, head, m.name, m.namelen);
+            }
+            note_sent(socket, b.buf, b.len as usize);
         }
         let send: SendMsg = std::mem::transmute(SEND_MSG.original.load(Ordering::Relaxed));
         send(socket, msg, flags, sent, overlapped, done)
@@ -179,6 +242,14 @@ unsafe extern "system" fn recv_from(
     unsafe {
         let receive: RecvFrom = std::mem::transmute(RECV_FROM.original.load(Ordering::Relaxed));
         let got = receive(socket, buf, len, flags, from, from_len);
+        if got == 8
+            && let Some((voice_ping::Kind::Answer, number)) = keepalive(buf, got as usize)
+        {
+            voice_ping::shared().answered(socket, number, voice_ping::clock());
+        }
+        if got > 0 {
+            note_voice(buf, got as usize);
+        }
         if let Some(ssrc) = head(buf, got as usize).and_then(answer_ssrc) {
             EVENTS.push(Event {
                 answer: true,
@@ -324,16 +395,16 @@ fn wait_for_engine() -> usize {
 
 /// Waits for the engine on a thread of its own, puts the hooks in, then follows the ladder's step
 /// and tells the proxy whether voice works.
-pub fn watch(log: &Logger) {
+pub fn watch(log: &Logger, fakes: bool) {
     static STARTED: AtomicBool = AtomicBool::new(false);
     if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
     let started = std::thread::Builder::new()
         .name("phoecord-voice-flow".into())
-        .spawn(|| {
+        .spawn(move || {
             let log = Logger::from_env();
-            let done = panic::catch_unwind(AssertUnwindSafe(|| run(&log)));
+            let done = panic::catch_unwind(AssertUnwindSafe(|| run(&log, fakes)));
             // Nobody follows the ladder any more: no fakes either.
             set_recipe(None);
             match done {
@@ -348,11 +419,13 @@ pub fn watch(log: &Logger) {
     }
 }
 
-fn run(log: &Logger) -> Result<(), String> {
+fn run(log: &Logger, fakes: bool) -> Result<(), String> {
     let base = wait_for_engine();
     let mut follow = Follow::new(Files::new(&Paths::resolve()));
     // Before the hooks: the first call of all gets the fakes too.
-    follow.step(log);
+    if fakes {
+        follow.step(log);
+    }
     let mut tries = 0;
     // SAFETY: the library is loaded and was pinned.
     while let Err(e) = unsafe { install(base) } {
@@ -363,6 +436,9 @@ fn run(log: &Logger) -> Result<(), String> {
         std::thread::sleep(LOOK);
     }
     log.log(&format!("voice flow: in {MODULE}"));
+    if !fakes {
+        return Ok(());
+    }
     let mut unreachable = false;
     loop {
         std::thread::sleep(TICK);

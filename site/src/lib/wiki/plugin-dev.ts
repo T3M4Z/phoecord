@@ -27,9 +27,9 @@ export const PAGE: TPage = {
           "Böyle bir paket, `wit/phoecord.wit` arayüzüne göre derlenmiş tek bir **WASM bileşeni** (world `plugin`, paket `phoecord:plugin@1.0.0`) ve yanındaki `plugin.toml` dosyasından oluşur; veri klasöründeki `plugins/<id>/` içinde durur. Plugin API **v1'de donduruldu**: bugün derlenen bir eklenti sonraki bütün 1.x sürümlerinde yüklenir.",
         ] },
         { code: [
-          "my_plugin/\n├── plugin.toml        # id, api = 1, events, rights, fetch hosts, [[menu]], [[setting]]\n├── plugin.wasm        # the component\n└── i18n/              # optional: en, ru, pl, es, tr, id\n    ├── en.ftl\n    └── ru.ftl",
-          "my_plugin/\n├── plugin.toml        # id, api = 1, events, rights, fetch hosts, [[menu]], [[setting]]\n├── plugin.wasm        # компонент\n└── i18n/              # необязательно: en, ru, pl, es, tr, id\n    ├── en.ftl\n    └── ru.ftl",
-          "my_plugin/\n├── plugin.toml        # id, api = 1, events, rights, fetch hosts, [[menu]], [[setting]]\n├── plugin.wasm        # bileşen\n└── i18n/              # isteğe bağlı: en, ru, pl, es, tr, id\n    ├── en.ftl\n    └── ru.ftl",
+          "my_plugin/\n├── plugin.toml        # id, api = 1, events, rights, fetch hosts, [[menu]], [[setting]], [[command]]\n├── plugin.wasm        # the component\n└── i18n/              # optional: en, ru, pl, es, tr, id\n    ├── en.ftl\n    └── ru.ftl",
+          "my_plugin/\n├── plugin.toml        # id, api = 1, events, rights, fetch hosts, [[menu]], [[setting]], [[command]]\n├── plugin.wasm        # компонент\n└── i18n/              # необязательно: en, ru, pl, es, tr, id\n    ├── en.ftl\n    └── ru.ftl",
+          "my_plugin/\n├── plugin.toml        # id, api = 1, events, rights, fetch hosts, [[menu]], [[setting]], [[command]]\n├── plugin.wasm        # bileşen\n└── i18n/              # isteğe bağlı: en, ru, pl, es, tr, id\n    ├── en.ftl\n    └── ru.ftl",
         ] },
         { ul: [
           [
@@ -121,9 +121,9 @@ export const PAGE: TPage = {
             "**Gateway**'den gelen olaylar ve giden paketler, ayrıca `PHOECORD_LOCAL_DELETE` (Discord onaylamadan önce, kendi sildiğin mesajlar) ve `PHOECORD_TIMER`.",
           ],
           [
-            "**UI events**: `ui:menu_action`, `ui:user_menu_action`, `ui:channel_menu_action`, `ui:server_menu_action` when a plugin's `[[menu]]` entry is clicked in Phoenix's context menus; `ui:chat_bar_action`, `ui:server_list_action`, `ui:title_bar_action`, `ui:settings_page_action` and `ui:shortcut_action` for its buttons, settings page and keys; `ui:modal_field`, `ui:modal_action`, `ui:modal_closed` for a window a built-in plugin opened with `Host::open_modal` (WASM packages cannot open one yet). All of them need Discord Phoenix.",
-            "**События UI**: `ui:menu_action`, `ui:user_menu_action`, `ui:channel_menu_action`, `ui:server_menu_action` приходят, когда в контекстном меню Phoenix нажат пункт `[[menu]]` плагина; `ui:chat_bar_action`, `ui:server_list_action`, `ui:title_bar_action`, `ui:settings_page_action` и `ui:shortcut_action` приходят от его кнопок, страницы настроек и клавиш; `ui:modal_field`, `ui:modal_action`, `ui:modal_closed` приходят от окна, которое встроенный плагин открыл через `Host::open_modal` (WASM-пакеты пока не могут открывать окна). Все они требуют Discord Phoenix.",
-            "**Arayüz olayları**: Phoenix'in sağ tık menülerinde bir eklentinin `[[menu]]` girdisine tıklanınca `ui:menu_action`, `ui:user_menu_action`, `ui:channel_menu_action`, `ui:server_menu_action`; düğmeleri, ayar sayfası ve tuşları için `ui:chat_bar_action`, `ui:server_list_action`, `ui:title_bar_action`, `ui:settings_page_action` ve `ui:shortcut_action`; yerleşik bir eklentinin `Host::open_modal` ile açtığı pencere için `ui:modal_field`, `ui:modal_action`, `ui:modal_closed` (WASM paketleri henüz pencere açamaz). Hepsi Discord Phoenix gerektirir.",
+            "**UI events**: `ui:menu_action`, `ui:user_menu_action`, `ui:channel_menu_action`, `ui:server_menu_action` when a plugin's `[[menu]]` entry is clicked in Phoenix's context menus; `ui:chat_bar_action`, `ui:server_list_action`, `ui:title_bar_action`, `ui:settings_page_action` and `ui:shortcut_action` for its buttons, settings page and keys; `ui:modal_field`, `ui:modal_action`, `ui:modal_closed` for a window the plugin opened; `ui:slash_command` for its `/phoecord` command. All of them need Discord Phoenix.",
+            "**События UI**: `ui:menu_action`, `ui:user_menu_action`, `ui:channel_menu_action`, `ui:server_menu_action` приходят, когда в контекстном меню Phoenix нажат пункт `[[menu]]` плагина; `ui:chat_bar_action`, `ui:server_list_action`, `ui:title_bar_action`, `ui:settings_page_action` и `ui:shortcut_action` приходят от его кнопок, страницы настроек и клавиш; `ui:modal_field`, `ui:modal_action`, `ui:modal_closed` приходят от окна, которое открыл плагин; `ui:slash_command` приходит от его команды `/phoecord`. Все они требуют Discord Phoenix.",
+            "**Arayüz olayları**: Phoenix'in sağ tık menülerinde bir eklentinin `[[menu]]` girdisine tıklanınca `ui:menu_action`, `ui:user_menu_action`, `ui:channel_menu_action`, `ui:server_menu_action`; düğmeleri, ayar sayfası ve tuşları için `ui:chat_bar_action`, `ui:server_list_action`, `ui:title_bar_action`, `ui:settings_page_action` ve `ui:shortcut_action`; eklentinin açtığı pencere için `ui:modal_field`, `ui:modal_action`, `ui:modal_closed`; `/phoecord` komutu için `ui:slash_command`. Hepsi Discord Phoenix gerektirir.",
           ],
           [
             "Messages sent or edited with files (`multipart/form-data`) reach plugins with `payload_json` as the body.",
@@ -186,6 +186,8 @@ export const PAGE: TPage = {
           ["`rest`", ["Call Discord's API as the user", "Вызывать API Discord от имени пользователя", "Discord API'sini kullanıcı adına çağırmak"]],
           ["`plugins`", ["See and switch the user's other plugins", "Видеть и переключать другие плагины пользователя", "Kullanıcının diğer eklentilerini görmek ve açıp kapatmak"]],
           ["`data`", ["Add lines to a file in its own folder", "Дописывать строки в файл в своей папке", "Kendi klasöründeki bir dosyaya satır eklemek"]],
+          ["`overlay`", ["Read where the mouse is over Discord and draw small pictures there (Windows)", "Видеть, где мышь над Discord, и рисовать там маленькие картинки (Windows)", "Farenin Discord üzerinde nerede olduğunu görmek ve oraya küçük resimler çizmek (Windows)"]],
+          ["`ui`", ["Show windows, cards and a settings page in Discord", "Показывать окна, карточки и страницу настроек в Discord", "Discord'da pencere, kart ve ayar sayfası göstermek"]],
         ] } },
         { p: [
           `Settings, timers, the log and translations need no right. More: [rights.md](${DOCS}/plugins/rights.md).`,
@@ -232,6 +234,40 @@ export const PAGE: TPage = {
           ],
         ] },
     ] },
+    { id: "ui", title: ["Windows, pages and commands", "Окна, страницы и команды", "Pencereler, sayfalar ve komutlar"], blocks: [
+        { p: [
+          "Since the version after 1.6.24 a package can show UI of its own. A plugin that uses it does not load in an older PhoeCord. It works on Windows x64, Linux x64 and macOS on Apple Silicon.",
+          "С версии после 1.6.24 пакет может показывать свой интерфейс. Плагин с ним не загрузится в более старом PhoeCord. Работает на Windows x64, Linux x64 и macOS на Apple Silicon.",
+          "1.6.24'ten sonraki sürümden itibaren bir paket kendi arayüzünü gösterebilir. Bunu kullanan eklenti daha eski PhoeCord'da yüklenmez. Windows x64, Linux x64 ve Apple Silicon macOS'ta çalışır.",
+        ] },
+        { ul: [
+          [
+            "**Windows and cards**: `open-modal` with text, fields, buttons, lists, dropdowns and pictures; `close-modal` closes one. Needs the `ui` right. A card in the corner serves as a notice.",
+            "**Окна и карточки**: `open-modal` с текстом, полями ввода, кнопками, списками, выпадающими списками и картинками; `close-modal` закрывает. Нужно право `ui`. Карточка в углу служит уведомлением.",
+            "**Pencereler ve kartlar**: metin, giriş alanı, düğme, liste, açılır liste ve resimlerle `open-modal`; `close-modal` kapatır. `ui` izni gerekir. Köşedeki kart bildirim olarak kullanılır.",
+          ],
+          [
+            "**A settings page**: a `[[menu]]` with `kind = \"settings_page\"` adds your page to PhoeCord's section of Discord's settings. One page a plugin, six plugins' pages at most.",
+            "**Страница настроек**: `[[menu]]` с `kind = \"settings_page\"` добавляет вашу страницу в раздел PhoeCord в настройках Discord. Одна страница на плагин, не больше шести плагинов.",
+            "**Ayar sayfası**: `kind = \"settings_page\"` olan bir `[[menu]]`, Discord ayarlarındaki PhoeCord bölümüne sayfanı ekler. Eklenti başına bir sayfa, en fazla altı eklenti.",
+          ],
+          [
+            "**A command**: `[[command]]` adds `/phoecord <name>` with options; you get `ui:slash_command` and answer with `command-reply`, which only the user sees. No right needed, and nothing reaches Discord.",
+            "**Команда**: `[[command]]` добавляет `/phoecord <name>` с параметрами; вы получаете `ui:slash_command` и отвечаете через `command-reply`, ответ видит только пользователь. Право не нужно, в Discord ничего не уходит.",
+            "**Komut**: `[[command]]`, seçenekli `/phoecord <name>` ekler; `ui:slash_command` alırsın ve yalnızca kullanıcının gördüğü `command-reply` ile yanıtlarsın. İzin gerekmez, Discord'a hiçbir şey gitmez.",
+          ],
+          [
+            "A window that covers Discord opens only from something the user did, and carries the plugin's name.",
+            "Окно поверх Discord открывается только после действия пользователя и подписано именем плагина.",
+            "Discord'u kaplayan pencere yalnızca kullanıcının yaptığı bir şeyden sonra açılır ve eklentinin adını taşır.",
+          ],
+        ] },
+        { p: [
+          `The full format and limits: [ui.md](${DOCS}/plugins/ui.md) (in English).`,
+          `Полный формат и ограничения: [ui.md](${DOCS}/plugins/ui.md) (на английском).`,
+          `Tam biçim ve sınırlar: [ui.md](${DOCS}/plugins/ui.md) (İngilizce).`,
+        ] },
+    ] },
     { id: "publishing", title: ["Publishing", "Публикация", "Yayımlamak"], blocks: [
         { ul: [
           [
@@ -240,9 +276,9 @@ export const PAGE: TPage = {
             "Paketi yukarıdaki düzende hazırla, `plugin.toml` dosyasını doldur ve sürümünü SemVer ile numarala. v1'in dondurulması yalnızca ekleme yapılabileceği anlamına gelir.",
           ],
           [
-            "Describe settings with `[[setting]]` (kinds: bool, number, text, choice, list) so PhoeCord's Plugins page can draw them; label menu entries and settings in `i18n/<lang>.ftl`.",
-            "Описывайте настройки через `[[setting]]` (виды: bool, number, text, choice, list), чтобы страница «Плагины» PhoeCord могла их нарисовать; подписи пунктов меню и настроек кладите в `i18n/<lang>.ftl`.",
-            "PhoeCord'un Eklentiler sayfası çizebilsin diye ayarları `[[setting]]` ile tanımla (türler: bool, number, text, choice, list); menü girdilerinin ve ayarların adlarını `i18n/<lang>.ftl` dosyasına yaz.",
+            "Describe settings with `[[setting]]` (kinds: bool, number, text, choice, list) so the plugin's window in PhoeCord can draw them; label menu entries and settings in `i18n/<lang>.ftl`.",
+            "Описывайте настройки через `[[setting]]` (виды: bool, number, text, choice, list), чтобы окно плагина в PhoeCord могло их нарисовать; подписи пунктов меню и настроек кладите в `i18n/<lang>.ftl`.",
+            "PhoeCord'daki eklenti penceresi çizebilsin diye ayarları `[[setting]]` ile tanımla (türler: bool, number, text, choice, list); menü girdilerinin ve ayarların adlarını `i18n/<lang>.ftl` dosyasına yaz.",
           ],
           [
             "Users install with `phoecord install <id>` (catalog) or `phoecord install <https://...zip>`; `phoecord catalog` lists what is available, `phoecord update` updates.",

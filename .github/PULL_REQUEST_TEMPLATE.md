@@ -19,7 +19,7 @@
 - [ ] Plugin API change (`Event`, `Verdict`, `Host`, `Manifest`): labelled `api`, `API_VERSION` bumped if needed
 - [ ] New `unsafe` only in the loaders or for a system call that has no safe way, with a `// SAFETY:` comment
 - [ ] Living docs from the `AGENTS.md` table updated in this PR: `docs/CODE_MAP.md`, `docs/CHANGELOG.md` ("Unreleased"), `docs/PLUGINS.md` row, task status in the plan's README
-- [ ] New user-facing strings are in the `.ftl` files, in English and Russian (`check_i18n.py`)
+- [ ] New user-facing strings are in the `.ftl` files, in English, Russian and Arabic (`check_i18n.py`)
 - [ ] Touches the CA, TLS, trust stores or the loader: owners requested as reviewers (`SECURITY.md`)
 - [ ] No tokens, `ca.key`, `ca.pem`, traffic dumps or client binaries
 

@@ -14,6 +14,7 @@ use super::movie::Movie;
 use super::pace::{self, Around};
 use super::settings::Effect;
 use super::tree::{self, Lower};
+use super::video::Video;
 use super::{Colours, Scene, Status, lock, report, say, state};
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
@@ -91,7 +92,7 @@ fn stop(what: &'static str) -> impl Fn(windows::core::Error) -> Stop {
 
 /// The function `name` of the system's `library`. Nothing here is in the loader's import table:
 /// a system without one of these libraries has no animated background, and starts.
-fn function(library: &str, name: &std::ffi::CStr) -> Result<usize, String> {
+pub(super) fn function(library: &str, name: &std::ffi::CStr) -> Result<usize, String> {
     let wide: Vec<u16> = library.encode_utf16().chain([0]).collect();
     // SAFETY: both strings end in a zero; the library comes from System32 only and stays loaded.
     let found = unsafe {
@@ -111,7 +112,7 @@ fn function(library: &str, name: &std::ffi::CStr) -> Result<usize, String> {
 }
 
 type Raw = *mut std::ffi::c_void;
-type CreateDevice = unsafe extern "system" fn(
+pub(super) type CreateDevice = unsafe extern "system" fn(
     Raw,
     D3D_DRIVER_TYPE,
     HMODULE,
@@ -325,9 +326,55 @@ struct Painter {
     detail: f32,
 }
 
-/// An animated picture and the texture its current frame is in.
+/// What the frames of a moving picture come from.
+enum Source {
+    Picture(Movie),
+    Video {
+        video: Video,
+        /// The most frames a second shown.
+        fps: u32,
+    },
+}
+
+/// One frame of a [`Source`]: rows from the top, four bytes a pixel in the source's order.
+struct Shown<'a> {
+    pixels: std::borrow::Cow<'a, [u8]>,
+    delay: Duration,
+}
+
+impl Source {
+    fn size(&self) -> (u32, u32) {
+        match self {
+            Source::Picture(movie) => (movie.width, movie.height),
+            Source::Video { video, .. } => (video.width, video.height),
+        }
+    }
+
+    /// The order of its pixels' bytes.
+    fn format(&self) -> DXGI_FORMAT {
+        match self {
+            Source::Picture(_) => DXGI_FORMAT_R8G8B8A8_UNORM,
+            Source::Video { .. } => DXGI_FORMAT_B8G8R8X8_UNORM,
+        }
+    }
+
+    fn next_frame(&mut self) -> Result<Shown<'_>, String> {
+        match self {
+            Source::Picture(movie) => movie.next_frame().map(|frame| Shown {
+                pixels: frame.pixels.into(),
+                delay: frame.delay,
+            }),
+            Source::Video { video, fps } => video.next_frame(*fps).map(|(pixels, delay)| Shown {
+                pixels: pixels.into(),
+                delay,
+            }),
+        }
+    }
+}
+
+/// A moving picture and the texture its current frame is in.
 struct Playing {
-    movie: Movie,
+    source: Source,
     texture: ID3D11Texture2D,
     view: ID3D11ShaderResourceView,
     /// How long until the next frame.
@@ -335,14 +382,14 @@ struct Playing {
 }
 
 impl Painter {
-    /// `movie` is the opened picture of a [`Scene::Movie`].
-    fn new(gpu: &Gpu, scene: &Scene, movie: Option<Movie>) -> Result<Painter, Stop> {
+    /// `source` is the opened file of a [`Scene::Movie`] or a [`Scene::Video`].
+    fn new(gpu: &Gpu, scene: &Scene, source: Option<Source>) -> Result<Painter, Stop> {
         let (entry, detail) = match scene {
             Scene::Effect(Effect::Gradient) => (c"gradient", 0.25),
             Scene::Effect(Effect::Waves) => (c"waves", 1.0),
             Scene::Effect(Effect::Stars) => (c"stars", 1.0),
             Scene::Effect(Effect::Aurora) => (c"aurora", 0.5),
-            Scene::Movie { .. } => (c"movie", 1.0),
+            Scene::Movie { .. } | Scene::Video { .. } => (c"movie", 1.0),
         };
         let code = compile(entry, c"ps_4_0")?;
         let mut shader = None;
@@ -355,9 +402,20 @@ impl Painter {
         Ok(Painter {
             scene: scene.clone(),
             shader: shader.ok_or_else(|| "a pixel shader".to_string())?,
-            movie: movie.map(|m| Playing::new(gpu, m)).transpose()?,
+            movie: source.map(|s| Playing::new(gpu, s)).transpose()?,
             detail,
         })
+    }
+
+    /// A video is shown at `fps` at most.
+    fn cap(&mut self, to: u32) {
+        if let Some(Playing {
+            source: Source::Video { fps, .. },
+            ..
+        }) = &mut self.movie
+        {
+            *fps = to;
+        }
     }
 
     /// Moves on by `passed`; whether there is something new to draw.
@@ -370,13 +428,14 @@ impl Painter {
 }
 
 impl Playing {
-    fn new(gpu: &Gpu, movie: Movie) -> Result<Playing, Stop> {
+    fn new(gpu: &Gpu, source: Source) -> Result<Playing, Stop> {
+        let (width, height) = source.size();
         let desc = D3D11_TEXTURE2D_DESC {
-            Width: movie.width,
-            Height: movie.height,
+            Width: width,
+            Height: height,
             MipLevels: 1,
             ArraySize: 1,
-            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            Format: source.format(),
             SampleDesc: DXGI_SAMPLE_DESC {
                 Count: 1,
                 Quality: 0,
@@ -397,7 +456,7 @@ impl Playing {
                 .map_err(stop("CreateShaderResourceView"))?;
         }
         let mut playing = Playing {
-            movie,
+            source,
             texture: texture.ok_or_else(|| "a texture".to_string())?,
             view: view.ok_or_else(|| "a texture view".to_string())?,
             left: Duration::ZERO,
@@ -409,18 +468,19 @@ impl Playing {
     /// Reads `count` frames on and shows the last of them.
     fn show_next(&mut self, gpu: &Gpu, count: usize) -> Result<(), Stop> {
         for n in 1..=count.max(1) {
-            let frame = self.movie.next_frame().map_err(Stop::Failed)?;
+            let (width, _) = self.source.size();
+            let frame = self.source.next_frame().map_err(Stop::Failed)?;
             self.left += frame.delay;
             if n == count {
                 // SAFETY: the frame holds `height` rows of `width * 4` bytes, the texture's size
-                // (`Movie::next_frame` checks it).
+                // (`Movie::next_frame` checks it, `Video`'s buffer is made that large).
                 unsafe {
                     gpu.context.UpdateSubresource(
                         &self.texture,
                         0,
                         None,
                         frame.pixels.as_ptr().cast(),
-                        frame.width * 4,
+                        width * 4,
                         0,
                     );
                 }
@@ -672,8 +732,11 @@ impl Covered {
             self.plain.present()?;
         }
         let zoom = f32::from(dpi(self.hwnd)) / 96.0;
-        let movie = painter.movie.as_ref().map(|m| &m.movie);
-        let cover = matches!(painter.scene, Scene::Movie { cover: true, .. });
+        let picture = painter.movie.as_ref().map(|m| m.source.size());
+        let cover = matches!(
+            painter.scene,
+            Scene::Movie { cover: true, .. } | Scene::Video { .. }
+        );
         gpu.draw(
             &self.scene.target(gpu)?,
             painter,
@@ -684,7 +747,7 @@ impl Covered {
                 base: rgb(look.base),
                 deep: rgb(look.deep),
                 accent: rgb(look.accent),
-                picture: movie.map_or([1.0; 2], |m| [m.width as f32, m.height as f32]),
+                picture: picture.map_or([1.0; 2], |(w, h)| [w as f32, h as f32]),
                 cover: f32::from(u8::from(cover)),
                 light: f32::from(u8::from(crate::theme::tint::lightness(look.base) > 0.5)),
             },
@@ -852,7 +915,7 @@ struct Stage {
 }
 
 impl Stage {
-    fn new(scene: &Scene, movie: Option<Movie>, driver: D3D_DRIVER_TYPE) -> Result<Stage, Stop> {
+    fn new(scene: &Scene, movie: Option<Source>, driver: D3D_DRIVER_TYPE) -> Result<Stage, Stop> {
         let gpu = Gpu::new(driver)?;
         let painter = Painter::new(&gpu, scene, movie)?;
         let dxgi: IDXGIDevice = gpu.device.cast().map_err(stop("IDXGIDevice"))?;
@@ -1043,8 +1106,19 @@ fn play(scene: &Scene, stage: &mut Option<Stage>) -> Result<End, Stop> {
     let movie = match scene {
         Scene::Effect(_) => None,
         Scene::Movie { file, .. } => match Movie::load(file) {
-            Ok(Some(movie)) => Some(movie),
+            Ok(Some(movie)) => Some(Source::Picture(movie)),
             Ok(None) => return Ok(End::Still),
+            Err(why) => return Err(Stop::Failed(format!("{}: {why}", file.display()))),
+        },
+        Scene::Video { file } => match Video::open(file) {
+            Ok(video) => {
+                let (width, height, by) = (video.width, video.height, video.decoder());
+                say(&format!("a video at {width}x{height}, decoded by {by}"));
+                Some(Source::Video {
+                    video,
+                    fps: super::limits::VIDEO_FPS,
+                })
+            }
             Err(why) => return Err(Stop::Failed(format!("{}: {why}", file.display()))),
         },
     };
@@ -1084,7 +1158,9 @@ fn play(scene: &Scene, stage: &mut Option<Stage>) -> Result<End, Stop> {
         if colours.replace(look).is_some_and(|before| before != look) {
             stage.covered.iter_mut().for_each(|c| c.stale = true);
         }
-        let moves = pace::moves(now, job.pause_unfocused);
+        // Nothing is decoded or counted while no window can be seen (all minimized or covered).
+        let seen = now.focused || stage.covered.iter().any(|c| visible(c.hwnd));
+        let moves = pace::moves(now, job.pause_unfocused) && (seen || stage.covered.is_empty());
         if moving.replace(moves) != Some(moves) {
             say(if moves { "moving" } else { "standing still" });
             last = Instant::now();
@@ -1095,6 +1171,7 @@ fn play(scene: &Scene, stage: &mut Option<Stage>) -> Result<End, Stop> {
         let mut fresh = false;
         if moves {
             stage.time += passed.as_secs_f64();
+            stage.painter.cap(job.fps);
             fresh = stage.painter.advance(&stage.gpu, passed)?;
         }
         // The window in use is seen; only the others are looked for.

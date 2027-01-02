@@ -6,35 +6,48 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use phoecord_android_ui::{Colors, Paint};
+use phoecord_i18n::Args;
 use phoecord_plugins::client_theme::{DEFAULT_COLOR, PLUGIN_ID};
 use phoecord_transport::config::Config;
 
-use crate::log;
+use crate::{log, words};
 
 pub const SETTING: &str = "color";
-/// What the setting is called on the page, where nothing is typed.
-pub const LABEL: &str =
-    "Colour. Close Discord and open it again after a change, so that all of it has the new one";
+/// What the setting is called on the page, where nothing is typed: a key of `phoecord-i18n`.
+pub const LABEL: &str = "android-page-color-label";
 
 /// The colours to choose on the page, dark ones: Discord's texts stay light. Any other can be
 /// given to `/phoecord clienttheme`.
 const COLORS: [(&str, &str); 9] = [
-    (DEFAULT_COLOR, "Grey, as on the desktop"),
-    ("000000", "Black"),
-    ("16243d", "Blue"),
-    ("26193d", "Purple"),
-    ("3a1a30", "Pink"),
-    ("3a1a1c", "Red"),
-    ("33241a", "Brown"),
-    ("16301f", "Green"),
-    ("123034", "Teal"),
+    (DEFAULT_COLOR, "grey"),
+    ("000000", "black"),
+    ("16243d", "blue"),
+    ("26193d", "purple"),
+    ("3a1a30", "pink"),
+    ("3a1a1c", "red"),
+    ("33241a", "brown"),
+    ("16301f", "green"),
+    ("123034", "teal"),
 ];
 
-/// The colours and themes on the page, by value and name.
-pub fn choices() -> impl Iterator<Item = (&'static str, String)> {
-    let colors = COLORS.map(|(value, name)| (value, name.to_string()));
-    let themes = Paint::themes().map(|(id, name)| (id, format!("{name} (theme)")));
-    colors.into_iter().chain(themes)
+/// The colours and themes on the page, by value.
+pub fn values() -> impl Iterator<Item = &'static str> {
+    let colors = COLORS.iter().map(|(value, _)| *value);
+    colors.chain(Paint::themes().map(|(id, _)| id))
+}
+
+/// Their names in `lang`, in the order of [`values`]. A theme keeps its own.
+pub fn names(lang: &str) -> impl Iterator<Item = String> {
+    let strings = words::strings(lang);
+    let colors = COLORS
+        .iter()
+        .map(|(_, name)| strings.t(&format!("android-color-{name}")));
+    let theme = |(_, name): (&str, &str)| {
+        let mut args = Args::new();
+        args.set("name", name.to_string());
+        strings.t_args("android-page-theme", &args)
+    };
+    colors.chain(Paint::themes().map(theme))
 }
 
 /// What is to be drawn: `None` while ClientTheme is off. A value that is no colour counts as the
@@ -135,11 +148,14 @@ mod tests {
 
     #[test]
     fn every_choice_is_a_colour_and_dark() {
-        let mut seen = Vec::new();
-        for (value, name) in choices() {
-            assert!(Paint::parse(value).is_some(), "{value}");
-            assert!(!seen.contains(&name), "{name}");
-            seen.push(name);
+        assert!(values().all(|value| Paint::parse(value).is_some()));
+        for lang in phoecord_i18n::SUPPORTED {
+            let mut seen: Vec<String> = names(lang).collect();
+            assert_eq!(seen.len(), values().count());
+            assert!(seen.iter().all(|n| !n.starts_with("android-")), "{lang}");
+            seen.sort();
+            seen.dedup();
+            assert_eq!(seen.len(), values().count(), "{lang}");
         }
         for (value, _) in COLORS {
             let rgb = u32::from_str_radix(value, 16).unwrap();

@@ -20,7 +20,7 @@ fetch = ["api.example.com"]     # hosts for the `fetch` right; see below
 
 ## The rights
 
-There are nine, in this order in `Right::ALL`:
+There are ten, in this order in `Right::ALL`:
 
 | Right | Host methods (WIT / Rust) | What it grants |
 |:---|:---|:---|
@@ -33,8 +33,10 @@ There are nine, in this order in `Right::ALL`:
 | `emit_dispatch` | `emit-dispatch` | Queue a **server → client** frame that only this client sees (a local answer to a slash command) |
 | `plugins` | `plugin-enabled`, `set-plugin-enabled` | See and switch the user's other plugins |
 | `data` | `append-data` | Append lines to a file in your own folder |
+| `overlay` | `pointer`, `sprite-image`, `sprite-show`, `sprite-hide` | Read where the mouse is over Discord's window and draw small pictures there |
+| `ui` | `open-modal`, `close-modal` | Show windows, cards and a settings page of your own ([Windows, pages and commands](ui.md)) |
 
-Always allowed, no right needed: `setting`, `self-id`, `log`, `t`, `schedule`, `cancel-schedule`, `request-query`, `now-ms`.
+Always allowed, no right needed: `setting`, `self-id`, `log`, `t`, `schedule`, `cancel-schedule`, `request-query`, `now-ms`, `command-reply` (only while handling your own [command](ui.md#a-phoecord-command)).
 
 `now-ms` (milliseconds since 1970, UTC) is newer than the v1 freeze: a plugin that calls it does not load in a PhoeCord from before it (the changelog names the version). It is the only host call that also answers while the plugin starts.
 
@@ -43,6 +45,19 @@ Always allowed, no right needed: `setting`, `self-id`, `log`, `t`, `schedule`, `
 `self-id` is the account the event belongs to when the client has several signed in; `kv`, settings and your plugin's own fields are shared by all of them, so keep what belongs to one account under its id.
 
 In Rust these are `phoecord::host::<name>` with `-` as `_` (`host::kv_get`, `host::emit_send`, `host::set_plugin_enabled` …); in TypeScript they are imports from `phoecord:plugin/host@1.0.0` in camelCase (`kvGet`, `emitSend` …).
+
+### `overlay`
+
+For pets and other small things that move over Discord (the built-in oneko is one). Windows only: elsewhere `pointer` gives `none` and `sprite-show` fails. These calls are newer than the v1 freeze: a plugin that uses them does not load in a PhoeCord from before them.
+
+- `pointer() -> result<option<tuple<x, y, width, height>>, string>`: the mouse over Discord's window and the window's size, in logical pixels from the top left. `none` while the mouse is elsewhere or the window is hidden. There is no event for it: ask on a [timer](events.md#phoecord_timer) (50 ms is the shortest).
+- `sprite-image(name, data: list<u8>)`: keep a PNG or GIF (at most 256 KiB, 1024 by 1024, the first frame of a GIF) under `name` (`a-z`, `0-9`, `_`, `-`); 8 per plugin. A sprite sheet is one picture.
+- `sprite-show(id, image, at: tuple<x, y>, cut: tuple<x, y, width, height>, scale)`: show the sprite `id`, or move it. `cut` is the piece of the picture (at most 256 by 256; a width or height of 0 takes the rest), `scale` is 0.25 to 4. 8 sprites per plugin. It takes no clicks.
+- `sprite-hide(id)`.
+- **A sprite that is not shown again within 10 seconds goes away**, so a plugin that was switched off or stopped leaves nothing behind.
+- With several Discord windows open the sprites are on the one that asked last.
+
+[`examples/pointer-pet-js`](../../examples/pointer-pet-js/plugin.js) is a whole pet in one file. In JavaScript: `host.pointer()` gives `{ x, y, width, height }` or `undefined`; `host.spriteImage(name, bytes)`, `host.spriteShow(id, image, { x, y, cut: [x, y, width, height], scale })`, `host.spriteHide(id)`.
 
 ### `kv`
 
@@ -115,6 +130,11 @@ In Rust these are `phoecord::host::<name>` with `-` as `_` (`host::kv_get`, `hos
 - `append-data(file, line) -> result<_, string>`: append one line (plus a newline) to `plugins/<id>/<file>`. `file` is a bare file name: no `/`, `\` or `:`, no dot or space at the end, and not one of the package's own files (`plugin.toml`, `plugin.wasm`, `kv.json`, `.catalog.json`, `i18n`); anything else is an error. It is the only way a plugin writes a file; there is no read-back, and the host enforces no size cap, so rotate or limit what you write.
 - The user shown: "Save files in its own folder".
 
+### `ui`
+
+- `open-modal(window: tree) -> result<_, string>`, `close-modal(id) -> result<_, string>`: what a window may hold, when it may open and the limits are in [Windows, pages and commands](ui.md). Newer than the v1 freeze, as `now-ms` is: a plugin that calls them does not load in an older PhoeCord.
+- The user shown: "Show windows, cards and a settings page in Discord".
+
 ## `hide`: parts of Discord
 
 A plugin can take parts of Discord's window away while it is on. It is a list of its own, beside `rights` as `fetch` is, and the list is the whole permission: there is no name for it in `rights`, and no call from your code.
@@ -155,7 +175,7 @@ Defaults of `WasmLimits` in `wasm.rs`; they apply to every WASM plugin.
 | Trap, panic, bad answer | – | The plugin is disabled and the event counts as `Pass` |
 | WASI | the hash seed only | Any other WASI call traps: no files, sockets, clocks, randomness or stdio. The Rust standard library links, but what needs the OS disables the plugin: `println!`, `Instant` and `SystemTime` (use `now-ms`), `std::fs`. `HashMap` and `HashSet` work: their seed (`wasi:random/insecure-seed`) is **the same fixed number for every plugin and every run**. Never make a token, a key or anything else secret or random from it |
 
-A disabled plugin is shown as stopped, with the reason, on PhoeCord's Plugins page in Discord and in the `plugins` command of `phoecord dev console` (there with the error itself). It stays off until PhoeCord restarts or a new version of its package is loaded (any changed file of the package gives it a fresh start). Measured overhead of the WASM path: about 26 µs per event per plugin on a `MESSAGE_CREATE` payload (Windows, release, `cargo bench -p phoecord-plugin-runtime`); a Rust plugin that does little stays far below the 50 ms limit. A JavaScript plugin is slower per call and about 17 s slower to load ([Quick start](quick-start.md)).
+A disabled plugin is shown as stopped, with the reason, on PhoeCord's plugin cards in Discord and in the `plugins` command of `phoecord dev console` (there with the error itself). It stays off until PhoeCord restarts or a new version of its package is loaded (any changed file of the package gives it a fresh start). Measured overhead of the WASM path: about 26 µs per event per plugin on a `MESSAGE_CREATE` payload (Windows, release, `cargo bench -p phoecord-plugin-runtime`); a Rust plugin that does little stays far below the 50 ms limit. A JavaScript plugin is slower per call and about 17 s slower to load ([Quick start](quick-start.md)).
 
 Other limits worth knowing: `schedule` (50 ms minimum, 24 h maximum, 64 pending timers per plugin, [details](events.md#phoecord_timer)); payload trees are checked for bounds, depth (at most 256) and single use of every node when you return them, and a malformed tree counts as a bad answer.
 

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.phoecord.PhoeCord</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>PhoeCord</name>
+  <summary>Plugins for Discord's native Phoenix client</summary>
+  <description>
+    <p>PhoeCord is a mod loader for Discord's native Phoenix client. This window installs, repairs
+    and removes it and manages its plugins.</p>
+    <p>PhoeCord runs outside the Flatpak sandbox: it has to start your own Discord.</p>
+  </description>
+  <launchable type="desktop-id">dev.phoecord.PhoeCord.desktop</launchable>
+  <url type="homepage">https://phoecord.dev</url>
+  <url type="bugtracker">https://github.com/Nanda070/phoecord/issues</url>
+  <developer id="dev.phoecord">
+    <name>Cheterin Group</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+</component>

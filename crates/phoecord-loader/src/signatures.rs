@@ -59,9 +59,22 @@ fn toml_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+        .filter(|p| !stale_data(p))
         .collect();
     paths.sort();
     Ok(paths)
+}
+
+/// The file a signed data bundle's tables are written to (docs/plugin-updates.md): this prefix,
+/// then the PhoeCord version it was written for. It sorts first, so the user's own files win.
+pub const DATA_PREFIX: &str = "00-data-";
+
+/// Tables written for another PhoeCord version: the ones compiled into this one are newer.
+fn stale_data(path: &Path) -> bool {
+    path.file_stem()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_prefix(DATA_PREFIX))
+        .is_some_and(|v| v != env!("CARGO_PKG_VERSION"))
 }
 
 /// Lowercase hex SHA-256 over every `*.toml` file of `dir`, in the loader's read order: each

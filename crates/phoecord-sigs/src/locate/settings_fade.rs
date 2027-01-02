@@ -38,6 +38,8 @@ const GATE: usize = 4;
 /// (Stable 2.0.101652: 26; Stable 2.0.101989 places an unrelated block of the render between
 /// them too, 44).
 const FAR_GATE: usize = 64;
+/// How many steps before the id the macOS gate may come ([`far_gate`]'s last route).
+const ARM64_GATE: usize = 256;
 /// How many steps the block such a gate skips to takes to jump past the fade.
 const SKIP: usize = 2;
 /// What the render writes to the layer's state to take it away at once.
@@ -175,7 +177,7 @@ fn arm64_branches(steps: &[Step], render: &Func<'_>, appear: usize) -> Found<(us
         .filter(|&&(place, at, target)| {
             // The removal is the branch's target (taken when the byte is set), or on
             // 2.0.101652 its fall-through, past a `tbz` taken when the byte is clear.
-            place == flag && at != open && (removes_at(steps, target) || removes_at(steps, at + 4))
+            place == flag && at != open && (removes_at(steps, target) || removes_on(steps, at + 4))
         })
         .collect::<Vec<_>>();
     let &&(_, close, _) = one_of(&closes, "layer close branch")?;
@@ -212,6 +214,40 @@ fn removes_at(steps: &[Step], target: usize) -> bool {
         },
         _ => false,
     }
+}
+
+/// Whether the code from `from` on takes the layer away ([`removes_at`]): at once, or on Stable
+/// 2.0.102170 and Canary 2.0.102275 a few steps on, past a jump to the code shared with the animated
+/// close, where a test of the "already done" value it made leads there. Both ways of each branch
+/// are walked, each path at most [`REACH`] steps long and with no call on it.
+fn removes_on(steps: &[Step], from: usize) -> bool {
+    let index = |at: usize| steps.iter().position(|step| step.at == at);
+    let Some(from) = index(from) else {
+        return false;
+    };
+    let mut paths = vec![(from, 0)];
+    let mut seen = std::collections::HashSet::new();
+    while let Some((at, walked)) = paths.pop() {
+        if walked >= REACH || !seen.insert(at) {
+            continue;
+        }
+        let Some(step) = steps.get(at) else {
+            continue;
+        };
+        if removes_at(steps, step.at) {
+            return true;
+        }
+        match step.op {
+            Op::Jump(target) => paths.extend(index(target).map(|to| (to, walked + 1))),
+            Op::Branch(target) => {
+                paths.extend(index(target).map(|to| (to, walked + 1)));
+                paths.push((at + 1, walked + 1));
+            }
+            Op::Call(_) | Op::Ret => {}
+            _ => paths.push((at + 1, walked + 1)),
+        }
+    }
+    false
 }
 
 /// An unconditional `b` from `site` to `target`.
@@ -259,7 +295,7 @@ fn arm64_patches(ix: &Index<'_>, found: &SettingsFade) -> Found<[CodePatch; 3]> 
     let close_falls = kind(word(found.close)?) == Some(false)
         && steps
             .iter()
-            .any(|step| step.at == found.close + 4 && removes_at(&steps, step.at));
+            .any(|step| step.at == found.close + 4 && removes_on(&steps, step.at));
     if kind(word(found.close)?) != Some(true) && !close_falls {
         return Err("the close branch is not taken when the byte is set".to_owned());
     }
@@ -426,8 +462,9 @@ fn far_gate(steps: &[Step], at: usize) -> Found<usize> {
     if found.is_empty() {
         // macOS arm64 2.0.101652 branches forward over the fade (`cbz w0, past`) right after
         // the gate's call, to a block that falls through instead of jumping: the one such
-        // branch whose target is just past the id.
-        found = (at.saturating_sub(FAR_GATE + 24)..at)
+        // branch whose target is just past the id. Stable 2.0.102170 and Canary 2.0.102275 hash
+        // the fade's key between them inline: the gate is about 210 steps before the id there.
+        found = (at.saturating_sub(ARM64_GATE)..at)
             .filter(|&n| {
                 matches!(steps[n].op, Op::Branch(target) if target > id && target - id < 0x100)
             })

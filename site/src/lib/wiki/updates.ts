@@ -47,9 +47,9 @@ export const PAGE: TPage = {
             "**Kendiliğinden güncellenmeyenler:** komut satırı arşivleri ve kaynak koddan derlenen kopyalar.",
           ],
           [
-            "**Plugins you added** update apart from PhoeCord: **{gui-catalog-update-all}** on the catalog page or `phoecord update`. One that asks for something new asks you first.",
-            "**Добавленные вами плагины** обновляются отдельно от PhoeCord: кнопкой **{gui-catalog-update-all}** на странице каталога или командой `phoecord update`. Если обновление просит новые права, сначала спросят вас.",
-            "**Eklediğin eklentiler** PhoeCord'dan ayrı güncellenir: katalog sayfasındaki **{gui-catalog-update-all}** düğmesiyle veya `phoecord update` komutuyla. Yeni bir izin isteyen güncelleme önce sana sorar.",
+            "**Plugins you added** update apart from PhoeCord: **{gui-catalog-update-all}** on the plugins page or `phoecord update`. One that asks for something new asks you first.",
+            "**Добавленные вами плагины** обновляются отдельно от PhoeCord: кнопкой **{gui-catalog-update-all}** на странице плагинов или командой `phoecord update`. Если обновление просит новые права, сначала спросят вас.",
+            "**Eklediğin eklentiler** PhoeCord'dan ayrı güncellenir: eklentiler sayfasındaki **{gui-catalog-update-all}** düğmesiyle veya `phoecord update` komutuyla. Yeni bir izin isteyen güncelleme önce sana sorar.",
           ],
           [
             "**Discord's own builds** are another thing: [Which Phoenix starts](/wiki/launch#phoenix-builds).",
@@ -99,9 +99,9 @@ export const PAGE: TPage = {
             "**Eklentiler:** penceredeki **{gui-plugins-vencord}** veya `phoecord import-vencord`; Vencord, Vesktop ya da Equicord'un `settings.json` dosyasını okur ve eşleşen PhoeCord eklentilerini aynı ad ve türdeki ayarlarla açar. Kaç tanesini açtığını ve hangilerinin karşılığı olmadığını söyler.",
           ],
           [
-            "**Themes:** a CSS theme keeps its colours, nothing else: [A theme from a link](/wiki/themes#from-link).",
-            "**Темы:** от темы CSS остаются цвета и больше ничего: [Тема по ссылке](/wiki/themes#from-link).",
-            "**Temalar:** bir CSS temasından yalnızca renkleri kalır: [Bağlantıdan tema](/wiki/themes#from-link).",
+            "**Themes:** a CSS theme keeps its colours and its rules on Discord's main parts: [A theme from a link](/wiki/themes#from-link).",
+            "**Темы:** от темы CSS остаются цвета и правила для основных частей Discord: [Тема по ссылке](/wiki/themes#from-link).",
+            "**Temalar:** bir CSS temasından renkleri ve Discord'un ana bölümlerine ait kuralları kalır: [Bağlantıdan tema](/wiki/themes#from-link).",
           ],
           [
             "**What has no match:** plugins that work on the web page itself, such as DevTools helpers and CSS fixes. The [Plugins](/plugins) page lists them as not applicable.",

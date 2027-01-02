@@ -242,7 +242,6 @@ const COMMAND_PLUGIN_ID: &str = "commands";
 pub struct Commands {
     manifest: Manifest,
     subs: Vec<Box<dyn Subcommand>>,
-    counter: AtomicU64,
 }
 
 impl Commands {
@@ -261,7 +260,6 @@ impl Commands {
                 m
             },
             subs: Vec::new(),
-            counter: AtomicU64::new(0),
         }
     }
 
@@ -276,6 +274,11 @@ impl Commands {
 
     /// Register one more `/phoecord <name>` command; an archived plugin's is left out.
     pub fn with(mut self, sub: Box<dyn Subcommand>) -> Commands {
+        // Also an archived plugin's: the name stays PhoeCord's.
+        builtin_names()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(sub.name().to_string());
         if phoecord_core::archived::reason(sub.plugin_id()).is_none() {
             self.subs.push(sub);
         }
@@ -383,83 +386,159 @@ impl Commands {
         let options = typed_options(sub);
         Some(cmd.run(host, &Args { options }))
     }
+}
 
-    fn next_snowflake(&self) -> String {
-        let ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        let n = self.counter.fetch_add(1, Ordering::Relaxed) & 0xfff;
-        (((ms.saturating_sub(DISCORD_EPOCH_MS)) << 22) | n).to_string()
-    }
+/// An id for a message only the user sees; unique in this process.
+fn next_snowflake() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed) & 0xfff;
+    (((ms.saturating_sub(DISCORD_EPOCH_MS)) << 22) | n).to_string()
+}
 
-    /// The gateway frames that make the client show `text` as a message only the user sees.
-    fn local_frames(&self, interaction: &Val, text: &str) -> Vec<Val> {
-        let mut msg = obj(vec![
-            ("id", Val::Str(self.next_snowflake())),
-            ("type", Val::Int(0)),
-            ("content", s(text)),
-            ("flags", Val::Int(EPHEMERAL)),
-            ("tts", Val::Bool(false)),
-            ("pinned", Val::Bool(false)),
-            ("mention_everyone", Val::Bool(false)),
-            ("mentions", Val::List(Vec::new())),
-            ("mention_roles", Val::List(Vec::new())),
-            ("attachments", Val::List(Vec::new())),
-            ("embeds", Val::List(Vec::new())),
-            ("components", Val::List(Vec::new())),
-            ("timestamp", Val::Str(timestamp())),
-            ("edited_timestamp", Val::Null),
-            (
-                "author",
-                obj(vec![
-                    ("id", s(APP_ID)),
-                    ("username", s("PhoeCord")),
-                    ("discriminator", s("0000")),
-                    ("avatar", Val::Null),
-                    ("bot", Val::Bool(true)),
-                ]),
-            ),
-        ]);
-        for key in ["channel_id", "guild_id"] {
-            if let Some(v) = interaction.get(key) {
-                msg.set(key, v.clone());
-            }
+/// The gateway frames that end the interaction and make the client show `text` as a message only
+/// the user sees; an empty `text` shows nothing.
+pub fn interaction_frames(interaction: &Val, text: &str) -> Vec<Val> {
+    let mut msg = obj(vec![
+        ("id", Val::Str(next_snowflake())),
+        ("type", Val::Int(0)),
+        ("content", s(text)),
+        ("flags", Val::Int(EPHEMERAL)),
+        ("tts", Val::Bool(false)),
+        ("pinned", Val::Bool(false)),
+        ("mention_everyone", Val::Bool(false)),
+        ("mentions", Val::List(Vec::new())),
+        ("mention_roles", Val::List(Vec::new())),
+        ("attachments", Val::List(Vec::new())),
+        ("embeds", Val::List(Vec::new())),
+        ("components", Val::List(Vec::new())),
+        ("timestamp", Val::Str(timestamp())),
+        ("edited_timestamp", Val::Null),
+        (
+            "author",
+            obj(vec![
+                ("id", s(APP_ID)),
+                ("username", s("PhoeCord")),
+                ("discriminator", s("0000")),
+                ("avatar", Val::Null),
+                ("bot", Val::Bool(true)),
+            ]),
+        ),
+    ]);
+    for key in ["channel_id", "guild_id"] {
+        if let Some(v) = interaction.get(key) {
+            msg.set(key, v.clone());
         }
-        let mut frames = Vec::new();
-        if let Some(nonce) = interaction.get("nonce") {
-            let id = self.next_snowflake();
-            // The client waits for this; without it the command ends in "did not respond".
-            frames.push(frame(
-                "INTERACTION_SUCCESS",
-                obj(vec![("nonce", nonce.clone()), ("id", Val::Str(id.clone()))]),
-            ));
-            // The client answers the success with an "App is thinking..." placeholder that only
-            // the app's own reply replaces. A command that sends its result itself (petpet
-            // uploads the GIF as the user) has no reply, so the placeholder stayed until Ctrl+R.
-            // Take it away before the answer, whatever it is: deleting what is not there is a
-            // no-op. The client keys the placeholder by the interaction's id; the nonce is
-            // the same placeholder before the success named it.
-            let mut gone = vec![id];
-            if let Some(n) = self::text(nonce).filter(|n| !n.is_empty() && *n != gone[0]) {
-                gone.push(n);
-            }
-            for id in gone {
-                let mut d = obj(vec![("id", Val::Str(id))]);
-                for key in ["channel_id", "guild_id"] {
-                    if let Some(v) = interaction.get(key) {
-                        d.set(key, v.clone());
-                    }
+    }
+    let mut frames = Vec::new();
+    if let Some(nonce) = interaction.get("nonce") {
+        let id = next_snowflake();
+        // The client waits for this; without it the command ends in "did not respond".
+        frames.push(frame(
+            "INTERACTION_SUCCESS",
+            obj(vec![("nonce", nonce.clone()), ("id", Val::Str(id.clone()))]),
+        ));
+        // The client answers the success with an "App is thinking..." placeholder that only
+        // the app's own reply replaces. A command that sends its result itself (petpet
+        // uploads the GIF as the user) has no reply, so the placeholder stayed until Ctrl+R.
+        // Take it away before the answer, whatever it is: deleting what is not there is a
+        // no-op. The client keys the placeholder by the interaction's id; the nonce is
+        // the same placeholder before the success named it.
+        let mut gone = vec![id];
+        if let Some(n) = self::text(nonce).filter(|n| !n.is_empty() && *n != gone[0]) {
+            gone.push(n);
+        }
+        for id in gone {
+            let mut d = obj(vec![("id", Val::Str(id))]);
+            for key in ["channel_id", "guild_id"] {
+                if let Some(v) = interaction.get(key) {
+                    d.set(key, v.clone());
                 }
-                frames.push(frame("MESSAGE_DELETE", d));
             }
+            frames.push(frame("MESSAGE_DELETE", d));
         }
-        // An empty answer shows nothing: the command already did its work in the open (for
-        // example it sent a real message to the channel).
-        if !text.is_empty() {
-            frames.push(frame("MESSAGE_CREATE", msg));
-        }
-        frames
     }
+    // An empty answer shows nothing: the command already did its work in the open (for
+    // example it sent a real message to the channel).
+    if !text.is_empty() {
+        frames.push(frame("MESSAGE_CREATE", msg));
+    }
+    frames
+}
+
+/// Puts `commands` (name, description, options as (name, description, required)) after the
+/// subcommands of `/phoecord` in a command list answer. A name already taken there is skipped.
+/// `false` when nothing was added: the list has no `/phoecord` (the command plugin is off).
+pub fn add_subcommands(body: &mut Val, commands: &[Subcommands]) -> bool {
+    let Some(list) = body
+        .get_mut("application_commands")
+        .and_then(Val::as_list_mut)
+    else {
+        return false;
+    };
+    let Some(ours) = list
+        .iter_mut()
+        .find(|c| c.str_at(&["id"]) == Some(COMMAND_ID))
+    else {
+        return false;
+    };
+    let Some(options) = ours.get_mut("options").and_then(Val::as_list_mut) else {
+        return false;
+    };
+    let mut added = false;
+    for command in commands {
+        // Discord's own limit on the subcommands of one command.
+        if options.len() >= 25
+            || options
+                .iter()
+                .any(|o| o.str_at(&["name"]) == Some(command.name.as_str()))
+        {
+            continue;
+        }
+        let option = |(name, description, required): &(String, String, bool)| {
+            obj(vec![
+                ("type", Val::Int(STRING)),
+                ("name", s(name)),
+                ("description", s(description)),
+                ("required", Val::Bool(*required)),
+            ])
+        };
+        options.push(obj(vec![
+            ("type", Val::Int(SUB_COMMAND)),
+            ("name", s(&command.name)),
+            ("description", s(&command.description)),
+            (
+                "options",
+                Val::List(command.options.iter().map(option).collect()),
+            ),
+        ]));
+        added = true;
+    }
+    added
+}
+
+/// A subcommand that is not built in (a package's), with its descriptions already in words.
+pub struct Subcommands {
+    pub name: String,
+    pub description: String,
+    /// `(name, description, required)`.
+    pub options: Vec<(String, String, bool)>,
+}
+
+/// Whether `name` is a subcommand some built-in plugin registered: a package can't take it over.
+pub fn is_builtin_command(name: &str) -> bool {
+    builtin_names()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(name)
+}
+
+fn builtin_names() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static NAMES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    NAMES.get_or_init(Default::default)
 }
 
 /// A `MESSAGE_CREATE` frame that shows `text` in `channel` as a PhoeCord message only the user
@@ -558,7 +637,7 @@ fn timestamp() -> String {
 /// `GET /channels/{id}/application-commands/search`, `GET /channels/{id}/application-command-index`,
 /// `GET /guilds/{id}/application-command-index` and `GET /users/@me/application-command-index`
 /// (the only one Phoenix asks for in a DM): the answers that list commands.
-fn is_command_list(method: &str, route: &str) -> bool {
+pub fn is_command_list(method: &str, route: &str) -> bool {
     let seg: Vec<&str> = route.trim_matches('/').split('/').collect();
     method == "GET"
         && matches!(
@@ -766,7 +845,7 @@ impl Plugin for Commands {
                 body: Some(body),
             } if is_interaction(method, route) => match self.answer(host, body) {
                 Some(text) => {
-                    for f in self.local_frames(body, &text) {
+                    for f in interaction_frames(body, &text) {
                         host.emit_dispatch(f);
                     }
                     Verdict::Reply {
@@ -1161,9 +1240,8 @@ mod tests {
 
     #[test]
     fn snowflakes_are_unique_and_timestamps_valid() {
-        let p = plugin();
-        let a = p.next_snowflake();
-        let b = p.next_snowflake();
+        let a = next_snowflake();
+        let b = next_snowflake();
         assert_ne!(a, b);
         assert!(a.parse::<u64>().unwrap() > 1 << 40);
         let t = timestamp();
@@ -1252,9 +1330,8 @@ mod invocation_tests {
 
     #[test]
     fn an_empty_answer_ends_the_interaction_and_removes_its_placeholder() {
-        let p = Commands::empty();
         let body = j(r#"{"type":2,"channel_id":"9","nonce":"5","data":{"name":"phoecord"}}"#);
-        let frames = p.local_frames(&body, "");
+        let frames = interaction_frames(&body, "");
         let names: Vec<_> = frames.iter().map(|f| f.str_at(&["t"]).unwrap()).collect();
         assert_eq!(
             names,
@@ -1266,12 +1343,12 @@ mod invocation_tests {
         assert_eq!(frames[2].str_at(&["d", "id"]), Some("5"));
         assert_eq!(frames[1].str_at(&["d", "channel_id"]), Some("9"));
         // An answer is shown after the placeholder is gone, never before.
-        let frames = p.local_frames(&body, "hi");
+        let frames = interaction_frames(&body, "hi");
         assert_eq!(frames.len(), 4);
         assert_eq!(frames[3].str_at(&["t"]), Some("MESSAGE_CREATE"));
         // No nonce, no placeholder: nothing to delete.
         let no_nonce = j(r#"{"type":2,"channel_id":"9","data":{"name":"phoecord"}}"#);
-        assert_eq!(p.local_frames(&no_nonce, "").len(), 0);
+        assert_eq!(interaction_frames(&no_nonce, "").len(), 0);
     }
 }
 

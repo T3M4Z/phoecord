@@ -8,6 +8,9 @@ setting-role-icon-file-format-option-jpg = JPG
 menu-edit-role = Редактировать роль
 menu-copy-role-color = Копировать цвет роли
 menu-view-role-icon = Открыть значок роли
+menu-view-role-members = Участники роли
+window-members-seen = Участников, известных этому клиенту: { $count }
+window-members-more = и ещё { $count }
 
 # The window with a role's icon
 window-open = Открыть в браузере

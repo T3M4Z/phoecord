@@ -61,6 +61,8 @@ pub type Regs = [Val; 32];
 pub(crate) fn imm_of(value: Value, regs: &Regs) -> Option<u64> {
     match value {
         Value::Imm(imm) => Some(imm),
+        // arm64's `xzr`: as a value 31 is never `sp`, and no other ISA has a register 31.
+        Value::Reg(31) => Some(0),
         Value::Reg(reg) => match regs[usize::from(reg)] {
             Val::Imm(imm) => Some(imm),
             _ => None,
@@ -187,13 +189,55 @@ pub fn follow(
     isa: Isa,
     steps: &[Step],
     entry: Reg,
+    visit: impl FnMut(&Step, &dyn Fn(Reg) -> bool),
+) {
+    follow_steps(isa, steps, entry, false, visit);
+}
+
+/// [`follow`] along the branches: code behind an unconditional jump or a return
+/// is only reached from the branches that lead to it, so there the copies are
+/// what they were at those branches (Canary 2.0.102263's settings render writes
+/// a register over on one path and reads it on the other, which stands behind
+/// it).
+#[cfg(desktop_locators)]
+pub(crate) fn follow_branches(
+    isa: Isa,
+    steps: &[Step],
+    entry: Reg,
+    visit: impl FnMut(&Step, &dyn Fn(Reg) -> bool),
+) {
+    follow_steps(isa, steps, entry, true, visit);
+}
+
+fn follow_steps(
+    isa: Isa,
+    steps: &[Step],
+    entry: Reg,
+    branches: bool,
     mut visit: impl FnMut(&Step, &dyn Fn(Reg) -> bool),
 ) {
     let mut copies = 1_u32 << entry;
     let mut spills = Vec::<(Reg, isize)>::new();
+    let mut incoming = HashMap::<usize, (u32, Vec<(Reg, isize)>)>::new();
+    let mut ended = false;
     for (index, step) in steps.iter().enumerate() {
+        if let Some(joined) = incoming.remove(&step.at)
+            && ended
+        {
+            (copies, spills) = joined;
+        }
+        ended = matches!(step.op, Op::Jump(_) | Op::Ret);
         let holds = |reg: Reg| copies & 1 << reg != 0;
         visit(step, &holds);
+        if branches && let Op::Branch(target) | Op::Jump(target) = step.op {
+            incoming
+                .entry(target)
+                .and_modify(|(at, slots)| {
+                    *at &= copies;
+                    slots.retain(|slot| spills.contains(slot));
+                })
+                .or_insert_with(|| (copies, spills.clone()));
+        }
         let (spill, alias) = match step.op {
             Op::Store {
                 value: Value::Reg(value),

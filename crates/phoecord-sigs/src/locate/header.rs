@@ -137,7 +137,7 @@ fn message_header_now(ix: &Index<'_>) -> Found<MessageHeader> {
 
 /// Whether `func` wraps its second argument as a node child: a zero tag and
 /// the handle 8 bytes after it, both on the stack.
-fn is_child_node(ix: &Index<'_>, func: usize) -> bool {
+pub(super) fn is_child_node(ix: &Index<'_>, func: usize) -> bool {
     // 16, not 8: since Canary 2.0.101441 the wrapper has a frame (`push rbp`, `lea rbp`, the
     // `-2` unwind marker) and builds its argument through a second pointer, so the tag and the
     // handle are stored at its 11th and 12th steps.
@@ -619,17 +619,29 @@ pub struct NameStyle {
     pub height: f32,
 }
 
-/// The header name producers whose fourth argument is the name's color, an
-/// `Option<Hsla>`: a `u32` tag, then four `f32`s.
+/// The header name producers taking the name's color, an `Option<Hsla>` by pointer: a `u32` tag,
+/// then four `f32`s.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NameColor {
     pub producers: Vec<usize>,
+    /// Which argument the color is, from 0: the fourth, or the third since Canary 2.0.102263,
+    /// which hands the name over as one pointer, not as a pointer and a length.
+    pub arg: usize,
 }
 
 /// Locates [`NameColor`]: the producers that read the tag at the start of
-/// what their fourth argument points to, arm64 stepping past it to the color
-/// with the same load.
+/// what their fourth argument points to, or else their third.
 pub fn name_color(ix: &Index<'_>, header: &MessageHeader) -> Found<NameColor> {
+    [3, 2]
+        .into_iter()
+        .map(|arg| (arg, color_producers(ix, header, arg)))
+        .find(|(_, producers)| !producers.is_empty())
+        .map(|(arg, producers)| NameColor { producers, arg })
+        .ok_or_else(|| "no header name producer reads a color tag".into())
+}
+
+/// The header name producers taking the color as argument `arg`.
+fn color_producers(ix: &Index<'_>, header: &MessageHeader, arg: usize) -> Vec<usize> {
     let mut producers = header
         .sites
         .iter()
@@ -637,7 +649,7 @@ pub fn name_color(ix: &Index<'_>, header: &MessageHeader) -> Found<NameColor> {
         .collect::<Vec<_>>();
     producers.sort_unstable();
     producers.dedup();
-    producers.retain(|&producer| reads_color_tag(ix, producer));
+    producers.retain(|&producer| reads_color_tag(ix, producer, arg));
     if producers.is_empty() {
         // Canary 2.0.101584 passes the producer's node through several builder methods (an id,
         // a hover closure) before adding it, so the site's feeder is the last of those: the
@@ -661,20 +673,19 @@ pub fn name_color(ix: &Index<'_>, header: &MessageHeader) -> Found<NameColor> {
                     && callers
                         .iter()
                         .all(|caller| builders.contains(&caller.start))
-            }) && reads_color_tag(ix, callee)
+            }) && reads_color_tag(ix, callee, arg)
         });
     }
-    if producers.is_empty() {
-        return Err("no header name producer reads a color tag".into());
-    }
-    Ok(NameColor { producers })
+    producers
 }
 
-/// Whether `producer` reads the tag at the start of what its fourth argument points to, arm64
-/// stepping past it to the color with the same load.
-fn reads_color_tag(ix: &Index<'_>, producer: usize) -> bool {
+/// Whether `producer` reads the tag at the start of what its argument `arg` points to, arm64
+/// stepping past it to the color with the same load. The third argument was no pointer to a color
+/// for long, so there the color's own address must be taken too; on arm64 always, where a producer
+/// of Stable 2.0.102170 that is handed a text reads that one's tag the same way.
+fn reads_color_tag(ix: &Index<'_>, producer: usize, arg: usize) -> bool {
     const REACH: usize = 0x100;
-    let Some(color) = ix.isa.arg(3) else {
+    let Some(color) = ix.isa.arg(arg) else {
         return false;
     };
     let Ok(func) = ix.func(producer) else {
@@ -682,11 +693,18 @@ fn reads_color_tag(ix: &Index<'_>, producer: usize) -> bool {
     };
     let flat = func.flat_steps();
     let mut tagged = false;
+    let mut stepped = arg == 3 && ix.isa != crate::index::Isa::Aarch64;
     flow::follow(
         ix.isa,
         &flat[..flat.len().min(REACH)],
         color,
         |step, holds| {
+            if let Op::Offset {
+                base, offset: 4, ..
+            } = step.op
+            {
+                stepped |= holds(base);
+            }
             if let Op::CmpMem {
                 base,
                 offset: 0,
@@ -710,10 +728,11 @@ fn reads_color_tag(ix: &Index<'_>, producer: usize) -> bool {
             }) = step.native
             {
                 tagged |= holds(rn);
+                stepped |= holds(rn);
             }
         },
     );
-    tagged
+    tagged && stepped
 }
 
 /// The functions holding the header name calls.
@@ -946,10 +965,22 @@ fn converts_color(ix: &Index<'_>, func: usize, push_child: usize) -> bool {
     let (Some(convert), Some(set)) = (at(*convert), at(*set)) else {
         return false;
     };
-    let into = regs[convert][usize::from(node)];
-    carries(ix.isa, &steps, convert, color, color)
+    // arm64 returns the converted color through `x8` and passes the color as the conversion's
+    // only argument: `mov x0, x1; add x8, sp, #0x10; bl convert; add x1, sp, #0x10; bl set`.
+    let (into_reg, color_in) = match ix.isa.slot() {
+        Some(slot) if ix.isa == Isa::Aarch64 => (slot, node),
+        _ => (node, color),
+    };
+    let into = regs[convert][usize::from(into_reg)];
+    carries(ix.isa, &steps, convert, color, color_in)
         && matches!(into, Val::Stack(_))
         && regs[set][usize::from(color)] == into
+}
+
+/// The argument a color setter's conversion takes the color in: the second after the output, the
+/// first on arm64, whose output goes through `x8`.
+fn color_arg(ix: &Index<'_>) -> usize {
+    usize::from(ix.isa != Isa::Aarch64)
 }
 
 /// Whether `func` loads through its argument `index` in its first steps, as a pointer.
@@ -1076,7 +1107,7 @@ pub fn node_text(ix: &Index<'_>, header: &MessageHeader) -> Found<NodeText> {
         shared.retain(|&func| {
             straight_calls(ix, func)
                 .first()
-                .is_some_and(|&(_, convert)| !derefs_arg(ix, convert, 1))
+                .is_some_and(|&(_, convert)| !derefs_arg(ix, convert, color_arg(ix)))
         });
     }
     let color = only(shared, "node text_color")?;
@@ -1174,11 +1205,11 @@ fn tagged_pushes(ix: &Index<'_>, steps: &[Step], tag: u64) -> Vec<usize> {
     for (at, step) in steps.iter().enumerate() {
         match step.op {
             Op::Store {
-                value: Value::Imm(value),
+                value,
                 base,
                 offset,
                 size: 4,
-            } if value == tag => {
+            } if crate::locate::stored_imm(ix, &regs[at], value) == Some(tag) => {
                 if let Val::Stack(sp) = regs[at][usize::from(base)] {
                     tagged.push(sp + offset);
                 }
@@ -1217,10 +1248,101 @@ pub fn name_style(ix: &Index<'_>, header: &MessageHeader) -> Found<NameStyle> {
     one("name style", &styles)
 }
 
+/// [`styles_name`] in the `steps` of an arm64 function, where the style is picked well before it is
+/// handed on, and `scale` is inlined as on x86-64 (the height times what the zoom's read returns):
+///
+/// ```text
+/// mov w8, #0x13; cinc w21, w8, ne; ..; mov x1, x21; bl typography; ..
+/// bl zoom; fmov s1, #22.0; fmul s8, s0, s1; ..; mov x0, node; mov v0.16b, v8.16b; bl line_height
+/// ```
+fn styles_name_arm64(steps: &[Step]) -> Option<NameStyle> {
+    /// How far the style is handed on past its pick (22 steps on 2.0.102263).
+    const PICK: usize = 40;
+    /// How far past the style the height is set.
+    const HEIGHT: usize = 32;
+    let word = |step: &Step| match step.native {
+        Native::Arm64(Insn::Other(word)) => word,
+        _ => 0,
+    };
+    let field = |word: u32, shift: u32| word >> shift & 0x1F;
+    let call = |step: &Step| match step.op {
+        Op::Call(callee) => Some(callee),
+        _ => None,
+    };
+    steps.windows(2).enumerate().find_map(|(at, pair)| {
+        let Op::Imm { reg, value } = pair[0].op else {
+            return None;
+        };
+        let style = u32::try_from(value).ok().filter(|&style| style < 0x100)?;
+        // `cinc wd, wn, cond` is `csinc wd, wn, wn` with the condition turned round.
+        let picked = match pair[1].native {
+            Native::Arm64(Insn::Csinc { rd, rn, rm, .. }) if rn == reg && rm == reg => rd,
+            _ => return None,
+        };
+        let near = &steps[at + 2..steps.len().min(at + PICK)];
+        let given = near.windows(2).position(|pair| {
+            pair[0].op
+                == Op::Move {
+                    dst: 1,
+                    src: picked,
+                }
+                && call(&pair[1]).is_some()
+        })?;
+        if near[..given]
+            .iter()
+            .any(|step| step.writes & 1 << picked != 0)
+        {
+            return None;
+        }
+        let typography = call(&near[given + 1])?;
+        let from = at + 2 + given + 2;
+        let after = &steps[from..steps.len().min(from + HEIGHT)];
+        after.windows(2).enumerate().find_map(|(load, pair)| {
+            // `fmov sd, #imm; fmul sp, s0, sd`.
+            let (set, product) = (word(&pair[0]), word(&pair[1]));
+            if set & 0xFFE0_1FE0 != 0x1E20_1000
+                || product & 0xFFE0_FC00 != 0x1E20_0800
+                || field(product, 5) != 0
+                || field(product, 16) != field(set, 0)
+            {
+                return None;
+            }
+            let height = float_imm(set >> 13 & 0xFF);
+            if !(8.0..=64.0).contains(&height) {
+                return None;
+            }
+            let scale = after[..load].iter().rev().find_map(call)?;
+            // `mov v0.16b, vp.16b` right before the call it is handed to.
+            let px = field(product, 0);
+            let handed = 0x4EA0_1C00 | px << 16 | px << 5;
+            let line_height = after[load + 2..]
+                .windows(2)
+                .find_map(|pair| call(&pair[1]).filter(|_| word(&pair[0]) == handed))?;
+            Some(NameStyle {
+                typography,
+                style,
+                scale,
+                line_height,
+                height,
+            })
+        })
+    })
+}
+
+/// The number an arm64 `fmov` holds in eight bits, `VFPExpandImm` of the manual.
+fn float_imm(imm: u32) -> f32 {
+    let sign = (imm >> 7) << 31;
+    let exponent = if imm >> 6 & 1 == 1 { 0x7C } else { 0x80 } | imm >> 4 & 3;
+    f32::from_bits(sign | exponent << 23 | (imm & 0xF) << 19)
+}
+
 /// The [`NameStyle`] `func` sets on a node, if it styles one as a name.
 fn styles_name(ix: &Index<'_>, func: usize) -> Option<NameStyle> {
     const PICK: usize = 12;
     const HEIGHT: usize = 48;
+    if ix.isa == Isa::Aarch64 {
+        return styles_name_arm64(&ix.func(func).ok()?.steps());
+    }
     let arg1 = ix.isa.arg(1)?;
     let steps = ix.func(func).ok()?.steps();
     steps.iter().enumerate().find_map(|(at, step)| {
@@ -1316,7 +1438,54 @@ mod tests {
     use crate::image::{Format, test_eh_frame};
     use crate::image::{Image, Segment};
     use crate::index::Isa;
-    use crate::index::test_image::{BASE, image};
+    use crate::index::test_image::{BASE, arm64_functions, image};
+
+    /// A producer of macOS 2.0.102170 takes the color, another a text whose tag is a byte.
+    #[test]
+    fn arm64_tells_a_name_color_from_a_text() {
+        let reads = |tag: u32| {
+            // mov x25, x3; <tag>; ret
+            let words = [0xAA03_03F9, tag, 0xD65F_03C0];
+            arm64_functions(&words, &[0], |ix| reads_color_tag(ix, BASE, 3))
+        };
+        assert!(reads(0xB840_4728)); // ldr w8, [x25], #4
+        assert!(!reads(0x3940_0328)); // ldrb w8, [x25]
+    }
+
+    /// How macOS 2.0.102263 styles a name, with fewer steps in between.
+    #[test]
+    fn arm64_names_are_styled_with_a_picked_style_and_a_scaled_height() {
+        const RET: usize = 14;
+        let bl = |at: usize| 0x9400_0000 | u32::try_from(RET - at).expect("ahead");
+        let words = |style: u32, height: u32, px: u32| {
+            vec![
+                0x5280_0008 | style << 5,   // mov w8, #style
+                0x1A88_0515,                // cinc w21, w8, ne
+                0xD503_201F,                // nop
+                0xAA15_03E1,                // mov x1, x21
+                bl(4),                      // bl typography
+                0xAA00_03FC,                // mov x28, x0
+                bl(6),                      // bl zoom
+                0x1E20_1001 | height << 13, // fmov s1, #height
+                0x1E21_0808,                // fmul s8, s0, s1
+                0xAA1C_03E0,                // mov x0, x28
+                px,                         // mov v0.16b, v8.16b
+                bl(11),                     // bl line_height
+                0xD65F_03C0,                // ret
+                0xD503_201F,                // nop
+                0xD65F_03C0,                // ret
+            ]
+        };
+        let read = |words: Vec<u32>| {
+            arm64_functions(&words, &[0, RET], |ix| {
+                styles_name(ix, BASE).map(|style| (style.style, style.height))
+            })
+        };
+        assert_eq!(read(words(0x13, 0x36, 0x4EA8_1D00)), Some((0x13, 22.0)));
+        // A height no line has, and a call handed another number.
+        assert_eq!(read(words(0x13, 0x70, 0x4EA8_1D00)), None);
+        assert_eq!(read(words(0x13, 0x36, 0x4EA9_1D20)), None);
+    }
 
     /// [`moves_text`] of one Win64 function of `code`.
     fn moves(code: &[u8]) -> bool {
@@ -1424,5 +1593,52 @@ mod tests {
         assert!(!moves(&builder));
         let large = [&text[..], &[0x90; 0x100], &CALL, &[0xc3]].concat();
         assert!(!moves(&large));
+    }
+
+    /// How macOS's `child_node` tags its child: 0 stored from `xzr`.
+    #[test]
+    fn arm64_pushes_a_child_tagged_by_the_zero_register() {
+        let pushes = |store: u32| {
+            let words = [
+                store,
+                0xF900_1FF3, // str x19, [sp, #0x38]
+                0x9100_C3E1, // add x1, sp, #0x30
+                0x9400_0002, // bl <push>
+                0xD65F_03C0, // ret
+                0xD65F_03C0, // push: ret
+            ];
+            arm64_functions(&words, &[0, 5], |ix| {
+                tagged_pushes(ix, &ix.func(BASE).unwrap().steps(), 0)
+            })
+        };
+        assert_eq!(pushes(0xB900_33FF), [BASE + 5 * 4]); // str wzr, [sp, #0x30]
+        assert!(pushes(0xB900_33F4).is_empty()); // str w20, [sp, #0x30]
+    }
+
+    /// The color setter of macOS 2.0.102170: the conversion's slot is in `x8`.
+    #[test]
+    fn arm64_converts_a_color_into_a_slot_and_sets_it() {
+        let converts = |slot: u32, taken: u32| {
+            let words = [
+                0xD101_03FF, // sub sp, sp, #0x40
+                0xAA00_03F3, // mov x19, x0
+                slot,
+                taken,
+                0x9400_0005, // bl <convert>
+                0x9100_43E1, // add x1, sp, #0x10
+                0xAA13_03E0, // mov x0, x19
+                0x9400_0003, // bl <set>
+                0xD65F_03C0, // ret
+                0xD65F_03C0, // convert: ret
+                0xD65F_03C0, // set: ret
+            ];
+            arm64_functions(&words, &[0, 9, 10], |ix| converts_color(ix, BASE, 0))
+        };
+        // add x8, sp, #0x10; mov x0, x1
+        assert!(converts(0x9100_43E8, 0xAA01_03E0));
+        // Another slot than the one set.
+        assert!(!converts(0x9100_63E8, 0xAA01_03E0));
+        // mov x0, x2: not the color.
+        assert!(!converts(0x9100_43E8, 0xAA02_03E0));
     }
 }

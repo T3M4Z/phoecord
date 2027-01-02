@@ -30,12 +30,18 @@
 //! Discord"; over 1440p and with "source", whose size is not known here, a chosen rate is at most
 //! [`MOST_FPS_LARGE`]; the bitrate is at most [`MOST_BITS`].
 //!
-//! Windows x64. `[plugins.web_screen_share]`, off by default: `enabled` is read when the client
-//! starts, the settings again after each edit of the settings page.
+//! Windows x64. On Linux x86-64 only the sound: its two detours are in [`linux`], with the sound
+//! of one app (`audioApp`). `[plugins.web_screen_share]`, off by default: `enabled` is read when
+//! the client starts, the settings again after each edit of the settings page.
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod linux;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use linux::prepare_linux;
 
 use phoecord_plugins::web_screen_share::{
-    AUDIO, AUDIO_OFF, AUDIO_SYSTEM, FPS, HINT, HINT_DETAIL, HINT_MOTION, PLUGIN_ID, RATES,
-    RESOLUTION, RESOLUTIONS, SOURCE,
+    AS_DISCORD, AUDIO, AUDIO_APP, AUDIO_OFF, AUDIO_SYSTEM, FPS, HINT, HINT_DETAIL, HINT_MOTION,
+    PLUGIN_ID, RATES, RESOLUTION, RESOLUTIONS, SOURCE,
 };
 use phoecord_sigs::locate::stream_policy::{
     KEEP_BOTH, KEEP_FRAME_RATE, KEEP_RESOLUTION, KIND_CAMERA, QUALITY, SOUND_LIVE, SOUND_SOME,
@@ -151,8 +157,32 @@ const ENGINE_KNOWS: u8 = 1;
 /// The rule was not found in this engine.
 const ENGINE_UNKNOWN: u8 = 2;
 
+/// The app whose sound alone a stream carries (Linux).
+static APP: RwLock<Option<String>> = RwLock::new(None);
+
+/// The `audioApp` of `config`; `None` with the plugin off or without a pick.
+fn app_in(config: &Config) -> Option<String> {
+    if !config.is_enabled(ID) {
+        return None;
+    }
+    let value = config.plugins.get(ID)?.get(AUDIO_APP)?.as_str()?;
+    (!value.is_empty() && value != AS_DISCORD).then(|| value.to_owned())
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn app() -> Option<String> {
+    APP.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
 /// Takes the settings of `config`: at start and after an edit on the settings page.
 pub fn apply(config: &Config) {
+    let app = app_in(config);
+    #[cfg(target_os = "linux")]
+    if let Some(app) = &app {
+        // Listed in the picker also while it plays nothing.
+        phoecord_plugins::web_screen_share::keep_app(app);
+    }
+    *APP.write().unwrap_or_else(PoisonError::into_inner) = app;
     *CHOICE.write().unwrap_or_else(PoisonError::into_inner) = choice_in(config);
 }
 
@@ -240,6 +270,19 @@ fn sound(choice: Choice, engine: u8, kind: u8, sound: u64) -> u64 {
         Sound::System => SOUND_SOME | SOUND_LIVE | u64::from(SYSTEM),
         // As the client asks for none when a stream stops.
         Sound::Off => 0,
+    }
+}
+
+/// On Linux: the sound in place of the client's `asked`, and whether `app`'s alone is to be
+/// shared, which is asked for as "everything but Discord" and redirected. Sound off wins over an
+/// app; a camera and a stream without sound are left alone.
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
+fn linux_sound(choice: Choice, app: bool, kind: u8, asked: u64) -> (u64, bool) {
+    if app && choice.sound != Sound::Off && kind != KIND_CAMERA && process_of(asked).is_some() {
+        (SOUND_SOME | SOUND_LIVE | u64::from(SYSTEM), true)
+    } else {
+        // "system" needs no look at the engine: the client passes the same word for a screen.
+        (sound(choice, ENGINE_KNOWS, kind, asked), false)
     }
 }
 
@@ -889,6 +932,29 @@ mod tests {
             }
             assert_eq!(sound(choice, ENGINE_KNOWS, KIND_CAMERA, GAME), GAME);
         }
+    }
+
+    #[test]
+    fn an_app_is_picked_only_with_the_plugin_on() {
+        let on = |text: &str| app_in(&config(text));
+        assert_eq!(on("enabled = true\naudioApp = \"mpv\""), Some("mpv".into()));
+        assert_eq!(on("audioApp = \"mpv\""), None);
+        assert_eq!(on("enabled = true\naudioApp = \"discord\""), None);
+        assert_eq!(on("enabled = true"), None);
+    }
+
+    #[test]
+    fn on_linux_an_app_is_shared_only_for_a_stream_with_sound() {
+        let asked = of(Sound::AsDiscord);
+        assert_eq!(linux_sound(asked, true, 1, GAME), (SCREEN, true));
+        assert_eq!(linux_sound(asked, true, 1, 0), (0, false));
+        assert_eq!(linux_sound(asked, true, KIND_CAMERA, GAME), (GAME, false));
+        assert_eq!(linux_sound(of(Sound::Off), true, 1, GAME), (0, false));
+        assert_eq!(linux_sound(asked, false, 1, GAME), (GAME, false));
+        assert_eq!(
+            linux_sound(of(Sound::System), false, 1, GAME),
+            (SCREEN, false)
+        );
     }
 
     #[test]

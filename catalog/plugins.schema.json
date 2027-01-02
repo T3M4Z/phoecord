@@ -54,7 +54,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "enum": ["kv", "notify", "emit_send", "guilds", "fetch", "rest", "emit_dispatch", "plugins", "data"]
+            "enum": ["kv", "notify", "emit_send", "guilds", "fetch", "rest", "emit_dispatch", "plugins", "data", "overlay", "ui"]
           }
         },
         "checked": {

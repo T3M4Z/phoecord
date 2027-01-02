@@ -22,12 +22,18 @@
 //!
 //! Third-party code (EUPL-1.2): see LICENSES/.
 
-use crate::hooks::element::{ANY_ELEMENT_WORDS, Builders, intern};
+use crate::hooks::element::{Builders, intern};
 use crate::hooks::element_ids::Call;
 use crate::hooks::element_rules::layout::{
     LENGTH_AUTO, NO_ID, Style, base_of, children, fraction, gpui_px,
 };
 use crate::hooks::element_rules::{self, FOUND, Found};
+use crate::hooks::folder_nodes::Part;
+pub(crate) use crate::hooks::rail_parts::vec_of;
+use crate::hooks::rail_parts::{
+    AreaFn, AreaNodeFn, Captures, ContainsFn, Element, TransitionFn, div_in, folder_of,
+    has_style_mut, node_style, settle,
+};
 use crate::log::Logger;
 use phoecord_sigs::locate::gpui_layout::StyleOffsets;
 use phoecord_sigs::locate::server_row::{Folders, Tooltip};
@@ -45,6 +51,8 @@ pub const ID: &str = "phoecord-server-row";
 const BAR: &str = "phoecord-server-bar";
 /// The id of the window's body, under its title bar.
 const BODY: &[u8] = b"app-body";
+/// The body's box on Canary 2.0.102267 and later.
+const BODY_BOX: &[u8] = b"app-body-box";
 
 /// How far apart two entries' icons begin at 100% zoom: 40 pixels of icon and 8 between two.
 const PITCH: f32 = 48.0;
@@ -59,8 +67,6 @@ const LIST_PX: f32 = 100_000.0;
 /// How the width of the list's box compares to the getter's (64, 72 or 80 pixels, by the density
 /// Discord is set to): the window's zoom.
 const ZOOMS: std::ops::RangeInclusive<f32> = 0.3..=3.2;
-/// More entries or tiles than an account has servers: the list was not read right.
-const MOST: usize = 1 << 16;
 
 const POSITION_ABSOLUTE: u8 = 1;
 const DISPLAY_FLEX: u8 = 1;
@@ -70,22 +76,15 @@ const OVERFLOW_HIDDEN: u8 = 2;
 const OVERFLOW_SCROLL: u8 = 3;
 /// `Length`'s tag for pixels, in the low word of an `Option<Length>`.
 const PIXELS: u64 = 0;
-/// GPUI's `Placement::Top` and `Placement::Bottom`.
+/// GPUI's `Placement::Top`, `Placement::Bottom` and `Placement::Right`.
 const ABOVE: usize = 0;
 const BELOW: usize = 1;
-
-/// An `AnyElement`'s words.
-pub type Element = [usize; ANY_ELEMENT_WORDS];
+const RIGHT: u8 = 3;
 
 /// `f32 width()`.
 type WidthFn = unsafe extern "C-unwind" fn() -> f32;
 /// `fn(out, &AnyView, &mut StyleRefinement, cached: bool) -> out`, which boxes a view.
 type BoxFn = unsafe extern "C-unwind" fn(usize, usize, usize, usize) -> usize;
-/// `fn(out, div, &Captures) -> out`, which sizes an open folder's servers.
-pub(crate) type AreaFn = unsafe extern "C-unwind" fn(usize, usize, *const Captures) -> usize;
-/// `fn(out, id, open: bool, cx, window, config) -> out`, a folder's open transition.
-pub(crate) type TransitionFn =
-    unsafe extern "C-unwind" fn(usize, usize, usize, usize, usize, usize) -> usize;
 /// What gives an entry the tooltip with its name: `fn(out, ..) -> out`. The last arguments are
 /// past those some of them take.
 type TooltipFn = unsafe extern "C-unwind" fn(
@@ -99,28 +98,6 @@ type TooltipFn = unsafe extern "C-unwind" fn(
     usize,
     usize,
 ) -> usize;
-/// `fn(&HashSet<u64>, &u64) -> bool`.
-pub(crate) type ContainsFn = unsafe extern "C-unwind" fn(usize, *const u64) -> bool;
-
-/// What the folder's closure takes by reference.
-#[repr(C)]
-pub(crate) struct Captures {
-    sliding: *const u8,
-    height: *const f32,
-    progress: *const f32,
-}
-
-impl Captures {
-    /// Those of a folder that does not slide.
-    pub(crate) const fn rest() -> Captures {
-        Captures {
-            sliding: &0,
-            height: &0.0,
-            progress: &0.0,
-        }
-    }
-}
-
 /// What the row runs on, as addresses of this process.
 struct Live {
     builders: Builders,
@@ -130,6 +107,9 @@ struct Live {
     bottom: bool,
     /// Which argument each hooked tooltip function takes its side in.
     placements: Vec<usize>,
+    /// Where in the settings that argument points at the side is, for a call of the tooltip's
+    /// builder.
+    fields: Vec<Option<usize>>,
 }
 
 static LIVE: OnceLock<Live> = OnceLock::new();
@@ -165,6 +145,10 @@ thread_local! {
     static SPENT: RefCell<Vec<State>> = const { RefCell::new(Vec::new()) };
     /// The window the row was last drawn in.
     static WINDOW: Cell<usize> = const { Cell::new(0) };
+    /// The entry being drawn for the row is a folder the user opened.
+    static OPEN: Cell<bool> = const { Cell::new(false) };
+    /// How thick the line is that was turned for the entry being drawn.
+    static LINE: Cell<Option<f32>> = const { Cell::new(None) };
 }
 
 /// What the list hands its drawer about an entry's badges.
@@ -281,14 +265,26 @@ pub unsafe fn prepare(
         boxes: found.width.boxes,
         bottom,
         placements: tooltips.iter().map(|t| t.placement).collect(),
+        fields: tooltips.iter().map(|t| t.field).collect(),
     };
+    if found.area_node && !has_style_mut() {
+        return Err("an open folder is a node on this build, and its style is not found".into());
+    }
     if LIVE.set(live).is_err() {
         return Err("prepared twice".into());
     }
     let mut hooks: Vec<(usize, usize, &AtomicUsize)> = vec![
         (found.width.func, width as *const () as usize, &WIDTH),
         (found.width.boxed, boxed as *const () as usize, &BOXED),
-        (found.area, area as *const () as usize, &AREA),
+        (
+            found.area,
+            if found.area_node {
+                area_node as *const () as usize
+            } else {
+                area as *const () as usize
+            },
+            &AREA,
+        ),
         (
             found.transition,
             transition as *const () as usize,
@@ -297,7 +293,9 @@ pub unsafe fn prepare(
     ];
     let detours: [TooltipFn; 4] = [tooltip::<0>, tooltip::<1>, tooltip::<2>, tooltip::<3>];
     for ((tip, detour), original) in tooltips.iter().zip(detours).zip(&TOOLTIPS) {
-        hooks.push((tip.entry, detour as *const () as usize, original));
+        if tip.field.is_none() {
+            hooks.push((tip.entry, detour as *const () as usize, original));
+        }
     }
     for (target, detour, original) in hooks {
         // SAFETY: forwarded from the caller's contract; each detour has its target's signature
@@ -307,7 +305,60 @@ pub unsafe fn prepare(
         // Before the set is installed, so a detour never runs without it.
         original.store(hook.original() as usize, Ordering::Release);
     }
+    // Calls of the tooltip's builder, pointed at their detours at once: those pass every call on
+    // unchanged until the set is installed. Last, so nothing after them can fail.
+    let calls: [TooltipFn; 4] = [
+        tooltip_settings::<0>,
+        tooltip_settings::<1>,
+        tooltip_settings::<2>,
+        tooltip_settings::<3>,
+    ];
+    for ((tip, detour), original) in tooltips.iter().zip(calls).zip(&TOOLTIPS) {
+        if tip.field.is_none() {
+            continue;
+        }
+        // SAFETY: `tip.entry` is the locator's call of the builder in this image.
+        let target = unsafe { call_target(tip.entry) }
+            .ok_or_else(|| format!("{:#x} is not a call", tip.entry))?;
+        original.store(target, Ordering::Release);
+        // SAFETY: a call of the builder, and a detour that takes and passes on its arguments.
+        let old = unsafe { redirect(tip.entry, detour as *const () as usize) }?;
+        original.store(old, Ordering::Release);
+    }
     Ok(())
+}
+
+/// Where the call at `site` goes: `call rel32`, or `call [rip + slot]`.
+///
+/// # Safety
+/// `site` must be readable code of the client's.
+unsafe fn call_target(site: usize) -> Option<usize> {
+    // SAFETY: as the caller promises; a call is at most six bytes.
+    let code = unsafe { std::slice::from_raw_parts(site as *const u8, 6) };
+    let rel = |at: usize| i32::from_le_bytes([code[at], code[at + 1], code[at + 2], code[at + 3]]);
+    match code {
+        [0xE8, ..] => Some(site.wrapping_add_signed(5 + rel(1) as isize)),
+        [0xFF, 0x15, ..] => {
+            let slot = site.wrapping_add_signed(6 + rel(2) as isize);
+            // SAFETY: the slot a call through memory reads, in the client's image.
+            Some(unsafe { (slot as *const usize).read_unaligned() })
+        }
+        _ => None,
+    }
+}
+
+/// Points the call at `site` to `to`; returns the function it went to.
+///
+/// # Safety
+/// `site` must be a call in the client's code, and `to` a function with the callee's signature.
+unsafe fn redirect(site: usize, to: usize) -> Result<usize, String> {
+    // SAFETY: forwarded from the caller's contract.
+    #[cfg(target_os = "linux")]
+    let done = unsafe { crate::linux::detour::redirect_call(site, to) };
+    // SAFETY: forwarded from the caller's contract.
+    #[cfg(not(target_os = "linux"))]
+    let done = unsafe { crate::hooks::context_menu::redirect_call(site, to) };
+    done.map_err(|e| format!("{site:#x}: {e}"))
 }
 
 /// Said when [`prepare`] failed and its hooks were taken back.
@@ -386,7 +437,12 @@ unsafe extern "C-unwind" fn boxed(out: usize, view: usize, style: usize, cached:
             match unsafe { place(style) } {
                 Some(row) => {
                     ZOOM.store(row.zoom.to_bits(), Ordering::Release);
-                    PLACED.store(row.height.to_bits(), Ordering::Release);
+                    let height = row.height.to_bits();
+                    if PLACED.swap(height, Ordering::AcqRel) != height {
+                        // The body is laid out before the list is placed: this frame's made no
+                        // room for the row yet, or room of another height.
+                        element_rules::refresh::want_frame();
+                    }
                 }
                 None => give_up("the list's box has no width in pixels"),
             }
@@ -492,7 +548,20 @@ pub(crate) unsafe fn lay_out(call: &Call) {
     let Some(stack) = (unsafe { found.stack(window) }) else {
         return;
     };
-    if stack.len().checked_sub(1).and_then(|last| stack.name(last)) != Some(BODY) {
+    // Up to Canary 2.0.102263 the body itself is laid out as a container; since then the boxes
+    // right inside it are (seen live on Canary 2.0.102276).
+    let last = stack.len().checked_sub(1);
+    let is_body = |at: Option<usize>| {
+        at.and_then(|at| stack.name(at))
+            .is_some_and(|name| name == BODY || name == BODY_BOX)
+    };
+    // The body itself, once seen, is the only one: its boxes get no room of their own then.
+    static BODY_LAID_OUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if is_body(last) {
+        BODY_LAID_OUT.store(true, Ordering::Relaxed);
+    } else if BODY_LAID_OUT.load(Ordering::Relaxed)
+        || !is_body(last.and_then(|last| last.checked_sub(1)))
+    {
         return;
     }
     let bottom = LIVE.get().is_some_and(|live| live.bottom);
@@ -571,6 +640,105 @@ unsafe extern "C-unwind" fn area(out: usize, div: usize, args: *const Captures) 
     returned
 }
 
+/// [`area`] where the area is a node: the node is laid out in a row as it is made.
+unsafe extern "C-unwind" fn area_node(node: usize, args: *const Captures) -> usize {
+    let row = drawing() && active();
+    let rest = Captures::rest();
+    let args = if row { &raw const rest } else { args };
+    // SAFETY: the client's own call, or three live references read during it.
+    let mut returned = unsafe {
+        std::mem::transmute::<usize, AreaNodeFn>(AREA.load(Ordering::Acquire))(node, args)
+    };
+    if row && returned != 0 {
+        guard("turning a folder", || {
+            // SAFETY: the node the closure just returned to its drawer.
+            match unsafe { node_style(&mut returned) } {
+                Some(style) => flip_style(&style, Row::now()),
+                None => once_said("an open folder's node has no style: left as it is"),
+            }
+        });
+    }
+    returned
+}
+
+/// Turns `part` of an open folder that is made of nodes, as the drawer adds the node `child` to the
+/// node `parent` ([`crate::hooks::folder_nodes`]): what [`sideways`], [`turn_area`] and [`lay_out`]
+/// do for one made of `Div`s.
+///
+/// # Safety
+/// Both are live node handles the drawer is building, on its UI thread.
+pub(crate) unsafe fn turn_part(part: Part, parent: &mut usize, child: &mut usize) {
+    if !(drawing() && active()) {
+        return;
+    }
+    guard("turning a folder's part", || {
+        let row = Row::now();
+        // SAFETY: the caller's handles.
+        unsafe {
+            match part {
+                Part::Backdrop => {
+                    if let Some(style) = node_style(child) {
+                        spread(&style, row);
+                    }
+                }
+                Part::Tile => {}
+                Part::Servers => {
+                    if let Some(style) = node_style(child) {
+                        flip_style(&style, row);
+                    }
+                }
+                Part::List => {
+                    if let Some(style) = node_style(parent) {
+                        flip_style(&style, row);
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Turns the line between the direct messages and the servers upright, where it is a node.
+///
+/// # Safety
+/// As [`turn_part`].
+pub(crate) unsafe fn turn_line(node: &mut usize) {
+    if !(drawing() && active()) {
+        return;
+    }
+    guard("turning the list's line", || {
+        // SAFETY: the caller's handle.
+        LINE.set(unsafe { node_style(node) }.and_then(|style| upright(&style)));
+    });
+}
+
+/// What [`tighten`] and [`sideways`] do for the box of an entry that is a `Div`, where it is a node.
+///
+/// # Safety
+/// As [`turn_part`].
+pub(crate) unsafe fn turn_entry(node: &mut usize) {
+    if !(drawing() && active()) {
+        return;
+    }
+    guard("turning an entry", || {
+        let line = LINE.take();
+        // SAFETY: the caller's handle.
+        if let Some(entry) = unsafe { node_style(node) } {
+            level(&entry, line, Row::now());
+            if OPEN.get() {
+                entry.length(entry.at.size[0], LENGTH_AUTO);
+            }
+        }
+    });
+}
+
+/// Says `line` in the log the first time only.
+fn once_said(line: &str) {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !SAID.swap(true, Ordering::AcqRel) {
+        Logger::from_env().log(&format!("server row: {line}"));
+    }
+}
+
 /// Turns the `Div` of an open folder's server area at `div`, and notes it for [`lay_out`].
 ///
 /// # Safety
@@ -611,20 +779,6 @@ unsafe extern "C-unwind" fn transition(
     returned
 }
 
-/// Puts what a folder's transition returned, at `state`, at its end.
-///
-/// # Safety
-/// `state` holds the transition's two progress values and then whether the folder is open.
-pub(crate) unsafe fn settle(state: usize, open: bool) {
-    let at = if open { 1.0_f32 } else { 0.0 };
-    // SAFETY: as the caller promises.
-    unsafe {
-        (state as *mut f32).write_unaligned(at);
-        ((state + 4) as *mut f32).write_unaligned(at);
-        ((state + 8) as *mut u8).write(u8::from(open));
-    }
-}
-
 /// Opens an entry's tooltip away from the row's edge instead of over the next entry. Only the
 /// server list calls these; it draws the servers of an open folder after the row itself, so this
 /// goes by the row being there, not by [`drawing`].
@@ -648,6 +802,44 @@ unsafe extern "C-unwind" fn tooltip<const N: usize>(
     }
     let [a0, a1, a2, a3, a4, a5, a6, a7] = args;
     // SAFETY: the caller's own arguments, and a side GPUI knows.
+    unsafe {
+        std::mem::transmute::<usize, TooltipFn>(TOOLTIPS[N].load(Ordering::Acquire))(
+            out, a0, a1, a2, a3, a4, a5, a6, a7,
+        )
+    }
+}
+
+/// [`tooltip`] for a call of the tooltip's builder: the side is a byte in the settings an
+/// argument points at, set to `Placement::Right` by the server list.
+unsafe extern "C-unwind" fn tooltip_settings<const N: usize>(
+    out: usize,
+    a0: usize,
+    a1: usize,
+    a2: usize,
+    a3: usize,
+    a4: usize,
+    a5: usize,
+    a6: usize,
+    a7: usize,
+) -> usize {
+    let args = [a0, a1, a2, a3, a4, a5, a6, a7];
+    if active()
+        && let Some(live) = LIVE.get()
+        && let Some(&Some(field)) = live.fields.get(N)
+        && let Some(&settings) = live.placements.get(N).and_then(|&at| args.get(at))
+        && settings != 0
+    {
+        let side = settings.wrapping_add(field) as *mut u8;
+        let to = if live.bottom { ABOVE } else { BELOW };
+        // SAFETY: the locator found the caller handing the builder its settings in this argument,
+        // their side a byte at `field`; only the side the list asked for is changed.
+        unsafe {
+            if side.read() == RIGHT {
+                side.write(to as u8);
+            }
+        }
+    }
+    // SAFETY: the caller's own arguments, to the builder they were for.
     unsafe {
         std::mem::transmute::<usize, TooltipFn>(TOOLTIPS[N].load(Ordering::Acquire))(
             out, a0, a1, a2, a3, a4, a5, a6, a7,
@@ -746,13 +938,19 @@ unsafe fn build(
         let state = STATES
             .with_borrow(|states| states.get(index).copied().unwrap_or_default())
             .share();
-        let Some(element) = drawn(draw, index, state) else {
+        // SAFETY: the live list.
+        let open = unsafe { is_open(rail, &live.folders, index) };
+        OPEN.set(open);
+        LINE.set(None);
+        let element = drawn(draw, index, state);
+        OPEN.set(false);
+        let Some(element) = element else {
             continue;
         };
-        // SAFETY: the element just drawn, which nothing else holds, and the live list.
+        // SAFETY: the element just drawn, which nothing else holds.
         unsafe {
             tighten(&element, placed);
-            if is_open(rail, &live.folders, index) {
+            if open {
                 sideways(&element, placed);
             }
         }
@@ -947,22 +1145,6 @@ unsafe fn root_div(element: &Element) -> Option<usize> {
     unsafe { div_in(&LIVE.get()?.builders, element) }
 }
 
-/// [`root_div`] with the client's `builders`.
-///
-/// # Safety
-/// As [`root_div`].
-pub(crate) unsafe fn div_in(builders: &Builders, element: &Element) -> Option<usize> {
-    static SHAPE: OnceLock<Option<(usize, usize)>> = OnceLock::new();
-    let found = FOUND.get()?;
-    let (vtable, offset) = (*SHAPE.get_or_init(|| {
-        let div = &found.rules.div;
-        // SAFETY: the client's builders, on its UI thread during a draw.
-        unsafe { builders.div_shape(div.interactivity, div.size) }
-    }))?;
-    let [_, data, held, _] = *element;
-    (held == vtable && data != 0).then(|| data + offset)
-}
-
 /// Levels the entry `element` with the row's middle, and turns the line between the direct messages
 /// and the servers upright.
 ///
@@ -983,25 +1165,31 @@ unsafe fn tighten(element: &Element, row: Row) {
             .and_then(|line| base_of(line, found));
         (base_of(div, found), line)
     };
-    let Some(entry) = entry else {
-        return;
-    };
-    // The gap to the entry above it in the list.
-    entry.length(entry.at.padding[0], gpui_px(0.0));
-    let Some(line) = line else {
-        return;
-    };
+    if let Some(entry) = entry {
+        level(&entry, line.and_then(|line| upright(&line)), row);
+    }
+}
+
+/// Stands `line` upright when it is the thin line that lies in the list, and says how thick it is.
+fn upright(line: &Style) -> Option<f32> {
     let at = line.at;
     let [Some(length), Some(thick)] = at.size.map(|side| line.read::<u64>(side)) else {
-        return;
+        return None;
     };
-    let Some(px) = pixels(thick).filter(|&px| px > 0.0 && px <= LINE_PX) else {
-        return;
-    };
+    let px = pixels(thick).filter(|&px| px > 0.0 && px <= LINE_PX)?;
     line.length(at.size[0], thick);
     line.length(at.size[1], length);
-    let width = 2.0 * row.side() + GAP * row.zoom + px;
-    entry.length(at.size[0], gpui_px(width));
+    Some(px)
+}
+
+/// Levels `entry` with the row's middle, and has it be as narrow as the upright line it holds.
+fn level(entry: &Style, line: Option<f32>, row: Row) {
+    // The gap to the entry above it in the list.
+    entry.length(entry.at.padding[0], gpui_px(0.0));
+    if let Some(px) = line {
+        let width = 2.0 * row.side() + GAP * row.zoom + px;
+        entry.length(entry.at.size[0], gpui_px(width));
+    }
 }
 
 /// Lays an open folder's tile and servers out beside each other. The drawer stacks the tile and the
@@ -1019,27 +1207,33 @@ unsafe fn sideways(element: &Element, row: Row) {
         let Some(entry) = root_div(element) else {
             return;
         };
+        if let Some(entry) = base_of(entry, found) {
+            entry.length(entry.at.size[0], LENGTH_AUTO);
+        }
+        // Where the column is a node, `turn_part` turned it as it was made.
         let Some(column) = children(entry as *mut u8)
             .and_then(|children| children.first())
             .and_then(|child| root_div(child))
         else {
             return;
         };
-        if let Some(entry) = base_of(entry, found) {
-            entry.length(entry.at.size[0], LENGTH_AUTO);
-        }
         flip(column, row);
         // The backdrop reaches as far past the icons as it does in the list.
         for child in children(column as *mut u8).into_iter().flatten() {
             let Some(s) = root_div(child).and_then(|child| base_of(child, found)) else {
                 continue;
             };
-            if s.read::<u8>(s.at.position) == Some(POSITION_ABSOLUTE) {
-                s.length(s.at.size[0], LENGTH_AUTO);
-                for side in [1, 3] {
-                    s.length(s.at.inset[side], gpui_px(row.side()));
-                }
-            }
+            spread(&s, row);
+        }
+    }
+}
+
+/// Lays a folder's backdrop, the one part placed out of the flow, under all of the folder.
+fn spread(s: &Style, row: Row) {
+    if s.read::<u8>(s.at.position) == Some(POSITION_ABSOLUTE) {
+        s.length(s.at.size[0], LENGTH_AUTO);
+        for side in [1, 3] {
+            s.length(s.at.inset[side], gpui_px(row.side()));
         }
     }
 }
@@ -1055,24 +1249,17 @@ unsafe fn flip(div: usize, row: Row) {
         .get()
         .and_then(|found: &'static Found| unsafe { base_of(div, found) });
     if let Some(s) = style {
-        s.length(s.at.size[0], LENGTH_AUTO);
-        s.set(s.at.display, DISPLAY_FLEX);
-        s.set(s.at.flex_direction, FLEX_ROW);
-        s.set(s.at.align_items, ALIGN_CENTER);
-        s.length(s.at.gap[0], gpui_px(-2.0 * row.side()));
+        flip_style(&s, row);
     }
 }
 
-/// The data and count of the `Vec` whose pointer is at `base + field`, its capacity before it and
-/// its count after, when that is plausible.
-///
-/// # Safety
-/// `base` is live and holds such a `Vec` there.
-pub(crate) unsafe fn vec_of(base: usize, field: isize) -> Option<(usize, usize)> {
-    let at = base.checked_add_signed(field)?;
-    // SAFETY: as the caller promises.
-    let [cap, ptr, len] = unsafe { ((at - 8) as *const [usize; 3]).read_unaligned() };
-    (ptr != 0 && ptr.is_multiple_of(8) && len <= cap && len <= MOST).then_some((ptr, len))
+/// [`flip`] for a style already at hand.
+fn flip_style(s: &Style, row: Row) {
+    s.length(s.at.size[0], LENGTH_AUTO);
+    s.set(s.at.display, DISPLAY_FLEX);
+    s.set(s.at.flex_direction, FLEX_ROW);
+    s.set(s.at.align_items, ALIGN_CENTER);
+    s.length(s.at.gap[0], gpui_px(-2.0 * row.side()));
 }
 
 /// What each entry of the list at `rail` is: each opens with its kind.
@@ -1106,48 +1293,6 @@ unsafe fn is_open(rail: usize, folders: &Folders, index: usize) -> bool {
     unsafe {
         let contains = std::mem::transmute::<usize, ContainsFn>(folders.contains);
         contains(open.1, &raw const open.0)
-    }
-}
-
-/// The tile entry `index` draws when it is a folder's, with the folder's id and where the set of
-/// open ones is.
-///
-/// # Safety
-/// `rail` is live and laid out as `folders` says.
-pub(crate) unsafe fn folder_of(
-    rail: usize,
-    folders: &Folders,
-    index: usize,
-) -> Option<(usize, (u64, usize))> {
-    /// A tile's servers' capacity for a lone server, and for no tile at all.
-    const LONE: usize = usize::MAX;
-    const NO_TILE: usize = usize::MAX - 1;
-    // SAFETY: as the caller promises; every read is bounded by the vectors' own counts.
-    unsafe {
-        let (entries, count) = vec_of(rail, folders.entries)?;
-        if index >= count {
-            return None;
-        }
-        let entry = entries + index * folders.entry_size;
-        if (entry as *const u32).read_unaligned() != folders.tile_kind {
-            return None;
-        }
-        let at = entry.checked_add_signed(folders.tile_index)? as *const usize;
-        let (tiles, count) = vec_of(rail, folders.tiles)?;
-        let at = at.read_unaligned();
-        if at >= count {
-            return None;
-        }
-        let tile = tiles + at * folders.tile_size;
-        let servers = tile.checked_add_signed(folders.servers)? as *const usize;
-        if matches!(servers.read_unaligned(), LONE | NO_TILE) {
-            return None;
-        }
-        let id = tile.checked_add_signed(folders.folder_id)? as *const u64;
-        Some((
-            tile,
-            (id.read_unaligned(), rail.checked_add_signed(folders.open)?),
-        ))
     }
 }
 
@@ -1200,6 +1345,69 @@ mod tests {
             assert_eq!(place_at(&style, 72.0, false), None);
             assert_eq!(style.read::<u64>(at.size[0]), Some(width));
         }
+    }
+
+    /// A folder's column, its width and direction set by the client, becomes a row, and only the
+    /// part placed out of the flow is spread under it.
+    #[test]
+    fn a_folders_parts_are_turned() {
+        let at = crate::hooks::element_rules::layout::tests::offsets();
+        let row = Row {
+            height: 90.0,
+            zoom: 1.25,
+        };
+        let mut bytes = [0xAAu8; 0x280];
+        // SAFETY: the buffer above, as long as `at` says.
+        let style = unsafe { Style::at(bytes.as_mut_ptr(), at) };
+        style.length(at.size[0], gpui_px(90.0));
+        style.set(at.flex_direction, 1);
+        flip_style(&style, row);
+        assert_eq!(style.read::<u64>(at.size[0]), Some(LENGTH_AUTO));
+        assert_eq!(style.read::<u8>(at.display), Some(DISPLAY_FLEX));
+        assert_eq!(style.read::<u8>(at.flex_direction), Some(FLEX_ROW));
+        assert_eq!(style.read::<u8>(at.align_items), Some(ALIGN_CENTER));
+        assert_eq!(style.read::<u64>(at.gap[0]), Some(gpui_px(-30.0)));
+
+        let inset = |side: usize| style.read::<u64>(at.inset[side]);
+        let was = inset(3);
+        style.set(at.position, 0);
+        spread(&style, row);
+        assert_eq!(inset(3), was, "a part in the flow stays");
+        style.set(at.position, POSITION_ABSOLUTE);
+        spread(&style, row);
+        assert_eq!([inset(1), inset(3)], [Some(gpui_px(15.0)); 2]);
+    }
+
+    #[test]
+    fn the_line_stands_upright_and_its_entry_is_narrow() {
+        let at = crate::hooks::element_rules::layout::tests::offsets();
+        let row = Row {
+            height: 72.0,
+            zoom: 1.0,
+        };
+        let (mut line, mut entry) = ([0xAAu8; 0x280], [0xAAu8; 0x280]);
+        // SAFETY: the buffers above, as long as `at` says.
+        let (line, entry) = unsafe {
+            (
+                Style::at(line.as_mut_ptr(), at),
+                Style::at(entry.as_mut_ptr(), at),
+            )
+        };
+        line.length(at.size[0], gpui_px(32.0));
+        line.length(at.size[1], gpui_px(1.0));
+        entry.length(at.size[0], gpui_px(72.0));
+        level(&entry, None, row);
+        assert_eq!(entry.read::<u64>(at.padding[0]), Some(gpui_px(0.0)));
+        assert_eq!(entry.read::<u64>(at.size[0]), Some(gpui_px(72.0)));
+
+        let px = upright(&line);
+        assert_eq!(px, Some(1.0));
+        assert_eq!(line.read::<u64>(at.size[0]), Some(gpui_px(1.0)));
+        assert_eq!(line.read::<u64>(at.size[1]), Some(gpui_px(32.0)));
+        level(&entry, px, row);
+        let width = 2.0 * row.side() + GAP + 1.0;
+        assert_eq!(entry.read::<u64>(at.size[0]), Some(gpui_px(width)));
+        assert_eq!(upright(&line), None, "one that stands is left alone");
     }
 
     #[test]

@@ -15,7 +15,8 @@
 
 use crate::{
     Found,
-    index::{Index, Isa, Op, Reg, Step},
+    arm64::Insn,
+    index::{Index, Native, Op, Reg, Step},
 };
 
 /// The key of the line above the tip.
@@ -50,9 +51,6 @@ pub struct LoadingTip {
 /// Locates [`LoadingTip`].
 pub fn loading_tip(ix: &Index<'_>) -> Found<LoadingTip> {
     let isa = ix.isa;
-    if !matches!(isa, Isa::X86_64 { .. }) {
-        return Err("read on x86-64 only".to_owned());
-    }
     let screen = ix.literal(DID_YOU_KNOW).one("connecting screen's text")?;
     let pick = ix.literal(A_TIP).one("connecting screen's tips")?;
     let callers = pick.callers();
@@ -68,10 +66,15 @@ pub fn loading_tip(ix: &Index<'_>) -> Found<LoadingTip> {
             screen.start, pick.start
         )
     })?;
-    let (out, index) = isa.arg(0).zip(isa.arg(1)).ok_or("no argument registers")?;
+    // `out` is the slot `pick` returns through: `x8` on arm64, the first argument elsewhere.
+    let (out, index) = isa
+        .slot()
+        .zip(isa.slot_arg(0))
+        .ok_or("no argument registers")?;
+    let tip = isa.arg(0).ok_or("no argument registers")?;
     let count = tips(&pick.steps(), out, index)
         .ok_or_else(|| format!("the tips {:#x} are not written as expected", pick.start))?;
-    if !draws(&ix.func(draw)?.steps(), out) {
+    if !draws(&ix.func(draw)?.steps(), tip) {
         return Err(format!("{draw:#x} does not draw a tip as expected"));
     }
     crate::locate::entry_hookable(ix, pick.start)?;
@@ -120,26 +123,62 @@ fn tips(steps: &[Step], out: Reg, index: Reg) -> Option<usize> {
 /// Whether the function with `steps` tells a tip with key bindings from a plain one by the tag its
 /// argument `tip` points at, and drops a text only when it owns memory.
 fn draws(steps: &[Step], tip: Reg) -> bool {
-    let tag = steps[..steps.len().min(HEAD)].iter().any(
-        |s| matches!(s.op, Op::CmpMem { base, offset: 0, value: KEYBINDS, .. } if base == tip),
-    );
-    let drops = steps.iter().any(|s| {
-        matches!(
-            s.op,
-            Op::CmpMem {
-                size: 1,
-                value: ARC,
-                ..
-            }
-        )
+    let head = &steps[..steps.len().min(HEAD)];
+    let tag = (0..head.len()).any(|at| {
+        compared(head, at)
+            .is_some_and(|(base, offset, _, value)| base == tip && offset == 0 && value == KEYBINDS)
+            || tests_plain(head, at, tip)
     });
+    let drops = (0..steps.len())
+        .any(|at| compared(steps, at).is_some_and(|(_, _, size, value)| size == 1 && value == ARC));
     tag && drops
+}
+
+/// Whether step `at` is arm64's `cbz`/`cbnz` of the tag just loaded from `tip`: a test for
+/// [`PLAIN`], which tells the two tags apart as well (Stable 2.0.102170).
+fn tests_plain(steps: &[Step], at: usize, tip: Reg) -> bool {
+    let Native::Arm64(Insn::Cbz { rt, .. }) = steps[at].native else {
+        return false;
+    };
+    steps[at.saturating_sub(2)..at].iter().rev().any(|prev| {
+        matches!(prev.op, Op::Load { reg, base, offset: 0, size: 8 } if reg == rt && base == tip)
+    })
+}
+
+/// The memory step `at` compares with a constant, as `(base, offset, size, value)`: x86's
+/// `cmp [base + offset], value`, or arm64's load followed by a `cmp` of what it loaded.
+fn compared(steps: &[Step], at: usize) -> Option<(Reg, isize, u8, u64)> {
+    match steps[at].op {
+        Op::CmpMem {
+            base,
+            offset,
+            size,
+            value,
+        } => Some((base, offset, size, value)),
+        Op::Cmp { reg, value } => steps[at.saturating_sub(2)..at]
+            .iter()
+            .rev()
+            .find_map(|prev| match prev.op {
+                Op::Load {
+                    reg: into,
+                    base,
+                    offset,
+                    size,
+                } if into == reg => Some((base, offset, size, value)),
+                _ => None,
+            }),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::image::{DataHits, Format, Image, Segment};
+    use crate::index::{
+        Isa,
+        test_image::{BASE, arm64},
+    };
     use std::borrow::Cow;
 
     const TEXT: usize = 0x10_0000;
@@ -230,5 +269,23 @@ mod tests {
         assert_eq!(after(&[1, 7, 2, 3], 7), Some(2));
         assert_eq!(after(&[1, 7], 7), None);
         assert_eq!(after(&[7, 2, 7, 3], 7), None);
+    }
+
+    #[test]
+    fn arm64_writes_the_tip_through_x8_and_tests_the_tag_for_zero() {
+        // `mov x19, x8`, `cmp x0, #0x39`, `str x8, [x19, #0x18]`, `str xzr, [x19]`: Stable
+        // 2.0.102170's `pick`.
+        let pick = [0xAA08_03F3, 0xF100_E41F, 0xF900_0E68, 0xF900_027F];
+        let (out, index) = (
+            Isa::Aarch64.slot().unwrap(),
+            Isa::Aarch64.slot_arg(0).unwrap(),
+        );
+        let steps = arm64(&pick, |ix| ix.func(BASE).map(|f| f.steps()).unwrap());
+        assert_eq!(tips(&steps, out, index), Some(58));
+        // `ldr x8, [x0]`, `cbz x8, +8`, `ldrb w8, [sp, #0x10]`, `cmp w8, #0x19`: its drawing.
+        let draw = [0xF940_0008, 0xB400_0048, 0x3940_43E8, 0x7100_651F];
+        let steps = arm64(&draw, |ix| ix.func(BASE).map(|f| f.steps()).unwrap());
+        assert!(draws(&steps, 0));
+        assert!(!draws(&steps[2..], 0), "no tag test");
     }
 }

@@ -10,6 +10,15 @@
 //! `windowMs`; a second click on the same channel inside it runs the join, anything else is
 //! dropped and, with `showHint`, a toast says to click twice.
 //!
+//! From 2.0 the join takes a bool after the channel that is set when the join also opens the
+//! channel, as an activity card's Join does; such a join runs on one press, only clicks on a
+//! channel itself count. And from 2.0, while you are in a call, the client asks "switch voice
+//! channel?" before it calls the join: the confirmation took the first click, its confirm reached
+//! the detour as a first click and was dropped, so a switch never went through.
+//! [`prepare_switch`] puts a detour over the check that decides whether to ask
+//! (`phoecord_sigs::locate::voice_switch`) and answers no while the plugin is on: the double
+//! click is the confirmation.
+//!
 //! `[plugins.voice_chat_double_click]`: `enabled`, `windowMs` (1 to 5000, default 500) and
 //! `showHint` (default false), read once when the loader starts: a change needs a client
 //! restart. The hint is the in-client overlay's toast, which is drawn only when the loader runs
@@ -52,6 +61,26 @@ pub fn show_hint(cfg: &Config) -> bool {
         .and_then(|t| t.get("showHint"))
         .and_then(toml::Value::as_bool)
         .unwrap_or(false)
+}
+
+/// The "switch voice channel?" check to answer no to, as an RVA, from the structural
+/// `voice_switch` target; `None` when the build has none or it was not found (a miss is logged:
+/// the double click then works only outside a call).
+pub fn switch_target(
+    log: &crate::log::Logger,
+    found: Option<&phoecord_sigs::Found<phoecord_sigs::locate::voice_switch::SwitchConfirm>>,
+) -> Option<usize> {
+    use phoecord_sigs::locate::voice_switch::SwitchConfirm;
+    match found? {
+        Ok(SwitchConfirm::Check(rva)) => Some(*rva),
+        Ok(SwitchConfirm::BeforeJoinOps) => None,
+        Err(e) => {
+            log.log(&format!(
+                "{ID}: the switch confirmation stays ({e}); in a call a double click may not switch"
+            ));
+            None
+        }
+    }
 }
 
 /// What to do with a click on a voice channel.
@@ -110,6 +139,7 @@ impl Clicks {
 #[cfg_attr(
     not(any(
         all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64"),
         all(target_os = "macos", target_arch = "aarch64")
     )),
     allow(dead_code)
@@ -118,12 +148,14 @@ static CLICKS: Mutex<Clicks> = Mutex::new(Clicks::new());
 
 #[cfg(any(
     all(windows, target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "x86_64"),
     all(target_os = "macos", target_arch = "aarch64")
 ))]
-pub use install::prepare;
+pub use install::{prepare, prepare_switch};
 
 #[cfg(any(
     all(windows, target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "x86_64"),
     all(target_os = "macos", target_arch = "aarch64")
 ))]
 mod install {
@@ -144,6 +176,8 @@ mod install {
 
     static ORIGINALS: [AtomicUsize; MAX_SLOTS] = [const { AtomicUsize::new(0) }; MAX_SLOTS];
     static CHANNEL_ARG: AtomicUsize = AtomicUsize::new(1);
+    /// The opens-the-channel bool's argument, `usize::MAX` on builds without it.
+    static OPENS_ARG: AtomicUsize = AtomicUsize::new(usize::MAX);
     static WINDOW_MS: AtomicU64 = AtomicU64::new(super::DEFAULT_WINDOW_MS);
     static HINT: AtomicBool = AtomicBool::new(false);
     /// Title and body of the hint toast, in the user's language.
@@ -174,10 +208,17 @@ mod install {
         click == Click::Join
     }
 
+    /// Whether the join also opens the channel (a button like an activity card's Join): the bool
+    /// is the low byte of its argument word.
+    fn opens(args: &[usize; ARGS]) -> bool {
+        args.get(OPENS_ARG.load(Ordering::Relaxed))
+            .is_some_and(|word| word.to_le_bytes()[0] != 0)
+    }
+
     fn run_join(slot: usize, args: [usize; ARGS]) {
         let channel = args[CHANNEL_ARG.load(Ordering::Relaxed)] as u64;
         // A panic must not unwind into the client: let the join through.
-        let go = std::panic::catch_unwind(|| allow(channel)).unwrap_or(true);
+        let go = opens(&args) || std::panic::catch_unwind(|| allow(channel)).unwrap_or(true);
         if !go {
             return;
         }
@@ -213,21 +254,26 @@ mod install {
     }
 
     /// Prepares a detour over each join function at `targets` (absolute addresses), the channel
-    /// id being the argument `channel_arg`.
+    /// id being the argument `channel_arg` and the opens-the-channel bool `opens_arg`.
     ///
     /// # Safety
     /// Every target must be the entry of a join function located by
     /// `phoecord_sigs::locate::voice_join`, with enough relocatable bytes at its start, taking at
-    /// most six argument words with the channel id at `channel_arg`.
+    /// most six argument words with the channel id at `channel_arg` and, when given, a bool at
+    /// `opens_arg`.
     pub unsafe fn prepare(
         set: &mut HookSet,
         targets: &[usize],
         channel_arg: usize,
+        opens_arg: Option<usize>,
         window: Duration,
         hint: Option<(String, String)>,
     ) -> Result<(), HookError> {
         assert!(targets.len() <= MAX_SLOTS && channel_arg < ARGS);
         CHANNEL_ARG.store(channel_arg, Ordering::Relaxed);
+        if let Some(opens) = opens_arg.filter(|&arg| arg < ARGS && arg != channel_arg) {
+            OPENS_ARG.store(opens, Ordering::Relaxed);
+        }
         WINDOW_MS.store(window.as_millis() as u64, Ordering::Relaxed);
         if let Some(text) = hint {
             let _ = HINT_TEXT.set(text);
@@ -240,6 +286,31 @@ mod install {
             ORIGINALS[slot].store(hook.original() as usize, Ordering::Release);
         }
         Ok(())
+    }
+
+    /// The "switch voice channel?" check: `(client, channel) -> bool`, four argument words
+    /// forwarded since it reads at most two, all in registers on every target.
+    type CheckFn = unsafe extern "C" fn(usize, usize, usize, usize) -> bool;
+
+    /// Answers "do not ask": the join runs at once, so the first click of a double click is not
+    /// taken by the confirmation. The plugin is on whenever this is in place (a change needs a
+    /// restart), so the original is never called.
+    extern "C" fn no_switch_confirm(_: usize, _: usize, _: usize, _: usize) -> bool {
+        false
+    }
+
+    /// Prepares the detour over the "switch voice channel?" check at `target` (an absolute
+    /// address).
+    ///
+    /// # Safety
+    /// `target` must be the entry of the check located by `phoecord_sigs::locate::voice_switch`,
+    /// with enough relocatable bytes at its start, taking at most four argument words and
+    /// returning a bool.
+    pub unsafe fn prepare_switch(set: &mut HookSet, target: usize) -> Result<(), HookError> {
+        let detour: CheckFn = no_switch_confirm;
+        // SAFETY: forwarded from the caller's contract; the detour takes the check's register
+        // arguments and returns a bool as it does.
+        unsafe { set.add(target as *const (), detour as *const ()) }.map(|_| ())
     }
 }
 

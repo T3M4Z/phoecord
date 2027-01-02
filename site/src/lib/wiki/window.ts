@@ -54,9 +54,9 @@ export const PAGE: TPage = {
       blocks: [
         { ul: [
           [
-            "A switch for each plugin, with a search. Plugins you added yourself stand above the built-in ones. Settings of a plugin are on its card in Discord Phoenix or in `config.toml`.",
-            "Переключатель для каждого плагина и поиск. Плагины, которые вы добавили сами, стоят над встроенными. Настройки плагина находятся в его карточке в Discord Phoenix или в `config.toml`.",
-            "Her eklenti için bir anahtar ve arama. Kendi eklediklerin yerleşiklerin üstünde durur. Bir eklentinin ayarları Discord Phoenix'teki kartında veya `config.toml` dosyasındadır.",
+            "The one list of every plugin: the packages you added, the plugins other people published in PhoeCord's catalog, each marked whether the team read its code, and the built-in ones with **{gui-turn-on}** and **{gui-turn-off}**. An icon says which is which. A search and three choices narrow it: what to show (**{phoenix-plugins-filter-all}**, **{phoenix-plugins-filter-favorites}**, **{phoenix-plugins-filter-on}**, **{phoenix-plugins-filter-off}**, **{phoenix-plugins-filter-new}**, **{phoenix-plugins-filter-user}**, **{phoenix-plugins-filter-api}**), the source (**{phoenix-plugins-source-all}**, **{phoenix-plugins-source-builtin}**, **{phoenix-plugins-source-community}**) and the tags (**{phoenix-plugins-tag-all}**, **{phoenix-plugins-tag-network}**, **{phoenix-plugins-tag-ui}**, **{phoenix-plugins-tag-fixes-discord}**). **{gui-catalog-update-all}** and the usual question before anything is installed are here too. Settings of a plugin are on its card in Discord Phoenix or in `config.toml`.",
+            "Один список всех плагинов: добавленные вами пакеты, плагины из каталога PhoeCord, у каждого отмечено, читала ли команда его код, и встроенные с кнопками **{gui-turn-on}** и **{gui-turn-off}**. Значок показывает, где какой. Сузить список помогают поиск и три списка: что показать (**{phoenix-plugins-filter-all}**, **{phoenix-plugins-filter-favorites}**, **{phoenix-plugins-filter-on}**, **{phoenix-plugins-filter-off}**, **{phoenix-plugins-filter-new}**, **{phoenix-plugins-filter-user}**, **{phoenix-plugins-filter-api}**), источник (**{phoenix-plugins-source-all}**, **{phoenix-plugins-source-builtin}**, **{phoenix-plugins-source-community}**) и теги (**{phoenix-plugins-tag-all}**, **{phoenix-plugins-tag-network}**, **{phoenix-plugins-tag-ui}**, **{phoenix-plugins-tag-fixes-discord}**). Здесь же **{gui-catalog-update-all}** и обычный вопрос перед установкой. Настройки плагина находятся в его карточке в Discord Phoenix или в `config.toml`.",
+            "Bütün eklentilerin tek listesi: senin eklediğin paketler, PhoeCord kataloğundaki eklentiler (her birinde ekibin kodunu okuyup okumadığı yazar) ve **{gui-turn-on}** ile **{gui-turn-off}** düğmeli yerleşikler. Hangisinin ne olduğunu simge söyler. Listeyi arama ve üç seçim daraltır: ne gösterileceği (**{phoenix-plugins-filter-all}**, **{phoenix-plugins-filter-favorites}**, **{phoenix-plugins-filter-on}**, **{phoenix-plugins-filter-off}**, **{phoenix-plugins-filter-new}**, **{phoenix-plugins-filter-user}**, **{phoenix-plugins-filter-api}**), kaynak (**{phoenix-plugins-source-all}**, **{phoenix-plugins-source-builtin}**, **{phoenix-plugins-source-community}**) ve etiketler (**{phoenix-plugins-tag-all}**, **{phoenix-plugins-tag-network}**, **{phoenix-plugins-tag-ui}**, **{phoenix-plugins-tag-fixes-discord}**). **{gui-catalog-update-all}** ve kurmadan önceki olağan soru da burada. Bir eklentinin ayarları Discord Phoenix'teki kartında veya `config.toml` dosyasındadır.",
           ],
           [
             "**Adding a plugin:** **{gui-plugins-from-file}** (a .js file, a .zip or a plugin's folder), **{gui-plugins-from-link}** (`https` only), or drop a .zip or a folder on the window. Before it is installed you see which events it reads, what it may do and which sites it connects to.",
@@ -64,27 +64,14 @@ export const PAGE: TPage = {
             "**Eklenti eklemek:** **{gui-plugins-from-file}** (.js dosyası, .zip veya eklenti klasörü), **{gui-plugins-from-link}** (yalnızca `https`) ya da .zip dosyasını veya klasörü pencereye sürükle. Kurulmadan önce hangi olayları okuduğunu, neler yapabildiğini ve hangi sitelere bağlandığını görürsün.",
           ],
           [
+            "**{phoenix-sources-manage}**: add the link of a list of your own, which PhoeCord does not check.",
+            "**{phoenix-sources-manage}**: здесь можно добавить ссылку на свой список, его PhoeCord не проверяет.",
+            "**{phoenix-sources-manage}**: kendi listenin bağlantısını ekleyebilirsin; PhoeCord onu denetlemez.",
+          ],
+          [
             "**{gui-plugins-vencord}** and **{gui-plugins-export}** / **{gui-plugins-import}:** [Moving your settings](/wiki/updates#plugin-list).",
             "**{gui-plugins-vencord}** и **{gui-plugins-export}** / **{gui-plugins-import}:** [Перенос настроек](/wiki/updates#plugin-list).",
             "**{gui-plugins-vencord}** ve **{gui-plugins-export}** / **{gui-plugins-import}:** [Ayarlarını taşımak](/wiki/updates#plugin-list).",
-          ],
-        ] },
-      ],
-    },
-    {
-      id: "tab-catalog",
-      title: "{gui-tab-catalog}",
-      blocks: [
-        { ul: [
-          [
-            "Plugins other people published in PhoeCord's catalog, each marked whether the team read its code, with a search, **{gui-catalog-update-all}** and the usual question before anything is installed. The same page is in PhoeCord's settings inside Discord.",
-            "Плагины, которые другие люди опубликовали в каталоге PhoeCord, с пометкой, читала ли команда их код, поиск, кнопка **{gui-catalog-update-all}** и обычный вопрос перед установкой. Такая же страница есть в настройках PhoeCord внутри Discord.",
-            "Başkalarının PhoeCord kataloğunda yayımladığı eklentiler; her birinde ekibin kodunu okuyup okumadığı yazar. Arama, **{gui-catalog-update-all}** düğmesi ve kurmadan önceki olağan soru da burada. Aynı sayfa Discord içindeki PhoeCord ayarlarında da vardır.",
-          ],
-          [
-            "**{gui-source-title}**, at the bottom of this tab: add the link of a list of your own, which PhoeCord does not check.",
-            "**{gui-source-title}**, внизу этой вкладки: здесь можно добавить ссылку на свой список, его PhoeCord не проверяет.",
-            "**{gui-source-title}**, bu sekmenin altında: kendi listenin bağlantısını ekleyebilirsin; PhoeCord onu denetlemez.",
           ],
         ] },
       ],
@@ -126,7 +113,7 @@ export const PAGE: TPage = {
             ["{gui-settings-gate-only}", ["When Discord Phoenix starts without plugins: [more](/wiki/launch#gate-only).", "Когда Discord Phoenix запускается без плагинов: [подробнее](/wiki/launch#gate-only).", "Discord Phoenix'in ne zaman eklentisiz başlayacağı: [ayrıntı](/wiki/launch#gate-only)."]],
             ["{phoenix-pc-safe-mode}", ["One start with plugins off after two crashes in a row, on by default: [more](/wiki/launch#safe-mode).", "Один запуск без плагинов после двух сбоев подряд, по умолчанию включено: [подробнее](/wiki/launch#safe-mode).", "Art arda iki çökmeden sonra eklentisiz bir başlatma, varsayılan olarak açık: [ayrıntı](/wiki/launch#safe-mode)."]],
             ["{gui-settings-update}", ["Automatic updates (on by default) and a check right now: [more](/wiki/updates).", "Автоматические обновления (включены по умолчанию) и проверка прямо сейчас: [подробнее](/wiki/updates).", "Otomatik güncellemeler (varsayılan olarak açık) ve hemen denetleme: [ayrıntı](/wiki/updates)."]],
-            [["{gui-settings-discord-autostart} (Windows)", "{gui-settings-discord-autostart} (Windows)", "{gui-settings-discord-autostart} (Windows)"], ["Opens Discord through PhoeCord when you sign in, on by default.", "Открывает Discord через PhoeCord при входе в систему, по умолчанию включено.", "Oturum açınca Discord'u PhoeCord üzerinden açar, varsayılan olarak açık."]],
+            [["{gui-settings-discord-autostart} (Windows)", "{gui-settings-discord-autostart} (Windows)", "{gui-settings-discord-autostart} (Windows)"], ["Opens Discord through PhoeCord at startup, on by default. Keep Discord's own Open Discord setting off, so the two do not race.", "Открывает Discord через PhoeCord при запуске Windows, по умолчанию включено. Настройку «Open Discord» самого Discord держите выключенной, чтобы они не запускались наперегонки.", "Windows açılışında Discord'u PhoeCord üzerinden açar, varsayılan olarak açık. İkisi yarışmasın diye Discord'un kendi Open Discord ayarını kapalı tut."]],
             [["{gui-settings-desktop-shortcut} (Windows)", "{gui-settings-desktop-shortcut} (Windows)", "{gui-settings-desktop-shortcut} (Windows)"], ["Keeps the shortcut on the desktop too. Switch it off before you delete the shortcut, or it comes back.", "Держит ярлык и на рабочем столе. Выключите, прежде чем удалять ярлык, иначе он вернётся.", "Kısayolu masaüstünde de tutar. Kısayolu silmeden önce kapat, yoksa geri gelir."]],
             ["{gui-settings-upstream}", ["For your own VPN or proxy program: the address PhoeCord sends its connections through, `socks5://host:port` or `http://host:port`. Empty means direct.", "Для своего VPN или прокси: адрес, через который PhoeCord ведёт соединения, `socks5://host:port` или `http://host:port`. Пусто значит напрямую.", "Kendi VPN veya proxy programın için: PhoeCord'un bağlantılarını göndereceği adres, `socks5://host:port` veya `http://host:port`. Boşsa doğrudan bağlanır."]],
             ["{gui-settings-files}", ["Opens the data folder and the settings folder: [Files](/wiki/files).", "Открывает папку данных и папку настроек: [Файлы](/wiki/files).", "Veri klasörünü ve ayar klasörünü açar: [Dosyalar](/wiki/files)."]],
@@ -183,9 +170,9 @@ export const PAGE: TPage = {
             "Bilgisayarda kalan tek şey PhoeCord'un sertifikasıdır, Windows bunu bilgisayar başına bir kez sorar.",
           ],
           [
-            "It does not open at sign-in, and AppIcon does not work in it.",
-            "При входе в систему он не открывается, и AppIcon в нём не работает.",
-            "Oturum açınca açılmaz ve AppIcon onda çalışmaz.",
+            "It does not open at startup, and AppIcon does not work in it.",
+            "При запуске системы он не открывается, и AppIcon в нём не работает.",
+            "Sistem açılışında açılmaz ve AppIcon onda çalışmaz.",
           ],
         ] },
       ],

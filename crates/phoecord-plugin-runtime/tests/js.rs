@@ -74,9 +74,38 @@ struct TestHost {
     settings: HashMap<String, Val>,
     kv: HashMap<String, Val>,
     logs: Vec<String>,
+    /// Pictures kept, sprites shown and timers asked for, as text.
+    calls: Vec<String>,
 }
 
 impl Host for TestHost {
+    fn pointer(&mut self) -> Option<phoecord_core::overlay::Pointer> {
+        Some(phoecord_core::overlay::Pointer {
+            x: 100.0,
+            y: 50.0,
+            width: 800.0,
+            height: 600.0,
+        })
+    }
+    fn sprite_image(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let png = bytes.starts_with(b"\x89PNG");
+        self.calls.push(format!("image {name} png={png}"));
+        Ok(())
+    }
+    fn sprite_show(
+        &mut self,
+        id: &str,
+        sprite: phoecord_core::overlay::Sprite,
+    ) -> Result<(), String> {
+        let sprite = sprite.checked()?;
+        self.calls
+            .push(format!("show {id} {} {}", sprite.x, sprite.y));
+        Ok(())
+    }
+    fn schedule(&mut self, after_ms: u64, tag: &str) -> Result<(), String> {
+        self.calls.push(format!("schedule {after_ms} {tag}"));
+        Ok(())
+    }
     fn setting(&self, key: &str) -> Option<Val> {
         self.settings.get(key).cloned()
     }
@@ -171,6 +200,32 @@ fn the_example_counts_messages_and_changes_yours() {
     assert_eq!(send(&mut host, "hi!!"), (Outcome::Changed, "HI!!".into()));
     host.settings.insert("shout".into(), Val::Bool(false));
     assert_eq!(send(&mut host, "hi!!"), (Outcome::Untouched, "hi!!".into()));
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "compiles the engine: run with --release")]
+fn the_pet_example_follows_the_mouse() {
+    let file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/pointer-pet-js/plugin.js");
+    let (chain, logs, _data) = load("pointer_pet", &std::fs::read_to_string(file).unwrap());
+    assert_eq!(chain.ids(), ["pointer_pet"], "{logs:?}");
+
+    let mut host = TestHost::default();
+    let mut message = json(r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"7"}}"#);
+    dispatch(&chain, &mut host, &mut message);
+    let mut timer = json(r#"{"op":0,"t":"PHOECORD_TIMER","d":{"tag":"step"}}"#);
+    chain.dispatch(&mut host, "PHOECORD_TIMER", &mut timer, &mut Vec::new());
+    assert_eq!(
+        host.calls,
+        [
+            "image ghost png=true",
+            "schedule 50 step",
+            "show ghost 102.8 52.8",
+            "schedule 50 step"
+        ],
+        "{:?}",
+        host.logs
+    );
 }
 
 #[test]

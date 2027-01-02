@@ -40,6 +40,32 @@ Branch prefixes: `feat/`, `fix/`, `refactor/`, `chore/`, `docs/` (example: `feat
 
 5. **Review and merge are done by the owners.** They read **Files changed**, leave comments and **Approve**, then **Rebase and merge**: every commit of the branch lands in `main` under your name, so keep them clean (one logical change each, Conventional Commits, each one builds where it can). **Every PR keeps all its commits** (owner's ruling, 2026-11-29): a PR with 10 commits puts 10 commits in `main`, never 1; no PR is squash-merged, `wip`, `fix typo` and review-fixup commits included, so tidy them before review if you do not want them in `main`. Squash and merge is turned off in the repository settings (2026-11-29). The branch is deleted.
 
+## Testing
+
+Network plugins are checked without a person by the scenario tests in
+`crates/phoecord-proxy/tests/scenarios`:
+
+```
+cargo test -p phoecord-proxy --test scenarios
+```
+
+Each test starts the real proxy with the built-in plugin chain, a stand-in Discord on loopback
+(REST and the gateway) behind it and a stand-in client in front. Only the plugins the test names are
+on. It asserts what reaches the client and what goes to Discord; the plugins' own requests
+(LanguageTool, Google Fonts and so on) stay on loopback too, so the tests need no account and no
+network. To add one:
+
+- start with `plugin("id")`, add `.set("key = value")`, `.ready(json!({...}))` or `.kv(..)`,
+  then `.start().await`;
+- drive it with `gets` / `told` (a dispatch from Discord), `says` / `request` (the client's REST),
+  `send` / `upstream` (the gateway), `command` (`/phoecord`), `click` and `modal` (menus, windows);
+- take ids from `id()` or `snowflake(ms_ago)`: tests share one process, and some plugins keep state
+  in it by id.
+
+What a plugin draws is the loader's job and needs the real client: these tests say nothing about it.
+In [`docs/PLUGINS.md`](docs/PLUGINS.md), "checked by test" means a scenario covers the plugin's
+traffic; it is not the same as seen live.
+
 ## Before a Pull Request
 
 CI runs the same checks on Linux, Windows and macOS. Locally, in one command:
@@ -57,7 +83,7 @@ It runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, and check
 - **`unsafe`.** It belongs in the loaders (`phoecord-loader`, `phoecord-loader-android`). Elsewhere only for a call into the system that has no safe way (there are a few, in `phoecord-cli`, `phoecord-flow` and `phoecord-proxy` for example). Always with a `// SAFETY:` comment above every block.
 - **Tests without network.** Tests never call Discord and never need a token. Gateway tests use recorded payloads with personal data removed.
 - **Plugins.** Port or write them by [`docs/PORTING_PLUGINS.md`](docs/PORTING_PLUGINS.md); adapted Vencord code is fine with its attribution header. Every plugin has a unique `snake_case` id, tests next to its code, and a row in [`docs/PLUGINS.md`](docs/PLUGINS.md).
-- **User-facing text.** Every string a user sees goes through the localization layer (`phoecord-i18n`, Fluent: `crates/phoecord-i18n/i18n/<lang>` for the app, `crates/phoecord-plugins/i18n/<lang>` for plugins). English (`en`) is the source language and Russian (`ru`) must be complete: `scripts/check_i18n.py` fails when a key has no Russian translation. Polish (`pl`), Spanish (`es`), Turkish (`tr`) and Indonesian (`id`) may be partial: a missing key falls back to English.
+- **User-facing text.** Every string a user sees goes through the localization layer (`phoecord-i18n`, Fluent: `crates/phoecord-i18n/i18n/<lang>` for the app, `crates/phoecord-plugins/i18n/<lang>` for plugins). English (`en`) is the source language and Russian (`ru`) must be complete: `scripts/check_i18n.py` fails when a key has no Russian translation. Polish (`pl`), Spanish (`es`), Turkish (`tr`), Indonesian (`id`) and Arabic (`ar`) may be partial: a missing key falls back to English.
 - **Plugin catalog.** A community plugin is added by pull request to [phoecord/phoecord-plugins](https://github.com/phoecord/phoecord-plugins), which holds its source and builds the file people install; how, and what the review looks at: [the guide](https://phoecord.dev/guides/share-a-plugin) and the README of that repository.
 - **License.** PhoeCord is GPL-3.0-or-later ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)); by contributing you license your work under it. The plugin SDK and templates are MIT. Never remove the notices in [`LICENSES/`](LICENSES/).
 

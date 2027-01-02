@@ -129,7 +129,7 @@ export const TEAM: Member[] = [
       tr: "Cheterin Group'un tamamı için fikirler ve yön.",
     },
     handle: "schizophrenogenic",
-    links: [],
+    links: [{ label: "GitHub", href: gh("NeoKakTime") }],
   },
 ];
 

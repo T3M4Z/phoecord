@@ -1,5 +1,7 @@
-//! The Plugins tab: built-in plugins and installed packages with a switch each, install from a
-//! file, a dropped file or an HTTPS link (rights shown first), remove with a confirm.
+//! The Plugins tab, the one list of every plugin: the installed packages with a switch each, the
+//! community's ([`super::catalog`]) and the built-in ones with "Turn on" / "Turn off", filtered
+//! by what to show, the source, the tags and the search. Install from a file, a dropped file or
+//! an HTTPS link (rights shown first), remove with a confirm.
 
 use crate::app::{App, Dialog, button_row};
 use crate::motion::{self, dur};
@@ -9,21 +11,132 @@ use crate::widgets::{self, Button, Kind, Tone};
 use eframe::egui::{self, Align2, Id, Rect, Sense, StrokeKind, pos2, vec2};
 use egui_phosphor::regular as icon;
 use phoecord_catalog::asks as words;
+use phoecord_core::Layer;
+use phoecord_loader::ui::plugin_marks::{self, Marks};
+use std::collections::BTreeSet;
 
-/// A row in one of the two lists.
-struct Row {
+/// What to show, after the client's Plugins page (and Vencord's).
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Show {
+    #[default]
+    All,
+    Favorites,
+    On,
+    Off,
+    New,
+    User,
+    Api,
+}
+
+impl Show {
+    const ALL: [(Show, &str); 7] = [
+        (Show::All, "phoenix-plugins-filter-all"),
+        (Show::Favorites, "phoenix-plugins-filter-favorites"),
+        (Show::On, "phoenix-plugins-filter-on"),
+        (Show::Off, "phoenix-plugins-filter-off"),
+        (Show::New, "phoenix-plugins-filter-new"),
+        (Show::User, "phoenix-plugins-filter-user"),
+        (Show::Api, "phoenix-plugins-filter-api"),
+    ];
+}
+
+/// Where a plugin is from: PhoeCord itself, or the community.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Source {
+    #[default]
+    All,
+    BuiltIn,
+    Community,
+}
+
+impl Source {
+    const ALL: [(Source, &str); 3] = [
+        (Source::All, "phoenix-plugins-source-all"),
+        (Source::BuiltIn, "phoenix-plugins-source-builtin"),
+        (Source::Community, "phoenix-plugins-source-community"),
+    ];
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tag {
+    Layer(Layer),
+    FixesDiscord,
+}
+
+/// The tags to filter by. Themes have a tab of their own, so there is no tag for them.
+const TAGS: [(Tag, &str); 3] = [
+    (Tag::Layer(Layer::Network), "phoenix-plugins-tag-network"),
+    (Tag::Layer(Layer::Ui), "phoenix-plugins-tag-ui"),
+    (Tag::FixesDiscord, "phoenix-plugins-tag-fixes-discord"),
+];
+
+/// The picks of the tab, and what the client's page remembers of the plugins: the starred ones
+/// and the new ones. This window only reads it.
+#[derive(Default)]
+pub struct Filters {
+    show: Show,
+    source: Source,
+    tags: Vec<Tag>,
+    favorites: BTreeSet<String>,
+    new: BTreeSet<String>,
+}
+
+impl Filters {
+    fn keeps(&self, r: &Row) -> bool {
+        let shown = match self.show {
+            Show::All => true,
+            Show::Favorites => self.favorites.contains(&r.id),
+            Show::On => r.on,
+            Show::Off => !r.on,
+            Show::New => self.new.contains(&r.id),
+            Show::User => r.package,
+            Show::Api => r.name.ends_with("API"),
+        };
+        let from = match self.source {
+            Source::All => true,
+            Source::BuiltIn => !r.package,
+            Source::Community => r.package,
+        };
+        shown
+            && from
+            && self.tags.iter().all(|t| match t {
+                Tag::Layer(layer) => r.layers.contains(layer),
+                Tag::FixesDiscord => phoecord_plugins::FIXES_DISCORD.contains(&r.id.as_str()),
+            })
+    }
+
+    /// Whether the community's lists have a part in what is picked, and if so whether only their
+    /// updates: a list's entry has no tags, star or switch.
+    fn community(&self) -> Option<bool> {
+        match self.show {
+            _ if !self.tags.is_empty() || self.source == Source::BuiltIn => None,
+            Show::All => Some(false),
+            Show::User => Some(true),
+            _ => None,
+        }
+    }
+}
+
+/// A row of a list of plugins.
+pub(crate) struct Row {
     id: String,
     name: String,
     desc: String,
     meta: String,
     on: bool,
+    /// An installed package: a switch and "Remove". A built-in has "Turn on" / "Turn off".
     package: bool,
+    layers: Vec<Layer>,
     problem: Option<String>,
 }
 
 impl App {
     pub(crate) fn plugins_tab(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        // A screenshot run starts on the tab without coming to it.
+        if matches!(self.catalog.load, super::catalog::Load::Idle) {
+            self.open_catalog();
+        }
         widgets::h1(ui, self.tr.t("gui-plugins-title"));
         ui.add_space(theme::S1);
         ui.scope(|ui| {
@@ -81,8 +194,9 @@ impl App {
                 "gui-plugins-drop-hint"
             }),
         );
+        ui.add_space(theme::S4);
+        let mut act = self.catalog_controls(ui);
         ui.add_space(theme::S5);
-        self.catalog_updates_line(ui);
 
         // Search.
         let hint = format!(
@@ -105,17 +219,144 @@ impl App {
                 StrokeKind::Inside,
             );
         }
+        ui.add_space(theme::S2);
+        self.filter_row(ui);
         ui.add_space(theme::S4);
 
-        let q = phoecord_i18n::fold(self.search.trim());
-        let matches = |r: &Row| {
-            q.is_empty()
-                || phoecord_i18n::fold(&r.name).contains(&q)
-                || r.id.contains(&q)
-                || phoecord_i18n::fold(&r.desc).contains(&q)
+        let q = self.search.trim().to_string();
+        let mut packages = self.package_rows(&q);
+        packages.retain(|r| self.filters.keeps(r));
+        let mut builtin = self.builtin_rows(&q);
+        builtin.retain(|r| self.filters.keeps(r));
+        let community = self.filters.community();
+        let listed = community.map_or(0, |updates| self.catalog.count(&q, updates));
+
+        if !packages.is_empty() {
+            self.section_title(ui, &self.tr.t("gui-plugins-yours"), packages.len());
+            for (i, r) in packages.iter().enumerate() {
+                self.plugin_row(ui, r, i);
+            }
+            ui.add_space(theme::S4);
+        }
+        if let Some(updates) = community {
+            if !updates || listed > 0 {
+                let title = self.tr.t("phoenix-plugins-source-community");
+                self.section_title(ui, &title, listed);
+            }
+            act = self.community_list(ui, &q, updates).or(act);
+            ui.add_space(theme::S4);
+        }
+        if !builtin.is_empty() {
+            self.section_title(ui, &self.tr.t("gui-plugins-builtin"), builtin.len());
+            for (i, r) in builtin.iter().enumerate() {
+                self.plugin_row(ui, r, packages.len() + i);
+            }
+        }
+        if packages.is_empty() && builtin.is_empty() && listed == 0 {
+            let none_added =
+                self.filters.show == Show::User && self.filters.tags.is_empty() && q.is_empty();
+            widgets::muted(
+                ui,
+                self.tr.t(if none_added {
+                    "gui-plugins-none"
+                } else {
+                    "gui-plugins-no-match"
+                }),
+            );
+        }
+        if let Some(act) = act {
+            self.catalog_act(&ctx, act);
+        }
+    }
+
+    /// The starred and the new plugins, as the client's Plugins page keeps them.
+    pub(crate) fn read_plugin_marks(&mut self) {
+        let Some(data) = self.store.root.parent() else {
+            return;
         };
-        let packages: Vec<Row> = self
-            .packages
+        let marks = Marks::load(&plugin_marks::path(data)).unwrap_or_default();
+        let ids = || {
+            let packages = self.packages.iter().map(|p| p.id.as_str());
+            self.builtin.iter().map(|m| m.id.as_str()).chain(packages)
+        };
+        // As there: new since the last visit, or with a recent release.
+        let mut new: BTreeSet<String> =
+            plugin_marks::shipped_recently(ids(), env!("CARGO_PKG_VERSION"));
+        if !marks.seen.is_empty() {
+            new.extend(
+                ids()
+                    .filter(|id| !marks.seen.contains(*id))
+                    .map(String::from),
+            );
+        }
+        self.filters.favorites = marks.favorites;
+        self.filters.new = new;
+    }
+
+    /// What to show, the source and the tags, a list each.
+    fn filter_row(&mut self, ui: &mut egui::Ui) {
+        let tr = &self.tr;
+        let filters = &mut self.filters;
+        // From the top: centred in the row, each box sat lower than the one before it.
+        ui.horizontal_top(|ui| {
+            let name = |key: &str| tr.t(key);
+            let show = Show::ALL.iter().find(|(s, _)| *s == filters.show);
+            egui::ComboBox::from_id_salt("plugins-show")
+                .selected_text(show.map_or_else(String::new, |(_, k)| name(k)))
+                .width(180.0)
+                .show_ui(ui, |ui| {
+                    for (value, key) in Show::ALL {
+                        ui.selectable_value(&mut filters.show, value, name(key));
+                    }
+                });
+            let source = Source::ALL.iter().find(|(s, _)| *s == filters.source);
+            egui::ComboBox::from_id_salt("plugins-source")
+                .selected_text(source.map_or_else(String::new, |(_, k)| name(k)))
+                .width(180.0)
+                .show_ui(ui, |ui| {
+                    for (value, key) in Source::ALL {
+                        ui.selectable_value(&mut filters.source, value, name(key));
+                    }
+                });
+            let every = name("phoenix-plugins-tag-all");
+            let picked: Vec<String> = TAGS
+                .iter()
+                .filter(|(t, _)| filters.tags.contains(t))
+                .map(|(_, k)| name(k))
+                .collect();
+            egui::ComboBox::from_id_salt("plugins-tags")
+                .selected_text(if picked.is_empty() {
+                    every.clone()
+                } else {
+                    picked.join(", ")
+                })
+                .width(220.0)
+                // Several are picked one after another.
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(filters.tags.is_empty(), every)
+                        .clicked()
+                    {
+                        filters.tags.clear();
+                    }
+                    for (tag, key) in TAGS {
+                        let on = filters.tags.contains(&tag);
+                        if ui.selectable_label(on, name(key)).clicked() {
+                            if on {
+                                filters.tags.retain(|t| *t != tag);
+                            } else {
+                                filters.tags.push(tag);
+                            }
+                        }
+                    }
+                });
+        });
+    }
+
+    /// The installed packages that `query` finds.
+    pub(crate) fn package_rows(&self, query: &str) -> Vec<Row> {
+        self.packages
             .iter()
             .map(|p| match &p.manifest {
                 Some(m) => Row {
@@ -132,6 +373,7 @@ impl App {
                     },
                     on: self.config.is_enabled(&p.id),
                     package: true,
+                    layers: m.manifest.layers.clone(),
                     problem: None,
                 },
                 None => Row {
@@ -141,13 +383,17 @@ impl App {
                     meta: String::new(),
                     on: false,
                     package: true,
+                    layers: Vec::new(),
                     problem: p.problem.clone(),
                 },
             })
-            .filter(|r| matches(r))
-            .collect();
-        let builtin: Vec<Row> = self
-            .builtin
+            .filter(|r| r.matches(query))
+            .collect()
+    }
+
+    /// The built-in plugins that `query` finds.
+    fn builtin_rows(&self, query: &str) -> Vec<Row> {
+        self.builtin
             .iter()
             .map(|m| Row {
                 id: m.id.clone(),
@@ -157,50 +403,11 @@ impl App {
                 meta: String::new(),
                 on: self.config.is_enabled(&m.id),
                 package: false,
+                layers: m.layers.clone(),
                 problem: None,
             })
-            .filter(|r| matches(r))
-            .collect();
-
-        self.section_title(ui, &self.tr.t("gui-plugins-yours"), packages.len());
-        if packages.is_empty() {
-            let msg = if q.is_empty() {
-                self.tr.t("gui-plugins-none")
-            } else {
-                self.tr.t("gui-plugins-no-match")
-            };
-            egui::Frame::new()
-                .stroke(theme::stroke(1.0, color::LINE))
-                .corner_radius(theme::radius(theme::R_TILE))
-                .inner_margin(egui::Margin::symmetric(16, 18))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new(icon::PUZZLE_PIECE)
-                                .font(theme::icon(20.0))
-                                .color(color::MUTED),
-                        );
-                        ui.add_space(theme::S1);
-                        widgets::muted(ui, msg);
-                    });
-                });
-        }
-        for (i, r) in packages.iter().enumerate() {
-            self.plugin_row(ui, r, i);
-        }
-        // The built-in plugins, after the packages.
-        if !self.builtin.is_empty() {
-            ui.add_space(theme::S5);
-            self.section_title(ui, &self.tr.t("gui-plugins-builtin"), builtin.len());
-            if builtin.is_empty() {
-                widgets::muted(ui, self.tr.t("gui-plugins-no-match"));
-            }
-            for (i, r) in builtin.iter().enumerate() {
-                self.plugin_row(ui, r, packages.len() + i);
-            }
-        }
-        let _ = ctx;
+            .filter(|r| r.matches(query))
+            .collect()
     }
 
     pub(crate) fn by_line(&self, version: &str, authors: &[String]) -> String {
@@ -215,7 +422,7 @@ impl App {
         }
     }
 
-    fn section_title(&self, ui: &mut egui::Ui, title: &str, count: usize) {
+    pub(crate) fn section_title(&self, ui: &mut egui::Ui, title: &str, count: usize) {
         ui.horizontal(|ui| {
             widgets::title(ui, title);
             widgets::text(
@@ -231,7 +438,7 @@ impl App {
     /// A plugin row. It grows in when it first appears and collapses before its package is
     /// removed.
     /// One plugin. `i` is its place in the tab, for the staggered entrance when the tab opens.
-    fn plugin_row(&mut self, ui: &mut egui::Ui, r: &Row, i: usize) {
+    pub(crate) fn plugin_row(&mut self, ui: &mut egui::Ui, r: &Row, i: usize) {
         let ctx = ui.ctx().clone();
         let id = Id::new(("plugin-row", r.package, &r.id));
         let leaving = self.leaving.contains(&r.id) && r.package;
@@ -268,13 +475,30 @@ impl App {
             StrokeKind::Inside,
         );
         let inner = rect.shrink2(vec2(16.0, 12.0));
-        // Right side: switch, then (packages) a remove button.
+        // Right side: a built-in's button, or a package's switch and remove button.
         let sw = Rect::from_min_size(
             pos2(inner.right() - 40.0, inner.center().y - 12.0),
             vec2(40.0, 24.0),
         );
         let mut text_right = sw.left() - theme::S4;
-        if r.problem.is_none() {
+        if !r.package {
+            let area = Rect::from_min_max(pos2(inner.right() - 140.0, inner.top()), inner.max);
+            let mut c = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(area)
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            let (key, kind) = match r.on {
+                true => ("gui-turn-off", Kind::Secondary),
+                false => ("gui-turn-on", Kind::Primary),
+            };
+            let label = self.tr.t(key);
+            let button = Button::new(&label, kind).show(&mut c);
+            if button.clicked() {
+                self.toggle(&ctx, &r.id, !r.on);
+            }
+            text_right = button.rect.left() - theme::S3;
+        } else if r.problem.is_none() {
             let mut c = ui.new_child(egui::UiBuilder::new().max_rect(sw));
             if widgets::switch(&mut c, r.on, &r.name).clicked() {
                 self.toggle(&ctx, &r.id, !r.on);
@@ -302,8 +526,20 @@ impl App {
         let p = ui.painter();
         let name_g = p.layout_no_wrap(r.name.clone(), theme::semibold(theme::T_BODY), color::TEXT);
         let name_w = name_g.size().x;
-        p.galley(inner.left_top(), name_g, color::TEXT);
-        let mut x = inner.left() + name_w + theme::S2;
+        let kind = if r.package {
+            icon::GLOBE
+        } else {
+            icon::PUZZLE_PIECE
+        };
+        p.text(
+            inner.left_top() + vec2(0.0, 1.0),
+            Align2::LEFT_TOP,
+            kind,
+            theme::icon(15.0),
+            color::MUTED,
+        );
+        p.galley(inner.left_top() + vec2(ICON_W, 0.0), name_g, color::TEXT);
+        let mut x = inner.left() + ICON_W + name_w + theme::S2;
         if r.problem.is_some() {
             let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
                 pos2(x, inner.top() - 2.0),
@@ -757,6 +993,20 @@ impl App {
         self.tr.try_t(key)
     }
 }
+
+impl Row {
+    /// Whether `query` is in the name, the id or the description, ignoring case.
+    fn matches(&self, query: &str) -> bool {
+        let q = phoecord_i18n::fold(query.trim());
+        q.is_empty()
+            || phoecord_i18n::fold(&self.name).contains(&q)
+            || self.id.contains(&q)
+            || phoecord_i18n::fold(&self.desc).contains(&q)
+    }
+}
+
+/// The room of the icon before a plugin's name.
+const ICON_W: f32 = 22.0;
 
 /// `s` cut to fit `width`, with an ellipsis.
 fn elide(ui: &egui::Ui, s: &str, font: egui::FontId, width: f32) -> String {

@@ -1,5 +1,7 @@
 //! The pictures to show instead of the client's own (task 2.3.8): a user's banner and an avatar
-//! decoration. The picture URL hook of the loader reads [`shared_pictures`]. The loader fills it
+//! decoration; and a picture behind a user's whole profile card, which the client has no URL for
+//! and the loader's profile surface draws itself. The picture URL hook of the loader reads
+//! [`shared_pictures`]. The loader fills it
 //! from `[plugins.picture_hook]`, and the USRBG and Decor plugins (task 3.2.7) from their
 //! databases.
 //!
@@ -33,11 +35,14 @@ pub fn decoration_sku(asset: &str) -> u64 {
     (hash >> 16).max(1)
 }
 
-/// The two kinds of picture the hook replaces, one detour each.
+/// The kinds of picture the loader shows: the two the hook replaces, one detour each, and the
+/// profile background its profile surface draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Picture {
     Banner,
     Decoration,
+    /// The picture behind a profile card (USRBG's `profileBackgrounds`).
+    Profile,
 }
 
 /// The avatar and the banner EditUsers shows for a user.
@@ -48,13 +53,18 @@ pub type Edited = (Option<String>, Option<String>);
 pub struct PictureOverrides {
     banners: RwLock<HashMap<u64, String>>,
     decorations: RwLock<HashMap<String, String>>,
+    /// Profile backgrounds by the user's key in PhoeCord's lists (`usrbg::banner_key`): the list
+    /// names no user ids, so a user is matched when their profile is drawn.
+    profiles: RwLock<HashMap<String, String>>,
     /// EditUsers' pictures by user id: before any other of that user's.
     edited: RwLock<HashMap<u64, Edited>>,
     banner_hooked: AtomicBool,
     decoration_hooked: AtomicBool,
+    profile_hooked: AtomicBool,
     /// Loaders whose detour of that kind reads a copy of these overrides (a proxy launch).
     banner_remote: AtomicUsize,
     decoration_remote: AtomicUsize,
+    profile_remote: AtomicUsize,
     /// Counts every change, so a copy elsewhere can follow them.
     generation: Mutex<u64>,
     changed: Condvar,
@@ -172,6 +182,81 @@ impl PictureOverrides {
         }
     }
 
+    /// Puts the profile background of the user whose key is `key`. `false`: the URL is not
+    /// accepted.
+    pub fn set_profile(&self, key: &str, url: &str) -> bool {
+        let ok = !key.is_empty() && usable(url);
+        if ok {
+            let old = self
+                .profiles
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(key.to_string(), url.to_string());
+            if old.as_deref() != Some(url) {
+                self.bump();
+            }
+        }
+        ok
+    }
+
+    /// Takes the profile background of the user whose key is `key` away.
+    pub fn remove_profile(&self, key: &str) {
+        let removed = self
+            .profiles
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(key)
+            .is_some();
+        if removed {
+            self.bump();
+        }
+    }
+
+    /// Makes `profiles` (key, URL) the whole list of profile backgrounds; a URL that is not
+    /// accepted is left out.
+    pub fn set_profiles(&self, profiles: Vec<(String, String)>) {
+        let now: HashMap<String, String> = profiles
+            .into_iter()
+            .filter(|(key, url)| !key.is_empty() && usable(url))
+            .collect();
+        let mut held = self
+            .profiles
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *held != now {
+            *held = now;
+            drop(held);
+            self.bump();
+        }
+    }
+
+    /// Every profile background, by key.
+    pub fn profiles(&self) -> Vec<(String, String)> {
+        self.profiles
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(key, url)| (key.clone(), url.clone()))
+            .collect()
+    }
+
+    /// The picture behind `user`'s profile card, if they have one.
+    pub fn profile(&self, user: u64) -> Option<String> {
+        let profiles = self.profiles.read().unwrap_or_else(PoisonError::into_inner);
+        if profiles.is_empty() {
+            return None;
+        }
+        profiles.get(&crate::usrbg::banner_key(user)).cloned()
+    }
+
+    /// How many profile backgrounds are known.
+    pub fn profile_count(&self) -> usize {
+        self.profiles
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
     /// Every banner override, by user id.
     pub fn banners(&self) -> Vec<(u64, String)> {
         self.banners
@@ -248,6 +333,7 @@ impl PictureOverrides {
         match kind {
             Picture::Banner => &self.banner_hooked,
             Picture::Decoration => &self.decoration_hooked,
+            Picture::Profile => &self.profile_hooked,
         }
     }
 
@@ -261,6 +347,7 @@ impl PictureOverrides {
         match kind {
             Picture::Banner => &self.banner_remote,
             Picture::Decoration => &self.decoration_remote,
+            Picture::Profile => &self.profile_remote,
         }
     }
 
@@ -287,6 +374,11 @@ impl PictureOverrides {
             .is_empty()
             && self
                 .decorations
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+            && self
+                .profiles
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
                 .is_empty()
@@ -327,6 +419,34 @@ mod tests {
         assert_eq!(p.banner(7), None);
         p.remove_decoration("a_asset");
         assert_eq!(p.decoration("a_asset"), None);
+    }
+
+    #[test]
+    fn a_profile_background_is_found_by_the_users_key() {
+        let p = PictureOverrides::default();
+        let key = crate::usrbg::banner_key(5);
+        let url =
+            "https://raw.githubusercontent.com/phoecord/phoecord-banners/main/x-p-0123abcd.png";
+        let g = p.generation();
+        p.set_profiles(vec![
+            (key.clone(), url.to_string()),
+            ("other".into(), "http://not-https.org/a.png".into()),
+        ]);
+        assert!(p.generation() > g, "a change is counted");
+        assert_eq!(p.profile(5).as_deref(), Some(url));
+        assert_eq!(p.profile(6), None);
+        assert_eq!(p.profiles().len(), 1, "a URL that is not https is left out");
+        assert!(!p.is_empty());
+        let g = p.generation();
+        p.set_profiles(vec![(key.clone(), url.to_string())]);
+        assert_eq!(p.generation(), g, "the same list again is no change");
+        assert!(!p.set_profile("", url));
+        p.remove_profile(&key);
+        assert_eq!(p.profile(5), None);
+        assert!(!p.hooked(Picture::Profile));
+        p.mark_hooked(Picture::Profile);
+        assert!(p.hooked(Picture::Profile));
+        assert!(!p.hooked(Picture::Banner), "each kind on its own");
     }
 
     #[test]

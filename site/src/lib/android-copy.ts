@@ -57,6 +57,13 @@ const en = {
     protect: "Play Protect may warn that it does not know the app, or offer to scan it. That is expected: the APK was signed on your phone, not by Discord. Choose to install it anyway if you want to go on.",
     signIn: "Open it and sign in. Then go to Settings, Phoenix, and press \"Switch to Phoenix\".",
   },
+  font: {
+    title: "A font of your own",
+    text: "Discord's text is drawn with your font instead of its own. It is put into the APK here, so choose it before making the APK, and again for each update. Not tried on a phone yet.",
+    regular: "Font file (.ttf or .otf)",
+    bold: "Font for bold text (optional)",
+    none: "None of Discord's text fonts was found in these files, so the APK keeps Discord's font. Everything else is as usual.",
+  },
   key: {
     title: "Your signing key",
     why: "Without this key the next version cannot be installed over this one. This browser keeps it; a copy in a file helps if you clear the browser or change it.",
@@ -101,6 +108,7 @@ const en = {
     library: "The file with Phoenix for your phone is missing.",
     density: "The file with the pictures is missing.",
     key: "This file is no signing key of PhoeCord's.",
+    font: "This file is not a TrueType or OpenType font. Choose a single .ttf or .otf, or clear the field.",
   } as Record<string, string>,
 };
 
@@ -160,6 +168,13 @@ const ru: typeof en = {
     protect: "Play Защита может предупредить, что не знает это приложение, или предложить его проверить. Так и должно быть: APK подписан на вашем телефоне, а не в Discord. Если хотите продолжить, выберите установку.",
     signIn: "Откройте приложение и войдите. Затем зайдите в Настройки, Phoenix и нажмите «Switch to Phoenix».",
   },
+  font: {
+    title: "Свой шрифт",
+    text: "Текст Discord будет рисоваться вашим шрифтом вместо своего. Он вставляется в APK здесь, поэтому выберите его до сборки, и снова при каждом обновлении. На телефоне ещё не проверено.",
+    regular: "Файл шрифта (.ttf или .otf)",
+    bold: "Шрифт для жирного текста (не обязательно)",
+    none: "В этих файлах не нашлось ни одного текстового шрифта Discord, поэтому в APK остался шрифт Discord. Всё остальное как обычно.",
+  },
   key: {
     title: "Ваш ключ подписи",
     why: "Без этого ключа следующую версию нельзя будет поставить поверх этой. Ключ хранит этот браузер, а копия в файле выручит, если вы очистите его или смените.",
@@ -204,6 +219,7 @@ const ru: typeof en = {
     library: "Нет файла с Phoenix для вашего телефона.",
     density: "Нет файла с картинками.",
     key: "Это не ключ подписи PhoeCord.",
+    font: "Этот файл не шрифт TrueType или OpenType. Выберите один файл .ttf или .otf или очистите поле.",
   },
 };
 
@@ -263,6 +279,13 @@ const tr: typeof en = {
     protect: "Play Protect uygulamayı tanımadığını söyleyebilir veya taramayı önerebilir. Bu beklenen bir şey: APK'yı Discord değil, senin telefonun imzaladı. Devam etmek istiyorsan yine de yüklemeyi seç.",
     signIn: "Uygulamayı aç ve giriş yap. Sonra Ayarlar, Phoenix sayfasına git ve \"Switch to Phoenix\" düğmesine bas.",
   },
+  font: {
+    title: "Kendi yazı tipin",
+    text: "Discord metni kendi yazı tipi yerine seninkiyle çizer. Yazı tipi APK'ye burada eklenir; bu yüzden APK'yi oluşturmadan önce seç, her güncellemede de yeniden seç. Henüz bir telefonda denenmedi.",
+    regular: "Yazı tipi dosyası (.ttf veya .otf)",
+    bold: "Kalın metin için yazı tipi (isteğe bağlı)",
+    none: "Bu dosyalarda Discord'un metin yazı tiplerinden hiçbiri bulunamadı; APK'de Discord'un yazı tipi kaldı. Geri kalan her şey her zamanki gibi.",
+  },
   key: {
     title: "İmza anahtarın",
     why: "Bu anahtar olmadan bir sonraki sürüm bunun üzerine kurulamaz. Anahtarı bu tarayıcı saklar; tarayıcıyı temizler veya değiştirirsen dosyadaki kopya işe yarar.",
@@ -307,6 +330,7 @@ const tr: typeof en = {
     library: "Telefonun için Phoenix dosyası eksik.",
     density: "Resimlerin olduğu dosya eksik.",
     key: "Bu, PhoeCord'un imza anahtarı değil.",
+    font: "Bu dosya bir TrueType veya OpenType yazı tipi değil. Tek bir .ttf veya .otf dosyası seç ya da alanı temizle.",
   },
 };
 

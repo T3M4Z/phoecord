@@ -330,7 +330,7 @@ export const en: Guide[] = [
         title: "What works",
         blocks: [
           { p: `PhoeCord supports Phoenix Stable ${list(MACOS, "en")} on a Mac. These parts work: plugins that change Discord's traffic, PhoeCord's settings pages, themes, entries in the right-click menus, and part of the on-screen plugins.` },
-          { p: "The rest of the on-screen plugins stay off, because they are not ported to Apple Silicon yet. PhoeCord's own Plugins page marks them. PhoeCord starts its own re-signed copy of Phoenix and does not change Discord's app, so you may have to sign in once more." },
+          { p: "The rest of the on-screen plugins stay off, because they are not ported to Apple Silicon yet. PhoeCord's own plugin cards mark them. PhoeCord starts its own re-signed copy of Phoenix and does not change Discord's app, so you may have to sign in once more." },
         ],
       },
       {

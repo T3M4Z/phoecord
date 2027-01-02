@@ -29,7 +29,11 @@ pub const KEYS: &[&str] = &[
     "phoenix-plugins-filter-new",
     "phoenix-plugins-filter-user",
     "phoenix-plugins-filter-api",
-    "phoenix-plugins-filter-tags",
+    "phoenix-plugins-tag-all",
+    "phoenix-plugins-source-all",
+    "phoenix-plugins-source-builtin",
+    "phoenix-plugins-source-community",
+    "phoenix-plugins-tag-fixes-discord",
     "phoenix-plugins-settings",
     "phoenix-plugins-remove",
     "phoenix-plugins-add-item",
@@ -90,23 +94,64 @@ impl Filter {
     }
 }
 
+/// Where a plugin is from: PhoeCord itself, or the community (a package, whether it came from a
+/// list or a file, and every entry of a list).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Origin {
+    #[default]
+    All,
+    BuiltIn,
+    Community,
+}
+
+impl Origin {
+    pub const ALL: [Origin; 3] = [Origin::All, Origin::BuiltIn, Origin::Community];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Origin::All => "phoenix-plugins-source-all",
+            Origin::BuiltIn => "phoenix-plugins-source-builtin",
+            Origin::Community => "phoenix-plugins-source-community",
+        }
+    }
+
+    fn keeps(self, package: bool) -> bool {
+        match self {
+            Origin::All => true,
+            Origin::BuiltIn => !package,
+            Origin::Community => package,
+        }
+    }
+}
+
+/// A tag of the tags filter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tag {
+    /// A part of the client the plugin works on.
+    Layer(Layer),
+    /// It works around a bug of Discord ([`phoecord_plugins::FIXES_DISCORD`]).
+    FixesDiscord,
+}
+
 /// What the user has typed and picked at the top of the page, and what the page knows of the
 /// plugins from [`super::plugin_marks`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct View {
     pub query: String,
     pub filter: Filter,
+    pub origin: Origin,
     pub favorites: BTreeSet<String>,
     pub new: BTreeSet<String>,
     /// The picked tags: a plugin is shown when it has every one of them.
-    pub tags: Vec<Layer>,
+    pub tags: Vec<Tag>,
 }
 
-/// The tags a plugin can be filtered by, with their names.
-pub const TAGS: [(Layer, &str); 3] = [
-    (Layer::Network, "phoenix-plugins-tag-network"),
-    (Layer::Ui, "phoenix-plugins-tag-ui"),
-    (Layer::Theme, "phoenix-plugins-tag-theme"),
+/// The tags a plugin can be filtered by, with their names. Themes have a page of their own, so
+/// there is no tag for them.
+pub const TAGS: [(Tag, &str); 3] = [
+    (Tag::Layer(Layer::Network), "phoenix-plugins-tag-network"),
+    (Tag::Layer(Layer::Ui), "phoenix-plugins-tag-ui"),
+    (Tag::FixesDiscord, "phoenix-plugins-tag-fixes-discord"),
 ];
 
 /// One plugin's card.
@@ -172,7 +217,11 @@ pub fn page(src: &Source<'_>, view: &View) -> Page {
         .filter(|(r, package)| {
             matches(r, &view.query)
                 && view.filter.keeps(r, *package, view)
-                && view.tags.iter().all(|t| r.layers.contains(t))
+                && view.origin.keeps(*package)
+                && view.tags.iter().all(|t| match t {
+                    Tag::Layer(layer) => r.layers.contains(layer),
+                    Tag::FixesDiscord => phoecord_plugins::FIXES_DISCORD.contains(&r.id.as_str()),
+                })
         })
         .map(|(r, package)| Card {
             favorite: view.favorites.contains(&r.id),

@@ -13,6 +13,10 @@
 //! `phoecord-recon` "3.1.4 prep"). Blur and brightness are baked into the file by the setup's
 //! "Save to PhoeCord": Phoenix cannot blur (docs/phase-3/ai/ledger.md, 3.1.4).
 //!
+//! A theme's `[background]` `color` ([`set_ground`]) is painted on the `div` that holds the
+//! picture, under it: the client's image element does not say that a link failed, and without a
+//! ground the translucent panels would lie over whatever is behind the window's content.
+//!
 //! The hook is registered before the overlay's and the modals', so their layers stay over the
 //! picture and the content.
 //!
@@ -32,6 +36,7 @@ use crate::hooks::element::{Builders, holds_element};
 use crate::hooks::guard::LogFn;
 use crate::hooks::image::{Fit, Image, Size};
 use crate::hooks::overlay::APP_CONTENT;
+use crate::hooks::style::Hsla;
 use crate::hooks::view_wrap::{RenderCall, ViewHook, ViewHooks};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -55,6 +60,24 @@ pub fn set_cover(cover: bool) {
     if COVER.swap(cover, Ordering::Relaxed) != cover {
         SETS.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+/// The colour under the picture as `0x1_RRGGBBAA`; 0: none.
+static GROUND: AtomicU64 = AtomicU64::new(0);
+
+/// Paints `rgba` under the picture from the next frame on; `None`: nothing under it. It is drawn
+/// only while a picture is ([`set_url`]).
+pub fn set_ground(rgba: Option<[u8; 4]>) {
+    let packed = rgba.map_or(0, |c| (1 << 32) | u64::from(u32::from_be_bytes(c)));
+    GROUND.store(packed, Ordering::Relaxed);
+}
+
+fn ground() -> Option<Hsla> {
+    let packed = GROUND.load(Ordering::Relaxed);
+    (packed != 0).then(|| {
+        let rgba = packed as u32;
+        Hsla::rgb(rgba >> 8, (rgba & 0xff) as f32 / 255.0)
+    })
 }
 
 /// Draws the picture at `url` from the next frame on; `None` stops drawing it.
@@ -224,7 +247,7 @@ impl<M: Memory + Send + Sync + 'static> WrapClient<M> {
 /// The `&mut App` of a render call: the first word of its `&mut Context<T>`
 /// ([`crate::hooks::frames::CX_APP`]). 0 when it cannot be read or is no pointer: GPUI's `img` is
 /// then not called, and the client's own image element builds the picture (fitted whole).
-fn app_of<M: Memory>(memory: &M, call: &RenderCall) -> usize {
+pub(crate) fn app_of<M: Memory>(memory: &M, call: &RenderCall) -> usize {
     memory
         .word(call.cx.wrapping_add(crate::hooks::frames::CX_APP))
         .filter(|&app| crate::hooks::image::is_pointer(app))
@@ -254,7 +277,10 @@ impl<M: Memory + Send + Sync + 'static> BackgroundClient for WrapClient<M> {
             return self.refuse("not a URL of the loader's own server or an https link");
         };
         // SAFETY: as above.
-        let drawn = unsafe { self.builders.underlay(&self.memory, at, &[image.element]) };
+        let drawn = unsafe {
+            self.builders
+                .underlay(&self.memory, at, &[image.element], ground())
+        };
         self.note(url, Some(&image), matches!(drawn, Ok(true)));
         match drawn {
             Ok(true) => {}
@@ -362,6 +388,17 @@ mod tests {
         assert_eq!(app_of(&Words(call.cx, vec![0]), &call), 0);
         assert_eq!(app_of(&Words(call.cx, vec![0x1234]), &call), 0);
         assert_eq!(app_of(&Words(call.cx, vec![app + 3]), &call), 0);
+    }
+
+    /// One test: the colour is process-wide.
+    #[test]
+    fn the_ground_is_the_colour_set() {
+        set_ground(Some([0, 0, 0, 0]));
+        assert_eq!(ground(), Some(Hsla::rgb(0, 0.0)), "set, if see-through");
+        set_ground(Some([0x17, 0x08, 0x12, 0xff]));
+        assert_eq!(ground(), Some(Hsla::rgb(0x170812, 1.0)));
+        set_ground(None);
+        assert_eq!(ground(), None);
     }
 
     /// One test: the URL is process-wide.

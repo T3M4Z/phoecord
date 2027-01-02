@@ -33,11 +33,14 @@
 //! wins. The button stops the pointer: a click on it never reaches the profile under it.
 //! `loader.log` says which place is used, with the measured boxes, each time the place changes.
 //!
-//! **What a click does.** Each button stands for a plugin's on/off switch, the settings page's
-//! own (`Toggles`, the settings host): a click flips it, so it goes through the same edit as
-//! the switch there and `phoecord toggle <id>` (the proxy, or the engine in-process, applies the
-//! new set of plugins at once; GameActivityToggle's presence is sent again with it). While the
-//! plugin is on, the icon is struck through with a red line, as the client draws a muted
+//! **When a button is there.** While its plugin is on (and `showButton` is not `false`): a plugin
+//! switched off has no button.
+//!
+//! **What a click does.** Each button stands for a switch of its plugin's own, a setting on the
+//! settings page ([`Kind::Switch`]; GameActivityToggle's "hide my game"): a click flips it,
+//! through the same edit as the switch there (`Toggles`, the settings host; the proxy, or the
+//! engine in-process, applies it at once; GameActivityToggle's presence is sent again with it).
+//! While it is on, the icon is struck through with a red line, as the client draws a muted
 //! microphone. Every click flips the state drawn, at once, and is sent; clicks less than
 //! [`COALESCE`] after a send are sent once, as the last one's state, when that time is up.
 //!
@@ -46,8 +49,7 @@
 //! (`panel buttons: off (...)`). The account panel's quick toggles (`[plugins.quick_toggles]`,
 //! 2.3.17) and `/phoecord toggle` stay the way to flip the plugin.
 //!
-//! **VoiceTimeMachine's button** ([`Kind::Replay`], Windows) is not a switch: it is there while the
-//! plugin is on, a click saves the last seconds of the call, and while they are kept it is red with
+//! **VoiceTimeMachine's button** ([`Kind::Replay`], Windows) is not a switch: a click saves the last seconds of the call, and while they are kept it is red with
 //! a tooltip that says so. `showButton = false` leaves a red dot in its place for as long as sound
 //! is kept: no setting takes that mark away. Where it cannot be drawn, nothing is kept
 //! ([`crate::hooks::voice_replay`]).
@@ -81,8 +83,8 @@ pub const MAX_BUTTONS: usize = 2;
 /// What a button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// The plugin's on/off switch.
-    Switch,
+    /// A boolean setting of the plugin's, on unless set to `false`.
+    Switch(&'static str),
     /// VoiceTimeMachine's: saves, and is the mark that sound is kept.
     Replay,
 }
@@ -104,7 +106,7 @@ pub const GAME_ACTIVITY: PanelButton = PanelButton {
     plugin: "game_activity_toggle",
     icon: "icons/GameController.svg",
     glyph: "\u{1F3AE}",
-    kind: Kind::Switch,
+    kind: Kind::Switch(phoecord_plugins::game_activity_toggle::HIDE_GAME),
 };
 
 /// VoiceTimeMachine: the client's clock.
@@ -263,20 +265,22 @@ pub fn wanted(config: &phoecord_transport::config::Config) -> Vec<PanelButton> {
     BUTTONS
         .iter()
         .filter(|b| !hidden(config, b))
-        .filter(|b| b.kind == Kind::Switch || config.is_enabled(b.plugin))
+        .filter(|b| config.is_enabled(b.plugin))
         .take(MAX_BUTTONS)
         .copied()
         .collect()
 }
 
-/// The plugins' switches: the settings page's.
+/// The plugins and their switches: the settings page's.
 pub trait Toggles: Send + Sync + 'static {
-    /// Whether `plugin` is on now; `None` when it is not known (not loaded, the proxy not asked
-    /// yet). Called on the UI thread for every draw: it must not block for long.
-    fn enabled(&self, plugin: &str) -> Option<bool>;
-    /// Switches `plugin` on or off, as the settings page's switch does: on the UI thread in the
-    /// click's dispatch, or on a thread of PhoeCord's for clicks coalesced after it.
-    fn set_enabled(&self, plugin: &str, on: bool);
+    /// Whether `plugin` is on now. Called on the UI thread for every draw, as is
+    /// [`Toggles::switched`]: they must not block for long.
+    fn enabled(&self, plugin: &str) -> bool;
+    /// How `plugin`'s switch `key` stands; `None` when it is not known.
+    fn switched(&self, plugin: &str, key: &str) -> Option<bool>;
+    /// Sets `plugin`'s switch `key`, as the settings page does: on the UI thread in the click's
+    /// dispatch, or on a thread of PhoeCord's for clicks coalesced after it.
+    fn switch(&self, plugin: &str, key: &str, on: bool);
     /// Whether the button of `plugin` is shown now (`showButton`). Called for every draw.
     fn shown(&self, _plugin: &str) -> bool {
         true
@@ -518,7 +522,10 @@ impl<T: Toggles> PanelButtons<T> {
     /// plugin's own agrees with it (or [`CATCH_UP`] passed), else the plugin's own.
     fn state(&self, index: usize) -> Option<bool> {
         let b = self.buttons.get(index)?;
-        let read = self.toggles.enabled(b.plugin);
+        let Kind::Switch(key) = b.kind else {
+            return None;
+        };
+        let read = self.toggles.switched(b.plugin, key);
         let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
         match shown.get(&index).copied() {
             Some((on, at)) if at.elapsed() < SETTLE => Some(on),
@@ -544,11 +551,11 @@ impl<T: Toggles> PanelButtons<T> {
         let Some(b) = self.buttons.get(index).copied() else {
             return;
         };
-        if b.kind == Kind::Replay {
+        let Kind::Switch(_) = b.kind else {
             #[cfg(all(windows, target_arch = "x86_64"))]
             voice_replay::save();
             return;
-        }
+        };
         let on = !self.state(index).unwrap_or(false);
         let now = Instant::now();
         self.shown
@@ -605,7 +612,10 @@ impl<T: Toggles> PanelButtons<T> {
     }
 
     fn send(&self, b: &PanelButton, on: bool) {
-        self.toggles.set_enabled(b.plugin, on);
+        let Kind::Switch(key) = b.kind else {
+            return;
+        };
+        self.toggles.switch(b.plugin, key, on);
         (self.log)(&format!(
             "panel buttons: {} {}",
             b.plugin,
@@ -642,9 +652,10 @@ impl<T: Toggles> PanelButtons<T> {
             .filter_map(|(i, b)| {
                 let shown = self.toggles.shown(b.plugin);
                 let node = match b.kind {
-                    Kind::Switch => shown.then(|| {
+                    Kind::Switch(_) => (shown && self.toggles.enabled(b.plugin)).then(|| {
                         let on = self.state(i);
-                        let since = self.since_click(i);
+                        // No frame chain on macOS to run the slash with: it is there at once.
+                        let since = self.since_click(i).filter(|_| !cfg!(target_os = "macos"));
                         if since.is_some_and(|t| t < STRIKE.duration) {
                             #[cfg(native_hooks)]
                             crate::hooks::element_rules::refresh::want_frame();
@@ -850,8 +861,14 @@ mod tests {
     }
 
     #[test]
-    fn the_controller_is_shown_unless_show_button_is_off() {
-        assert_eq!(wanted(&Config::default()), vec![GAME_ACTIVITY]);
+    fn the_controller_is_there_while_its_plugin_is_on_unless_show_button_is_off() {
+        assert!(wanted(&Config::default()).is_empty(), "never switched on");
+        assert!(
+            wanted(&config(
+                "[plugins.game_activity_toggle]\nenabled = false\nshowButton = true"
+            ))
+            .is_empty()
+        );
         assert_eq!(
             wanted(&config(
                 "[plugins.game_activity_toggle]\nenabled = true\nshowButton = true"
@@ -1113,6 +1130,30 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_switched_off_has_no_button_until_it_is_on_again() {
+        use crate::hooks::element::ABSOLUTE;
+        stand_in::take();
+        stand_in::take_looks();
+        let (buttons, switch) = buttons(Some(false));
+        let stack = Box::leak(Box::new([0u64; 0x90 / 8]));
+        let location = [0u64; 4];
+        // SAFETY: the stand-in `div` fills the slot and reads the location's line.
+        unsafe {
+            (stand_in::BUILDERS.div)(stack.as_mut_ptr() as usize, location.as_ptr() as usize)
+        };
+        for off in [true, false] {
+            switch.off.store(off, Ordering::Relaxed);
+            stand_in::take_looks();
+            // SAFETY: the stand-in builders over a stand-in stack.
+            unsafe { buttons.pin(stack.as_ptr() as usize) };
+            let pinned = stand_in::take_looks()
+                .iter()
+                .any(|l| l.layout.position == ABSOLUTE);
+            assert_eq!(pinned, !off);
+        }
+    }
+
+    #[test]
     fn a_button_switched_off_is_not_pinned_and_comes_back_without_a_restart() {
         use crate::hooks::element::ABSOLUTE;
         stand_in::take();
@@ -1219,12 +1260,13 @@ mod tests {
         assert_eq!(node(Off, true, true), None);
     }
 
-    /// A plugin switch that remembers what it was set to.
+    /// A plugin's switch that remembers what it was set to.
     #[derive(Default)]
     struct Switch {
         on: Mutex<Option<bool>>,
         set: Mutex<Vec<(String, bool)>>,
         hidden: AtomicBool,
+        off: AtomicBool,
     }
 
     impl Toggles for Arc<Switch> {
@@ -1236,11 +1278,16 @@ mod tests {
             key.into()
         }
 
-        fn enabled(&self, _plugin: &str) -> Option<bool> {
+        fn enabled(&self, _plugin: &str) -> bool {
+            !self.off.load(Ordering::Relaxed)
+        }
+
+        fn switched(&self, _plugin: &str, _key: &str) -> Option<bool> {
             *self.on.lock().unwrap()
         }
 
-        fn set_enabled(&self, plugin: &str, on: bool) {
+        fn switch(&self, plugin: &str, key: &str, on: bool) {
+            assert_eq!(key, "hideGame");
             self.set.lock().unwrap().push((plugin.into(), on));
         }
     }
@@ -1257,7 +1304,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_flips_the_plugin_and_shows_the_flip_until_it_catches_up() {
+    fn a_click_flips_the_switch_and_shows_the_flip_until_it_catches_up() {
         let (buttons, switch) = buttons(Some(false));
         buttons.click(0, 0);
         assert_eq!(
@@ -1347,7 +1394,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_an_unknown_state_switches_the_plugin_on() {
+    fn a_click_on_an_unknown_state_switches_it_on() {
         let (buttons, switch) = buttons(None);
         buttons.click(0, 0);
         assert_eq!(

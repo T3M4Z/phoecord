@@ -3,9 +3,9 @@ import type { Help } from "./types.ts";
 export const MESSAGES: Record<string, Help> = {
   MessageLogger: {
     group: "messages",
-    en: "A deleted message stays in its place under a dim red tint, or with red text. Earlier versions of an edited one are behind a \"History\" link. A message's menu has **{:menu-remove-deleted}** and **{:menu-clear-logs}**, a person's menu has **{:menu-clear-deleted}**. `phoecord log` shows the newest kept messages in a terminal. Only messages your client received while PhoeCord was running can be kept, and a kept message never pings you. There is no separate edit history window. On Linux the Up arrow can still pick a deleted message.",
-    ru: "Удалённое сообщение остаётся на месте под тусклым красным фоном или с красным текстом. Прежние версии изменённого лежат за ссылкой «История». В меню сообщения есть **{:menu-remove-deleted}** и **{:menu-clear-logs}**, в меню человека **{:menu-clear-deleted}**. `phoecord log` показывает последние сохранённые сообщения в терминале. Сохраняется только то, что ваш клиент получил, пока работал PhoeCord, и сохранённое сообщение не присылает вам уведомлений. Отдельного окна истории правок нет. На Linux стрелка вверх ещё может выбрать удалённое сообщение.",
-    tr: "Silinen mesaj soluk kırmızı bir zeminin altında veya kırmızı yazıyla yerinde kalır. Düzenlenen mesajın eski halleri \"Geçmiş\" bağlantısının arkasındadır. Mesaj menüsünde **{:menu-remove-deleted}** ve **{:menu-clear-logs}**, kişi menüsünde **{:menu-clear-deleted}** var. `phoecord log` saklanan son mesajları terminalde gösterir. Yalnızca PhoeCord çalışırken istemcine ulaşan mesajlar saklanabilir ve saklanan mesaj sana bildirim göndermez. Ayrı bir düzenleme geçmişi penceresi yok. Linux'ta yukarı ok tuşu hâlâ silinmiş bir mesajı seçebilir.",
+    en: "A deleted message stays in its place under a dim red tint, or with red text. Earlier versions of an edited one are behind a \"History\" link. **{:menu-history}** in an edited message's menu, or a click on its earlier versions, opens a window with every version, its time and a line that copies it. A message's menu also has **{:menu-remove-deleted}** and **{:menu-clear-logs}**, a person's menu has **{:menu-clear-deleted}**. `phoecord log` shows the newest kept messages in a terminal. Only messages your client received while PhoeCord was running can be kept, and a kept message never pings you. On Linux the Up arrow can still pick a deleted message.",
+    ru: "Удалённое сообщение остаётся на месте под тусклым красным фоном или с красным текстом. Прежние версии изменённого лежат за ссылкой «История». **{:menu-history}** в меню изменённого сообщения или щелчок по прежним версиям открывает окно со всеми версиями, их временем и строками копирования. Ещё в меню сообщения есть **{:menu-remove-deleted}** и **{:menu-clear-logs}**, в меню человека **{:menu-clear-deleted}**. `phoecord log` показывает последние сохранённые сообщения в терминале. Сохраняется только то, что ваш клиент получил, пока работал PhoeCord, и сохранённое сообщение не присылает вам уведомлений. На Linux стрелка вверх ещё может выбрать удалённое сообщение.",
+    tr: "Silinen mesaj soluk kırmızı bir zeminin altında veya kırmızı yazıyla yerinde kalır. Düzenlenen mesajın eski halleri \"Geçmiş\" bağlantısının arkasındadır. Düzenlenmiş bir mesajın menüsündeki **{:menu-history}** veya eski hallerine tıklamak, her sürümü, saatini ve kopyalama satırını gösteren bir pencere açar. Mesaj menüsünde ayrıca **{:menu-remove-deleted}** ve **{:menu-clear-logs}**, kişi menüsünde **{:menu-clear-deleted}** var. `phoecord log` saklanan son mesajları terminalde gösterir. Yalnızca PhoeCord çalışırken istemcine ulaşan mesajlar saklanabilir ve saklanan mesaj sana bildirim göndermez. Linux'ta yukarı ok tuşu hâlâ silinmiş bir mesajı seçebilir.",
   },
   MessageLinkEmbeds: {
     group: "messages",
@@ -27,9 +27,15 @@ export const MESSAGES: Record<string, Help> = {
   },
   AddAttachments: {
     group: "messages",
-    en: "Right-click your own message, press **{:menu-add-attachments}** and pick files. While you edit a message, a button left of the emoji button does the same. A message can hold up to 10 attachments, 25 MiB together. Voice messages cannot get files.",
-    ru: "Щёлкните своё сообщение правой кнопкой, нажмите **{:menu-add-attachments}** и выберите файлы. Во время правки то же делает кнопка слева от эмодзи. У сообщения может быть до 10 вложений, вместе до 25 МиБ. К голосовым сообщениям файлы не добавить.",
-    tr: "Kendi mesajına sağ tıkla, **{:menu-add-attachments}** seç ve dosyaları göster. Mesajı düzenlerken emoji düğmesinin solundaki düğme de aynısını yapar. Bir mesajda en çok 10 ek olabilir, toplam 25 MiB. Sesli mesajlara dosya eklenemez.",
+    en: "Right-click your own message, press **{:menu-add-attachments}** and pick files. While you edit a message, a button left of the emoji button does the same, and on Windows Ctrl+V of copied files or a screenshot adds them without a dialog. A message can hold up to 10 attachments, 25 MiB together. Voice messages cannot get files.",
+    ru: "Щёлкните своё сообщение правой кнопкой, нажмите **{:menu-add-attachments}** и выберите файлы. Во время правки то же делает кнопка слева от эмодзи, а в Windows Ctrl+V скопированных файлов или скриншота добавляет их без окна выбора. У сообщения может быть до 10 вложений, вместе до 25 МиБ. К голосовым сообщениям файлы не добавить.",
+    tr: "Kendi mesajına sağ tıkla, **{:menu-add-attachments}** seç ve dosyaları göster. Mesajı düzenlerken emoji düğmesinin solundaki düğme de aynısını yapar; Windows'ta kopyalanan dosyalar veya bir ekran görüntüsü Ctrl+V ile pencere açılmadan eklenir. Bir mesajda en çok 10 ek olabilir, toplam 25 MiB. Sesli mesajlara dosya eklenemez.",
+  },
+  HideMessages: {
+    group: "messages",
+    en: "**{:menu-hide-message}** in a message's menu takes that one message off your screen, for you alone, and it stays hidden after a restart. Nobody else sees a change and nothing is sent to Discord. The **{:hide-messages-page}** page in PhoeCord's settings lists what you hid; a click brings a message back the next time Discord loads its channel, at the latest after a restart.",
+    ru: "**{:menu-hide-message}** в меню сообщения убирает это сообщение с вашего экрана, только для вас, и оно остаётся скрытым после перезапуска. Другие ничего не замечают, в Discord ничего не уходит. Страница **{:hide-messages-page}** в настройках PhoeCord показывает скрытое; по нажатию сообщение вернётся, когда Discord снова загрузит его канал, самое позднее после перезапуска.",
+    tr: "Mesaj menüsündeki **{:menu-hide-message}** o tek mesajı yalnızca senin ekranından kaldırır ve yeniden başlatmadan sonra da gizli kalır. Başka kimse bir değişiklik görmez, Discord'a hiçbir şey gitmez. PhoeCord ayarlarındaki **{:hide-messages-page}** sayfası gizlediklerini listeler; tıklayınca mesaj, Discord kanalını bir sonraki yüklediğinde, en geç yeniden başlatınca geri gelir.",
   },
   HideMedia: {
     group: "messages",
@@ -69,9 +75,9 @@ export const MESSAGES: Record<string, Help> = {
   },
   WhoReacted: {
     group: "messages",
-    en: "Up to five avatars of the people who reacted, with \"+N\" for the rest: inside the reaction on Linux, on a line under the message elsewhere. `/phoecord reactions` lists them. Super reactions are left out, and so are messages with more than ten different reactions.",
-    ru: "До пяти аватаров тех, кто поставил реакцию, и «+N» для остальных: на Linux внутри самой реакции, на других системах строкой под сообщением. `/phoecord reactions` выводит список. Суперреакции и сообщения, где больше десяти разных реакций, пропускаются.",
-    tr: "Tepki verenlerden en çok beş kişinin avatarı ve kalanlar için \"+N\": Linux'ta tepkinin içinde, diğer sistemlerde mesajın altında bir satırda. `/phoecord reactions` listeyi verir. Süper tepkiler ve ondan fazla farklı tepkisi olan mesajlar atlanır.",
+    en: "Up to five avatars of the people who reacted, with \"+N\" for the rest: inside the reaction on Windows and Linux, on a line under the message on macOS. `/phoecord reactions` lists them. Super reactions are left out, and so are messages with more than ten different reactions.",
+    ru: "До пяти аватаров тех, кто поставил реакцию, и «+N» для остальных: на Windows и Linux внутри самой реакции, на macOS строкой под сообщением. `/phoecord reactions` выводит список. Суперреакции и сообщения, где больше десяти разных реакций, пропускаются.",
+    tr: "Tepki verenlerden en çok beş kişinin avatarı ve kalanlar için \"+N\": Windows ve Linux'ta tepkinin içinde, macOS'ta mesajın altında bir satırda. `/phoecord reactions` listeyi verir. Süper tepkiler ve ondan fazla farklı tepkisi olan mesajlar atlanır.",
   },
   NoBlockedMessages: {
     group: "messages",
@@ -93,15 +99,15 @@ export const MESSAGES: Record<string, Help> = {
   },
   NoUnblockToJump: {
     group: "messages", on: "YNN",
-    en: "A jump to a message of someone you blocked works without unblocking them. It has no card on the Plugins page: write `enabled = true` under `[plugins.no_unblock_to_jump]` in `config.toml` and restart Discord.",
-    ru: "Переход к сообщению заблокированного человека работает без разблокировки. Карточки на странице плагинов нет: впишите `enabled = true` в раздел `[plugins.no_unblock_to_jump]` файла `config.toml` и перезапустите Discord.",
-    tr: "Engellediğin birinin mesajına, engeli kaldırmadan atlayabilirsin. Eklentiler sayfasında kartı yok: `config.toml` içinde `[plugins.no_unblock_to_jump]` altına `enabled = true` yaz ve Discord'u yeniden başlat.",
+    en: "A jump to a message of someone you blocked works without unblocking them. It has no card in PhoeCord's pages: write `enabled = true` under `[plugins.no_unblock_to_jump]` in `config.toml` and restart Discord.",
+    ru: "Переход к сообщению заблокированного человека работает без разблокировки. Карточки на страницах PhoeCord нет: впишите `enabled = true` в раздел `[plugins.no_unblock_to_jump]` файла `config.toml` и перезапустите Discord.",
+    tr: "Engellediğin birinin mesajına, engeli kaldırmadan atlayabilirsin. PhoeCord sayfalarında kartı yok: `config.toml` içinde `[plugins.no_unblock_to_jump]` altına `enabled = true` yaz ve Discord'u yeniden başlat.",
   },
   FullSearchContext: {
     group: "messages",
-    en: "Search as usual, then press the **{:fsc-button}** button under Home. A window lists what your last search found, and for a picked message you can copy its text, link or IDs, pin it or delete it (a second click confirms).",
-    ru: "Ищите как обычно, потом нажмите кнопку **{:fsc-button}** под «Домой». Окно показывает результаты последнего поиска, а для выбранного сообщения можно скопировать текст, ссылку или ID, закрепить его или удалить (второй щелчок подтверждает).",
-    tr: "Her zamanki gibi ara, sonra Ana Sayfa'nın altındaki **{:fsc-button}** düğmesine bas. Pencere son aramanın sonuçlarını listeler; seçtiğin mesajın metnini, bağlantısını veya kimliklerini kopyalayabilir, sabitleyebilir ya da silebilirsin (ikinci tıklama onaylar).",
+    en: "Search as usual, then press the **{:fsc-button}** button under Home. A window lists what your last search found, and for a picked message you can copy its text, link or IDs, pin it, mark it unread or delete it (a second click confirms). A field sends a reply, adds a reaction or edits your own message.",
+    ru: "Ищите как обычно, потом нажмите кнопку **{:fsc-button}** под «Домой». Окно показывает результаты последнего поиска, а для выбранного сообщения можно скопировать текст, ссылку или ID, закрепить его, пометить непрочитанным или удалить (второй щелчок подтверждает). Поле позволяет ответить, поставить реакцию или изменить своё сообщение.",
+    tr: "Her zamanki gibi ara, sonra Ana Sayfa'nın altındaki **{:fsc-button}** düğmesine bas. Pencere son aramanın sonuçlarını listeler; seçtiğin mesajın metnini, bağlantısını veya kimliklerini kopyalayabilir, sabitleyebilir, okunmadı işaretleyebilir ya da silebilirsin (ikinci tıklama onaylar). Bir alanla yanıt verebilir, tepki ekleyebilir veya kendi mesajını düzenleyebilirsin.",
   },
   BetterSearch: {
     group: "messages", on: "YPP",

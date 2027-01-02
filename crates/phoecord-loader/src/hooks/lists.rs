@@ -67,7 +67,7 @@ use crate::ui::lists::{
     DM_ROW_CHANNEL, DM_ROW_STATE, KEY_EDIT, KEY_TOGGLE, Lines, On, dm_chip, dm_header, dm_line,
     dm_mark, header_click,
 };
-use phoecord_plugins::pin_dms::{MENU_COLLAPSE, MENU_EDIT, MENU_EXPAND, Pins};
+use phoecord_plugins::pin_dms::{MENU_COLLAPSE, MENU_EDIT, MENU_EXPAND, MUTED_ID, Pins};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
@@ -180,11 +180,28 @@ fn has_line(pins: &Pins, dm: u64) -> bool {
         .is_some_and(|r| r.header.is_some() && !r.hidden)
 }
 
-/// What the DM list's row `row` of `rows` gets on top of its own height: the header line's, for
-/// an open category's first DM.
+/// The section state's count of the rows between the first one and the DMs, and the flag of one
+/// more: what `dm_list_row_height` itself tells a DM's row by. The same on Stable 2.0.102170 and
+/// Canary 2.0.102253 and 2.0.102263. Up to 2.0.102170 the function was also given the number of
+/// all rows; the two Canary builds pass no such argument.
+const TOP_ROWS: usize = 0x10;
+const TOP_ROW_MORE: usize = 0x18;
+/// More rows above the DMs than the list has.
+const MOST_TOP_ROWS: usize = 64;
+
+/// The DM list's row that draws the first DM, by the section state at `state`.
 #[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
-fn line_room(pins: &Pins, row: usize, rows: usize) -> f32 {
-    let dm = lines().dm_of(row, rows);
+fn first_dm_row(mem: &dyn Memory, state: usize) -> Option<usize> {
+    let rows = mem.word(state.checked_add(TOP_ROWS)?)?;
+    let more = mem.word(state.checked_add(TOP_ROW_MORE)?)? & 0xff;
+    (rows <= MOST_TOP_ROWS && more <= 1).then(|| rows + more + 1)
+}
+
+/// What the DM list's row `row` gets on top of its own height: the header line's, for an open
+/// category's first DM. `first` is the first DM's row ([`first_dm_row`]).
+#[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
+fn line_room(pins: &Pins, row: usize, first: Option<usize>) -> f32 {
+    let dm = lines().dm_of(row, first);
     match dm {
         Some(dm) if lines_on() && has_line(pins, dm) => crate::ui::kit::LIST_LINE,
         _ => 0.0,
@@ -286,6 +303,10 @@ static SYNC_HOOKED: AtomicBool = AtomicBool::new(false);
 /// [`started`] milliseconds; 0 when the list has asked for its ids since.
 static CHANGED_AT_MS: AtomicU64 = AtomicU64::new(0);
 
+/// Held by the tests that change whether the sync step is hooked, which all of them share.
+#[cfg(test)]
+static SYNC_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Marks the sync step's stub as placed: from then on a change of the categories forces a sync.
 pub fn set_sync_hooked() {
     SYNC_HOOKED.store(true, Ordering::Release);
@@ -383,16 +404,40 @@ const AT: Placement = Placement {
     from_left: false,
 };
 
-/// The DM row's channel id at 0.1.0.2208's offset, if it reads.
+/// Where a `DmRowView` keeps its channel id on this build: 0.1.0.2208's offset until the structural
+/// locator says otherwise ([`set_dm_channel`]), [`NOT_LOCATED`] where it looked and found none.
+static DM_CHANNEL: AtomicUsize = AtomicUsize::new(DM_ROW_CHANNEL);
+/// Whether [`DM_CHANNEL`] was located on this build (`phoecord_sigs::locate::dm_channel`).
+static DM_CHANNEL_LOCATED: AtomicBool = AtomicBool::new(false);
+/// [`DM_CHANNEL`] where the locator found no offset.
+const NOT_LOCATED: usize = usize::MAX;
+
+/// Says where this build's `DmRowView` keeps its channel id: `Some` as located, `None` where the
+/// locator found none. Call before the DM row's hooks run.
+pub fn set_dm_channel(offset: Option<usize>) {
+    DM_CHANNEL.store(offset.unwrap_or(NOT_LOCATED), Ordering::Release);
+    DM_CHANNEL_LOCATED.store(offset.is_some(), Ordering::Release);
+}
+
+/// The DM row's channel id, if it reads: at the located offset ([`set_dm_channel`]), else at
+/// 0.1.0.2208's. `None` on a build where the locator found no offset.
 pub fn dm_row_channel(mem: &dyn Memory, state: usize) -> Option<u64> {
-    let at = state.checked_add(DM_ROW_CHANNEL)?;
+    let offset = DM_CHANNEL.load(Ordering::Acquire);
+    if offset == NOT_LOCATED {
+        return None;
+    }
+    let at = state.checked_add(offset)?;
     mem.word(at).map(|w| w as u64).filter(|&id| id != 0)
 }
 
-/// The pinned channel id the DM row's state holds, if any.
+/// The pinned channel id the DM row's state holds, if any: the located channel id where there is
+/// one, else any word of the row's first [`DM_ROW_STATE`] bytes that names a pinned channel.
 pub fn pinned_row(mem: &dyn Memory, state: usize, pinned: &[u64]) -> Option<u64> {
     if pinned.is_empty() {
         return None;
+    }
+    if DM_CHANNEL_LOCATED.load(Ordering::Acquire) {
+        return dm_row_channel(mem, state).filter(|id| pinned.contains(id));
     }
     (0..DM_ROW_STATE)
         .step_by(8)
@@ -486,7 +531,7 @@ impl<M: Memory + Send + Sync + 'static> DmPinHook<M> {
                 ..Composed::default()
             }
         };
-        let Some(out) = call.out.checked_add(DM_ELEMENT) else {
+        let Some(out) = call.element(DM_ELEMENT) else {
             return;
         };
         // SAFETY: as above. A refusal leaves the row as the client drew it.
@@ -503,14 +548,14 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for DmPinHook<M> {
                 remember_row(entity);
             }
         }
-        let pinned = self.pins.pinned();
-        let Some(channel) = pinned_row(&self.memory, call.state, &pinned) else {
+        let placed = self.pins.placed();
+        let Some(channel) = pinned_row(&self.memory, call.state, &placed) else {
             return;
         };
         if self.headers && self.on.pin_dms {
             return self.section(call, channel);
         }
-        let Some(glyph) = dm_mark(channel, &pinned, self.on) else {
+        let Some(glyph) = dm_mark(channel, &self.pins.pinned(), self.on) else {
             return;
         };
         let kit = KitDraw {
@@ -529,7 +574,7 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for DmPinHook<M> {
             pinned: Some((&children, AT)),
             ..Composed::default()
         };
-        let Some(out) = call.out.checked_add(DM_ELEMENT) else {
+        let Some(out) = call.element(DM_ELEMENT) else {
             return;
         };
         // SAFETY: as above. A refusal leaves the row as the client drew it.
@@ -570,11 +615,12 @@ pub unsafe fn add<M: Memory + Send + Sync + 'static>(
 pub fn header_action(pins: &Pins, key: usize) -> Option<(&'static str, u64)> {
     let (index, action) = header_click(key);
     let channel = pins.header_channel(index)?;
-    let collapsed = pins.categories().get(index)?.collapsed;
+    let section = pins.sections().into_iter().nth(index)?;
+    let collapsed = section.collapsed;
     match action {
         KEY_TOGGLE if collapsed => Some((MENU_EXPAND, channel)),
         KEY_TOGGLE => Some((MENU_COLLAPSE, channel)),
-        KEY_EDIT => Some((MENU_EDIT, channel)),
+        KEY_EDIT if section.id != MUTED_ID => Some((MENU_EDIT, channel)),
         _ => None,
     }
 }
@@ -642,6 +688,282 @@ pub fn route_headers(
     })
 }
 
+/// The DM list's ids in PinDMs' order: what the detour on `dm_list_ids` answers with.
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+mod order {
+    use crate::ui::lists::{DmCache, MAX_ENTRIES, On, dm_order, dm_section_order};
+    use phoecord_plugins::pin_dms::shared_pins;
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    use std::sync::{Mutex, PoisonError};
+
+    /// Which lists are reordered ([`On`] as bits: 1 PinDMs). Until it is set, the detour passes
+    /// the client's answer through.
+    static ON: AtomicU8 = AtomicU8::new(0);
+    static DM_CACHE: Mutex<Option<DmCache>> = Mutex::new(None);
+
+    pub(super) fn on() -> On {
+        let bits = ON.load(Ordering::Relaxed);
+        On {
+            pin_dms: bits & 1 != 0,
+        }
+    }
+
+    pub(super) fn set_on(on: On) {
+        let bits = u8::from(on.pin_dms);
+        ON.store(bits, Ordering::Relaxed);
+    }
+
+    /// The client's ids `[pointer, count]`, or those of a reordered copy that lives in the
+    /// cache. A panic leaves the client's own.
+    ///
+    /// # Safety
+    /// `given` is the slice the client's function has just returned, alive during this call.
+    pub(super) unsafe fn answer(given: [usize; 2]) -> [usize; 2] {
+        std::panic::catch_unwind(|| {
+            let [ptr, len] = given;
+            let on = on();
+            if !on.pin_dms || ptr == 0 || len == 0 || len > MAX_ENTRIES {
+                super::lines().listed(&[]);
+                return given;
+            }
+            // SAFETY: the caller's contract.
+            let ids = unsafe { std::slice::from_raw_parts(ptr as *const u64, len) };
+            let pins = shared_pins();
+            let mut cache = DM_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+            let cache = cache.get_or_insert_with(DmCache::default);
+            let sections = super::SECTIONS.load(Ordering::Acquire);
+            super::note_asked();
+            let reorder = |ids: &[u64]| {
+                // Which pinned DMs the list holds: a category's header goes above the first.
+                pins.note_listed(ids);
+                if !sections {
+                    return dm_order(ids, &pins.sections(), on);
+                }
+                let out = dm_section_order(ids, &pins.sections(), on);
+                log_moved(ids, out.as_deref(), &pins);
+                out
+            };
+            // The sections' switch is part of the key: turned on after the first answers, it
+            // makes a new copy.
+            let key = pins.version().wrapping_mul(2) | u64::from(sections);
+            let out = cache.answer(ids, key, reorder);
+            super::lines().listed(out.unwrap_or(ids));
+            // The copy has the same ids and lives in the cache.
+            out.map_or(given, |out| [out.as_ptr() as usize, out.len()])
+        })
+        .unwrap_or(given)
+    }
+
+    /// Once: how many hidden rows of collapsed categories went to the end of the list, and how
+    /// long it is. Live, a collapsed category shows its header with the next one right below.
+    fn log_moved(ids: &[u64], out: Option<&[u64]>, pins: &phoecord_plugins::pin_dms::Pins) {
+        static LOGGED: AtomicBool = AtomicBool::new(false);
+        let Some(out) = out else {
+            return;
+        };
+        let hidden = out
+            .iter()
+            .rev()
+            .take_while(|id| {
+                pins.row(**id)
+                    .is_some_and(|r| r.hidden && r.header.is_none())
+            })
+            .count();
+        if hidden > 0 && !LOGGED.swap(true, Ordering::Relaxed) {
+            crate::log::Logger::from_env().log(&format!(
+                "pin_dms: {hidden} collapsed DM rows moved to the end of the DM list ({} rows)",
+                ids.len()
+            ));
+        }
+    }
+}
+
+/// The two detours on macOS (#1657): the ids' order and the forced sync. arm64 returns the slice
+/// in `x0:x1` and passes the sync step's seven arguments in registers, so both are plain
+/// functions, with no stub. An open category's header is a chip over its first DM there, as on Linux: a
+/// line of its own needs the window's stack of views, which the arm64 search does not find.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub mod mac {
+    use super::order::{answer, set_on};
+    use super::{PHOECORD_DM_SYNC_FORCED, PHOECORD_DM_SYNC_PENDING, PHOECORD_DM_SYNC_WAITED};
+    use crate::hook::{HookError, HookSet};
+    use crate::ui::lists::On;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// What comes back in `x0:x1`.
+    #[repr(C)]
+    pub struct Pair(usize, usize);
+
+    type Ids = unsafe extern "C-unwind" fn(usize, usize) -> Pair;
+    /// `(out, section, at, visible, force, window, cx)`; whatever it leaves in `x0:x1` is passed
+    /// on.
+    type Sync = unsafe extern "C-unwind" fn(usize, usize, usize, u32, u32, usize, usize) -> Pair;
+
+    /// The relocated originals, set before the hook set is installed.
+    static IDS_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+    static SYNC_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+
+    /// Prepares the detour over the DM list's ids function at `target`; it passes through until
+    /// [`enable`].
+    ///
+    /// # Safety
+    /// `target` must be the entry of that function in this process
+    /// ([`crate::hooks::found::DmListIds`]).
+    pub unsafe fn prepare_order(set: &mut HookSet, target: usize) -> Result<(), HookError> {
+        // SAFETY: forwarded from the caller's contract; the detour has the function's signature.
+        let hook = unsafe { set.add(target as *const (), on_ids as Ids as *const ()) }?;
+        IDS_ORIGINAL.store(hook.original() as usize, Ordering::Release);
+        Ok(())
+    }
+
+    /// Prepares the detour over the DM list section's sync step at `target`.
+    ///
+    /// # Safety
+    /// As [`prepare_order`], for [`crate::hooks::found::DmListSync`].
+    pub unsafe fn prepare_sync(set: &mut HookSet, target: usize) -> Result<(), HookError> {
+        // SAFETY: as above.
+        let hook = unsafe { set.add(target as *const (), on_sync as Sync as *const ()) }?;
+        SYNC_ORIGINAL.store(hook.original() as usize, Ordering::Release);
+        Ok(())
+    }
+
+    /// Turns the order on once the detours are in; with `sync` the list is asked for it at once.
+    pub fn enable(sync: bool) {
+        set_on(On { pin_dms: true });
+        if sync {
+            super::set_sync_hooked();
+            super::force_next_sync();
+        }
+    }
+
+    unsafe extern "C-unwind" fn on_ids(state: usize, cx: usize) -> Pair {
+        // SAFETY: the relocated original, stored before the detour went in, with the client's
+        // arguments; its slice is alive while this call returns.
+        let [ptr, len] = unsafe {
+            let original = std::mem::transmute::<usize, Ids>(IDS_ORIGINAL.load(Ordering::Acquire));
+            let Pair(ptr, len) = original(state, cx);
+            answer([ptr, len])
+        };
+        Pair(ptr, len)
+    }
+
+    /// Sets the step's `force` once when a sync is pending ([`super::force_next_sync`]) and the
+    /// step is about to sync: the list shown and the first word at `at` 0, the step's own test
+    /// in its own order, so `at` is only read where the step reads it.
+    unsafe extern "C-unwind" fn on_sync(
+        out: usize,
+        section: usize,
+        at: usize,
+        visible: u32,
+        mut force: u32,
+        window: usize,
+        cx: usize,
+    ) -> Pair {
+        if PHOECORD_DM_SYNC_PENDING.load(Ordering::Acquire) != 0 {
+            // SAFETY: the step reads this word itself when `visible` is set.
+            if visible != 0 && unsafe { (at as *const usize).read() } == 0 {
+                PHOECORD_DM_SYNC_PENDING.store(0, Ordering::Release);
+                PHOECORD_DM_SYNC_FORCED.fetch_add(1, Ordering::AcqRel);
+                force = 1;
+            } else {
+                PHOECORD_DM_SYNC_WAITED.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+        // SAFETY: the relocated original, stored before the detour went in, with the client's
+        // arguments but for `force`.
+        unsafe {
+            std::mem::transmute::<usize, Sync>(SYNC_ORIGINAL.load(Ordering::Acquire))(
+                out, section, at, visible, force, window, cx,
+            )
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::hint::black_box;
+
+        static IDS: [u64; 4] = [11, 22, 33, 44];
+
+        /// The client's ids function in its arm64 shape: the slice in `x0:x1`.
+        #[inline(never)]
+        extern "C-unwind" fn ids(state: usize, cx: usize) -> Pair {
+            assert_eq!((black_box(state), black_box(cx)), (0x51, 0x52));
+            Pair(IDS.as_ptr() as usize, IDS.len())
+        }
+
+        /// The client's sync step: answers with the `force` and the other arguments it got.
+        #[inline(never)]
+        extern "C-unwind" fn step(
+            out: usize,
+            section: usize,
+            at: usize,
+            visible: u32,
+            force: u32,
+            window: usize,
+            cx: usize,
+        ) -> Pair {
+            let rest = out + section * 10 + window * 100 + cx * 1000 + visible as usize * 10_000;
+            black_box(at);
+            Pair(black_box(force) as usize, black_box(rest))
+        }
+
+        #[test]
+        fn the_detours_order_the_ids_and_force_one_sync() {
+            let _alone = super::super::SYNC_TEST
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let mut set = HookSet::new();
+            // SAFETY: the targets are the stand-ins above, with the client's shapes.
+            set.install_new(|set| unsafe {
+                prepare_order(set, ids as extern "C-unwind" fn(_, _) -> _ as usize)?;
+                prepare_sync(
+                    set,
+                    step as extern "C-unwind" fn(_, _, _, _, _, _, _) -> _ as usize,
+                )
+            })
+            .unwrap();
+            // Called through pointers the optimizer does not follow, as the client's code would.
+            let ids = black_box(ids as extern "C-unwind" fn(usize, usize) -> Pair);
+            let listed = || {
+                let Pair(ptr, len) = ids(0x51, 0x52);
+                // SAFETY: the stand-in's ids, or the cache's copy of them.
+                unsafe { std::slice::from_raw_parts(ptr as *const u64, len) }.to_vec()
+            };
+            let pins = phoecord_plugins::pin_dms::shared_pins();
+            let setting = phoecord_core::Val::Str("33 99 22".into());
+            assert!(pins.load_saved(None, None, Some(setting)));
+            assert_eq!(listed(), IDS, "off: the client's own order");
+
+            let step = black_box(
+                step as extern "C-unwind" fn(usize, usize, usize, u32, u32, usize, usize) -> Pair,
+            );
+            let (idle, busy) = (0usize, 1usize);
+            let sync = |at: usize, visible: u32, force: u32| {
+                let Pair(forced, rest) = step(1, 2, at, visible, force, 3, 4);
+                assert_eq!(rest, 4321 + visible as usize * 10_000);
+                forced
+            };
+            let at = |word: &usize| std::ptr::from_ref(word) as usize;
+            assert_eq!(sync(at(&idle), 1, 0), 0, "nothing pending");
+
+            enable(true);
+            assert_eq!(listed(), [33, 22, 11, 44], "pinned first, in pin order");
+            assert_eq!(sync(0, 0, 0), 0, "hidden: waits, `at` not read");
+            assert_eq!(sync(at(&busy), 1, 0), 0, "busy: waits");
+            assert_eq!(sync(at(&idle), 1, 0), 1, "shown and idle: forced");
+            assert_eq!(sync(at(&idle), 1, 0), 0, "once");
+            assert_eq!(sync(at(&idle), 1, 1), 1, "the client's own force stays");
+            set_on(On::default());
+            super::super::SYNC_HOOKED.store(false, Ordering::Release);
+            set.uninstall_all().unwrap();
+        }
+    }
+}
+
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub use install::{
     early_dm, early_install, early_status, enable, prepare_dm_order, prepare_dm_row,
@@ -650,43 +972,26 @@ pub use install::{
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod install {
+    use super::order::{answer, on, set_on};
     use crate::found::DM_LIST_IDS;
     use crate::hook::{HookError, HookSet};
     use crate::hooks::early;
     use crate::signatures::Signature;
-    use crate::ui::lists::{
-        DmCache, MAX_ENTRIES, On, dm_order, dm_section_order, scroll_with_block, scroll_with_lines,
-    };
+    use crate::ui::lists::{On, scroll_with_block, scroll_with_lines};
     use phoecord_plugins::pin_dms::shared_pins;
-    use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
-    use std::sync::{Mutex, OnceLock, PoisonError};
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     /// The relocated originals, set before the hook set is installed.
     static DM_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-    /// Which lists are reordered ([`On`] as bits: 1 PinDMs). Until the worker
-    /// sets it, the detour passes the client's answer through.
-    static ON: AtomicU8 = AtomicU8::new(0);
-    static DM_CACHE: Mutex<Option<DmCache>> = Mutex::new(None);
     /// Whether the detour went in from `DllMain`.
     static EARLY_DM: AtomicBool = AtomicBool::new(false);
     /// What each early detour was placed by, as [`early::placed_by`] gives it.
     static PLACED: OnceLock<Vec<(&'static str, early::Placed)>> = OnceLock::new();
     static STATUS: OnceLock<String> = OnceLock::new();
 
-    fn on() -> On {
-        let bits = ON.load(Ordering::Relaxed);
-        On {
-            pin_dms: bits & 1 != 0,
-        }
-    }
-
-    /// Whether the worker has set [`ON`] through [`enable`] after checking the build.
+    /// Whether the worker has set the order through [`enable`] after checking the build.
     static CONFIRMED: AtomicBool = AtomicBool::new(false);
-
-    pub(super) fn set_on(on: On) {
-        let bits = u8::from(on.pin_dms);
-        ON.store(bits, Ordering::Relaxed);
-    }
 
     /// Sets which lists are reordered, exactly, once the worker has checked where the detours
     /// are: it confirms the ones the early install turned on or turns one off (its signature is
@@ -700,7 +1005,7 @@ mod install {
     /// confirmed (an unknown build, a client it could not read, a failed install, a panic) is
     /// turned off. Returns whether it turned one off.
     pub fn settle() -> bool {
-        if CONFIRMED.load(Ordering::Acquire) || ON.load(Ordering::Relaxed) == 0 {
+        if CONFIRMED.load(Ordering::Acquire) || !on().pin_dms {
             return false;
         }
         set_on(On::default());
@@ -947,8 +1252,11 @@ mod install {
             return height;
         }
         height
-            + std::panic::catch_unwind(|| super::line_room(&shared_pins(), row, rows))
-                .unwrap_or(0.0)
+            + std::panic::catch_unwind(|| {
+                let first = super::first_dm_row(&crate::hooks::ProcessMemory, state);
+                super::line_room(&shared_pins(), row, first)
+            })
+            .unwrap_or(0.0)
     }
 
     unsafe extern "C-unwind" fn on_scroll_to(
@@ -1062,65 +1370,9 @@ mod install {
     }
 
     extern "C" fn on_dm_ids(pair: *mut [usize; 2]) {
-        let _ = std::panic::catch_unwind(|| {
-            // SAFETY: `pair` is the 16 bytes the naked exit saved on its own stack.
-            let [ptr, len] = unsafe { *pair };
-            let on = on();
-            if !on.pin_dms || ptr == 0 || len == 0 || len > MAX_ENTRIES {
-                super::lines().listed(&[]);
-                return;
-            }
-            // SAFETY: the client's own slice of `len` ids, alive while this call returns.
-            let ids = unsafe { std::slice::from_raw_parts(ptr as *const u64, len) };
-            let pins = shared_pins();
-            let mut cache = DM_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-            let cache = cache.get_or_insert_with(DmCache::default);
-            let pinned = pins.pinned();
-            let sections = super::SECTIONS.load(Ordering::Acquire);
-            super::note_asked();
-            let reorder = |ids: &[u64]| {
-                // Which pinned DMs the list holds: a category's header goes above the first.
-                pins.note_listed(ids);
-                if !sections {
-                    return dm_order(ids, &pinned, on);
-                }
-                let out = dm_section_order(ids, &pins.categories(), on);
-                log_moved(ids, out.as_deref(), &pins);
-                out
-            };
-            // The sections' switch is part of the key: turned on after the first answers, it
-            // makes a new copy.
-            let key = pins.version().wrapping_mul(2) | u64::from(sections);
-            let out = cache.answer(ids, key, reorder);
-            super::lines().listed(out.unwrap_or(ids));
-            if let Some(out) = out {
-                // SAFETY: as above. The copy has the same ids and lives in the cache.
-                unsafe { *pair = [out.as_ptr() as usize, out.len()] };
-            }
-        });
-    }
-
-    /// Once: how many hidden rows of collapsed categories went to the end of the list, and how
-    /// long it is. Live, a collapsed category shows its header with the next one right below.
-    fn log_moved(ids: &[u64], out: Option<&[u64]>, pins: &phoecord_plugins::pin_dms::Pins) {
-        static LOGGED: AtomicBool = AtomicBool::new(false);
-        let Some(out) = out else {
-            return;
-        };
-        let hidden = out
-            .iter()
-            .rev()
-            .take_while(|id| {
-                pins.row(**id)
-                    .is_some_and(|r| r.hidden && r.header.is_none())
-            })
-            .count();
-        if hidden > 0 && !LOGGED.swap(true, Ordering::Relaxed) {
-            crate::log::Logger::from_env().log(&format!(
-                "pin_dms: {hidden} collapsed DM rows moved to the end of the DM list ({} rows)",
-                ids.len()
-            ));
-        }
+        // SAFETY: `pair` is the 16 bytes the exit stub saved on its own stack, the client's own
+        // slice, alive while this call returns.
+        unsafe { *pair = answer(*pair) };
     }
 
     #[cfg(test)]
@@ -1199,7 +1451,7 @@ mod install {
             DM_ORIGINAL.store(phoecord_test_pair as *const () as usize, Ordering::Release);
             let (rax, rdx): (usize, usize);
             // SAFETY: the stub calls `phoecord_test_pair` (two register moves) and `on_dm_ids`,
-            // which leaves the pair alone while `ON` is 0; it follows the C ABI.
+            // which leaves the pair alone while the order is off; it follows the C ABI.
             unsafe {
                 std::arch::asm!(
                     "call {stub}",
@@ -1366,7 +1618,8 @@ mod tests {
         let _ = DRAW_LINE.set(Box::new(|_, _| {}));
         lines().listed(&[60, 61, 50]);
         // Two rows above the DMs and the space after them.
-        let heights = |pins: &Pins| [0, 1, 2, 3, 4, 5].map(|row| line_room(pins, row, 6));
+        let first = Some(2);
+        let heights = |pins: &Pins| [0, 1, 2, 3, 4, 5].map(|row| line_room(pins, row, first));
         let line = crate::ui::kit::LIST_LINE;
         assert_eq!(heights(&pins), [0.0, 0.0, line, 0.0, 0.0, 0.0]);
         assert_eq!([0, 9].map(|at| lines_above(&pins, at)), [1, 1]);
@@ -1406,7 +1659,20 @@ mod tests {
     }
 
     #[test]
+    fn the_first_dms_row_is_read_from_the_lists_state() {
+        let state =
+            |rows, more| Words([(STATE + TOP_ROWS, rows), (STATE + TOP_ROW_MORE, more)].into());
+        assert_eq!(first_dm_row(&state(4, 0xab00), STATE), Some(5));
+        assert_eq!(first_dm_row(&state(4, 0xab01), STATE), Some(6));
+        // Another build's fields: no row is taken for a DM's.
+        assert_eq!(first_dm_row(&state(1 << 40, 1), STATE), None);
+        assert_eq!(first_dm_row(&state(4, 7), STATE), None);
+        assert_eq!(first_dm_row(&Words([].into()), STATE), None);
+    }
+
+    #[test]
     fn a_change_forces_the_next_sync_only_once_the_stub_is_in() {
+        let _alone = SYNC_TEST.lock().unwrap_or_else(|e| e.into_inner());
         assert!(!force_next_sync(), "no stub: nothing asked");
         set_sync_hooked();
         assert!(force_next_sync());
@@ -1486,7 +1752,8 @@ mod tests {
     #[cfg(all(windows, target_arch = "x86_64"))]
     #[test]
     fn an_early_order_the_worker_never_confirmed_is_turned_off() {
-        use super::install::{enable, set_on, settle};
+        use super::install::{enable, settle};
+        use super::order::set_on;
         set_on(PINS);
         assert!(settle(), "not confirmed: turned off");
         assert!(!settle(), "already off");

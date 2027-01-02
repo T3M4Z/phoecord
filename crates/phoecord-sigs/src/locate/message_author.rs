@@ -15,7 +15,8 @@
 
 use crate::{
     Found,
-    index::{Func, Index, Op, Reg, Step, Value},
+    index::{Func, Index, Isa, Op, Reg, Step, Value},
+    locate,
 };
 
 /// The fields IrcColors reads off a `Message`, as offsets into it.
@@ -82,10 +83,60 @@ pub fn message_author(ix: &Index<'_>) -> Found<MessageAuthor> {
     }
 }
 
+/// Locates [`MessageFields`](super::message::MessageFields): the one `Message` serializer that
+/// writes the `id`, `channel_id` and `edited_timestamp` keys from fields of the same base.
+pub fn message_fields(ix: &Index<'_>) -> Found<super::message::MessageFields> {
+    let mut loaders = ix
+        .text(b"mention_everyone")
+        .into_iter()
+        .flat_map(|hit| ix.flat_loaders(hit..hit + 1))
+        .collect::<Vec<_>>();
+    loaders.sort_unstable_by_key(|func| func.start);
+    loaders.dedup_by_key(|func| func.start);
+    let found = loaders
+        .iter()
+        .filter_map(|func| fields(ix, func))
+        .collect::<Vec<_>>();
+    match found.as_slice() {
+        [one] => Ok(*one),
+        [] => Err("no Message serializer writes its id, channel and edit time".to_owned()),
+        more => Err(format!(
+            "{} Message serializers write an id, channel and edit time",
+            more.len()
+        )),
+    }
+}
+
+/// The id, channel and edit time fields when `func` is the message serializer.
+fn fields(ix: &Index<'_>, func: &Func<'_>) -> Option<super::message::MessageFields> {
+    let steps = func.steps();
+    let keys = based_keys(ix, &steps);
+    let key = |name: &[u8]| keys.iter().find(|key| key.text == name);
+    if keys.iter().any(|key| key.text == b"kind") {
+        return None;
+    }
+    let id = key(b"id")?.field?;
+    let channel = key(b"channel_id")?.field?;
+    let edited = key(b"edited_timestamp")?.field?;
+    let direct = |f: &Field| !f.indirect && f.base == id.base;
+    if !(direct(&id) && direct(&channel) && direct(&edited)) {
+        return None;
+    }
+    let offset = |field: Field| usize::try_from(field.offset).ok();
+    let (id, channel_id, edited) = (offset(id)?, offset(channel)?, offset(edited)?);
+    (id != channel_id && id != edited && channel_id != edited).then_some(
+        super::message::MessageFields {
+            id,
+            channel_id,
+            edited,
+        },
+    )
+}
+
 /// [`MessageAuthor`] when `func` is the message serializer.
 fn decode(ix: &Index<'_>, func: &Func<'_>) -> Option<MessageAuthor> {
     let steps = func.steps();
-    let keys = keys(ix, &steps);
+    let keys = based_keys(ix, &steps);
     let key = |name: &[u8]| keys.iter().find(|key| key.text == name);
     if keys.iter().any(|key| key.text == b"kind") {
         return None;
@@ -144,11 +195,37 @@ fn user_serializer(ix: &Index<'_>, field_serializer: usize) -> Option<(usize, Ve
             })?;
         let user = usize::try_from(user).ok().filter(|&user| user <= 0x40)?;
         let callee = ix.func(target).ok()?;
-        let keys = keys(ix, &callee.steps());
+        let keys = based_keys(ix, &callee.steps());
         keys.iter()
             .any(|key| key.text == b"id")
             .then_some((user, keys))
     })
+}
+
+/// The [`keys`] of a serializer's `steps`, on arm64 with every field counted from the struct in the
+/// first argument: macOS 2.0.102170 reaches the message's id from a register it moved into the
+/// message (`ldr x26, [x24, #0x60]!`), and the other fields from another one.
+fn based_keys(ix: &Index<'_>, steps: &[Step]) -> Vec<Key> {
+    let mut keys = keys(ix, steps);
+    if ix.isa == Isa::Aarch64
+        && let Some(arg0) = ix.isa.arg(0)
+    {
+        let seeded = locate::seeded_steps(ix, steps.to_vec(), &[(arg0, 0)]);
+        let regs = locate::regs_of(ix, &seeded);
+        for Key { at, field, .. } in &mut keys {
+            *field = field.and_then(|field| {
+                // One step on: the seed stands before the first.
+                let base = locate::arg_offset(regs[*at + 1][usize::from(field.base)])?;
+                let offset = base + field.offset;
+                (0..FIELD).contains(&offset).then_some(Field {
+                    base: arg0,
+                    offset,
+                    ..field
+                })
+            });
+        }
+    }
+    keys
 }
 
 /// The `serialize_field` keys `steps` load: the key's address in the second argument, its length
@@ -197,7 +274,7 @@ fn keys(ix: &Index<'_>, steps: &[Step]) -> Vec<Key> {
             Some(Key {
                 at,
                 text,
-                field: field(steps, at, value_reg, ix.isa.sp()),
+                field: field(ix.isa, steps, at, value_reg),
             })
         })
         .collect()
@@ -211,6 +288,8 @@ fn keys(ix: &Index<'_>, steps: &[Step]) -> Vec<Key> {
 /// lea rbx, [message + 0x1e8]; lea rdx, [":"]; ..; call write_all
 /// mov rcx, rbx; mov rdx, writer; call serialize
 /// ```
+///
+/// arm64 forms the field's address where it is handed on: `add x0, message, #0x1e8`.
 fn first_key(ix: &Index<'_>, steps: &[Step], at: usize) -> Option<Key> {
     let [arg0, arg1, key_reg, len_reg] = [0, 1, 2, 3].map(|n| ix.isa.arg(n));
     let (arg0, arg1, key_reg, len_reg) = (arg0?, arg1?, key_reg?, len_reg?);
@@ -246,17 +325,18 @@ fn first_key(ix: &Index<'_>, steps: &[Step], at: usize) -> Option<Key> {
                 if reg == arg1 && ix.image.read(target, 1) == Some(b":"))
         })
         .then_some(())?;
-    // The field's address waits in a register the colon's call keeps.
-    let held = steps[colon + 1..written]
+    // The field's address waits in a register the colon's call keeps, or is formed after it.
+    let handed = steps[colon + 1..written]
         .iter()
-        .find_map(|step| match step.op {
-            Op::Move { dst, src } if dst == arg0 => Some(src),
-            _ => None,
-        })?;
-    let formed = between
-        .iter()
-        .rev()
-        .find(|step| step.writes & (1 << held) != 0)?;
+        .find(|step| step.writes & (1 << arg0) != 0)?;
+    let formed = match handed.op {
+        Op::Move { src, .. } => between
+            .iter()
+            .rev()
+            .find(|step| step.writes & (1 << src) != 0)?,
+        _ if ix.isa == Isa::Aarch64 => handed,
+        _ => return None,
+    };
     let field = match formed.op {
         Op::Offset { base, offset, .. } if base != ix.isa.sp() && (0..FIELD).contains(&offset) => {
             Field {
@@ -277,8 +357,10 @@ fn first_key(ix: &Index<'_>, steps: &[Step], at: usize) -> Option<Key> {
 
 /// The field address in `value` for the key loaded at `steps[at]`: formed within [`NEAR`] steps
 /// of it with no call in between, from a register (`lea value, [base + offset]`, `mov value,
-/// base`), or from a stack slot an earlier `lea` stored that address in.
-fn field(steps: &[Step], at: usize, value: Reg, sp: Reg) -> Option<Field> {
+/// base`), or from a stack slot an earlier `lea` stored that address in. arm64 may reach that slot
+/// from the frame pointer: `sub x3, x29, #0x58`.
+fn field(isa: Isa, steps: &[Step], at: usize, value: Reg) -> Option<Field> {
+    let on_stack = |base: Reg| base == isa.sp() || isa == Isa::Aarch64 && base == 29;
     let before = steps[at.saturating_sub(NEAR)..at]
         .iter()
         .rev()
@@ -292,12 +374,12 @@ fn field(steps: &[Step], at: usize, value: Reg, sp: Reg) -> Option<Field> {
         _ => None,
     })?;
     match formed {
-        (base, slot) if base == sp => {
+        (frame, slot) if on_stack(frame) => {
             // `lea x, [base + offset]; mov [sp + slot], x` earlier in the function.
             let stored = steps[..at].iter().rposition(|step| {
                 matches!(
                     step.op,
-                    Op::Store { value: Value::Reg(_), base, offset, size: 8 } if base == sp && offset == slot
+                    Op::Store { value: Value::Reg(_), base, offset, size: 8 } if base == frame && offset == slot
                 )
             })?;
             let Op::Store {
@@ -313,7 +395,7 @@ fn field(steps: &[Step], at: usize, value: Reg, sp: Reg) -> Option<Field> {
                 .take(NEAR)
                 .find_map(|step| match step.op {
                     Op::Offset { reg, base, offset }
-                        if reg == held && base != sp && (0..FIELD).contains(&offset) =>
+                        if reg == held && !on_stack(base) && (0..FIELD).contains(&offset) =>
                     {
                         Some(Field {
                             base,
@@ -324,11 +406,17 @@ fn field(steps: &[Step], at: usize, value: Reg, sp: Reg) -> Option<Field> {
                     _ => None,
                 })
         }
-        (base, offset) if (0..FIELD).contains(&offset) => Some(Field {
-            base,
-            offset,
-            indirect: false,
-        }),
+        // An arm64 base may stand inside the struct ([`based_keys`]).
+        (base, offset)
+            if (0..FIELD).contains(&offset)
+                || isa == Isa::Aarch64 && (-FIELD..0).contains(&offset) =>
+        {
+            Some(Field {
+                base,
+                offset,
+                indirect: false,
+            })
+        }
         _ => None,
     }
 }
@@ -397,6 +485,54 @@ mod tests {
             (field.base, field.offset, field.indirect),
             (6, 0x1e8, false)
         );
+    }
+
+    /// As macOS 2.0.102170's serializers write them: `id` counted back from a register moved into
+    /// the struct, `author` handed on by the address of a frame slot.
+    #[test]
+    fn arm64_fields_are_counted_from_the_message() {
+        use crate::index::test_image::arm64;
+        /// The byte of the page the names are at, `id` first.
+        const NAMES: u32 = 18 * 4;
+        let words = [
+            0xAA00_03F8,                     // mov x24, x0
+            0xF846_0F1A,                     // ldr x26, [x24, #0x60]!
+            0x9000_0001,                     // adrp x1, page
+            0x9100_0021 | NAMES << 10,       // add x1, x1, "id"
+            0xD100_A303,                     // sub x3, x24, #0x28
+            0x5280_0042,                     // mov w2, #2
+            0x9400_000A,                     // bl <the last ret>
+            0x9103_C308,                     // add x8, x24, #0xf0
+            0xF81A_83A8,                     // stur x8, [x29, #-0x58]
+            0x9000_0001,                     // adrp x1, page
+            0x9100_0021 | (NAMES + 2) << 10, // add x1, x1, "author"
+            0xD101_63A3,                     // sub x3, x29, #0x58
+            0x5280_00C2,                     // mov w2, #6
+            0x9400_0003,                     // bl <the last ret>
+            0xD65F_03C0,                     // ret
+            0xD503_201F,                     // nop
+            0xD65F_03C0,                     // ret
+            0xD503_201F,                     // nop
+            u32::from_le_bytes(*b"idau"),
+            u32::from_le_bytes(*b"thor"),
+        ];
+        arm64(&words, |ix| {
+            let steps = crate::index::op::decode(ix.image, ix.isa, 0x1000, 0x1000 + 17 * 4);
+            let found = based_keys(ix, &steps)
+                .into_iter()
+                .filter_map(|key| {
+                    let field = key.field?;
+                    Some((key.text, field.offset, field.indirect))
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                found,
+                [
+                    (b"id".to_vec(), 0x38, false),
+                    (b"author".to_vec(), 0x150, true)
+                ]
+            );
+        });
     }
 
     #[test]

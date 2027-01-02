@@ -86,6 +86,7 @@ image = "midnight.png"   # next to theme.toml or in the themes folder, or an abs
 # image = "https://example.com/picture.jpg"   # or an https link
 fit = "cover"            # optional: "cover" (default) fills the window, "contain" shows it whole
 effect = "waves"         # optional, Windows: "gradient", "waves", "stars" or "aurora" instead of the picture
+color = "#101014"        # optional: under the picture, what shows while it is not drawn
 ```
 
 An `https` link is loaded by the client's own image element, the way it loads avatars and
@@ -101,6 +102,10 @@ client's own image element draws the picture whole whatever `fit` says.
 The client's surfaces are opaque, so the picture shows only where the theme makes them
 translucent: translucent `[colors]` tokens, or `[remap]` for a colour no token sets.
 
+- `color` is painted under the picture, over the whole window: it shows while the picture loads,
+  where it cannot be loaded (a link to a host that is blocked), in the bars of `fit = "contain"`
+  and through a see-through part of the picture. Alone, without `image`, it draws nothing. Any
+  colour form of `[colors]`; use an opaque one.
 - png, jpg, webp, gif or apng, at most 32 MB (a file; a link is checked only for `https`).
 - Drawn as it is: Phoenix cannot blur (the window is drawn opaque, see
   `docs/phase-3/ai/ledger.md`), so a blurred or dimmed background is a picture that is already
@@ -114,13 +119,15 @@ A GIF, an animated WebP or an APNG **file** as `[background]` `image` plays by i
 `effect` names one of four built-in effects, drawn in the theme's own `background-base-lower`,
 `background-base-lowest` and `background-brand`. The Themes page has the last word: **Animated
 background** is "As the theme says" by default (no built-in theme says anything, so nothing runs),
-"None", or an effect over any theme. `config.toml` keeps it in `[background_effect]`:
+"None", or an effect over any theme, or a video file of the user's (below). `config.toml` keeps it
+in `[background_effect]`:
 
 ```toml
 [background_effect]
-effect = "theme"         # "theme", "none", "gradient", "waves", "stars" or "aurora"
-fps = 30                 # the most frames a second, 10 to 60
-panels = 65              # how solid Discord's panels are over an effect picked here or by a theme, in percent
+effect = "theme"         # "theme", "none", "gradient", "waves", "stars", "aurora" or "video"
+video = 'C:\Videos\a.mp4' # the file of "video"; written by the page
+fps = 30                 # the most frames a second, 10 to 60; a video shows 30 at most
+panels = 65              # how solid Discord's panels are over an effect or a video, in percent
 pause_unfocused = true   # stand still while another program is in use
 ```
 
@@ -141,9 +148,45 @@ pause_unfocused = true   # stand still while another program is in use
 - **Pictures** are read frame by frame, so only the file and the current frame are in memory; at
   most 4K. A frame that asks for 10 ms or less stays 100 ms, as in browsers. An animated **link**
   is not played: save the file next to the theme.
-- **Not there:** videos (Discord has no element that plays one cheaply behind its window), shader
+- **Video files.** **Video file…** takes an `.mp4`, `.webm`, `.mov` or `.m4v` file of at most
+  500 MB. Windows' Media Foundation decodes it on the background's own thread (`backdrop/video.rs`),
+  on the graphics card where it can and on the processor otherwise, with
+  no sound, scaled to cover the window, decoded at 1920x1080 at most (1080x1920 upright) and shown
+  at 30 frames a second at most; while nothing moves, nothing is decoded. Which codecs open is
+  Windows' business: WebM and some others need Microsoft's codec packs, and a Windows "N" edition
+  needs its Media Feature Pack. A file that does not open leaves the theme's still picture and a
+  line `animated background: off: <file>: <why>`. A video is the user's choice only: a theme cannot
+  name one.
+- **Wallpaper Engine.** The page lists the video wallpapers subscribed in Steam
+  (`steamapps/workshop/content/431960/<id>/project.json` of every library, `type` `video`), with
+  their previews. Scene and web wallpapers are not supported. Only the file's path is saved.
+- **Not there:** online videos, a video named by a theme, shader
   code of a theme's own (a bad shader can hang the graphics driver for the whole computer), and
-  Linux and macOS, where a still first frame or `image` shows as before.
+  Linux, where a still first frame or `image` shows as before.
+
+### macOS (a trial, not run on a Mac yet)
+
+With `PHOECORD_MAC_TRY=backdrop` in the client's environment, a video or a theme's GIF plays behind
+Discord (`backdrop/mac.rs`). Without it nothing changes.
+
+- The video is set in `config.toml` (`effect = "video"`, `video = "/path/to/a.mp4"`); the Themes
+  page shows nothing of it. `.mp4`, `.mov` and `.m4v` files macOS can play, at most 500 MB; not
+  `.webm`. It loops without sound, covers the window and plays at its own rate and size: the system
+  decodes and composes it, so `fps` and the 1080p limit of Windows do not apply.
+- A GIF of the theme moves; whether an animated PNG or WebP does is for the system to say, and it has
+  not been seen.
+- The built-in effects and Wallpaper Engine are Windows only.
+- It stands still while another program is in use (the same switch), the window cannot be seen, or
+  macOS reduces motion.
+- Linux has none of it: its window has no layer under it that PhoeCord can use without changing how
+  Discord's renderer creates its surface, which has not been looked into.
+
+**From the theme editor.** "Save to PhoeCord" in the PhoeCord window copies an animated picture
+next to the theme as it is (`<name>.bg.gif`, `.bg.webp` or `.bg.png`), so it keeps moving. Blur and
+brightness are baked into still pictures only: `[background]` has no key for them, and the editor
+says so under the picture. An animation over 32 MB or 4K is saved as its baked first frame.
+"Open in editor" on such a theme takes its animated picture back into the editor. The CSS export
+keeps the chosen file as before.
 
 ## Element rules
 
@@ -255,14 +298,13 @@ is never touched. The setup's Themes tab lists them with **Apply** and **Open in
 phoecord theme import Midnight.theme.css --out midnight.toml
 ```
 
-A Vencord theme is CSS for the web client. What carries over to a native palette are its colour
-variables (`--background-primary: #313338;` on `:root`, `.theme-dark` and so on); `var(--x)`
-references inside the file are followed. Everything else (selectors, layout, fonts, images,
-`@import`ed files) has no counterpart and is not read, with one exception: a theme that
-`@import`s Midnight's module gets that module's colour rules (read from an excerpt PhoeCord
-carries) under the theme file's own variables, and `--colors: off` turns them off. A variable
-named like a palette token (`--control-primary-background-hover`) feeds that token. A theme's `@param` settings (`@param <name> <type> <default>` in its header, read as `var(--param-<name>)`) take their defaults. The element
-rules a Vencord theme would need are written by hand in `[elements]`.
+A Vencord theme is CSS for the web client. What carries over:
+
+- **Colour variables** (`--background-primary: #313338;` on `:root`, `.theme-dark` and so on), with `var(--x)` references inside the file followed. A variable named like a palette token (`--control-primary-background-hover`) feeds that token; a few older names of the web client (`--interactive-normal`, `--header-primary`, `--background-modifier-hover`, …) fill the tokens nothing else set. A theme's `@param` settings (`@param <name> <type> <default>` in its header, read as `var(--param-<name>)`) take their defaults.
+- **Rules on Discord's main parts**, as `[elements]` of the new theme: a selector whose classes are all known (`[class*="panels_"]`, `.sidebar_abc123`, `[aria-label="Servers sidebar"]`, optionally under `.theme-dark` / `.theme-light`, with `:hover`) styles the element with that ID. The names are `app`, `guilds`, `sidebar`, `sidebarList`, `privateChannels`, `panels`, `chat`, `chatContent`, `messagesWrapper`, `channelTextArea`, `titleWrapper`, `subtitleContainer`, `titleBar`, `typeWindows`, `members`, `membersWrap`, `userPopout`, `userPopoutOuter`, `emojiPicker`, `peopleColumn`, `nowPlayingColumn` and `profilePanel`. Of the declarations: backgrounds and text colours, borders, rounded corners, `display: none`, `opacity` from 0.3 and `backdrop-filter`. Sizes, margins, fonts and pictures are left out.
+- A theme that `@import`s Midnight's module gets that module's colour rules (read from an excerpt PhoeCord carries) under the theme file's own variables, and `--colors: off` turns them off. Other `@import`ed files are not read.
+
+Everything else (other selectors and at-rules, layout, fonts, images) has no counterpart. The theme file starts with a comment list of what did not carry over, and more rules can be written by hand in `[elements]`.
 
 The command prints, on the error stream:
 

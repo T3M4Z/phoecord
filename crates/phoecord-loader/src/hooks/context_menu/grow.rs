@@ -12,8 +12,6 @@
 //! allocator), a copy into the next slot, the length counted. The appended records are then moved
 //! right after the anchor ([`move_after`]), as Rust moves values: their bytes are copied, nothing
 //! is dropped.
-// macOS has no grow-mode entries yet (`prepare` refuses its targets there).
-#![cfg_attr(target_os = "macos", allow(dead_code))]
 
 use super::place::{self, Native, Place, Step};
 use super::{Menu, STATE, State};
@@ -22,7 +20,7 @@ use crate::hooks::ProcessMemory;
 use crate::hooks::abi::Memory;
 use crate::ui::context_menu::{self as layout, ITEM_MAX};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// The client's `RawVec<MenuItem>::grow_one(vec)`, set once by `prepare`.
 pub(super) static GROW: AtomicUsize = AtomicUsize::new(0);
@@ -184,7 +182,7 @@ pub(super) enum Skip {
 }
 
 impl Skip {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Skip::NotGrow => "no grow-mode hook",
             Skip::NoUserBuild => "no user builder ran since the last menu (another place's Vec)",
@@ -206,7 +204,26 @@ pub(super) fn insert_finished(state: &State, menu: &Menu, vec: usize) -> Result<
     {
         return Err(Skip::NoUserBuild);
     }
-    insert_at_anchor(state, menu, vec)
+    let short = menu.kind == phoecord_core::MenuKind::User
+        && vec_ids(menu, vec).is_some_and(|(_, ids)| {
+            !is_user_menu(ids.iter().cloned(), false) && is_user_menu(ids, true)
+        });
+    insert_at_anchor(state, menu, vec)?;
+    if short {
+        SHORT_MENU_OF.store(super::USER.load(Ordering::Relaxed), Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+/// The user whose menu, handed over by the user menu's own build, held `user-profile` and none of
+/// [`USER_MENU_IDS`] (your own menu in the member list: you cannot message yourself or add a note).
+/// 0: none yet.
+static SHORT_MENU_OF: AtomicU64 = AtomicU64::new(0);
+
+/// Whether the menu of `user` is known to have no more than its profile entry to tell it by
+/// (`short_of` is [`SHORT_MENU_OF`]).
+fn short_menu(user: u64, short_of: u64) -> bool {
+    user != 0 && user == short_of
 }
 
 /// The element ids only a DM row's menu holds (Stable 2.0.101989, #1136): its Vec is told by them
@@ -229,11 +246,7 @@ fn insert_dm(state: &State, index: usize, vec: usize) -> bool {
     if !super::DM_PENDING.load(Ordering::Relaxed) {
         return false;
     }
-    let Some(menu) = state
-        .menus
-        .iter()
-        .find(|m| m.kind == phoecord_core::MenuKind::User && m.grow.is_some())
-    else {
+    let Some(menu) = super::grow_user_menu(state) else {
         return false;
     };
     let mem = ProcessMemory;
@@ -270,15 +283,15 @@ static DM_SAID: AtomicUsize = AtomicUsize::new(0);
 pub const USER_MENU_IDS: &[&str] = &["message-user", "note"];
 
 /// Whether `ids` (a finished Vec's element ids) are a user menu's: `user-profile` and one of
-/// [`USER_MENU_IDS`]. Your own voice row's menu has neither: while the menu built last is a voice
-/// row's (`voice`), its `user-profile` is enough.
-pub fn is_user_menu(ids: impl IntoIterator<Item = Option<String>>, voice: bool) -> bool {
+/// [`USER_MENU_IDS`]. Your own menu has neither: while the menu built last is known to be one
+/// (`short`: a voice row's, or a [`short_menu`]), its `user-profile` is enough.
+pub fn is_user_menu(ids: impl IntoIterator<Item = Option<String>>, short: bool) -> bool {
     let (mut profile, mut other) = (false, false);
     for id in ids.into_iter().flatten() {
         profile |= id == "user-profile";
         other |= USER_MENU_IDS.contains(&id.as_str());
     }
-    profile && (other || voice)
+    profile && (other || short)
 }
 
 /// The element ids of the records of the Vec at `vec` (`None` per record without one or not
@@ -324,7 +337,12 @@ fn insert_user(state: &State, index: usize, vec: usize) -> bool {
     let Some((len, ids)) = vec_ids(menu, vec) else {
         return false;
     };
-    if !is_user_menu(ids, super::voice_menu_open()) {
+    let short = super::voice_menu_open()
+        || short_menu(
+            super::USER.load(Ordering::Relaxed),
+            SHORT_MENU_OF.load(Ordering::Relaxed),
+        );
+    if !is_user_menu(ids, short) {
         return false;
     }
     super::USER_PENDING.store(false, Ordering::Relaxed);
@@ -349,12 +367,23 @@ fn insert_at_anchor(state: &State, menu: &Menu, vec: usize) -> Result<(), Skip> 
     let Some(grow) = &menu.grow else {
         return Err(Skip::NotGrow);
     };
+    insert_at(state, menu, vec, grow.anchor).map(|_| ())
+}
+
+/// Puts `menu`'s records into the finished Vec at `vec`, right after the record `anchor` names;
+/// how many went in.
+pub(super) fn insert_at(
+    state: &State,
+    menu: &Menu,
+    vec: usize,
+    anchor: Anchor,
+) -> Result<usize, Skip> {
     let mem = ProcessMemory;
     let (Some(ptr), Some(len)) = (mem.word(vec + 8), mem.word(vec + 0x10)) else {
         return Err(Skip::Unreadable);
     };
     let size = menu.shape.size;
-    let Some(anchor) = anchor_index(&menu.shape, len, grow.anchor, |i, buf| {
+    let Some(anchor) = anchor_index(&menu.shape, len, anchor, |i, buf| {
         mem.read(ptr + i * size, buf)
     }) else {
         return Err(Skip::NoAnchor);
@@ -367,7 +396,7 @@ fn insert_at_anchor(state: &State, menu: &Menu, vec: usize) -> Result<(), Skip> 
         // its last `n` records are the ones just appended, after the anchor at `anchor < len`.
         unsafe { move_after(vec, anchor, n, size) };
     }
-    Ok(())
+    Ok(n)
 }
 
 /// Puts the rows PhoeCord just appended to the user menu Vec at `vec` (after its `len` own records)
@@ -612,26 +641,40 @@ extern "C" fn on_rows(index: usize, vec: usize) {
                         .map_or("?".to_owned(), |l| l.to_string())
                 ));
             }
-            // A DM row's menu (2.0.101989) gets the user menu's entries at whichever pass it
-            // reaches.
-            if insert_dm(state, index, vec) {
-                return;
-            }
-            // A user menu, at any pass and on every rebuild of the open menu.
-            if insert_user(state, index, vec) {
-                return;
-            }
-            for menu in &state.menus {
-                if menu.grow.as_ref().and_then(|g| g.pass) != Some(index) {
-                    continue;
-                }
-                match insert_finished(state, menu, vec) {
-                    Ok(()) => return,
-                    Err(why) => say_skip(state, menu, vec, why),
-                }
+            let kind = insert_rows(state, index, vec);
+            // MenuRows, after PhoeCord's entries went in: the menu of that kind, with its shape.
+            if let Some(kind) = kind
+                && let Some(menu) = state.menus.iter().find(|m| m.kind == kind)
+            {
+                super::rows::apply(state, menu, kind, vec);
             }
         },
     );
+}
+
+/// PhoeCord's entries into the Vec at `vec` that rows pass `index` was entered with; the menu it
+/// is (a DM row's is a user menu), `None` when it is not told as one of the pass's menus.
+fn insert_rows(state: &State, index: usize, vec: usize) -> Option<phoecord_core::MenuKind> {
+    use phoecord_core::MenuKind;
+    // A DM row's menu (2.0.101989) gets the user menu's entries at whichever pass it reaches.
+    if insert_dm(state, index, vec) {
+        return Some(MenuKind::User);
+    }
+    // A user menu, at any pass and on every rebuild of the open menu.
+    if insert_user(state, index, vec) {
+        return Some(MenuKind::User);
+    }
+    for menu in &state.menus {
+        if menu.grow.as_ref().and_then(|g| g.pass) != Some(index) {
+            continue;
+        }
+        match insert_finished(state, menu, vec) {
+            Ok(()) => return Some(menu.kind),
+            Err(why) => say_skip(state, menu, vec, why),
+        }
+    }
+    // Not told as one of the pass's menus: its rows are left alone.
+    None
 }
 
 /// The distinct places the message menu's builder returned to (its callers), logged once each.
@@ -669,9 +712,12 @@ extern "C" fn on_built(out: usize, ret: usize) {
             if let Some(menu) = state.menus.iter().find(|m| {
                 m.kind == phoecord_core::MenuKind::Message
                     && m.grow.as_ref().is_some_and(|g| g.pass.is_none())
-            }) && let Err(why) = insert_finished(state, menu, out)
-            {
-                say_skip(state, menu, out, why);
+            }) {
+                if let Err(why) = insert_finished(state, menu, out) {
+                    say_skip(state, menu, out, why);
+                }
+                // MenuRows, after PhoeCord's entries went in.
+                super::rows::apply(state, menu, menu.kind, out);
             }
         },
     );
@@ -778,13 +824,26 @@ rows_slot!(rows_entry_0, ROWS_ORIGINAL_0, "mov edi, 0");
 #[cfg(target_os = "linux")]
 rows_slot!(rows_entry_1, ROWS_ORIGINAL_1, "mov edi, 1");
 
-/// Grow mode has no arm64 entries yet: `prepare` refuses its targets on macOS.
+/// macOS arm64: the rows pass takes the Vec in `x0` and its return slot in `x8` (Stable
+/// 2.0.102170, Canary 2.0.102275).
 #[cfg(target_os = "macos")]
-pub(super) unsafe extern "C" fn rows_entry_0() {}
+macro_rules! rows_slot {
+    ($entry:ident, $original:ident, $index:literal) => {
+        #[unsafe(naked)]
+        pub(super) unsafe extern "C" fn $entry() {
+            std::arch::naked_asm!(
+                aapcs_saved!("mov x1, x0", $index; "{hook}"),
+                aapcs_jump!("{original}"),
+                hook = sym on_rows,
+                original = sym $original,
+            );
+        }
+    };
+}
 #[cfg(target_os = "macos")]
-pub(super) unsafe extern "C" fn rows_entry_1() {}
+rows_slot!(rows_entry_0, ROWS_ORIGINAL_0, "mov x0, #0");
 #[cfg(target_os = "macos")]
-pub(super) unsafe extern "C" fn build_entry_after() {}
+rows_slot!(rows_entry_1, ROWS_ORIGINAL_1, "mov x0, #1");
 /// The grow trace is Windows only (it names places by the unwind table).
 #[cfg(not(windows))]
 pub(super) unsafe extern "C" fn grow_trace_entry() {}
@@ -902,6 +961,22 @@ pub(super) unsafe extern "C" fn build_entry_after() {
         "add rsp, 0x40",
         "pop rbx",
         "ret",
+        ids = sym super::on_build,
+        builder = sym super::BUILDER,
+        hook = sym on_built,
+    );
+}
+
+/// macOS arm64: the detour on the message menu's builder on a grow-mode build. The builder returns
+/// its Vec through `x8` and takes the context in `x0` and the weak pair in `x1` (and more, a float
+/// in `s0`), as [`super::on_build`] takes them; then the builder runs with everything as it came,
+/// then [`on_built`] with the return slot and the caller's return address.
+#[cfg(target_os = "macos")]
+#[unsafe(naked)]
+pub(super) unsafe extern "C" fn build_entry_after() {
+    std::arch::naked_asm!(
+        aapcs_saved!(; "{ids}"),
+        aapcs_call_after!("{builder}", "{hook}"),
         ids = sym super::on_build,
         builder = sym super::BUILDER,
         hook = sym on_built,
@@ -1045,6 +1120,16 @@ mod tests {
         ));
         assert!(!is_user_menu(owned([Some("copy-link"), None]), true));
         assert!(!is_user_menu(Vec::<Option<String>>::new(), true));
+    }
+
+    #[test]
+    fn your_own_menu_in_the_member_list_is_told_once_its_build_showed_it() {
+        // Your own menu as the live log has it: no Message, no Add Note.
+        let own = || owned([None, Some("user-profile"), None, None, None]);
+        assert!(!is_user_menu(own(), short_menu(7, 0)), "not seen yet");
+        assert!(is_user_menu(own(), short_menu(7, 7)));
+        assert!(!is_user_menu(own(), short_menu(8, 7)), "someone else's");
+        assert!(!is_user_menu(own(), short_menu(0, 0)), "no user read");
     }
 
     /// A client `Vec` header over a buffer of the global allocator, as the stand-in grow frees it.

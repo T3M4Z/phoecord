@@ -26,7 +26,7 @@
 //! [`engine_commit`]: crate::ui::settings::engine_commit
 //! [`file_commit`]: crate::ui::settings::file_commit
 
-use super::settings_sidebar::{PhoeCordPage, SELECTION};
+use super::settings_sidebar::PhoeCordPage;
 use crate::hooks::guard::LogFn;
 use crate::hooks::section_draw::{Presses, SWITCH_KEYS};
 use crate::hooks::settings_sidebar::Labels;
@@ -45,6 +45,7 @@ use crate::ui::{backup, file_dialog, packages, phoecord_page, plugins_page, them
 use phoecord_catalog::catalog::stage_entry;
 use phoecord_catalog::sources::{self, Applied, SourceError};
 use phoecord_core::Manifest;
+use phoecord_core::MenuKind;
 use phoecord_i18n::Localizer;
 use phoecord_transport::Engine;
 use phoecord_transport::config::{Config, Paths};
@@ -87,6 +88,8 @@ struct Cache {
     /// The proxy's last answer.
     infos: Option<Arc<Vec<PluginInfo>>>,
     asked: Option<Instant>,
+    /// When the packages' settings pages were last asked for.
+    pages_asked: Option<Instant>,
 }
 
 /// The settings page's host. One for the process.
@@ -376,10 +379,8 @@ impl Host {
     /// The page `which` of PhoeCord's section as it is now.
     pub fn section(self: &Arc<Host>, which: SectionPage) -> Arc<Vec<Node>> {
         self.ask_the_proxy();
-        if matches!(which, SectionPage::Plugins | SectionPage::Catalog) {
+        if which == SectionPage::Plugins {
             self.check_for_updates();
-        }
-        if which == SectionPage::Catalog {
             self.open_catalog();
         }
         // A plugin's window arrives from its own thread: its page is never taken from the cache.
@@ -390,6 +391,8 @@ impl Host {
                 | SectionPage::Implicit
                 | SectionPage::Quests
                 | SectionPage::FontLoader
+                | SectionPage::Banner
+                | SectionPage::Package(_)
         );
         if !window
             && let Some((at, page, nodes)) = &lock(&self.cache).section
@@ -449,8 +452,7 @@ impl Host {
         let tr = Localizer::new(&lang);
         let ui = packages::localized(&tr);
         let infos = lock(&self.cache).infos.clone();
-        let local = matches!(which, SectionPage::Plugins | SectionPage::Catalog)
-            .then(|| self.catalog_local());
+        let local = (which == SectionPage::Plugins).then(|| self.catalog_local());
         let mut state = lock(&self.state);
         if let Some(local) = &local {
             state.sources.have.clone_from(&local.sources);
@@ -472,21 +474,23 @@ impl Host {
             SectionPage::PhoeCord => section::phoecord(&state, &config, &ui),
             SectionPage::Plugins => {
                 let local = local.unwrap_or_default();
+                let page = |src: &settings::Source<'_>, loaded| {
+                    section::plugins(&state, src, loaded, &local, &ui)
+                };
                 match &self.plugins {
                     Plugins::Engine(engine) => settings::with_engine_source(
                         engine,
                         &self.paths.data.join("plugins"),
-                        |src| section::plugins(&state, src, true, &local, &ui),
+                        |src| page(src, true),
                     ),
                     Plugins::Proxy(_) => settings::with_ipc_source(
                         infos.as_deref().map_or(&[], |i| i),
                         &config,
                         &lang,
-                        |src| section::plugins(&state, src, infos.is_some(), &local, &ui),
+                        |src| page(src, infos.is_some()),
                     ),
                 }
             }
-            SectionPage::Catalog => section::catalog_page(&state, &local.unwrap_or_default(), &ui),
             SectionPage::Themes => {
                 let model = themes_page::page(
                     &self.paths,
@@ -501,16 +505,70 @@ impl Host {
             SectionPage::Implicit => window_page(&state, PhoeCordPage::Implicit, &ui),
             SectionPage::Quests => window_page(&state, PhoeCordPage::Quests, &ui),
             SectionPage::FontLoader => window_page(&state, PhoeCordPage::FontLoader, &ui),
+            SectionPage::Banner => window_page(&state, PhoeCordPage::Banner, &ui),
+            SectionPage::Package(n) => {
+                match PhoeCordPage::ALL.get(PhoeCordPage::Package1 as usize + usize::from(n)) {
+                    Some(&page) => window_page(&state, page, &ui),
+                    None => Vec::new(),
+                }
+            }
         }
     }
 
     /// The pages the sidebar lists: PhoeCord's own, and a plugin's while it is on.
-    pub fn sidebar_pages(&self) -> Vec<PhoeCordPage> {
+    pub fn sidebar_pages(self: &Arc<Host>) -> Vec<PhoeCordPage> {
+        self.ask_for_package_pages();
         let config = self.drawn_config();
         PhoeCordPage::ALL
             .into_iter()
-            .filter(|page| page.plugin().is_none_or(|id| config.is_enabled(id)))
+            .filter(|page| match page.slot() {
+                Some(n) => {
+                    plugin_pages::slot(n).is_some_and(|p| p.listed && config.is_enabled(p.plugin))
+                }
+                None => page.plugin().is_none_or(|id| config.is_enabled(id)),
+            })
             .collect()
+    }
+
+    /// Learns which packages have a settings page, off the client's thread and as seldom as the
+    /// plugin list is asked for. The next draw of the sidebar has the answer.
+    fn ask_for_package_pages(self: &Arc<Host>) {
+        {
+            let mut cache = lock(&self.cache);
+            if cache.pages_asked.is_some_and(|at| at.elapsed() < ASK) {
+                return;
+            }
+            cache.pages_asked = Some(Instant::now());
+        }
+        let host = self.clone();
+        let _ = std::thread::Builder::new()
+            .name("phoecord-package-pages".into())
+            .spawn(move || {
+                let page = MenuKind::SettingsPage.name();
+                let pages: Vec<(String, String, String)> = match &host.plugins {
+                    Plugins::Engine(engine) => engine
+                        .menu_items()
+                        .into_iter()
+                        .filter(|i| i.package && i.menu == page)
+                        .map(|i| (i.plugin, i.entry, i.label))
+                        .collect(),
+                    Plugins::Proxy(pipe) => {
+                        match crate::pipe::request(pipe, &Msg::MenuGet { id: 1 }) {
+                            Ok(Msg::MenuItems { items, .. }) => items
+                                .into_iter()
+                                .filter(|i| i.package && i.menu == page)
+                                .map(|i| (i.plugin, i.entry, i.label))
+                                .collect(),
+                            // No answer: what is listed stays.
+                            _ => return,
+                        }
+                    }
+                };
+                if plugin_pages::set_packages(&pages) {
+                    lock(&host.cache).labels = None;
+                    crate::hooks::element_rules::refresh::want_frame();
+                }
+            });
     }
 
     /// The element of a page with the key `key` was clicked; a switch now shows `on`. Called on
@@ -537,8 +595,14 @@ impl Host {
         lock(&self.state).modal_open()
     }
 
-    /// Closes the page's modal (Escape, or the page gone from the screen while one was open);
-    /// whether one was.
+    /// Whether Escape has something of the page to close: a modal or a dropdown's list.
+    pub fn escapable(&self) -> bool {
+        let state = lock(&self.state);
+        state.modal_open() || state.dropdown_open()
+    }
+
+    /// Closes the page's open dropdown, else its modal (Escape, or the page gone from the screen
+    /// while a modal was open); whether anything was open.
     pub fn close_modal(&self) -> bool {
         let closed = lock(&self.state).escape();
         if closed {
@@ -624,9 +688,8 @@ impl Host {
             Effect::SourceRemove(link) => {
                 self.change_sources(|config| sources::remove(config, &link));
             }
-            // The pages share one client page: the next draw shows the other one.
-            Effect::OpenCatalog => SELECTION.select(Some(PhoeCordPage::Catalog)),
             Effect::CatalogLoad => self.load_catalog(),
+            Effect::CatalogAuto => self.toggle_auto_updates(),
             Effect::CatalogUpdateAll => {
                 self.background_job(Some(Job::UpdateAll), |host| host.update_all());
             }
@@ -698,6 +761,8 @@ impl Host {
                 self.background(move |host| host.install_icons(Some(&link)));
             }
             Effect::IconPackFile => self.background(|host| host.install_icons(None)),
+            Effect::BackdropPick => self.background(|host| host.pick_video()),
+            Effect::Wallpapers => self.background(|host| host.find_wallpapers()),
             Effect::IconPackRemove(id) => self.background(move |host| host.remove_icons(&id)),
             Effect::QuickCss(css) => {
                 // The live reload applies it within two seconds: not at every key.
@@ -839,6 +904,8 @@ impl Host {
         lock(&self.cache).config = None;
         let config = self.config();
         crate::ui::show_button::apply(&config);
+        // The sound tests set the player's files up themselves, and these would wipe them.
+        #[cfg(not(test))]
         crate::hooks::sounds::apply(&config);
         crate::hooks::loading_tip::apply(&config);
         crate::hooks::quick_switcher::apply(&config);
@@ -937,14 +1004,33 @@ impl Host {
     /// Reads the packages' folders.
     fn catalog_local(&self) -> catalog::Local {
         let load = lock(&self.state).catalog.load.clone();
-        catalog::local(self.sources(), &self.store().list(), &load)
+        let mut local = catalog::local(self.sources(), &self.store().list(), &load);
+        local.auto_updates = self.config().catalog.auto_updates();
+        local
     }
 
-    /// Reads the lists when the Catalog page is come to and they are missing or old.
+    /// The switch of automatic plugin updates.
+    fn toggle_auto_updates(&self) {
+        let on = !self.config().catalog.auto_updates();
+        let write = || sources::set_auto_updates(&self.paths.config, on);
+        let changed = match &self.plugins {
+            Plugins::Engine(engine) => packages::engine_change(engine, &self.store(), write)
+                .unwrap_or_else(|e| Err(SourceError::Config(format!("{e:?}")))),
+            Plugins::Proxy(_) => write(),
+        };
+        if let Err(e) = changed {
+            (self.log)(&format!("settings page: the switch was not kept ({e:?})"));
+        }
+        let mut cache = lock(&self.cache);
+        cache.section = None;
+        cache.config = None;
+    }
+
+    /// Reads the lists when the Plugins page is come to and they are missing or old.
     fn open_catalog(self: &Arc<Host>) {
         {
             let state = lock(&self.state);
-            if state.page() == Some(SectionPage::Catalog)
+            if state.page() == Some(SectionPage::Plugins)
                 && !matches!(state.catalog.load, Load::Idle)
             {
                 return;
@@ -956,8 +1042,8 @@ impl Host {
         }
     }
 
-    /// Updates are offered without the user opening the catalog, but only when something from a
-    /// list is installed: nobody who never used the catalog is contacted. Looked once.
+    /// Updates are looked for once even before the Plugins page reads the lists, when something
+    /// from a list is installed.
     fn check_for_updates(self: &Arc<Host>) {
         if self.catalog_checked.swap(true, Ordering::AcqRel) {
             return;
@@ -1173,6 +1259,27 @@ impl Host {
         }
         #[cfg(not(all(windows, target_arch = "x86_64")))]
         let _ = (key, path);
+    }
+
+    /// A video file for the animated background, from Windows' dialog.
+    fn pick_video(&self) {
+        use crate::backdrop::{limits, settings::Edit};
+        let title = self.strings().t("phoenix-themes-backdrop-video-title");
+        let patterns = limits::EXTENSIONS.map(|e| format!("*.{e}")).join(";");
+        let Some(path) = file_dialog::open(&title, ("Video", &patterns)) else {
+            return;
+        };
+        if let Err(why) = self.commit_own(&phoecord_page::Edit::Backdrop(Edit::Video(path))) {
+            self.tell(true, vec![why]);
+        }
+    }
+
+    /// Fills the list of wallpapers, when the page still shows it.
+    fn find_wallpapers(&self) {
+        let found = crate::backdrop::wallpapers::find();
+        if let Some(list) = &mut lock(&self.state).wallpapers {
+            list.found = Some(found);
+        }
     }
 
     fn import_theme(&self) {
@@ -1506,7 +1613,7 @@ impl Host {
         {
             failed.push(packages::error_text(&e, &ui));
         }
-        let title = tr.t("gui-catalog-title");
+        let title = tr.t("phoenix-plugins-title");
         if count > 0 || !failed.is_empty() {
             let mut lines = Vec::new();
             if count > 0 {
@@ -1602,23 +1709,25 @@ impl crate::hooks::panel_buttons::Toggles for Arc<Host> {
         text
     }
 
-    fn enabled(&self, plugin: &str) -> Option<bool> {
-        Host::items(self).iter().find_map(|item| match item {
-            Item::Switch {
-                on,
-                action: Action::Enable { plugin: p },
-                ..
-            } if p == plugin => Some(*on),
-            _ => None,
-        })
+    fn enabled(&self, plugin: &str) -> bool {
+        // The proxy's list of plugins and their settings: a click's edit is checked against it.
+        self.ask_the_proxy();
+        self.drawn_config().is_enabled(plugin)
     }
 
-    fn set_enabled(&self, plugin: &str, on: bool) {
+    fn switched(&self, plugin: &str, key: &str) -> Option<bool> {
+        let config = self.drawn_config();
+        let set = config.plugins.get(plugin).and_then(|t| t.get(key));
+        Some(set.and_then(toml::Value::as_bool).unwrap_or(true))
+    }
+
+    fn switch(&self, plugin: &str, key: &str, on: bool) {
         // The settings page's own switch: the same edit, written the same way, so the proxy
         // (or the engine) applies it as it applies a switch there.
-        self.save(Ok(Some(settings::Edit::Enable {
+        self.save(Ok(Some(settings::Edit::Set {
             plugin: plugin.to_owned(),
-            on,
+            key: key.to_owned(),
+            value: phoecord_core::Val::Bool(on),
         })));
         lock(&self.cache).items_version += 1;
     }
@@ -1740,7 +1849,7 @@ fn window_page(state: &State, page: PhoeCordPage, ui: crate::ui::packages::Ui<'_
     section::plugin_window(
         state,
         plugin,
-        page.title_key(),
+        page.name(&|key| ui(key, &[])),
         plugin_pages::window(plugin).as_ref(),
         plugin_pages::gave_up(plugin),
         ui,
@@ -1750,8 +1859,6 @@ fn window_page(state: &State, page: PhoeCordPage, ui: crate::ui::packages::Ui<'_
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hooks::panel_buttons::Toggles as _;
-
     fn proxy_host(dir: &std::path::Path) -> Arc<Host> {
         let paths = Paths {
             config: dir.join("config.toml"),
@@ -1850,10 +1957,15 @@ mod tests {
                 },
             }]),
         });
-        assert_eq!(host.enabled("game_activity_toggle"), Some(false));
+        let shown = || {
+            host.items().iter().find_map(|item| match item {
+                Item::Switch { on, .. } => Some(*on),
+                _ => None,
+            })
+        };
+        assert_eq!(shown(), Some(false));
         host.show_enabled("game_activity_toggle", true);
-        assert_eq!(host.enabled("game_activity_toggle"), Some(true));
-        assert_eq!(host.enabled("clear_urls"), None);
+        assert_eq!(shown(), Some(true));
         assert!(lock(&host.cache).items_version > version, "built again");
     }
 

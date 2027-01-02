@@ -1,0 +1,12 @@
+setting-open-links-browser = Navegador que abre los enlaces
+setting-open-links-command = Orden propia: el programa y sus argumentos; %1 o {"{url}"} representa el enlace
+setting-open-links-browser-option-default = La del sistema
+setting-open-links-browser-option-chrome = Google Chrome
+setting-open-links-browser-option-firefox = Firefox
+setting-open-links-browser-option-edge = Microsoft Edge
+setting-open-links-browser-option-brave = Brave
+setting-open-links-browser-option-opera = Opera
+setting-open-links-browser-option-opera_gx = Opera GX
+setting-open-links-browser-option-vivaldi = Vivaldi
+setting-open-links-browser-option-yandex = Yandex Browser
+setting-open-links-browser-option-custom = Orden propia

@@ -10,3 +10,7 @@ setting-better-folders-icon = Показывать в колонке папку 
 setting-better-folders-icon-option-0 = Никогда
 setting-better-folders-icon-option-1 = Всегда
 setting-better-folders-icon-option-2 = Когда открыто больше одной папки
+setting-better-folders-columns = Колонки списка серверов
+setting-better-folders-columns-option-1 = Одна
+setting-better-folders-columns-option-2 = Две
+setting-better-folders-columns-option-3 = Три

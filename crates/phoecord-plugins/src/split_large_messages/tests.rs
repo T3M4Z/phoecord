@@ -307,3 +307,47 @@ fn it_cuts_what_the_other_plugins_made_of_the_text() {
     );
     assert!(text(&b).ends_with("word||") && count(text(&b)) <= 2000);
 }
+
+#[test]
+fn a_marker_line_splits_a_short_text_by_hand() {
+    let (p, mut h) = (SplitLargeMessages::new(), host());
+    let mut b = body("first\n[split]\nsecond", "");
+    assert_eq!(send(&p, &mut h, &mut b), Verdict::Changed);
+    assert_eq!(text(&b), "first");
+    answered(&p, &mut h, 200, r#"{"id":"2","nonce":"900"}"#);
+    tick(&p, &mut h);
+    let sent = posts(&h);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(text(sent[0]), "second");
+}
+
+#[test]
+fn a_marker_can_be_changed_or_turned_off() {
+    let (p, mut h) = (SplitLargeMessages::new(), host());
+    h.settings
+        .insert(SETTING_MARKER.into(), Val::Str(String::new()));
+    let mut b = body("first\n[split]\nsecond", "");
+    assert_eq!(send(&p, &mut h, &mut b), Verdict::Pass);
+    h.settings
+        .insert(SETTING_MARKER.into(), Val::Str("--cut--".into()));
+    assert_eq!(send(&p, &mut h, &mut b), Verdict::Pass);
+    // One piece left: it goes out without the marker's line, and nothing follows.
+    let mut b = body("only\n--cut--\n", "");
+    assert_eq!(send(&p, &mut h, &mut b), Verdict::Changed);
+    assert_eq!(text(&b), "only");
+    assert!(p.state.lock().waiting.is_empty());
+}
+
+#[test]
+fn marked_parts_count_against_the_most_messages() {
+    let (p, mut h) = (SplitLargeMessages::new(), host());
+    h.settings.insert(SETTING_MAX.into(), Val::Int(2));
+    let mut b = body("a\n[split]\nb\n[split]\nc", "");
+    assert!(matches!(
+        send(&p, &mut h, &mut b),
+        Verdict::Reply { status: 400, .. }
+    ));
+    assert_eq!(parts_of("a\n[split]\nb", MARKER, 2000, 5), Some(2));
+    assert_eq!(marker_of(None), MARKER);
+    assert_eq!(marker_of(Some(" x ")), "x");
+}

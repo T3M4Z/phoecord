@@ -55,7 +55,7 @@ const AVATAR: f32 = 12.0;
 /// Who types, read from the view at `view`: the server (`None` in a DM) and the typers' ids.
 /// `None` when the words there are not that layout.
 pub fn typers(memory: &impl Memory, view: usize) -> Option<(Option<u64>, Vec<u64>)> {
-    let shift = crate::hooks::view_layout::current().typing_shift;
+    let shift = crate::hooks::view_layout::current().typing_shift?;
     let typers_at = TYPERS + shift;
     let guild = guild_of(memory, view)?;
     let ptr = memory.word(view + typers_at + 8)?;
@@ -78,7 +78,7 @@ pub fn typers(memory: &impl Memory, view: usize) -> Option<(Option<u64>, Vec<u64
 /// The server of the indicator at `view`: `Some(None)` in a DM, `None` when the words there are not
 /// that layout.
 pub fn guild_of(memory: &impl Memory, view: usize) -> Option<Option<u64>> {
-    let shift = crate::hooks::view_layout::current().typing_shift;
+    let shift = crate::hooks::view_layout::current().typing_shift?;
     let at = view.checked_add(GUILD + shift)?;
     match memory.word(at)? {
         0 => Some(None),
@@ -90,7 +90,9 @@ pub fn guild_of(memory: &impl Memory, view: usize) -> Option<Option<u64>> {
 /// What the words where the typers should be say, for the log when [`typers`] refuses them: the
 /// server tag, the `Vec`'s capacity, pointer and length.
 pub fn describe(memory: &impl Memory, view: usize) -> String {
-    let shift = crate::hooks::view_layout::current().typing_shift;
+    let Some(shift) = crate::hooks::view_layout::current().typing_shift else {
+        return "its fields are not known on this build".to_owned();
+    };
     let word = |at: usize| {
         view.checked_add(at + shift)
             .and_then(|at| memory.word(at))
@@ -133,7 +135,7 @@ pub fn shown_guild() -> Option<Option<u64>> {
 
 /// The channel of the indicator at `view`; `None` when it does not look like a channel id.
 pub fn channel_of(memory: &impl Memory, view: usize) -> Option<u64> {
-    let shift = crate::hooks::view_layout::current().typing_shift;
+    let shift = crate::hooks::view_layout::current().typing_shift?;
     let id = memory.word(view.checked_add(CHANNEL + shift)?)? as u64;
     plausible_user_id(id).then_some(id)
 }
@@ -343,7 +345,7 @@ where
         }
         let Some(parts) = (self.line)(guild, &ids) else {
             self.said.once(format!(
-                "not drawn, {} typing in {} and the plugin has no line (a typer its names model has never seen, or the plugin is off): {}",
+                "not drawn, {} typing in {} and the plugin has no line (a typer its names model has never seen, the plugin is off, or on macOS the proxy has not answered yet): {}",
                 ids.len(),
                 guild.map_or("a DM".to_string(), |g| format!("server {g}")),
                 ids.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")

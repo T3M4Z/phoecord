@@ -708,3 +708,37 @@ fn a_profile_gets_a_banner_to_swap_only_while_the_hook_is_in() {
     );
     assert_eq!(model.pictures.banner(ME), None);
 }
+
+#[test]
+fn pronouns_banner_colour_and_hidden_nickname() {
+    let p = plugin();
+    let mut h = host();
+    h.settings.insert(
+        SETTING.into(),
+        users(&[&format!(
+            r##"{{"id":"{BOB}","disableNick":true,"pronouns":"they","bannerColor":"#ff8800"}}"##
+        )]),
+    );
+    let mut m = member(BOB, "bob", r#""Bobby""#);
+    assert_eq!(
+        send(&p, &mut h, "GUILD_MEMBER_UPDATE", &mut m),
+        Verdict::Changed
+    );
+    assert_eq!(m.get("nick"), Some(&Val::Null));
+
+    let mut body = j(&format!(
+        r#"{{"user":{{"id":"{BOB}","username":"bob"}},"user_profile":{{"pronouns":"he"}},"guild_member_profile":{{"pronouns":""}}}}"#
+    ));
+    let route = format!("/users/{BOB}/profile");
+    assert_eq!(
+        answered(&p, &mut h, "GET", &route, &mut body),
+        Verdict::Changed
+    );
+    assert_eq!(body.str_at(&["user_profile", "pronouns"]), Some("they"));
+    assert_eq!(body.str_at(&["guild_member_profile", "pronouns"]), Some(""));
+    assert_eq!(body.str_at(&["user", "banner_color"]), Some("#ff8800"));
+    assert_eq!(
+        body.at(&["user_profile", "accent_color"]),
+        Some(&Val::Int(0xff8800))
+    );
+}

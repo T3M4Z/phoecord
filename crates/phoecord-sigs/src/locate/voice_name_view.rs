@@ -18,7 +18,7 @@
 use crate::{
     Found,
     image::Image,
-    index::{Index, Isa, Op, Reg, Step},
+    index::{Index, Op, Reg, Step},
     locate::{
         stack_arity,
         voice_user_row::{
@@ -55,9 +55,6 @@ pub struct VoiceNameView {
 ///
 /// x86-64 only, Win64 and System V: the arguments are read where each passes them.
 pub fn voice_name_view(ix: &Index<'_>, row: &Found<VoiceUserRow>) -> Found<VoiceNameView> {
-    if !matches!(ix.isa, Isa::X86_64 { .. }) {
-        return Err("read on x86-64 only".into());
-    }
     let row = row
         .as_ref()
         .map_err(|e| format!("needs the voice user row builder: {e}"))?;
@@ -76,11 +73,12 @@ pub fn voice_name_view(ix: &Index<'_>, row: &Found<VoiceUserRow>) -> Found<Voice
             "the voice name view {render:#x} takes {args} arguments, not four"
         ));
     }
+    // `self` and `cx` come after the out pointer, which arm64 passes in `x8` instead.
     let args = ix
         .isa
         .arg(0)
-        .zip(ix.isa.arg(1))
-        .zip(ix.isa.arg(3))
+        .zip(ix.isa.slot_arg(0))
+        .zip(ix.isa.slot_arg(2))
         .ok_or("no argument registers")?;
     let ((first, this), cx) = args;
     let steps = func.steps();
@@ -209,6 +207,7 @@ fn holds_ids(steps: &[Step], this: Reg) -> bool {
 mod tests {
     use super::*;
     use crate::image::{DataHits, Format, Segment};
+    use crate::index::Isa;
     use std::borrow::Cow;
 
     const TEXT: usize = 0x10_0000;

@@ -28,7 +28,9 @@ pub mod process;
 pub mod profile_cache;
 pub mod record;
 pub mod rest;
+pub mod rpc_bridge;
 pub mod server;
+pub mod streamer_relay;
 pub mod timers;
 pub mod timing;
 pub mod trust;
@@ -188,10 +190,15 @@ impl Proxy {
         // Only Windows' clients were read for how they take a link.
         if cfg!(windows) {
             shared.client_links = modal_relay::shared();
+            // The plugins' sprites are drawn by the loader; the mouse is read from here.
+            shared.overlay = modal_relay::shared();
         }
         shared.messages = phoecord_plugins::late::saw_frame;
         // MessageClickActions' reply and edit go back to the loader that asked (`message.click`).
         shared.message_commands = message_relay::shared();
+        // Refuses until a loader has the client's switch (macOS, `streamer.sub`); elsewhere the
+        // loader's observer asks the client itself.
+        shared.streamer_mode = streamer_relay::shared();
         let mut sink = ipc::ProxyFontSink::new(
             phoecord_transport::fonts::FontCache::new(phoecord_transport::fonts::cache_root(
                 &paths.data,
@@ -820,6 +827,7 @@ impl ipc::UiHost for Proxy {
                 menu: m.menu,
                 icon: m.icon,
                 when: m.when,
+                package: m.package,
             })
             .collect()
     }

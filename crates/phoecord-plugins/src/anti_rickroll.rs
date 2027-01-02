@@ -170,6 +170,16 @@ const KNOWN_HOSTS: &[&str] = &[
     "https://prank-website.rafidhoda.repl.co/",
 ];
 
+/// Whether `item` is in `known`, as changed by the list `name` of a signed data bundle.
+fn listed(name: &str, known: &[&str], item: &str) -> bool {
+    let data = phoecord_core::plugin_data::get(name);
+    let (added, removed) = data
+        .as_deref()
+        .map(phoecord_core::plugin_data::entries)
+        .unwrap_or_default();
+    !removed.contains(&item) && (added.contains(&item) || known.contains(&item))
+}
+
 /// The script's knownVideoIDs.ts, verbatim (the comments are dropped).
 const KNOWN_VIDEO_IDS: &[&str] = &[
     "dQw4w9WgXcQ",
@@ -880,11 +890,12 @@ impl Rules {
             } else {
                 u.pathname[1..].to_string()
             };
-            if KNOWN_VIDEO_IDS.contains(&id.as_str()) || self.custom_ids.contains(&id) {
+            if listed("anti_rickroll_videos", KNOWN_VIDEO_IDS, &id) || self.custom_ids.contains(&id)
+            {
                 return true;
             }
         }
-        KNOWN_HOSTS.contains(&hostname.as_str())
+        listed("anti_rickroll_hosts", KNOWN_HOSTS, &hostname)
     }
 
     /// `isCustomRickroll`.

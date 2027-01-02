@@ -182,6 +182,13 @@ pub fn add(config: &Path, link: &str, name: Option<&str>) -> Result<CatalogSourc
     Ok(added)
 }
 
+/// Switch automatic plugin updates on or off ([`crate::auto`]).
+pub fn set_auto_updates(config: &Path, on: bool) -> Result<(), SourceError> {
+    let mut cfg = load(config)?;
+    cfg.catalog.auto_update = (!on).then_some(false);
+    save(&cfg, config)
+}
+
 /// `link` as it is kept, when it can be added to `have`.
 pub fn check_new(have: &[CatalogSource], link: &str) -> Result<String, SourceError> {
     let link = check_link(link)?;
@@ -451,7 +458,8 @@ pub enum Applied {
 }
 
 /// "Update all": download each update and install the ones that bring nothing new
-/// ([`Store::new_in_update`]). Only ever called for a click or a command of the user's.
+/// ([`Store::new_in_update`]). Called for a click or a command of the user's, and by
+/// [`crate::auto`] for the official list when that is signed.
 pub fn apply(store: &Store, updates: &[Pending], verify: &Verify) -> Vec<Applied> {
     updates
         .iter()

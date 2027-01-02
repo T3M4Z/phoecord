@@ -34,14 +34,34 @@ pub const APP_ID: &str = "PhoeCord.DiscordPhoenix";
 /// The name a pin shows: the same as the Start menu shortcut `phoecord install` creates.
 pub const DISPLAY_NAME: &str = "Discord Phoenix (PhoeCord)";
 
+/// [`APP_ID`], or a profile's own, so its windows are a taskbar button of their own.
+pub fn app_id(profile: Option<&str>) -> String {
+    match profile {
+        Some(name) => format!("{APP_ID}.{}", phoecord_core::profile::tag(name)),
+        None => APP_ID.to_string(),
+    }
+}
+
+/// [`DISPLAY_NAME`], or `Discord (PhoeCord, <profile>)`: the name of the profile's shortcut.
+pub fn display_name(profile: Option<&str>) -> String {
+    match profile {
+        Some(name) => format!("Discord (PhoeCord, {name})"),
+        None => DISPLAY_NAME.to_string(),
+    }
+}
+
 /// The command a pin runs: `"<launcher>" launch --channel phoenix`. `None` when the path is not
 /// valid Unicode or holds a `"`, which cannot be quoted.
-pub fn relaunch_command(launcher: &Path) -> Option<String> {
+pub fn relaunch_command(launcher: &Path, profile: Option<&str>) -> Option<String> {
     let path = launcher.to_str()?;
     if path.contains('"') {
         return None;
     }
-    Some(format!("\"{path}\" launch --channel phoenix"))
+    Some(match profile {
+        // A profile's name holds no `"` (`profile::valid_name`).
+        Some(name) => format!("\"{path}\" launch --profile \"{name}\""),
+        None => format!("\"{path}\" launch --channel phoenix"),
+    })
 }
 
 /// The pin's icon in the "standard resource format" Microsoft documents for
@@ -97,7 +117,7 @@ pub fn start(launcher: std::path::PathBuf) {
 #[cfg(all(windows, feature = "dll"))]
 mod win {
     use super::{
-        APP_ID, DISPLAY_NAME, icon_file_resource, icon_resource, main_icon_id, relaunch_command,
+        app_id, display_name, icon_file_resource, icon_resource, main_icon_id, relaunch_command,
         wide,
     };
     use std::ffi::c_void;
@@ -350,7 +370,9 @@ mod win {
 
     /// Finds the window and sets its relaunch properties. The first failure is the error.
     pub fn run(launcher: &Path) -> Result<(), String> {
-        let command = relaunch_command(launcher).ok_or("launcher path cannot be quoted")?;
+        let profile = phoecord_core::profile::current();
+        let command = relaunch_command(launcher, profile.as_deref())
+            .ok_or("launcher path cannot be quoted")?;
         let exe = std::env::current_exe().map_err(|e| format!("client exe unknown: {e}"))?;
         let custom = custom_icon(&exe);
         // No icon group found: the property is left out and the shell uses the launcher's icon.
@@ -369,7 +391,7 @@ mod win {
 
         // SAFETY: balanced with `CoUninitialize` below when it succeeds (S_OK or S_FALSE).
         let init = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
-        let result = apply(hwnd, &command, icon.as_deref());
+        let result = apply(hwnd, &command, icon.as_deref(), profile.as_deref());
         if init >= 0 {
             // SAFETY: the matching call for the successful `CoInitializeEx` above; every COM
             // pointer (the store) was released inside `apply`.
@@ -378,7 +400,12 @@ mod win {
         result
     }
 
-    fn apply(hwnd: HWND, command: &str, icon: Option<&str>) -> Result<(), String> {
+    fn apply(
+        hwnd: HWND,
+        command: &str,
+        icon: Option<&str>,
+        profile: Option<&str>,
+    ) -> Result<(), String> {
         let mut ptr: *mut c_void = std::ptr::null_mut();
         // SAFETY: `ptr` receives an owned interface pointer on success.
         let hr = unsafe { SHGetPropertyStoreForWindow(hwnd, &IID_IPROPERTY_STORE, &mut ptr) };
@@ -388,12 +415,12 @@ mod win {
         }
         let store = Store(ptr.cast());
         store.set_string(PID_RELAUNCH_COMMAND, command)?;
-        store.set_string(PID_RELAUNCH_DISPLAY_NAME_RESOURCE, DISPLAY_NAME)?;
+        store.set_string(PID_RELAUNCH_DISPLAY_NAME_RESOURCE, &display_name(profile))?;
         if let Some(icon) = icon {
             store.set_string(PID_RELAUNCH_ICON_RESOURCE, icon)?;
         }
         // Last: Windows ignores the relaunch values of a window without an ID.
-        store.set_string(PID_ID, APP_ID)?;
+        store.set_string(PID_ID, &app_id(profile))?;
         store.commit()
     }
 }
@@ -407,7 +434,7 @@ mod tests {
     fn command_quotes_the_path() {
         let p = PathBuf::from(r"C:\Program Files\PhoeCord\phoecord.exe");
         assert_eq!(
-            relaunch_command(&p).as_deref(),
+            relaunch_command(&p, None).as_deref(),
             Some(r#""C:\Program Files\PhoeCord\phoecord.exe" launch --channel phoenix"#)
         );
     }
@@ -416,14 +443,31 @@ mod tests {
     fn command_without_spaces_is_still_quoted() {
         let p = PathBuf::from(r"C:\pc\phoecord.exe");
         assert_eq!(
-            relaunch_command(&p).as_deref(),
+            relaunch_command(&p, None).as_deref(),
             Some(r#""C:\pc\phoecord.exe" launch --channel phoenix"#)
         );
     }
 
     #[test]
+    fn a_profile_window_is_pinned_as_its_profile() {
+        let p = PathBuf::from(r"C:\pc\phoecord.exe");
+        assert_eq!(
+            relaunch_command(&p, Some("my alt")).as_deref(),
+            Some(r#""C:\pc\phoecord.exe" launch --profile "my alt""#)
+        );
+        assert_ne!(app_id(Some("alt")), app_id(None));
+        assert_ne!(app_id(Some("alt")), app_id(Some("work")));
+        assert!(!app_id(Some("my alt")).contains(' '));
+        assert_eq!(display_name(Some("alt")), "Discord (PhoeCord, alt)");
+        assert_eq!(display_name(None), DISPLAY_NAME);
+    }
+
+    #[test]
     fn command_refuses_a_quote_in_the_path() {
-        assert_eq!(relaunch_command(&PathBuf::from("C:\\a\"b\\p.exe")), None);
+        assert_eq!(
+            relaunch_command(&PathBuf::from("C:\\a\"b\\p.exe"), None),
+            None
+        );
     }
 
     #[test]
@@ -462,7 +506,7 @@ mod tests {
     fn non_unicode_paths_are_refused() {
         use std::os::unix::ffi::OsStrExt;
         let p = Path::new(std::ffi::OsStr::from_bytes(b"/x/\xff/phoecord"));
-        assert_eq!(relaunch_command(p), None);
+        assert_eq!(relaunch_command(p, None), None);
         assert_eq!(icon_resource(p, 1), None);
     }
 }

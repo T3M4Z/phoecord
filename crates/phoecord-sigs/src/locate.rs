@@ -31,13 +31,23 @@ pub mod commands;
 #[cfg(desktop_locators)]
 pub mod composer;
 #[cfg(desktop_locators)]
+pub mod composer_draft;
+#[cfg(desktop_locators)]
 pub mod counts;
 #[cfg(desktop_locators)]
 pub mod ctrl_enter;
 #[cfg(desktop_locators)]
 pub mod dismiss_stack;
 #[cfg(desktop_locators)]
+pub mod dm_channel;
+#[cfg(desktop_locators)]
+pub mod edit_last;
+#[cfg(desktop_locators)]
+pub mod effects;
+#[cfg(desktop_locators)]
 pub mod elements;
+#[cfg(desktop_locators)]
+pub mod emoji_art;
 #[cfg(desktop_locators)]
 pub mod favorite_media;
 #[cfg(desktop_locators)]
@@ -67,6 +77,7 @@ pub mod gif_picker;
 #[cfg(desktop_locators)]
 pub mod gif_picker_start;
 pub mod gif_send;
+pub mod global_key;
 #[cfg(desktop_locators)]
 pub mod go_live;
 #[cfg(desktop_locators)]
@@ -104,6 +115,8 @@ pub mod middle_paste;
 #[cfg(desktop_locators)]
 pub mod modal;
 #[cfg(desktop_locators)]
+pub mod more_accounts;
+#[cfg(desktop_locators)]
 pub mod mosaic;
 #[cfg(desktop_locators)]
 pub mod muted_media;
@@ -115,6 +128,8 @@ pub mod paint;
 pub mod panel_height;
 #[cfg(desktop_locators)]
 pub mod pending;
+#[cfg(desktop_locators)]
+pub mod permission_editor;
 #[cfg(desktop_locators)]
 pub mod phone_mark;
 #[cfg(desktop_locators)]
@@ -136,6 +151,8 @@ pub mod ready;
 pub mod relative_time;
 #[cfg(desktop_locators)]
 pub mod role_menu;
+#[cfg(desktop_locators)]
+pub mod row_mark;
 #[cfg(desktop_locators)]
 pub mod rows;
 #[cfg(desktop_locators)]
@@ -162,6 +179,8 @@ pub mod settings_fade;
 pub mod settings_menu;
 #[cfg(desktop_locators)]
 pub mod settings_page;
+#[cfg(desktop_locators)]
+pub mod settings_visible;
 #[cfg(desktop_locators)]
 pub mod sounds;
 pub mod spotify;
@@ -198,9 +217,12 @@ pub mod video;
 pub mod video_player;
 #[cfg(desktop_locators)]
 pub mod views;
+#[cfg(desktop_locators)]
+pub mod voice_gateway;
 pub mod voice_join;
 #[cfg(desktop_locators)]
 pub mod voice_name_view;
+pub mod voice_switch;
 #[cfg(desktop_locators)]
 pub mod voice_user_row;
 #[cfg(desktop_locators)]
@@ -387,6 +409,23 @@ pub(crate) fn memory_operand(insn: &iced_x86::Instruction) -> Option<(Reg, isize
         isize::try_from(insn.memory_displacement64().cast_signed()).ok()?,
         insn.memory_size().size(),
     ))
+}
+
+/// The constant a store writes: an immediate, or on arm64 the zero register or a register a
+/// `mov` set (`str wzr, [sp, #0x10]`, `mov w8, #1; str w8, [sp]`).
+pub(crate) fn stored_imm(
+    ix: &Index<'_>,
+    regs: &flow::Regs,
+    value: crate::index::Value,
+) -> Option<u64> {
+    match value {
+        crate::index::Value::Imm(imm) => Some(imm),
+        crate::index::Value::Reg(_) if ix.isa.is_zero(value) => Some(0),
+        crate::index::Value::Reg(reg) => match regs[usize::from(reg)] {
+            Val::Imm(imm) => Some(imm),
+            _ => None,
+        },
+    }
 }
 
 /// Each step's registers before it.
@@ -836,15 +875,49 @@ pub const LOCATORS: &[Locator] = &[
     },
     #[cfg(desktop_locators)]
     Locator {
+        name: "emoji art",
+        families: DESKTOP,
+        run: |ix| {
+            let art = emoji_art::locate(ix)?;
+            hookable(ix, art.func)?;
+            Ok(format!(
+                "{:#x} ({} names, {} sheets)",
+                art.func,
+                art.count,
+                art.sheets.len()
+            ))
+        },
+    },
+    #[cfg(desktop_locators)]
+    Locator {
         name: "gif picker",
         families: DESKTOP,
         run: |ix| gif_picker::gif_picker(ix).map(|found| format!("{found:x?}")),
     },
     #[cfg(desktop_locators)]
     Locator {
+        name: "permission editor warnings",
+        families: DESKTOP,
+        run: |ix| permission_editor::warnings(ix).map(|found| format!("{found:x?}")),
+    },
+    #[cfg(desktop_locators)]
+    Locator {
         name: "stay after forward",
         families: DESKTOP,
         run: |ix| forward::stay_after_forward(ix).map(|patch| format!("{patch:x?}")),
+    },
+    #[cfg(desktop_locators)]
+    Locator {
+        name: "account limit",
+        families: DESKTOP,
+        run: |ix| {
+            more_accounts::limits(ix).map(|all| {
+                all.iter()
+                    .map(|l| format!("{:#x}", l.site))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+        },
     },
     #[cfg(desktop_locators)]
     Locator {
@@ -957,6 +1030,12 @@ pub const LOCATORS: &[Locator] = &[
     },
     #[cfg(desktop_locators)]
     Locator {
+        name: "voice gateway text",
+        families: DESKTOP,
+        run: |ix| voice_gateway::text_decoder(ix).map(|found| format!("{found:#x}")),
+    },
+    #[cfg(desktop_locators)]
+    Locator {
         name: "self mute",
         families: DESKTOP,
         run: |ix| self_mute::self_mute(ix).map(|found| format!("{found:x?}")),
@@ -1023,6 +1102,19 @@ pub const LOCATORS: &[Locator] = &[
         run: |ix| menu::user_menu_builder(ix).map(|at| format!("{at:#010x}")),
     },
     Locator {
+        name: "keybind key",
+        families: DESKTOP,
+        run: |ix| {
+            if ix.image.format == crate::image::Format::Pe {
+                let at = global_key::global_key(ix)?;
+                entry_hookable(ix, at)?;
+                Ok(format!("{at:#x}"))
+            } else {
+                Ok("not a Windows build".to_owned())
+            }
+        },
+    },
+    Locator {
         name: "voice join",
         families: DESKTOP,
         run: |ix| {
@@ -1036,6 +1128,14 @@ pub const LOCATORS: &[Locator] = &[
                 joins.join(", "),
                 found.channel_arg
             ))
+        },
+    },
+    Locator {
+        name: "voice switch confirm",
+        families: DESKTOP,
+        run: |ix| match voice_switch::switch_confirm(ix)? {
+            voice_switch::SwitchConfirm::Check(check) => hookable(ix, check),
+            before => Ok(format!("{before:?}")),
         },
     },
     Locator {
@@ -1249,13 +1349,24 @@ pub const LOCATORS: &[Locator] = &[
         name: "settings visibility",
         families: DESKTOP,
         run: |ix| {
-            settings::settings_visibility(ix).map(|guards| {
+            let guards = settings::settings_visibility(ix).map(|guards| {
                 guards
                     .iter()
                     .map(|guard| format!("{:#x} (imm8 {:#x})", guard.cmp, guard.imm8()))
                     .collect::<Vec<_>>()
                     .join(", ")
-            })
+            });
+            if guards.is_ok() || !matches!(ix.isa, Isa::Aarch64) {
+                return guards;
+            }
+            let rule = settings_visible::page_rule(ix)?;
+            let page = settings::settings_section(ix)
+                .and_then(|section| settings::settings_carrier(ix, &section))
+                .map_or_else(
+                    |_| String::new(),
+                    |page| format!(", page {page} {}", rule.shows(page)),
+                );
+            Ok(format!("{:#x} (no range to lower{page})", rule.func))
         },
     },
     #[cfg(desktop_locators)]
@@ -1627,12 +1738,17 @@ pub const LOCATORS: &[Locator] = &[
         run: |ix| {
             let folders = server_row::folders(ix)?;
             let width = server_row::rail_width(ix)?;
+            let area = match server_row::folder_area(ix) {
+                Ok(area) => hookable(ix, area)?,
+                Err(div) => server_row::nodes(ix)
+                    .map(|nodes| format!("{nodes:x?}"))
+                    .map_err(|node| format!("{div}; as nodes: {node}"))?,
+            };
             Ok(format!(
-                "list width {} ({} calls beside the list), box {}, folder area {}, transition {}, open folders at self+{:#x}",
+                "list width {} ({} calls beside the list), box {}, folder area {area}, transition {}, open folders at self+{:#x}",
                 hookable(ix, width.func)?,
                 width.beside.len(),
                 hookable(ix, width.boxed)?,
-                hookable(ix, server_row::folder_area(ix)?)?,
                 hookable(ix, server_row::folder_transition(ix)?)?,
                 folders.open
             ))
@@ -1660,12 +1776,17 @@ pub const LOCATORS: &[Locator] = &[
         run: |ix| {
             let found = server_row::tooltips(ix)?
                 .into_iter()
-                .map(|t| {
-                    Ok(format!(
+                .map(|t| match t.field {
+                    None => Ok(format!(
                         "{} (side at arg {})",
                         hookable(ix, t.entry)?,
                         t.placement
-                    ))
+                    )),
+                    // A call of the tooltip's builder, redirected rather than hooked.
+                    Some(field) => Ok(format!(
+                        "call {:#x} (side at arg {} +{field:#x})",
+                        t.entry, t.placement
+                    )),
                 })
                 .collect::<Found<Vec<_>>>()?;
             Ok(found.join(", "))
@@ -1748,6 +1869,28 @@ pub const LOCATORS: &[Locator] = &[
                 found.button_size,
                 found.toolbar_size,
                 found.on_click
+            ))
+        },
+    },
+    #[cfg(desktop_locators)]
+    Locator {
+        name: "message update parse",
+        families: DESKTOP,
+        run: |ix| {
+            if ix.isa == crate::index::Isa::Aarch64 {
+                return Ok("arm64 not supported yet".to_owned());
+            }
+            let registry = ix.registry()?;
+            let id = registry
+                .id("MESSAGE_UPDATE")
+                .ok_or("the registry has no MESSAGE_UPDATE")?;
+            let found = message::update_parse(ix, registry.entry(id).handler)?;
+            Ok(format!(
+                "{} (id +{:#x}, channel +{:#x}, edited +{:#x})",
+                hookable(ix, found.func)?,
+                found.fields.id,
+                found.fields.channel_id,
+                found.fields.edited
             ))
         },
     },
@@ -2001,6 +2144,13 @@ fn hands_on_to_platform(ix: &Index<'_>, func: &Func<'_>) -> bool {
                 offset: 8,
                 size: 8,
             } if set & 1 << base != 0 => Some(reg),
+            // arm64 loads the `Arc`'s data and vtable words together: `ldp x8, x9, [x0]`.
+            Op::LoadPair {
+                regs: [_, reg],
+                base,
+                offset: 0,
+                size: 8,
+            } if set & 1 << base != 0 => Some(reg),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -2012,9 +2162,25 @@ fn hands_on_to_platform(ix: &Index<'_>, func: &Func<'_>) -> bool {
                     offset: FIRST_METHOD,
                     size: 8,
                     ..
+                }
+                | Op::LoadPair {
+                    base,
+                    offset: FIRST_METHOD,
+                    size: 8,
+                    ..
                 },
                 _,
             ) => Some(base),
+            // `ldp x10, x9, [x9, #0x10]`: the method is the second word.
+            (
+                Op::LoadPair {
+                    base,
+                    offset,
+                    size: 8,
+                    ..
+                },
+                _,
+            ) if offset + 8 == FIRST_METHOD => Some(base),
             (Op::Other, Native::X86(_)) if flow::calls(step) => x86_memory(ix, step)
                 .and_then(|(base, offset, _)| (offset == FIRST_METHOD).then_some(base)),
             _ => None,
@@ -3561,8 +3727,26 @@ pub fn entry_moved(image: &Image<'_>, func: usize) -> Found<usize> {
 /// Detours forward this many, as builds add arguments silently.
 #[must_use]
 pub fn stack_arity(ix: &Index<'_>, func: &Func<'_>) -> Option<usize> {
+    stack_arity_of(ix, &framed_steps(func))
+}
+
+/// [`stack_arity`] without what stands behind the last return on arm64: the cleanup after a panic,
+/// which finds the frame still there, while the walk takes `sp` for what it was at the return and
+/// the frame's own slots for arguments.
+#[cfg(desktop_locators)]
+pub(crate) fn stack_arity_to_return(ix: &Index<'_>, func: &Func<'_>) -> Option<usize> {
+    let mut steps = framed_steps(func);
+    if ix.isa == crate::index::Isa::Aarch64
+        && let Some(last) = steps.iter().rposition(|step| step.op == Op::Ret)
+    {
+        steps.truncate(last + 1);
+    }
+    stack_arity_of(ix, &steps)
+}
+
+fn stack_arity_of(ix: &Index<'_>, steps: &[crate::index::Step]) -> Option<usize> {
     let mut highest = None::<usize>;
-    crate::index::flow::walk(ix.isa, &framed_steps(func), |_, step, vals| {
+    crate::index::flow::walk(ix.isa, steps, |_, step, vals| {
         let (base, first, last) = match step.op {
             Op::Load { base, offset, .. } => (base, offset, offset),
             Op::LoadPair {
@@ -3593,6 +3777,114 @@ pub(crate) fn passes_on(ix: &Index<'_>, func: &Func<'_>) -> Found<()> {
         )),
         _ => Ok(()),
     }
+}
+
+/// `steps` with arm64's compare of a value just loaded read as x86's compare in memory: the `cmp`
+/// (or `cmn`) of a register one of the [`FOLD_REACH`] steps before loaded becomes
+/// `Op::CmpMem` of where it was loaded from, and a `cbz`/`cbnz` of one gets a `CmpMem` with 0 put
+/// in front of it, at its address. Nothing changes on x86.
+#[cfg(desktop_locators)]
+pub(crate) fn fold_compares(steps: Vec<Step>) -> Vec<Step> {
+    const FOLD_REACH: usize = 3;
+    let mut out: Vec<Step> = Vec::with_capacity(steps.len());
+    for (at, step) in steps.iter().enumerate() {
+        let tested = match (step.op, step.native) {
+            (_, Native::Arm64(Insn::Cbz { rt, .. })) => Some((rt, 0, false)),
+            (Op::Cmp { reg, value }, Native::Arm64(_)) => Some((reg, value, true)),
+            _ => None,
+        };
+        let loaded = tested.and_then(|(reg, value, replace)| {
+            for prev in steps[at.saturating_sub(FOLD_REACH)..at].iter().rev() {
+                let from = match prev.op {
+                    Op::Load {
+                        reg: into,
+                        base,
+                        offset,
+                        size,
+                    } if into == reg => Some((base, offset, size)),
+                    Op::LoadPair {
+                        regs,
+                        base,
+                        offset,
+                        size,
+                    } if regs.contains(&reg) => Some((
+                        base,
+                        offset + if regs[0] == reg { 0 } else { isize::from(size) },
+                        size,
+                    )),
+                    _ => None,
+                };
+                if from.is_some() {
+                    return from.map(|(base, offset, size)| (base, offset, size, value, replace));
+                }
+                if prev.writes & 1 << reg != 0 {
+                    return None;
+                }
+            }
+            None
+        });
+        match loaded {
+            Some((base, offset, size, value, true)) => out.push(Step {
+                op: Op::CmpMem {
+                    base,
+                    offset,
+                    size,
+                    value,
+                },
+                ..*step
+            }),
+            Some((base, offset, size, value, false)) => {
+                out.push(Step {
+                    op: Op::CmpMem {
+                        base,
+                        offset,
+                        size,
+                        value,
+                    },
+                    writes: 0,
+                    writeback: None,
+                    ..*step
+                });
+                out.push(*step);
+            }
+            None => out.push(*step),
+        }
+    }
+    out
+}
+
+/// The constants `steps` store, as `(value, size, base, offset)`: x86's `mov [base + offset], imm`,
+/// and arm64's store of a register a `mov`/`movk` just set, which nothing changed since.
+#[cfg(desktop_locators)]
+pub(crate) fn imm_stores(steps: &[Step]) -> Vec<(u64, u8, crate::index::Reg, isize)> {
+    let mut held = [None::<u64>; 32];
+    let mut stores = Vec::new();
+    for step in steps {
+        if let Op::Store {
+            value,
+            base,
+            offset,
+            size,
+        } = step.op
+        {
+            let value = match value {
+                crate::index::Value::Imm(v) => Some(v),
+                crate::index::Value::Reg(r) => held.get(usize::from(r)).copied().flatten(),
+            };
+            stores.extend(value.map(|v| (v, size, base, offset)));
+        }
+        for (r, slot) in held.iter_mut().enumerate() {
+            if step.writes & 1 << r != 0 {
+                *slot = None;
+            }
+        }
+        if let Op::Imm { reg, value } = step.op
+            && let Some(slot) = held.get_mut(usize::from(reg))
+        {
+            *slot = Some(value);
+        }
+    }
+    stores
 }
 
 /// [`stack_arity`] with the x86 floats on the stack counted in.
@@ -3813,6 +4105,47 @@ mod tests {
     use iced_x86::Register;
 
     use super::Frame;
+
+    #[test]
+    fn arm64_loads_and_compares_read_as_compares_in_memory() {
+        use crate::index::{
+            Op,
+            test_image::{BASE, arm64},
+        };
+        // `ldr x8, [x0, #0x10]`, `cmn x8, #1`, `ldrb w9, [x0, #0x18]`, `cbz w9, +8`,
+        // `mov w8, #8`, `str x8, [x1, #8]`.
+        let words = [
+            0xF940_0808,
+            0xB100_051F,
+            0x3940_6009,
+            0x3400_0049,
+            0x5280_0108,
+            0xF900_0428,
+        ];
+        let steps = arm64(&words, |ix| ix.func(BASE).map(|f| f.steps()).unwrap());
+        let folded = super::fold_compares(steps.clone());
+        assert_eq!(folded.len(), steps.len() + 1);
+        assert_eq!(
+            folded[1].op,
+            Op::CmpMem {
+                base: 0,
+                offset: 0x10,
+                size: 8,
+                value: u64::MAX
+            }
+        );
+        assert_eq!(
+            folded[3].op,
+            Op::CmpMem {
+                base: 0,
+                offset: 0x18,
+                size: 1,
+                value: 0
+            }
+        );
+        assert_eq!(folded[4].op, steps[3].op, "the branch stays");
+        assert_eq!(super::imm_stores(&steps), vec![(8, 8, 1, 8)]);
+    }
 
     #[test]
     fn the_busiest_is_no_one_when_two_are() {

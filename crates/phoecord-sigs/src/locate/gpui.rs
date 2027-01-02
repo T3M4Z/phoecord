@@ -73,8 +73,11 @@ pub fn hover_style(
     gpui: &Gpui,
     layout: &crate::locate::gpui_layout::GpuiLayout,
 ) -> Found<HoverStyle> {
+    if ix.isa == Isa::Aarch64 {
+        return arm64_hover_style(ix, gpui, layout);
+    }
     if !matches!(ix.isa, Isa::X86_64 { .. }) {
-        return Err("hover style needs x86-64 code".to_owned());
+        return Err("hover style needs x86-64 or arm64 code".to_owned());
     }
     let arg0 = ix.isa.arg(0).ok_or("no first argument register")?;
     let div = isize::try_from(layout.div.interactivity).map_err(|err| err.to_string())?;
@@ -133,6 +136,29 @@ pub fn hover_style(
         slot: *slot,
         default: boxed_init(ix, init, layout.style.bytes).ok(),
     })
+}
+
+/// [`hover_style`] on arm64 (macOS): the hover box as the element styles find it, from the base
+/// box `Div::style_mut` loads and `Interactivity::paint`'s test of the cursor right after the hover
+/// box's. The style initializer is read as on x86-64 where it has that shape; a miss leaves it out.
+fn arm64_hover_style(
+    ix: &Index<'_>,
+    gpui: &Gpui,
+    layout: &crate::locate::gpui_layout::GpuiLayout,
+) -> Found<HoverStyle> {
+    use crate::locate::elements::{hover_slot, style_box};
+    let style = style_box(ix, gpui.div_style_mut, layout.div.interactivity)?;
+    let slot = hover_slot(ix, style, layout.style.mouse_cursor)?;
+    if slot == style || slot + 8 > layout.div.interactivity_size {
+        return Err(format!(
+            "hover style box {slot:#x} beside the base {style:#x} in an Interactivity of {:#x}",
+            layout.div.interactivity_size
+        ));
+    }
+    let default = boxed_init(ix, gpui.div_new, layout.div.interactivity_size)
+        .and_then(|init| boxed_init(ix, init, layout.style.bytes))
+        .ok();
+    Ok(HoverStyle { slot, default })
 }
 
 fn hover_cursor_test(ix: &Index<'_>, steps: &[Step], style: isize, cursor: isize) -> Option<usize> {
@@ -362,35 +388,72 @@ fn located_runs(ix: &Index<'_>, page: &Func<'_>) -> HashMap<[usize; 3], Vec<usiz
 ///   `Interactivity` that `div_new` boxes.
 /// - The feedback form's "Attach logs" row (`send-feedback-attach-logs`) is a `Switch` with a
 ///   label, a description and a handler, set in that order.
+///
+/// Canary 2.0.102293 builds the voice settings out of nodes too; the feedback form itself still
+/// opens its columns with the same run, so the same read runs on it.
 fn gpui_from_forms(ix: &Index<'_>) -> Found<Gpui> {
+    gpui_from_page(ix, b"app-voice-auto-vad").or_else(|voice| {
+        gpui_from_page(ix, b"send-feedback-attach-logs")
+            .map_err(|form| format!("{voice}; the feedback form: {form}"))
+    })
+}
+
+/// [`gpui_from_forms`] on the page that loads `page`'s literal.
+fn gpui_from_page(ix: &Index<'_>, page: &[u8]) -> Found<Gpui> {
     const STYLE_MUT: usize = 0x80;
-    let (voice, ..) = anchored(ix, b"app-voice-auto-vad")?;
+    let (voice, ..) = anchored(ix, page)?;
     let mut runs = located_runs(ix, &voice)
         .into_iter()
         .filter(|(run, _)| !run.iter().any(|&callee| ix.is_block_copy(callee)))
+        // The macOS feedback form of Canary 2.0.102295 makes another run with a `Location` as
+        // often as its flex columns; only `div_new` boxes an `Interactivity`.
+        .filter(|(run, _)| {
+            ix.isa != Isa::Aarch64 || super::gpui_layout::boxed_interactivity(ix, run[0]).is_ok()
+        })
         .map(|(run, callers)| (callers.len(), run, callers[0]))
         .collect::<Vec<_>>();
     runs.sort_unstable_by(|a, b| b.cmp(a));
     let (caller_loc, [div_new, div_flex, div_flex_col]) = match runs[..] {
         [(top, run, caller), (next, ..), ..] if top > 1 && top > next => (caller, run),
         [(top, run, caller)] if top > 1 => (caller, run),
-        _ => return Err("the voice page has no flex column it makes most".to_owned()),
+        _ => return Err("the page has no flex column it makes most".to_owned()),
     };
     let mut callees = voice.calls();
     callees.sort_unstable();
     callees.dedup();
-    let mut children = callees
-        .iter()
-        .filter_map(|&callee| {
-            let (into_any, push) = child_adder(ix, callee)?;
-            Some((ix.call_sites(callee).len(), callee, into_any, push))
-        })
-        .collect::<Vec<_>>();
+    let adders = |candidates: &mut dyn Iterator<Item = usize>| {
+        candidates
+            .filter_map(|callee| {
+                let (into_any, push) = child_adder(ix, callee)?;
+                Some((ix.call_sites(callee).len(), callee, into_any, push))
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut children = adders(&mut callees.iter().copied());
+    if children.is_empty() {
+        // The feedback form of Canary 2.0.102293 adds its `Div`s inline: `into_any_element`, a
+        // jump to the one `Div::child` holds, then the push. The adders are that one's callers.
+        let mut owners = callees
+            .iter()
+            .filter_map(|&callee| match ix.func(callee).ok()?.steps()[..] {
+                [step, ..] => match step.op {
+                    Op::Jump(inner) => Some(inner),
+                    _ => None,
+                },
+                [] => None,
+            })
+            .flat_map(|inner| ix.call_sites(inner))
+            .filter_map(|site| ix.function(site).map(|func| func.start))
+            .collect::<Vec<_>>();
+        owners.sort_unstable();
+        owners.dedup();
+        children = adders(&mut owners.into_iter());
+    }
     children.sort_unstable_by(|a, b| b.cmp(a));
     let (div_child_div, inner, push) = match children[..] {
         [(top, child, into_any, push), (next, ..), ..] if top > next => (child, into_any, push),
         [(_, child, into_any, push)] => (child, into_any, push),
-        _ => return Err("the voice page adds no Div to a Div".to_owned()),
+        _ => return Err("the page adds no Div to a Div".to_owned()),
     };
     let div_into_any = callees
         .iter()
@@ -417,7 +480,7 @@ fn gpui_from_forms(ix: &Index<'_>) -> Found<Gpui> {
         .collect::<Vec<_>>();
     opens.sort_unstable();
     opens.dedup();
-    let div_style_mut = crate::one("the voice page's style_mut", &opens)?;
+    let div_style_mut = crate::one("the page's style_mut", &opens)?;
 
     let row = switch_row(ix, b"send-feedback-attach-logs")?;
     Ok(Gpui {
@@ -465,7 +528,29 @@ fn child_adder(ix: &Index<'_>, callee: usize) -> Option<(usize, usize)> {
         .into_iter()
         .map(|(at, len)| at + len)
         .max()?;
-    (moved > PARENT && push_of(ix, &func) == Some(push)).then_some((into_any, push))
+    // A parent larger than a `Div` is another element (the feedback form of Canary 2.0.102293 adds
+    // to a 0x410-byte one more often than to a `Div`).
+    let push = push_stub(ix, push).unwrap_or(push);
+    (moved > PARENT && moved <= crate::layout::DIV_CAP && push_of(ix, &func) == Some(push))
+        .then_some((into_any, push))
+}
+
+/// The push an arm64 `Div::child` reaches through a stub that adds the children's offset to the
+/// parent, `add x0, x0, #children; b push` (macOS Canary 2.0.102295).
+fn push_stub(ix: &Index<'_>, stub: usize) -> Option<usize> {
+    let arg0 = ix.isa.arg(0)?;
+    match ix.outlined(stub, 12)?[..] {
+        [
+            Step {
+                op: Op::Offset { reg, base, offset },
+                ..
+            },
+            Step {
+                op: Op::Jump(push), ..
+            },
+        ] if reg == arg0 && base == arg0 && offset > 0 => Some(push),
+        _ => None,
+    }
 }
 
 /// The function `child` hands a field of its parent to, the children `SmallVec`'s push.
@@ -474,6 +559,9 @@ fn push_of(ix: &Index<'_>, child: &Func<'_>) -> Option<usize> {
     let steps = child.steps();
     let frame = super::message::frame(ix, &steps);
     child.calls_at().into_iter().find_map(|(site, callee)| {
+        if let Some(push) = push_stub(ix, callee) {
+            return Some(push);
+        }
         let set = steps
             .iter()
             .take_while(|step| step.at < site)
@@ -1479,23 +1567,38 @@ fn entry_arg(isa: Isa, expr: Expr) -> Option<usize> {
 
 /// The DM renderer first consults the theme through the App at the start of
 /// its Context. The same accessor independently identifies direct App refs.
+///
+/// Where the row gives a UI node back (Canary 2.0.102293 on) it has no return slot and takes
+/// `&mut App` itself as its fourth argument, which it hands the accessor as it is.
 pub(super) fn context_app_accessor(ix: &Index<'_>, row: &Func<'_>) -> Option<usize> {
     let context = match ix.isa {
         Isa::X86_64 { win64: true } => Expr::Stack(0x28).field(0, 8),
         isa => Expr::Arg(isa.slot_arg(3)?),
     };
     let receiver = ix.isa.arg(0)?;
-    let app = context.field(0, 8);
+    let direct = ix.isa.arg(3).map(Expr::Arg);
     let steps = row.flat_steps();
-    let mut found = None;
-    trace(ix, &steps[..steps.len().min(64)], |step, regs| {
-        if let Op::Call(callee) = step.op
-            && regs.get(receiver) == app
-        {
-            found.get_or_insert(callee);
-        }
-    });
-    found
+    let first_call_on = |app: Expr| {
+        let mut found = None;
+        trace(ix, &steps[..steps.len().min(64)], |step, regs| {
+            if let Op::Call(callee) = step.op
+                && regs.get(receiver) == app
+            {
+                found.get_or_insert(callee);
+            }
+        });
+        found
+    };
+    first_call_on(context.field(0, 8))
+        .or_else(|| {
+            // macOS Canary 2.0.102295's DM row renders as `(self, window, app)`: the app comes in
+            // its third argument, not through a context.
+            (ix.isa == Isa::Aarch64)
+                .then(|| first_call_on(Expr::Arg(ix.isa.slot_arg(2)?)))
+                .flatten()
+        })
+        // Windows and Linux Canary 2.0.102293: the row takes `&mut App` itself as its 4th argument.
+        .or_else(|| direct.and_then(first_call_on))
 }
 
 /// Finds the spill of an incoming register at the call site, relative to

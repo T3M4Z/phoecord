@@ -33,14 +33,17 @@ pub const BODY_SIZE: usize = 0x38;
 pub const STRING_SIZE: usize = 0x18;
 /// The size of `poll`'s result while it carries the body in a `Vec`.
 pub const BUFFERED_RESULT_SIZE: usize = 0x80;
-/// The size of `poll`'s result once it carries the body as a stream, on
-/// build 2233.
-pub const STREAMED_RESULT_SIZE: usize = 0x1C8;
 /// Where a streamed result keeps its body's kind, then the boxed
-/// `dyn Stream`.
-pub const STREAMED_BODY: usize = 0x178;
-/// Where a streamed result keeps the response's `http::HeaderMap`.
-pub const STREAMED_HEADERS: usize = STREAMED_BODY - HEADER_MAP_SIZE;
+/// `dyn Stream`: since build 2233, and 8 bytes on since Canary 2.0.102272.
+const STREAMED_BODIES: [usize; 2] = [0x178, 0x180];
+/// How far a streamed result goes on from its body's kind.
+const STREAMED_TAIL: usize = 0x50;
+
+/// Where a streamed result with its body at `body` keeps the response's
+/// `http::HeaderMap`.
+const fn streamed_headers(body: usize) -> usize {
+    body - HEADER_MAP_SIZE
+}
 
 /// Where `send`'s request keeps the fields the runtime reads, after the
 /// `http::HeaderMap` it starts with. Builds move them as fields are added.
@@ -114,7 +117,7 @@ impl RequestExtras {
 pub enum ResponseLayout {
     /// The whole body in a `Vec`, in a [`BUFFERED_RESULT_SIZE`] result.
     Buffered,
-    /// The body as a stream at [`STREAMED_BODY`], read after `poll` returns.
+    /// The body as a stream, 0x48 bytes before the status, read after `poll` returns.
     Streamed {
         /// The `u16` status.
         status: usize,
@@ -815,8 +818,8 @@ fn request_layout(ix: &Index<'_>, steps: &[Step]) -> Found<RequestLayout> {
 }
 
 /// How `poll` returns its response, from the stores through its result slot:
-/// a streamed result stores its body's kind, data and `dyn Stream` vtable at
-/// [`STREAMED_BODY`], then the status past them.
+/// a streamed result stores its body's kind, data and `dyn Stream` vtable at one of
+/// [`STREAMED_BODIES`], then the status past them.
 fn response_layout(ix: &Index<'_>, steps: Vec<Step>) -> Found<ResponseLayout> {
     let Some(slot) = ix.isa.slot() else {
         return Err("no result slot register".to_owned());
@@ -848,24 +851,27 @@ fn response_layout(ix: &Index<'_>, steps: Vec<Step>) -> Found<ResponseLayout> {
             .find(|&&(to, len, _)| usize::try_from(to) == Ok(at) && len == 8)
             .map(|&(_, _, value)| value)
     };
-    let body = word_at(STREAMED_BODY).is_some()
-        && word_at(STREAMED_BODY + 8).is_some()
-        && matches!(word_at(STREAMED_BODY + 16), Some(Val::Addr(vtable)) if stream_vtable(ix.image, vtable));
+    let body = STREAMED_BODIES.into_iter().find(|&at| {
+        word_at(at).is_some()
+            && word_at(at + 8).is_some()
+            && matches!(word_at(at + 16), Some(Val::Addr(vtable)) if stream_vtable(ix.image, vtable))
+    });
+    let past = body.unwrap_or(STREAMED_BODIES[0]);
     let mut statuses = writes
         .iter()
         .filter(|&&(_, len, _)| len == 2)
         .filter_map(|&(at, ..)| usize::try_from(at).ok())
-        .filter(|&at| at >= STREAMED_BODY + 0x28)
+        .filter(|&at| at >= past + 0x28)
         .collect::<Vec<_>>();
     statuses.sort_unstable();
     statuses.dedup();
     match statuses[..] {
-        [status] if body && size <= STREAMED_RESULT_SIZE && status.is_multiple_of(2) => {
+        [status] if body.is_some() && size <= past + STREAMED_TAIL && status.is_multiple_of(2) => {
             Ok(ResponseLayout::Streamed { status })
         }
         _ => Err(format!(
-            "poll writes {size:#x} bytes of its result (stream body {body}, statuses \
-             {statuses:#x?})"
+            "poll writes {size:#x} bytes of its result (stream body {body:x?}, statuses \
+             {statuses:x?})"
         )),
     }
 }
@@ -1521,8 +1527,8 @@ const RESPONSE_SOURCE: &str = "net-seam/src/response.rs";
 /// `drop_in_place` of the streamed response `poll` hands back.
 ///
 /// The glue hands only fields of its argument to calls, each to a drop of its own: the headers at
-/// [`STREAMED_HEADERS`] first (the timings and status before them need none) and the body at
-/// [`STREAMED_BODY`] to a body drop `net-seam`'s response module calls. Every codegen unit has its
+/// [`streamed_headers`] first (the timings and status before them need none) and the body at one of
+/// [`STREAMED_BODIES`] to a body drop `net-seam`'s response module calls. Every codegen unit has its
 /// own copy, so every match must drop the same fields.
 pub fn response_drop(ix: &Index<'_>) -> Found<usize> {
     let arg = ix.isa.arg(0).ok_or("no argument register")?;
@@ -1552,8 +1558,10 @@ pub fn response_drop(ix: &Index<'_>) -> Found<usize> {
             targets.sort_unstable();
             targets.dedup();
             // Each owning field is of its own type.
-            if calls.first().map(|&(offset, _)| offset) == Some(STREAMED_HEADERS)
-                && calls.contains(&(STREAMED_BODY, body))
+            let first = calls.first().map(|&(offset, _)| offset);
+            if STREAMED_BODIES
+                .iter()
+                .any(|&at| first == Some(streamed_headers(at)) && calls.contains(&(at, body)))
                 && targets.len() == calls.len()
             {
                 found.push((
@@ -1626,7 +1634,7 @@ fn drops_response(ix: &Index<'_>, glue: &Func<'_>, arg: Reg) -> Option<Vec<(usiz
             continue;
         };
         match usize::try_from(offset) {
-            Ok(offset) if offset < STREAMED_RESULT_SIZE => {
+            Ok(offset) if offset < STREAMED_BODIES[1] + STREAMED_TAIL => {
                 if !offsets.iter().any(|(at, _)| *at == offset) {
                     offsets.push((offset, target));
                 }
@@ -1635,7 +1643,10 @@ fn drops_response(ix: &Index<'_>, glue: &Func<'_>, arg: Reg) -> Option<Vec<(usiz
         }
     }
     let has = |field: usize| offsets.iter().any(|(at, _)| *at == field);
-    (offsets.len() >= 3 && has(STREAMED_HEADERS) && has(STREAMED_BODY)).then_some(offsets)
+    let streamed = STREAMED_BODIES
+        .iter()
+        .any(|&body| has(streamed_headers(body)) && has(body));
+    (offsets.len() >= 3 && streamed).then_some(offsets)
 }
 
 #[cfg(test)]

@@ -5,3 +5,4 @@ preview-message-close = Закрыть
 preview-message-empty = Сначала наберите сообщение для предпросмотра.
 preview-message-no-channel = Сначала откройте канал или начните в нём печатать, чтобы было ясно, где показать предпросмотр.
 preview-message-no-window = Эта сборка не может открыть окно предпросмотра.
+setting-preview-message-key = Ctrl+Shift+Enter в поле сообщения показывает предпросмотр вместо новой строки (Windows, нужен перезапуск)

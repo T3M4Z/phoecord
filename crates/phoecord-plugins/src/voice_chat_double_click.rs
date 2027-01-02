@@ -103,4 +103,43 @@ mod tests {
             name: "MESSAGE_CREATE"
         }));
     }
+
+    /// The loader lets a click on the channel you are connected to through at once: this is where
+    /// that channel comes from. One test only, as the note is shared by the process.
+    #[test]
+    fn your_own_voice_states_give_the_channel_you_are_in() {
+        use crate::testutil::{Cfg, j};
+        let p = VoiceChatDoubleClick::new();
+        let mut h = Cfg {
+            me: Some(77),
+            ..Cfg::default()
+        };
+        let mut send = |name: &str, d: &str| {
+            let mut payload = j(&format!(r#"{{"op":0,"t":"{name}","d":{d}}}"#));
+            let verdict = p.on_event(
+                &mut h,
+                Event::Dispatch {
+                    name,
+                    payload: &mut payload,
+                    extra: &mut Vec::new(),
+                },
+            );
+            assert_eq!(verdict, Verdict::Pass, "traffic is never changed");
+        };
+        send(
+            "READY",
+            r#"{"session_id":"s1","user":{"id":"77"},"guilds":[]}"#,
+        );
+        assert_eq!(own_channel(), None);
+        send(
+            "VOICE_STATE_UPDATE",
+            r#"{"user_id":"77","session_id":"s1","guild_id":"1","channel_id":"42"}"#,
+        );
+        assert_eq!(own_channel(), Some(42));
+        send(
+            "VOICE_STATE_UPDATE",
+            r#"{"user_id":"77","session_id":"s1","guild_id":"1","channel_id":null}"#,
+        );
+        assert_eq!(own_channel(), None);
+    }
 }

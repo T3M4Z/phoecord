@@ -5,12 +5,17 @@
 //! never activated, and left out of screen capture (`WDA_EXCLUDEFROMCAPTURE`, Windows 10 2004
 //! and later). About 60 times a second, while the left button is held, it is centred on the
 //! cursor and shows the screen under it enlarged ([`blit`]), round or square, sharp or smoothed.
+//! Where the viewer's original picture is had ([`crate::lens_source`]), the lens draws the part of
+//! it under the cursor over that, at the picture's own resolution; past the picture's edges, or
+//! without it, the screen shows.
 //!
 //! The viewer's render hook ([`crate::hooks::image_zoom`]) arms it with [`show`] for one press of
 //! the left button; the lens hides itself and forgets that press when the button is let go, so a
 //! later press elsewhere in the client shows nothing. Its timer runs only while it shows: hiding
 //! stops it and the next [`show`] starts it again. Where capture cannot be excluded the lens
 //! would show itself, so it is not shown at all (one log line).
+//!
+//! On macOS the panel and the pictures are `macos::lens`'s.
 
 use std::sync::Mutex;
 
@@ -24,6 +29,16 @@ pub struct Spec {
     pub square: bool,
     /// Sharp pixels (`nearestNeighbour`) instead of smoothing.
     pub nearest: bool,
+    /// The client's window the press is in (an `HWND`) and its DPI, to find the cursor in it.
+    pub window: isize,
+    pub dpi: u32,
+}
+
+/// The left button held in a window of the calling thread: that window and its DPI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub window: isize,
+    pub dpi: u32,
 }
 
 /// A rectangle on the screen, physical px.
@@ -71,6 +86,21 @@ pub fn show(spec: Spec) {
         win::start_once();
         win::wake();
     }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    crate::macos::lens::wake();
+}
+
+/// macOS: whether the lens can show in this process.
+#[cfg(target_os = "macos")]
+pub fn ready() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        crate::macos::lens::ready()
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        false
+    }
 }
 
 /// Hides the lens and forgets the press.
@@ -80,8 +110,12 @@ pub fn hide() {
 
 /// What the lens shows at a tick, with the left button `down` or not. Letting go forgets the
 /// press here, under the same lock, so a press armed after this look is never forgotten by it.
-#[cfg(any(test, all(windows, target_arch = "x86_64")))]
-fn at_tick(down: bool) -> Option<Spec> {
+#[cfg(any(
+    test,
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+pub(crate) fn at_tick(down: bool) -> Option<Spec> {
     let mut armed = ARMED.lock().unwrap_or_else(|e| e.into_inner());
     if !down {
         *armed = None;
@@ -123,13 +157,22 @@ fn clicking_button(swapped: bool) -> u16 {
 }
 
 /// Whether the left button is held down in a window of the calling thread that has the focus
-/// (the client's, when called from its render), and that window's DPI.
-pub fn left_held_here() -> Option<u32> {
+/// (the client's, when called from its render): that window and its DPI. On macOS a lens counts in
+/// points, which are the logical px already: 96. There a press is held only where the lens can
+/// show, and the lens keeps the window itself (`macos::lens`).
+pub fn left_held_here() -> Option<Held> {
     #[cfg(all(windows, target_arch = "x86_64"))]
     {
         win::left_held_here()
     }
-    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        crate::macos::lens::held().then_some(Held { window: 0, dpi: 96 })
+    }
+    #[cfg(not(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )))]
     {
         None
     }
@@ -142,8 +185,10 @@ mod win {
     use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
-        COLORONCOLOR, CreateEllipticRgn, CreateRectRgn, GetDC, HALFTONE, ReleaseDC, SRCCOPY,
-        SetBrushOrgEx, SetStretchBltMode, SetWindowRgn, StretchBlt,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, COLORONCOLOR, ClientToScreen, CreateCompatibleDC,
+        CreateDIBSection, CreateEllipticRgn, CreateRectRgn, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+        GetDC, HALFTONE, HBITMAP, HDC, HGDIOBJ, ReleaseDC, SRCCOPY, SelectObject, SetBrushOrgEx,
+        SetStretchBltMode, SetWindowRgn, StretchBlt,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
@@ -182,7 +227,7 @@ mod win {
         (unsafe { GetAsyncKeyState(i32::from(button)) } as u16 & 0x8000) != 0
     }
 
-    pub fn left_held_here() -> Option<u32> {
+    pub fn left_held_here() -> Option<super::Held> {
         if !left_down() {
             return None;
         }
@@ -194,7 +239,10 @@ mod win {
             {
                 return None;
             }
-            Some(GetDpiForWindow(front))
+            Some(super::Held {
+                window: front as isize,
+                dpi: GetDpiForWindow(front),
+            })
         }
     }
 
@@ -205,6 +253,79 @@ mod win {
         shape: Option<(i32, bool)>,
         visible: bool,
         ticking: Ticking,
+        /// The original picture's copy the lens draws from, once made.
+        copy: Option<PictureCopy>,
+    }
+
+    /// A picture in a memory DC of the lens's thread: [`crate::lens_source::Picture::id`], the DC
+    /// and the bitmap selected into it, and the one it replaced.
+    struct PictureCopy {
+        id: u64,
+        dc: HDC,
+        bitmap: HBITMAP,
+        old: HGDIOBJ,
+    }
+
+    impl Drop for PictureCopy {
+        fn drop(&mut self) {
+            // SAFETY: this thread's DC and bitmap, made by `copy_of`.
+            unsafe {
+                SelectObject(self.dc, self.old);
+                DeleteObject(self.bitmap);
+                DeleteDC(self.dc);
+            }
+        }
+    }
+
+    /// The picture's copy in a memory DC: the DIB the system makes is filled with its rows.
+    fn copy_of(picture: &crate::lens_source::Picture) -> Option<PictureCopy> {
+        let width = i32::try_from(picture.width).ok()?;
+        let height = i32::try_from(picture.height).ok()?;
+        let bytes = picture.bgra.len();
+        if bytes != (picture.width as usize) * (picture.height as usize) * 4 {
+            return None;
+        }
+        // SAFETY: a memory DC and a DIB of this thread; `bits` is the DIB's own memory of
+        // `bytes` bytes (32 bits a pixel, rows from the top, no padding at 4 bytes a pixel).
+        unsafe {
+            let dc = CreateCompatibleDC(std::ptr::null_mut());
+            if dc.is_null() {
+                return None;
+            }
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    ..std::mem::zeroed()
+                },
+                ..std::mem::zeroed()
+            };
+            let mut bits = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(
+                dc,
+                &info,
+                DIB_RGB_COLORS,
+                &mut bits,
+                std::ptr::null_mut(),
+                0,
+            );
+            if bitmap.is_null() || bits.is_null() {
+                DeleteDC(dc);
+                return None;
+            }
+            std::ptr::copy_nonoverlapping(picture.bgra.as_ptr(), bits.cast::<u8>(), bytes);
+            let old = SelectObject(dc, bitmap);
+            Some(PictureCopy {
+                id: picture.id,
+                dc,
+                bitmap,
+                old,
+            })
+        }
     }
 
     thread_local! {
@@ -226,6 +347,8 @@ mod win {
                     unsafe { ShowWindow(shown.hwnd, SW_HIDE) };
                     shown.visible = false;
                 }
+                // The picture's copy goes with the press; the next one makes it again.
+                shown.copy = None;
                 return;
             };
             let mut p = POINT { x: 0, y: 0 };
@@ -296,6 +419,7 @@ mod win {
                     own, 0, 0, dst.width, dst.height, screen, src.x, src.y, src.width, src.height,
                     SRCCOPY,
                 );
+                original(shown, own, spec, cursor, dst.width, src.width);
             }
             if !own.is_null() {
                 ReleaseDC(shown.hwnd, own);
@@ -303,6 +427,45 @@ mod win {
             if !screen.is_null() {
                 ReleaseDC(std::ptr::null_mut(), screen);
             }
+        }
+    }
+
+    /// Draws the original picture's part under `cursor` over the screen's in the lens's DC
+    /// `own` (`side` px, showing `seen` px of the screen), where there is one.
+    fn original(
+        shown: &mut Shown,
+        own: HDC,
+        spec: &Spec,
+        cursor: (i32, i32),
+        side: i32,
+        seen: i32,
+    ) {
+        let mut origin = POINT { x: 0, y: 0 };
+        // SAFETY: the client's window, which may be gone: the call then fails; `origin` is a local.
+        if spec.window == 0 || unsafe { ClientToScreen(spec.window as HWND, &mut origin) } == 0 {
+            return;
+        }
+        let Some((picture, part)) =
+            crate::lens_source::source(cursor, (origin.x, origin.y), spec.dpi, seen)
+        else {
+            return;
+        };
+        if shown.copy.as_ref().map(|c| c.id) != Some(picture.id) {
+            shown.copy = None;
+            shown.copy = copy_of(&picture);
+        }
+        let Some(copy) = &shown.copy else { return };
+        let Some((src, dst)) =
+            crate::lens_source::clip_part(part, picture.width, picture.height, side)
+        else {
+            return;
+        };
+        // SAFETY: the lens's DC and this thread's memory DC, both live for the call.
+        unsafe {
+            StretchBlt(
+                own, dst[0], dst[1], dst[2], dst[3], copy.dc, src[0], src[1], src[2], src[3],
+                SRCCOPY,
+            );
         }
     }
 
@@ -364,6 +527,7 @@ mod win {
                     shape: None,
                     visible: false,
                     ticking: Ticking::default(),
+                    copy: None,
                 })
             });
             // Seen by [`wake`] from here on; a press armed before that is looked at now.
@@ -403,6 +567,8 @@ mod tests {
             magnification,
             square: false,
             nearest: false,
+            window: 0,
+            dpi: 96,
         }
     }
 

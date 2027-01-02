@@ -54,8 +54,19 @@ use std::time::{Duration, Instant};
 /// the page was not on screen in between.
 pub const GONE: Duration = Duration::from_secs(2);
 
-/// The entity of the settings view whose render drew PhoeCord's page last; 0 before.
+/// The entity of the settings view rendered last; 0 before.
 static ENTITY: AtomicU64 = AtomicU64::new(0);
+/// The client's `App`, from the same render: it never moves.
+static APP: AtomicUsize = AtomicUsize::new(0);
+
+/// [`redraw`] with the app of the settings' last render, for a click that keeps the client's own
+/// from running. `false` when nothing can be asked for.
+pub fn redraw_drawn() -> bool {
+    let app = APP.load(Ordering::Acquire);
+    let entity = ENTITY.load(Ordering::Acquire);
+    // SAFETY: as `redraw`: a click on the UI thread, outside a draw.
+    entity != 0 && app != 0 && unsafe { frames::notify(app, entity) }
+}
 
 /// Asks the client to render the settings view again, from a click on one of PhoeCord's pages
 /// (`app` is the client's `&mut App`). Nothing happens before the page was drawn once, or without
@@ -69,7 +80,7 @@ pub fn redraw(app: usize) {
     }
 }
 
-/// The dismiss stack's closure: Escape with a modal of the page on top.
+/// The dismiss stack's closure: Escape with a modal or an open dropdown of the page on top.
 ///
 /// # Safety
 /// Called by the client alone, on its UI thread, with its own `&mut App`.
@@ -81,7 +92,7 @@ pub unsafe extern "C-unwind" fn on_dismiss(_closure: usize, _window: usize, app:
         || {
             // An entry lives until the next frame, so this may find no modal open.
             if state.page.host.close_modal() {
-                (state.log)("settings page: Escape closed the modal");
+                (state.log)("settings page: Escape closed the modal or the list");
                 redraw(app);
             }
         },
@@ -430,6 +441,11 @@ fn after_render(state: &State, sret: usize, this: usize, window: usize, cx: usiz
     // SAFETY: forwarded from `prepare`'s contract. This is the client's UI thread, inside the
     // render that has just returned `sret`, so the frame's arena is open.
     let at = mem.word(cx).map(|app| input::Draw { app, window });
+    SELECTION.saw(client_page);
+    if let (Some(entity), Some(at)) = (frames::entity_of(&mem, cx), at) {
+        APP.store(at.app, Ordering::Release);
+        ENTITY.store(entity, Ordering::Release);
+    }
     if SELECTION.shown(this, client_page).is_some() {
         let page = &state.page;
         let mut watch = state.watch.lock().unwrap_or_else(PoisonError::into_inner);
@@ -444,9 +460,6 @@ fn after_render(state: &State, sret: usize, this: usize, window: usize, cx: usiz
         ) {
             page.host.close_modal();
         }
-        if let Some(entity) = frames::entity_of(&mem, cx) {
-            ENTITY.store(entity, Ordering::Release);
-        }
     }
     let shown = unsafe { show(&state.page, &SELECTION, &mem, sret, this, client_page, at) };
     match shown {
@@ -454,7 +467,7 @@ fn after_render(state: &State, sret: usize, this: usize, window: usize, cx: usiz
             if !LOGGED.swap(true, Ordering::Relaxed) {
                 (state.log)("settings page: PhoeCord's page drawn");
             }
-            if state.page.host.modal_open()
+            if state.page.host.escapable()
                 && let (Some(dismiss), Some(at)) = (&state.page.dismiss, at)
                 // SAFETY: this render is running on the client's UI thread with its own
                 // window and app.
@@ -499,7 +512,6 @@ pub unsafe fn draw_phoecord_page(
     let nodes = page.host.section(match which {
         PhoeCordPage::Main => SectionPage::PhoeCord,
         PhoeCordPage::Plugins => SectionPage::Plugins,
-        PhoeCordPage::Catalog => SectionPage::Catalog,
         PhoeCordPage::Themes => SectionPage::Themes,
         PhoeCordPage::Backup => SectionPage::Backup,
         PhoeCordPage::Experiments => SectionPage::Experiments,
@@ -507,11 +519,17 @@ pub unsafe fn draw_phoecord_page(
         PhoeCordPage::Implicit => SectionPage::Implicit,
         PhoeCordPage::Quests => SectionPage::Quests,
         PhoeCordPage::FontLoader => SectionPage::FontLoader,
+        PhoeCordPage::Banner => SectionPage::Banner,
+        PhoeCordPage::Package1 => SectionPage::Package(0),
+        PhoeCordPage::Package2 => SectionPage::Package(1),
+        PhoeCordPage::Package3 => SectionPage::Package(2),
+        PhoeCordPage::Package4 => SectionPage::Package(3),
+        PhoeCordPage::Package5 => SectionPage::Package(4),
+        PhoeCordPage::Package6 => SectionPage::Package(5),
     });
     let section = match which {
         PhoeCordPage::Main => SectionPage::PhoeCord,
         PhoeCordPage::Plugins => SectionPage::Plugins,
-        PhoeCordPage::Catalog => SectionPage::Catalog,
         PhoeCordPage::Themes => SectionPage::Themes,
         PhoeCordPage::Backup => SectionPage::Backup,
         PhoeCordPage::Experiments => SectionPage::Experiments,
@@ -519,6 +537,13 @@ pub unsafe fn draw_phoecord_page(
         PhoeCordPage::Implicit => SectionPage::Implicit,
         PhoeCordPage::Quests => SectionPage::Quests,
         PhoeCordPage::FontLoader => SectionPage::FontLoader,
+        PhoeCordPage::Banner => SectionPage::Banner,
+        PhoeCordPage::Package1 => SectionPage::Package(0),
+        PhoeCordPage::Package2 => SectionPage::Package(1),
+        PhoeCordPage::Package3 => SectionPage::Package(2),
+        PhoeCordPage::Package4 => SectionPage::Package(3),
+        PhoeCordPage::Package5 => SectionPage::Package(4),
+        PhoeCordPage::Package6 => SectionPage::Package(5),
     };
     let list_open = nodes.iter().any(|n| has_dropdown(n, true));
     let frame = page
@@ -786,7 +811,8 @@ mod tests {
 
     #[test]
     fn a_selected_page_is_drawn_in_place_of_the_clients() {
-        for which in PhoeCordPage::ALL {
+        // A package's slot is empty here: it has no name to look for.
+        for which in PhoeCordPage::ALL.into_iter().filter(|p| p.slot().is_none()) {
             let selection = Selection::new();
             selection.select(Some(which));
             let (out, calls) = render(&selection, CARRIER);

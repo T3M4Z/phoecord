@@ -30,6 +30,9 @@ pub struct MenuItem {
     /// The condition the entry is drawn under ([`MenuWhen::name`]); `None`: always.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<String>,
+    /// The entry is a package's, not a built-in plugin's: its settings page is made from this.
+    #[serde(default)]
+    pub package: bool,
 }
 
 /// What a click on a menu entry is about: the ids of the menu it was in.
@@ -129,6 +132,12 @@ impl Engine {
         self.shared.strings.t(plugin, &lang, key, &[])
     }
 
+    /// [`Self::plugin_text`] with `{ $name }` values.
+    pub fn plugin_text_with(&self, plugin: &str, key: &str, args: &[(&str, &str)]) -> String {
+        let lang = self.shared.language(&self.cfg());
+        self.shared.strings.t(plugin, &lang, key, args)
+    }
+
     /// The names of the parts of Discord's window that the plugins running now hide
     /// ([`HidePart::name`](phoecord_core::HidePart)). The loader asks, as it does for the menus.
     pub fn hidden_parts(&self) -> Vec<String> {
@@ -147,6 +156,7 @@ impl Engine {
             .filter(|m| running.contains(&m.id))
             .flat_map(|m| {
                 let plugin = m.id;
+                let package = self.chain.is_dynamic(&plugin);
                 m.menu
                     .into_iter()
                     .map(|e| MenuItem {
@@ -155,6 +165,7 @@ impl Engine {
                             let key = now.unwrap_or(&e.label);
                             self.shared.strings.t(&plugin, &lang, key, &[])
                         },
+                        package,
                         plugin: plugin.clone(),
                         entry: e.id,
                         menu: e.menu.name().to_string(),

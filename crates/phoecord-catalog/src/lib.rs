@@ -6,10 +6,15 @@
 //! - [`catalog`]: fetching the index and a hash-checked download of an entry.
 //! - [`sources`]: the official list and the user's own, and which updates each may offer.
 //! - [`asks`]: a package's events and rights in words, for every confirm dialog.
+//! - [`auto`], [`data`], [`signed`]: what updates on its own, the signed plugin data bundle and
+//!   the signature check (docs/plugin-updates.md).
 
 pub mod asks;
+pub mod auto;
 pub mod catalog;
+pub mod data;
 pub mod index;
 pub mod net;
+pub mod signed;
 pub mod sources;
 pub mod store;

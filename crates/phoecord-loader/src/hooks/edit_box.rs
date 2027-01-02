@@ -113,9 +113,8 @@ pub fn offer(items: &[Item]) {
     }
 }
 
-/// The id of the message `field` edits: the first word in it, else in what it points at, that is
-/// the id of a row drawn lately.
-fn edited(memory: &impl Memory, field: usize, rows: &Rows) -> Option<u64> {
+/// The first word in `field`, else in what it points at, that `wanted` takes.
+fn word_in(memory: &impl Memory, field: usize, wanted: impl Fn(u64) -> bool) -> Option<u64> {
     let words = |at: usize, len: usize| {
         (0..len)
             .step_by(8)
@@ -123,12 +122,76 @@ fn edited(memory: &impl Memory, field: usize, rows: &Rows) -> Option<u64> {
             .collect::<Vec<_>>()
     };
     let own = words(field, FIELD);
-    let row = |word: &usize| Some(*word as u64).filter(|&id| rows.has(id));
-    own.iter().find_map(row).or_else(|| {
+    let hit = |word: &usize| Some(*word as u64).filter(|&w| wanted(w));
+    own.iter().find_map(hit).or_else(|| {
         own.iter()
             .filter(|&&p| (0x1_0000..0x8000_0000_0000).contains(&p) && p.is_multiple_of(8))
-            .find_map(|&p| words(p, DEEP).iter().find_map(row))
+            .find_map(|&p| words(p, DEEP).iter().find_map(hit))
     })
+}
+
+/// The id of the message `field` edits: the first word in it, else in what it points at, that is
+/// the id of a row drawn lately.
+fn edited(memory: &impl Memory, field: usize, rows: &Rows) -> Option<u64> {
+    word_in(memory, field, |id| rows.has(id))
+}
+
+/// The editors of the edit boxes drawn lately, with the message each edits, the newest last
+/// (AddAttachments' paste, P.26). An editor's entity id is never reused for another, so an old
+/// entry never matches a live editor of another box.
+static EDITORS: Mutex<VecDeque<(u64, u64)>> = Mutex::new(VecDeque::new());
+/// Edit boxes remembered.
+const EDITORS_KEPT: usize = 16;
+
+fn editor_drawn(entity: u64, message: u64) {
+    let mut kept = EDITORS.lock().unwrap_or_else(PoisonError::into_inner);
+    if kept.back() == Some(&(entity, message)) {
+        return;
+    }
+    kept.retain(|&(known, _)| known != entity);
+    if kept.len() == EDITORS_KEPT {
+        kept.pop_front();
+    }
+    kept.push_back((entity, message));
+}
+
+/// The message the editor `entity` edits, when it is the editor of an edit box drawn lately.
+pub fn edited_by(entity: u64) -> Option<u64> {
+    EDITORS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find_map(|&(known, message)| (known == entity).then_some(message))
+}
+
+/// Where the paste of files goes: the sink [`add`] got.
+static PASTE_SINK: std::sync::OnceLock<Arc<dyn MenuSink>> = std::sync::OnceLock::new();
+
+/// Files or a picture pasted into the edit box of `message`: read from the clipboard and handed to
+/// AddAttachments as its entry's click on that message, on a thread of its own (the plugin asks
+/// Discord for the message). `false` when nothing could be started: the key is then the client's.
+pub fn paste(message: u64, log: LogFn) -> bool {
+    let (Some(sink), Some(channel)) = (PASTE_SINK.get().cloned(), channel_of(message)) else {
+        return false;
+    };
+    let Some(click) = click_of(message, Some(channel)) else {
+        return false;
+    };
+    std::thread::Builder::new()
+        .name("phoecord-edit-box-paste".into())
+        .spawn(move || {
+            let max = phoecord_plugins::add_attachments::MAX_BYTES;
+            match crate::shell::pasted_files(max) {
+                Some(pick) => {
+                    phoecord_plugins::outside::put_pasted(message, pick);
+                    sink.click(PLUGIN, PLUGIN, click);
+                }
+                None => {
+                    log("edit box: the clipboard held no files or picture by the time it was read")
+                }
+            }
+        })
+        .is_ok()
 }
 
 /// The address of the element right of the text (the emoji button): the one `AnyElement` of the
@@ -268,6 +331,12 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for EditBoxHook<M> {
         let Some(message) = message else {
             return self.say(1, "edit box: no button (no message row's id in the field)");
         };
+        let editors = crate::hooks::ctrl_enter::other_editors();
+        if !editors.is_empty()
+            && let Some(editor) = word_in(&self.memory, call.state, |w| editors.contains(&w))
+        {
+            editor_drawn(editor, message);
+        }
         let slot = match trailing(&self.memory, self.image, call.state) {
             Ok(slot) => slot,
             Err(seen) => {
@@ -336,6 +405,7 @@ pub unsafe fn add<M: Memory + Clone + Send + Sync + 'static>(
     let shared = Arc::new(Shared::default());
     let clicked = shared.clone();
     let say = log.clone();
+    let _ = PASTE_SINK.set(sink.clone());
     let routed = crate::hooks::click::route(EDIT_BOX_KEYS, move |key, _app| {
         let message = clicked
             .keys

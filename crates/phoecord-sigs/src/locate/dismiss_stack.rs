@@ -30,8 +30,12 @@ pub struct DismissStack {
 }
 
 /// Element names of modals User Settings registers, tried in order. macOS
-/// builds from 2498 no longer register the first.
-const MODALS: [&[u8]; 2] = [b"connection-verify-error", b"oauth2-authorize-page"];
+/// builds from 2498 no longer register the first, and Canary 2.0.102263 neither.
+const MODALS: [&[u8]; 3] = [
+    b"connection-verify-error",
+    b"oauth2-authorize-page",
+    b"account-revert-success",
+];
 /// The global every registration reads.
 const STACKS: &[u8] = b"mana_gpui::components::dismiss::Stacks";
 /// The closure sizes a vtable is believed for.

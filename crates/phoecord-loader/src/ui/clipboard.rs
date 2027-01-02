@@ -182,15 +182,21 @@ pub fn is_client_window(owner: u32, own: u32, client: u32) -> bool {
 /// Puts `text` in the client's message box: on the clipboard, then Ctrl+V to the client after
 /// [`SETTLE`], once a menu or picker that had the keyboard has closed. Only while the client is in
 /// front (a window of this process, or of the client's process on the proxy transport): `false` otherwise, before anything
-/// is copied, and when the copy failed. The text stays on the clipboard. Elsewhere than on
-/// Windows, always `false`.
+/// is copied, and when the copy failed. The text stays on the clipboard. On macOS inside the client
+/// only, with Cmd+V ([`crate::macos::keys`]); on Linux always `false`.
 pub fn paste_text(text: &str) -> bool {
     #[cfg(windows)]
     {
         let client = paste_client();
         windows::ours(client) && windows::copy(text) && windows::paste_later(client)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        use crate::macos::keys;
+        std::ffi::CString::new(text).is_ok_and(|text| keys::copy(&text))
+            && keys::press_later(&keys::PASTE, SETTLE)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = text;
         false
@@ -204,6 +210,47 @@ pub fn read_text(max: usize) -> Option<String> {
     #[cfg(windows)]
     {
         windows::read(max)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::keys::text(max)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = max;
+        None
+    }
+}
+
+/// What a paste of files would bring (AddAttachments' paste into the edit box, P.26): the paths of
+/// copied files, or a picture as PNG bytes or as a device-independent bitmap.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Clip {
+    Paths(Vec<std::path::PathBuf>),
+    Png(Vec<u8>),
+    Dib(Vec<u8>),
+}
+
+/// Whether the clipboard holds files or a picture and no text: a paste that the client's text
+/// editor would take nothing from. Text with a picture (a spreadsheet's copy) is text. Windows
+/// only; the clipboard is not opened.
+pub fn holds_files_only() -> bool {
+    #[cfg(windows)]
+    {
+        windows::holds_files_only()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// The files or picture on the clipboard, when [`holds_files_only`]; `None` when it holds other
+/// things or cannot be opened. A picture larger than `max` bytes is `None` too.
+pub fn files(max: usize) -> Option<Clip> {
+    #[cfg(windows)]
+    {
+        windows::files(max)
     }
     #[cfg(not(windows))]
     {
@@ -231,6 +278,7 @@ pub const SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 
 #[cfg(windows)]
 mod windows {
+    use super::Clip;
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL,
@@ -335,6 +383,116 @@ mod windows {
             CloseClipboard();
             text
         }
+    }
+
+    /// `CF_HDROP`, `CF_DIB` and `CF_DIBV5`.
+    const HDROP: u32 = 15;
+    const DIB: u32 = 8;
+    const DIBV5: u32 = 17;
+
+    /// The registered format browsers and the Snipping Tool put a PNG under.
+    fn png_format() -> u32 {
+        use windows_sys::Win32::System::DataExchange::RegisterClipboardFormatW;
+        let name: Vec<u16> = "PNG".encode_utf16().chain([0]).collect();
+        // SAFETY: a NUL-terminated name; registering an existing name returns its id.
+        unsafe { RegisterClipboardFormatW(name.as_ptr()) }
+    }
+
+    pub fn holds_files_only() -> bool {
+        // SAFETY: only asks which formats there are.
+        unsafe {
+            IsClipboardFormatAvailable(UNICODE_TEXT) == 0
+                && (IsClipboardFormatAvailable(HDROP) != 0
+                    || IsClipboardFormatAvailable(png_format()) != 0
+                    || IsClipboardFormatAvailable(DIBV5) != 0
+                    || IsClipboardFormatAvailable(DIB) != 0)
+        }
+    }
+
+    /// The bytes of the clipboard's block of `format`, at most `max`. The clipboard is open.
+    ///
+    /// # Safety
+    /// The caller has the clipboard open.
+    unsafe fn block(format: u32, max: usize) -> Option<Vec<u8>> {
+        // SAFETY: the caller's contract; the block stays the clipboard's, is read only while
+        // locked and within its size.
+        unsafe {
+            let block = GetClipboardData(format);
+            if block.is_null() {
+                return None;
+            }
+            let at = GlobalLock(block as _) as *const u8;
+            if at.is_null() {
+                return None;
+            }
+            let len = GlobalSize(block as _);
+            let bytes = (len <= max).then(|| std::slice::from_raw_parts(at, len).to_vec());
+            GlobalUnlock(block as _);
+            bytes
+        }
+    }
+
+    /// The paths of a `CF_HDROP` block. The clipboard is open.
+    ///
+    /// # Safety
+    /// The caller has the clipboard open.
+    unsafe fn paths() -> Option<Vec<std::path::PathBuf>> {
+        use std::os::windows::ffi::OsStringExt;
+        use windows_sys::Win32::UI::Shell::{DragQueryFileW, HDROP as Drop};
+        // SAFETY: the caller's contract; the drop handle stays the clipboard's and is only read.
+        unsafe {
+            let drop = GetClipboardData(HDROP) as Drop;
+            if drop.is_null() {
+                return None;
+            }
+            let count = DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0);
+            let mut paths = Vec::new();
+            for i in 0..count.min(64) {
+                let len = DragQueryFileW(drop, i, std::ptr::null_mut(), 0) as usize;
+                let mut wide = vec![0u16; len + 1];
+                let got = DragQueryFileW(drop, i, wide.as_mut_ptr(), wide.len() as u32) as usize;
+                wide.truncate(got.min(len));
+                paths.push(std::path::PathBuf::from(std::ffi::OsString::from_wide(
+                    &wide,
+                )));
+            }
+            Some(paths)
+        }
+    }
+
+    pub fn files(max: usize) -> Option<Clip> {
+        if !holds_files_only() {
+            return None;
+        }
+        // SAFETY: opened without an owner window and closed on every path below.
+        let mut opened = false;
+        for attempt in 0..OPEN_ATTEMPTS {
+            if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
+                opened = true;
+                break;
+            }
+            if attempt + 1 < OPEN_ATTEMPTS {
+                std::thread::sleep(OPEN_PAUSE);
+            }
+        }
+        if !opened {
+            return None;
+        }
+        // SAFETY: the clipboard is open until `CloseClipboard`.
+        let clip = unsafe {
+            if IsClipboardFormatAvailable(HDROP) != 0 {
+                paths().map(Clip::Paths)
+            } else if IsClipboardFormatAvailable(png_format()) != 0 {
+                block(png_format(), max).map(Clip::Png)
+            } else if IsClipboardFormatAvailable(DIBV5) != 0 {
+                block(DIBV5, max).map(Clip::Dib)
+            } else {
+                block(DIB, max).map(Clip::Dib)
+            }
+        };
+        // SAFETY: opened above.
+        unsafe { CloseClipboard() };
+        clip
     }
 
     pub fn copy(text: &str) -> bool {

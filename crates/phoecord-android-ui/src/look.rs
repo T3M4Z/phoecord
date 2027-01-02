@@ -302,9 +302,32 @@ fn dp(value: f64) -> Value<'static> {
 
 const YES: Value<'static> = Value::Bool(true);
 
+/// What our pages say that is no plugin's. The caller knows the language.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Words {
+    /// Over the list of plugins.
+    pub plugins: String,
+    /// The arrow, the minus and the plus, for who hears the page read out.
+    pub back: String,
+    pub less: String,
+    pub more: String,
+}
+
+impl Default for Words {
+    fn default() -> Words {
+        Words {
+            plugins: "Plugins".into(),
+            back: "Back".into(),
+            less: "Less".into(),
+            more: "More".into(),
+        }
+    }
+}
+
 /// Draws with the names of one build and the colours of one screen.
 pub struct Look<'k> {
     pub k: &'k Keys,
+    pub words: &'k Words,
     pub palette: Palette,
 }
 
@@ -535,7 +558,7 @@ impl Look<'_> {
     pub fn page(&self, header: &Header, plugins: &[Plugin]) -> Node {
         let rows = plugins.iter().enumerate();
         let rows = rows.map(|(at, p)| self.plugin(at, p)).collect();
-        let sections = vec![self.section(Some("Plugins"), rows)];
+        let sections = vec![self.section(Some(&self.words.plugins), rows)];
         self.screen(header, TITLE, "phoecord.back", sections)
     }
 
@@ -609,7 +632,7 @@ impl Look<'_> {
 
     fn number(&self, at: usize, id: &str, label: &str, value: &str, may: [bool; 2]) -> Node {
         let k = self.k;
-        let sign = |name: &str, sign: &str, may: bool, mark: Mark| {
+        let sign = |(end, name): (&str, &str), sign: &str, may: bool, mark: Mark| {
             let props = vec![
                 (k.width, dp(40.0)),
                 (k.height, dp(40.0)),
@@ -620,18 +643,16 @@ impl Look<'_> {
                 (k.justify, word("center")),
                 (k.role, word("button")),
                 (k.a11y_label, text(&format!("{name}, {label}"))),
-                (
-                    k.a11y_id,
-                    text(&format!("phoecord.{id}.{}", name.to_lowercase())),
-                ),
+                (k.a11y_id, text(&format!("phoecord.{id}.{end}"))),
                 (k.on, Value::List(vec![word("press")])),
             ];
             let color = self.sign_color(may);
             let sign = self.label(sign, 20.0, color, Vec::new()).marked(mark);
             self.view("row", props, vec![sign])
         };
-        let less = sign("Less", "\u{2212}", may[0], Mark::LessSign(at)).marked(Mark::Less(at));
-        let more = sign("More", "+", may[1], Mark::MoreSign(at)).marked(Mark::More(at));
+        let words = (("less", &*self.words.less), ("more", &*self.words.more));
+        let less = sign(words.0, "\u{2212}", may[0], Mark::LessSign(at)).marked(Mark::Less(at));
+        let more = sign(words.1, "+", may[1], Mark::MoreSign(at)).marked(Mark::More(at));
         let value = self.label(value, 16.0, self.palette.text, Vec::new());
         let middle = vec![
             (k.width, dp(56.0)),
@@ -723,7 +744,7 @@ impl Look<'_> {
                     (k.align, word("center")),
                     (k.justify, word("center")),
                     (k.role, word("button")),
-                    (k.a11y_label, word("Back")),
+                    (k.a11y_label, text(&self.words.back)),
                     (k.a11y_id, word(back)),
                     (k.hit_slop, dp(8.0)),
                     (k.on, Value::List(vec![word("press")])),

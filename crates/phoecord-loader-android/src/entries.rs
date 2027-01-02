@@ -17,6 +17,13 @@ pub fn any(engine: &Engine) -> bool {
     })
 }
 
+/// The message a row of a group without text shows: `offset` after `anchor`, the nearest row that
+/// names its message. Only when what the gateway and the loaded history told makes it certain
+/// (`MessageFacts::near`); a message just received is there as soon as its event passed.
+pub fn near(anchor: u64, offset: i64) -> Option<u64> {
+    message_facts::shared().near(anchor, offset)
+}
+
 /// The entries for this message. None if what the plugins know of it does not fit the menu: then
 /// it may be another message.
 pub fn of(engine: &Engine, opened: Opened) -> Vec<Offer> {

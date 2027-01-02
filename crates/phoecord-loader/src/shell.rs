@@ -27,12 +27,16 @@ pub fn register_outside() {
     std::thread::spawn(|| {
         crate::export_file::clean(&crate::export_file::folder(), std::time::SystemTime::now())
     });
-    // PdfPreview shows a PDF in a window of PhoeCord's own (WebView2's viewer: Windows only).
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    // PdfPreview shows a PDF in a window of PhoeCord's own (WebView2's viewer, or macOS's).
+    #[cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))]
     phoecord_plugins::outside::set_pdf_viewer(crate::pdf_window::open);
     // P.26: AddAttachments asks for files in the system's open dialog.
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     phoecord_plugins::outside::set_picker(pick_files);
+    // FileUpload asks for one file, then streams it to the file host the user chose.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    phoecord_plugins::outside::set_path_picker(crate::file_host::pick);
+    phoecord_plugins::outside::set_uploader(crate::file_host::start);
 }
 
 /// Shows the open dialog on a thread of its own (it waits for the user) and hands `done` the
@@ -84,6 +88,32 @@ pub fn read_picked(paths: &[std::path::PathBuf], max: u64) -> phoecord_plugins::
     } else {
         Pick::Files(files)
     }
+}
+
+/// The files or the picture on the clipboard as AddAttachments takes them (P.26, a paste into
+/// the box a message is edited in): copied files are read as the dialog's are, a picture is
+/// `image.png`. `None` when the clipboard holds neither, or text too.
+pub fn pasted_files(max: u64) -> Option<phoecord_plugins::outside::Pick> {
+    use crate::ui::clipboard::{Clip, files};
+    use phoecord_plugins::outside::{Pick, dib_to_png};
+    let name = || "image.png".to_string();
+    let picture = |png: Vec<u8>| {
+        if png.len() as u64 > max {
+            Pick::TooLarge { name: name() }
+        } else {
+            Pick::Files(vec![(name(), png)])
+        }
+    };
+    // A bitmap is larger than its PNG: read up to four times the limit.
+    let most = usize::try_from(max.saturating_mul(4)).unwrap_or(usize::MAX);
+    Some(match files(most)? {
+        Clip::Paths(paths) => read_picked(&paths, max),
+        Clip::Png(png) => picture(png),
+        Clip::Dib(dib) => match dib_to_png(&dib) {
+            Some(png) => picture(png),
+            None => Pick::Unreadable { name: name() },
+        },
+    })
 }
 
 /// Shows the file at `path` in the system's file manager, selected where that is possible; on a
@@ -198,6 +228,16 @@ fn has_spotify() -> bool {
 fn shell_open(url: &str) -> bool {
     #[cfg(windows)]
     {
+        // OpenLinksWith: PhoeCord's own links go where the client's do.
+        #[cfg(any(feature = "dll", feature = "player"))]
+        if let Some((program, args)) = crate::browser::target(url)
+            && std::process::Command::new(program)
+                .args(args)
+                .spawn()
+                .is_ok()
+        {
+            return true;
+        }
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
         let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();

@@ -7,7 +7,10 @@
 //! So the lists are followed through every batch: which rows they hold, at which place the first
 //! of them stands (`first`), and the numbers in the ids of what is inside a row
 //! (`message.content:<number>`). A message counts as known only when the row is there, the state
-//! is the same, and every such id in the row has the same number. After a batch that cannot be
+//! is the same, and every such id in the row has the same number. A row of a group with nothing
+//! but pictures or files has no such id at all: it is placed by the nearest message row with one,
+//! by counting message rows (`message-row`) between them, and the message is then found among
+//! those the plugins saw ([`Menus::set_near`]). After a batch that cannot be
 //! read nothing is known until Discord draws a list anew, and after an operation 12 on a list
 //! nothing of that one until Discord says all its rows again. **Without a known message there is no
 //! entry**: a wrong one is worse.
@@ -19,7 +22,7 @@
 //! closes the sheet. Rust then takes the menu away as always, and ours goes with it. We delete no
 //! view of Rust's.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use memchr::memmem;
@@ -51,6 +54,25 @@ const MAX_ROW: usize = 40;
 const MAX_CHAT_ROW: usize = 4000;
 /// Views followed at most.
 const MAX_VIEWS: usize = 50_000;
+/// The id Discord gives each row of the chat that is a message.
+const MESSAGE_ROW: &str = "message-row";
+/// How far from a row without ids its group's first message may be.
+const NEAR_ROWS: i64 = 12;
+
+/// The message of a long press.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pick {
+    Message(u64),
+    /// A row without ids: `offset` messages after `anchor` (before it when negative), newer ones
+    /// standing further down.
+    Near {
+        anchor: u64,
+        offset: i64,
+    },
+}
+
+/// Which message is `offset` after `anchor`, if that is certain; see [`Menus::set_near`].
+pub type Near = fn(anchor: u64, offset: i64) -> Option<u64>;
 
 /// An entry of a plugin for one message.
 #[derive(Clone, Debug, PartialEq)]
@@ -90,6 +112,7 @@ pub struct Menus {
     guests: HashMap<i64, Guest>,
     early: Guest,
     log: Log,
+    near: Option<Near>,
 }
 
 #[derive(Default)]
@@ -97,9 +120,11 @@ struct Guest {
     kids: HashMap<i32, Vec<i32>>,
     /// The number of the message in a view's id.
     messages: HashMap<i32, u64>,
+    /// The views that are rows of messages.
+    message_rows: HashSet<i32>,
     lists: HashMap<i32, List>,
     /// The last long press on a row: its message, or why it is not known.
-    pressed: Option<(Result<u64, String>, Instant)>,
+    pressed: Option<(Result<Pick, String>, Instant)>,
     menu: Option<Menu>,
     /// How many numbers from [`FIRST_ID`] on are used.
     used: i32,
@@ -247,6 +272,12 @@ impl Menus {
         Ok(())
     }
 
+    /// How the message of a row without ids is found: the plugins know the messages, this does
+    /// not. Without it such a row gets no entries.
+    pub fn set_near(&mut self, near: Near) {
+        self.near = Some(near);
+    }
+
     /// From now on each long press on a row is told in the log, by places and counts only.
     pub fn tell(&mut self) {
         self.tell = true;
@@ -314,6 +345,7 @@ impl Menus {
         };
         g.keep(&ops, &mut splice);
         if active && memmem::find(batch, ROW.as_bytes()).is_some() {
+            g.resolve(self.near);
             g.open(names, &ops, now, offers, &mut splice, &mut self.log);
         }
         splice.finish()
@@ -394,6 +426,7 @@ impl Guest {
     fn forget(&mut self) {
         self.kids.clear();
         self.messages.clear();
+        self.message_rows.clear();
         self.lists.clear();
         self.pressed = None;
     }
@@ -448,6 +481,7 @@ impl Guest {
     fn gone(&mut self, id: i32) {
         self.kids.remove(&id);
         self.messages.remove(&id);
+        self.message_rows.remove(&id);
         self.lists.remove(&id);
     }
 
@@ -457,6 +491,11 @@ impl Guest {
                 Some(message) => self.messages.insert(id, message),
                 None => self.messages.remove(&id),
             };
+            if value.str() == Some(MESSAGE_ROW) {
+                self.message_rows.insert(id);
+            } else {
+                self.message_rows.remove(&id);
+            }
         }
         let Some(list) = self.lists.get_mut(&id) else {
             return;
@@ -489,8 +528,11 @@ impl Guest {
         let rows = self.kids.get(&view).map(Vec::len);
         let list = self.lists.get(&view);
         let list = list.map(|list| (list.first, list.count, list.epoch));
-        let found = match self.message_at(names, view, &payload) {
-            Ok(_) => "its message is known".into(),
+        let found = match self.pick(names, view, &payload) {
+            Ok(Pick::Message(_)) => "its message is known".into(),
+            Ok(Pick::Near { offset, .. }) => {
+                format!("it has no ids, its message is {offset} from the nearest that has")
+            }
             Err(why) => why,
         };
         Some(format!(
@@ -500,7 +542,7 @@ impl Guest {
     }
 
     /// The message of the row that was pressed, or why it is not known.
-    fn message_at(&self, names: &Names, list: i32, place: &Value<'_>) -> Result<u64, String> {
+    fn pick(&self, names: &Names, list: i32, place: &Value<'_>) -> Result<Pick, String> {
         let known = self.lists.get(&list).zip(self.kids.get(&list));
         let (list, rows) =
             known.ok_or("the list was not seen from its beginning, or operation 12 was on it")?;
@@ -522,11 +564,46 @@ impl Guest {
         let first = list
             .first
             .ok_or("the place of the first row is not a number")?;
-        let row = index
-            .checked_sub(first)
-            .and_then(|at| usize::try_from(at).ok());
-        let row = row.and_then(|at| rows.get(at));
-        let row = *row.ok_or("the row is not among those of the list")?;
+        let row_at = |index: i64| {
+            let at = index.checked_sub(first)?;
+            rows.get(usize::try_from(at).ok()?).copied()
+        };
+        let row = row_at(index).ok_or("the row is not among those of the list")?;
+        if let Some(message) = self.message_in(row)? {
+            return Ok(Pick::Message(message));
+        }
+        if !self.message_rows.contains(&row) {
+            return Err("the row has no id of a message".into());
+        }
+        // A row of a group without text: counted from the nearest message row that has an id,
+        // only over message rows, and never past a row that is not known.
+        for direction in [-1, 1] {
+            let mut offset = 0;
+            for step in 1..=NEAR_ROWS {
+                let Some(other) = row_at(index + direction * step) else {
+                    break;
+                };
+                if !self.message_rows.contains(&other) {
+                    continue;
+                }
+                offset += 1;
+                match self.message_in(other) {
+                    Ok(Some(anchor)) => {
+                        return Ok(Pick::Near {
+                            anchor,
+                            offset: -direction * offset,
+                        });
+                    }
+                    Ok(None) => {}
+                    Err(_) => break,
+                }
+            }
+        }
+        Err("the row has no id of a message, nor one near it".into())
+    }
+
+    /// The one message whose ids `row` holds, `None` if it has none.
+    fn message_in(&self, row: i32) -> Result<Option<u64>, String> {
         let (mut below, mut at, mut message) = (vec![row], 0, None);
         while let Some(id) = below.get(at) {
             if let Some(found) = self.messages.get(id)
@@ -541,7 +618,7 @@ impl Guest {
             }
             at += 1;
         }
-        message.ok_or_else(|| "the row has no id of a message".into())
+        Ok(message)
     }
 
     fn event(&mut self, names: &Names, frame: &[u8], now: Instant, active: bool) -> Event {
@@ -552,7 +629,7 @@ impl Guest {
             return self.ours(names, frame, view, event);
         }
         if active && event == names.row_long_press {
-            self.pressed = Some((self.message_at(names, view, &payload), now));
+            self.pressed = Some((self.pick(names, view, &payload), now));
         } else if names.others.contains(&event) {
             self.pressed = None;
         }
@@ -607,6 +684,20 @@ impl Guest {
         }
     }
 
+    /// The message of a long press on a row without ids, asked only when a menu may open: it may
+    /// have come with the batch that drew its row.
+    fn resolve(&mut self, near: Option<Near>) {
+        if let Some((pick @ Ok(Pick::Near { .. }), _)) = &mut self.pressed {
+            let Ok(Pick::Near { anchor, offset }) = *pick else {
+                return;
+            };
+            let found = near.and_then(|near| near(anchor, offset));
+            *pick = found
+                .map(Pick::Message)
+                .ok_or_else(|| "the row has no ids, and its message is not certain".to_string());
+        }
+    }
+
     /// Puts a group of ours into the menu this batch draws, if it draws one.
     fn open(
         &mut self,
@@ -630,7 +721,11 @@ impl Guest {
         }
         let mut no = |why: &str| log.say(format!("message menu: {why}, no entries of plugins"));
         let message = match self.pressed.take() {
-            Some((Ok(message), at)) if now.saturating_duration_since(at) <= SCENE => message,
+            Some((Ok(Pick::Message(message)), at))
+                if now.saturating_duration_since(at) <= SCENE =>
+            {
+                message
+            }
             Some((Err(why), _)) => return no(&format!("the message is not known, {why}")),
             Some(_) => return no("it came too long after the press"),
             None => return no("it was opened without a long press on a row"),

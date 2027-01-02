@@ -25,11 +25,24 @@
 //! the client's queue is read by `GetMessage`/`PeekMessage` (so the hook sees it) and whether a
 //! mouse move makes the viewer render are the two things to confirm.
 //!
+//! On macOS an AppKit event monitor stands in for the message hook (`macos::wheel`). A scroll event
+//! it keeps draws nothing by itself, so [`redraw_by_wheel`] has the viewer rendered again after the
+//! frame; where the client's frames are not watched the wheel stays the client's. With the
+//! left button held it sizes the lens where there is one, else it stays the client's. Not run live.
+//!
 //! The lens: while the left button is held in the client's focused window (`GetAsyncKeyState`
 //! on the render's thread, [`crate::lens_window::left_held_here`]), the render passes
 //! `held: true`; the wheel then sizes the lens (the message hook takes it with only the left
 //! button down), and the lens the session asks for is armed in [`crate::lens_window`], a window
-//! of PhoeCord's own that follows the cursor until the button is let go. Not run live yet.
+//! of PhoeCord's own that follows the cursor until the button is let go (on macOS only where
+//! Screen Recording is allowed for Discord).
+//!
+//! The lens's picture: while the button is held, the link of the entry on screen is read
+//! ([`ViewerLayout::entries`], decoded per build: `Viewer` keeps its entries in a `Vec` and the
+//! shown one's index beside it; each entry's links are its strings that start with `https://`)
+//! and handed to [`crate::lens_source`], which fetches the original once, so the lens enlarges
+//! it rather than the screen. On macOS the entries are not read, and the lens enlarges the
+//! screen. Not run live yet.
 
 use crate::hooks::guard::LogFn;
 use crate::hooks::input_handler::{Slot, entity_slot, type_id_of};
@@ -37,7 +50,7 @@ use crate::hooks::theme::MemoryWrite;
 use crate::hooks::view_wrap::{RenderCall, ViewHook};
 use crate::ui::image_zoom::{Decision, Point, Seen, Session, Settings, WheelInbox};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Where one build keeps what the callback reads and writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +65,18 @@ pub struct ViewerLayout {
     pub window_mouse: Option<usize>,
     /// Whether a zoom written into the viewer is known to be taken.
     pub zoom_writable: bool,
+    /// Where `Viewer` keeps its entries and the shown one's index; `None` reads no link.
+    pub entries: Option<Entries>,
+}
+
+/// Where `Viewer` keeps its entries: the `Vec`'s pointer and length, the shown entry's index
+/// (`usize`), and each entry's size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entries {
+    pub index: usize,
+    pub entries: usize,
+    pub len: usize,
+    pub stride: usize,
 }
 
 /// Where a build keeps the viewer's pan.
@@ -77,6 +102,7 @@ pub const LAYOUT_2498: ViewerLayout = ViewerLayout {
     window_mouse: Some(0x3d58),
     // Probe v7 (recon §8): a zoom written before the render stays.
     zoom_writable: true,
+    entries: None,
 };
 
 /// The layout of the build `file_version` (`None` for a build nobody read).
@@ -89,11 +115,18 @@ pub fn for_build(file_version: Option<&str>) -> Option<ViewerLayout> {
 
 /// The layout decoded from the running build's code (2.0.x Stable and Canary): the zoom and pan
 /// the viewer's render reads right after their animation ids, the mouse the window's tooltip code
-/// reads. Writing the zoom is taken as on 0.1.0.2498, where the same render reads the same field
+/// reads (not on macOS). Writing the zoom is taken as on 0.1.0.2498, where the same render reads the same field
 /// every frame (probe v7); not confirmed live on these builds.
 fn structural_layout() -> Option<ViewerLayout> {
     use phoecord_sigs::table::views::Pan;
-    let found = crate::structural::layouts()?.viewer_layout.as_ref().ok()?;
+    let layouts = crate::structural::layouts()?;
+    let found = layouts.viewer_layout.as_ref().ok()?;
+    let entries = layouts.viewer_entries.as_ref().ok().map(|e| Entries {
+        index: e.index,
+        entries: e.entries,
+        len: e.len,
+        stride: e.stride,
+    });
     Some(ViewerLayout {
         zoom: found.zoom,
         pan: match found.pan {
@@ -108,8 +141,9 @@ fn structural_layout() -> Option<ViewerLayout> {
                 offset,
             },
         },
-        window_mouse: Some(found.window_mouse),
+        window_mouse: found.window_mouse,
         zoom_writable: true,
+        entries,
     })
 }
 
@@ -121,6 +155,33 @@ pub fn wanted(layout: &ViewerLayout) -> bool {
 
 /// The wheel turns the message hook took, for the viewer's next render.
 pub static WHEEL: Mutex<WheelInbox> = Mutex::new(WheelInbox::new());
+
+/// The viewer's entity id at its latest render (0: none yet), for [`redraw_by_wheel`].
+static VIEWER: AtomicU64 = AtomicU64::new(0);
+
+/// macOS: offers the viewer a turn, a browser's `deltaY`; whether it is kept from the client.
+/// `held` is the left button.
+#[cfg(target_os = "macos")]
+fn offer_turn(delta_y: f32, held: bool) -> bool {
+    (!held || crate::lens_window::left_held_here().is_some())
+        && VIEWER.load(Ordering::Acquire) != 0
+        && crate::hooks::frames::watching(crate::hooks::frames::now_ms())
+        && WHEEL
+            .try_lock()
+            .is_ok_and(|mut inbox| inbox.offer_delta(now_ms(), delta_y))
+}
+
+/// macOS: after each frame, has the viewer rendered again while a turn waits for it.
+#[cfg(target_os = "macos")]
+pub fn redraw_by_wheel() {
+    crate::hooks::frames::add_task(|app, _window| {
+        if WHEEL.try_lock().is_ok_and(|inbox| inbox.waits(now_ms())) {
+            // SAFETY: the watch chain runs on the UI thread with the client's own app, outside a
+            // draw; the id is one the client gave the viewer's render.
+            unsafe { crate::hooks::frames::notify(app, VIEWER.load(Ordering::Acquire)) };
+        }
+    });
+}
 
 /// Milliseconds on one process-wide clock, for [`WheelInbox`].
 pub fn now_ms() -> u64 {
@@ -153,7 +214,7 @@ impl<M: MemoryWrite> ViewerZoom<M> {
             inbox: &WHEEL,
             hook_messages: true,
             layout,
-            // The first is Windows' own, the second is set at start on Linux.
+            // The first is Windows' own, the second is set at start on Linux and macOS.
             image: crate::hooks::input_handler::image_range().or_else(crate::hooks::image_range),
             settings,
             session: Mutex::new(Session::new()),
@@ -224,6 +285,58 @@ impl<M: MemoryWrite> ViewerZoom<M> {
         })
     }
 
+    /// The links of the entry on screen: its strings (a capacity, a pointer and a length, as
+    /// the client keeps them) that start with `https://`. Empty when the layout has no entries or
+    /// they cannot be read.
+    pub fn entry_links(&self, call: &RenderCall) -> Vec<String> {
+        /// The most entries a viewer is taken to hold, and the shortest and longest link.
+        const MOST: usize = 100_000;
+        const LINK: std::ops::RangeInclusive<usize> = 16..=2048;
+        let Some(at) = self.layout.entries else {
+            return Vec::new();
+        };
+        let word = |offset: usize| self.mem.word(call.state.checked_add(offset)?);
+        let (Some(index), Some(len), Some(entries)) =
+            (word(at.index), word(at.len), word(at.entries))
+        else {
+            return Vec::new();
+        };
+        if index >= len || len > MOST || entries == 0 || !(0x18..=0x4000).contains(&at.stride) {
+            return Vec::new();
+        }
+        let Some(entry) = index
+            .checked_mul(at.stride)
+            .and_then(|o| entries.checked_add(o))
+        else {
+            return Vec::new();
+        };
+        let mut bytes = vec![0u8; at.stride];
+        if !self.mem.read(entry, &mut bytes) {
+            return Vec::new();
+        }
+        let word_at = |o: usize| {
+            let mut w = [0u8; 8];
+            w.copy_from_slice(&bytes[o..o + 8]);
+            usize::from_le_bytes(w)
+        };
+        let mut links = Vec::new();
+        for offset in (0..=at.stride - 0x18).step_by(8) {
+            let (ptr, len) = (word_at(offset + 8), word_at(offset + 16));
+            if !LINK.contains(&len) || ptr == 0 {
+                continue;
+            }
+            let mut text = vec![0u8; len];
+            if self.mem.read(ptr, &mut text)
+                && text.starts_with(b"https://")
+                && let Ok(text) = String::from_utf8(text)
+                && !links.contains(&text)
+            {
+                links.push(text);
+            }
+        }
+        links
+    }
+
     /// Writes what `decision` changes, if writes are on. Returns whether it wrote.
     pub fn apply(&self, call: &RenderCall, decision: &Decision) -> bool {
         if !self.writes.load(Ordering::Acquire) {
@@ -256,6 +369,8 @@ impl<M: MemoryWrite + Send + Sync + 'static> ViewHook for ViewerZoom<M> {
     fn before(&self, call: &RenderCall) {
         if self.hook_messages {
             message_hook::install_once(&self.log);
+            let entity = crate::hooks::frames::entity_of(&self.mem, call.cx);
+            VIEWER.store(entity.unwrap_or(0), Ordering::Release);
         }
         let Some(mut seen) = self.read(call) else {
             return;
@@ -266,27 +381,51 @@ impl<M: MemoryWrite + Send + Sync + 'static> ViewHook for ViewerZoom<M> {
             seen.wheel = inbox.take(now);
             inbox.rendered(now);
         }
+        crate::lens_source::rendered(call.window);
         let held = crate::lens_window::left_held_here();
         seen.held = held.is_some();
+        // The window's mouse is not read on macOS. The lens finds the cursor itself: here a point
+        // only says that there is one.
+        #[cfg(target_os = "macos")]
+        if seen.held && seen.mouse.is_none() {
+            seen.mouse = Some(Point { x: 0.0, y: 0.0 });
+        }
         let decision = self.session.lock().unwrap_or_else(|e| e.into_inner()).step(
             &self.settings,
             call.state,
             &seen,
         );
         match (decision.lens, held) {
-            (Some(lens), Some(dpi)) => crate::lens_window::show(crate::lens_window::Spec {
-                side: crate::lens_window::physical(lens.rect.width, dpi),
-                magnification: lens.magnification,
-                square: lens.square,
-                nearest: lens.nearest,
-            }),
+            (Some(lens), Some(held)) => {
+                self.lens_picture(call);
+                crate::lens_window::show(crate::lens_window::Spec {
+                    side: crate::lens_window::physical(lens.rect.width, held.dpi),
+                    magnification: lens.magnification,
+                    square: lens.square,
+                    nearest: lens.nearest,
+                    window: held.window,
+                    dpi: held.dpi,
+                });
+            }
             _ => crate::lens_window::hide(),
         }
         self.apply(call, &decision);
     }
 }
 
-/// The `WH_GETMESSAGE` hook that hands the viewer its wheel turns (Windows only).
+impl<M: MemoryWrite> ViewerZoom<M> {
+    /// Hands the lens the entry's original, while the button is held over the viewer.
+    fn lens_picture(&self, call: &RenderCall) {
+        crate::lens_source::watch();
+        match crate::lens_source::original_link(&self.entry_links(call)) {
+            Some(url) => crate::lens_source::want(&url),
+            None => crate::lens_source::forget(),
+        }
+    }
+}
+
+/// The `WH_GETMESSAGE` hook that hands the viewer its wheel turns on Windows, the event monitor
+/// that does on macOS.
 pub mod message_hook {
     use crate::hooks::guard::LogFn;
 
@@ -322,9 +461,14 @@ pub mod message_hook {
         Ok(())
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     fn install() -> Result<(), String> {
-        Err("not Windows".into())
+        crate::macos::wheel::watch(super::offer_turn)
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    fn install() -> Result<(), String> {
+        Err("not Windows or macOS".into())
     }
 
     /// Offers each removed `WM_MOUSEWHEEL` to [`super::WHEEL`]; a taken one becomes a mouse
@@ -659,6 +803,52 @@ mod tests {
         let zoom = hook(mem, layout, &journal).with_image(IMAGE..IMAGE + 0x1000);
         assert_eq!(zoom.read(&c), None);
         assert!(journal.lock().unwrap().is_empty());
+    }
+
+    /// Stable 2.0.102170's shape: the entries' pointer, length and the shown index in `Viewer`,
+    /// an entry's strings as capacity, pointer and length.
+    #[test]
+    fn the_links_of_the_entry_on_screen_are_its_https_strings() {
+        const ENTRIES: usize = 0x30_000;
+        const TEXT: usize = 0x38_000;
+        let layout = ViewerLayout {
+            entries: Some(Entries {
+                index: 0x4f8,
+                entries: 0x218,
+                len: 0x220,
+                stride: 0x60,
+            }),
+            ..LAYOUT_2498
+        };
+        let mem = viewer(1.0, (0.0, 0.0), Vec::new());
+        mem.put_word(STATE + 0x218, ENTRIES);
+        mem.put_word(STATE + 0x220, 2);
+        mem.put_word(STATE + 0x4f8, 1);
+        let entry = ENTRIES + 0x60;
+        mem.put_bytes(entry, &[0; 0x60]);
+        let url = "https://cdn.discordapp.com/attachments/1/2/cat.png?ex=1";
+        mem.put_bytes(TEXT, url.as_bytes());
+        mem.put_word(entry + 0x18, url.len());
+        mem.put_word(entry + 0x20, TEXT);
+        mem.put_word(entry + 0x28, url.len());
+        // A string that is no link, and the same link again.
+        let name = "cat.png, the file's name";
+        mem.put_bytes(TEXT + 0x100, name.as_bytes());
+        mem.put_word(entry + 0x38, TEXT + 0x100);
+        mem.put_word(entry + 0x40, name.len());
+        mem.put_word(entry + 0x50, TEXT);
+        mem.put_word(entry + 0x58, url.len());
+        let journal = Journal::default();
+        let zoom = hook(mem, layout, &journal);
+        assert_eq!(zoom.entry_links(&call()), vec![url.to_owned()]);
+        // The index past the entries, or a layout without them: nothing.
+        mem.put_word(STATE + 0x4f8, 2);
+        assert!(zoom.entry_links(&call()).is_empty());
+        assert!(
+            hook(mem, LAYOUT_2498, &journal)
+                .entry_links(&call())
+                .is_empty()
+        );
     }
 
     #[test]

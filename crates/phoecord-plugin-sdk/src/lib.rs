@@ -41,6 +41,8 @@ pub mod bindings {
     });
 }
 
+pub mod ui;
+
 pub use bindings::phoecord::plugin::host;
 pub use bindings::phoecord::plugin::types::{
     Dispatch, Event, EventKind, FilePart, HostResponse, Layer, Manifest, Node, Outcome, Reply,

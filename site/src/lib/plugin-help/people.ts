@@ -9,9 +9,9 @@ export const PEOPLE: Record<string, Help> = {
   },
   EditUsers: {
     group: "people", on: "YPP",
-    en: "**{:menu-edit-user}** in someone's menu gives them a name, a name colour, an avatar and a banner that only you see. Names count on servers, not in DMs. Colour and pictures need a restart of Discord and work on Windows; Linux and macOS have the name. Pictures are given by their address, not as a file.",
-    ru: "**{:menu-edit-user}** в меню человека задаёт ему имя, цвет имени, аватар и баннер, которые видите только вы. Имена действуют на серверах, но не в ЛС. Цвет и картинки требуют перезапуска Discord и работают на Windows, на Linux и macOS есть только имя. Картинки задаются адресом, а не файлом.",
-    tr: "Birinin menüsündeki **{:menu-edit-user}** ona yalnızca senin gördüğün bir ad, ad rengi, avatar ve afiş verir. Adlar sunucularda geçerlidir, DM'lerde değil. Renk ve resimler Discord'un yeniden başlatılmasını ister ve Windows'ta çalışır; Linux ve macOS'ta yalnızca ad vardır. Resimler dosya olarak değil, adresiyle verilir.",
+    en: "**{:menu-edit-user}** in someone's menu gives them a name, a name colour, an avatar and a banner that only you see. Names count on servers, not in DMs. Colour and pictures need a restart of Discord and work on Windows; Linux and macOS have the name. Pictures are given by their address, not as a file. You can also hide their server nickname and set the pronouns and banner colour on their profile.",
+    ru: "**{:menu-edit-user}** в меню человека задаёт ему имя, цвет имени, аватар и баннер, которые видите только вы. Имена действуют на серверах, но не в ЛС. Цвет и картинки требуют перезапуска Discord и работают на Windows, на Linux и macOS есть только имя. Картинки задаются адресом, а не файлом. Можно также скрыть их ник на сервере и задать местоимения и цвет баннера в профиле.",
+    tr: "Birinin menüsündeki **{:menu-edit-user}** ona yalnızca senin gördüğün bir ad, ad rengi, avatar ve afiş verir. Adlar sunucularda geçerlidir, DM'lerde değil. Renk ve resimler Discord'un yeniden başlatılmasını ister ve Windows'ta çalışır; Linux ve macOS'ta yalnızca ad vardır. Resimler dosya olarak değil, adresiyle verilir. Sunucu takma adını gizleyebilir, profilindeki zamirleri ve afiş rengini de ayarlayabilirsin.",
   },
   IrcColors: {
     group: "people",
@@ -33,9 +33,9 @@ export const PEOPLE: Record<string, Help> = {
   },
   BetterRoleContext: {
     group: "people", on: "YPN",
-    en: "Right-click a role on a profile: **{:menu-edit-role}** (if you may manage roles), **{:menu-copy-role-color}** and **{:menu-view-role-icon}**. A role mention in chat has the colour and the icon. On Linux a profile's roles have no **{:menu-edit-role}**, and the icon opens in PhoeCord's own window.",
-    ru: "Щёлкните правой кнопкой роль в профиле: **{:menu-edit-role}** (если вам можно управлять ролями), **{:menu-copy-role-color}** и **{:menu-view-role-icon}**. У упоминания роли в чате есть цвет и значок. На Linux у ролей профиля нет пункта **{:menu-edit-role}**, а значок открывается в окне PhoeCord.",
-    tr: "Profildeki bir role sağ tıkla: **{:menu-edit-role}** (rolleri yönetebiliyorsan), **{:menu-copy-role-color}** ve **{:menu-view-role-icon}**. Sohbetteki rol bahsetmesinde renk ve simge vardır. Linux'ta profildeki rollerde **{:menu-edit-role}** yoktur ve simge PhoeCord'un penceresinde açılır.",
+    en: "Right-click a role on a profile: **{:menu-edit-role}** (if you may manage roles), **{:menu-copy-role-color}** and **{:menu-view-role-icon}**. A role mention in chat has the colour and the icon. On Linux a profile's roles have no **{:menu-edit-role}**, and the icon opens in PhoeCord's own window. **{:menu-view-role-members}** lists the members your Discord has already loaded with that role.",
+    ru: "Щёлкните правой кнопкой роль в профиле: **{:menu-edit-role}** (если вам можно управлять ролями), **{:menu-copy-role-color}** и **{:menu-view-role-icon}**. У упоминания роли в чате есть цвет и значок. На Linux у ролей профиля нет пункта **{:menu-edit-role}**, а значок открывается в окне PhoeCord. **{:menu-view-role-members}** показывает участников с этой ролью, которых ваш Discord уже загрузил.",
+    tr: "Profildeki bir role sağ tıkla: **{:menu-edit-role}** (rolleri yönetebiliyorsan), **{:menu-copy-role-color}** ve **{:menu-view-role-icon}**. Sohbetteki rol bahsetmesinde renk ve simge vardır. Linux'ta profildeki rollerde **{:menu-edit-role}** yoktur ve simge PhoeCord'un penceresinde açılır. **{:menu-view-role-members}**, Discord'un o role sahip olarak yüklediği üyeleri listeler.",
   },
   AlwaysExpandRoles: {
     group: "people",
@@ -63,9 +63,15 @@ export const PEOPLE: Record<string, Help> = {
   },
   PlatformIndicators: {
     group: "people",
-    en: "Small icons on profiles and in the member list say where someone is signed in: desktop, phone, web, console or VR. `/phoecord platforms` prints it. There is nothing to set.",
-    ru: "Маленькие значки в профиле и списке участников говорят, откуда человек в сети: компьютер, телефон, браузер, консоль или VR. `/phoecord platforms` выводит это текстом. Настроек нет.",
-    tr: "Profillerdeki ve üye listesindeki küçük simgeler kişinin nereden bağlı olduğunu söyler: bilgisayar, telefon, web, konsol veya VR. `/phoecord platforms` bunu yazıyla verir. Ayarı yok.",
+    en: "Small icons on profiles and in the member list say where someone is signed in: desktop, phone, web, console or VR. `/phoecord platforms` prints it. **{:setting-platforms-messages}** also shows them after names in messages.",
+    ru: "Маленькие значки в профиле и списке участников говорят, откуда человек в сети: компьютер, телефон, браузер, консоль или VR. `/phoecord platforms` выводит это текстом. С настройкой **{:setting-platforms-messages}** значки видны и после имён в сообщениях.",
+    tr: "Profillerdeki ve üye listesindeki küçük simgeler kişinin nereden bağlı olduğunu söyler: bilgisayar, telefon, web, konsol veya VR. `/phoecord platforms` bunu yazıyla verir. **{:setting-platforms-messages}** açıkken mesajlarda adlardan sonra da görünür.",
+  },
+  PlatformSpoofer: {
+    group: "people",
+    en: "Shows others another device than yours, for example a phone icon while you are on a PC. It gives Discord false information about your client: use it at your own risk, nothing promises it is safe for your account. **{:setting-platform}** is Phone, Browser or Desktop, and it takes hold at the next connect.",
+    ru: "Показывает другим не то устройство, на котором вы сидите, например значок телефона, пока вы за компьютером. Это передаёт Discord ложные сведения о вашем клиенте: на свой страх и риск, безопасность для аккаунта никто не обещает. **{:setting-platform}**: телефон, браузер или компьютер, действует со следующего подключения.",
+    tr: "Başkalarına bulunduğun cihazdan farklı bir cihaz gösterir, örneğin bilgisayardayken telefon simgesi. Discord'a istemcin hakkında yanlış bilgi verir: kullanımı kendi sorumluluğundadır, hesabın için güvenli olduğunu kimse vaat etmez. **{:setting-platform}** Telefon, Tarayıcı veya Masaüstü olabilir ve bir sonraki bağlantıda geçerli olur.",
   },
   ReviewDB: {
     group: "people",
@@ -87,9 +93,9 @@ export const PEOPLE: Record<string, Help> = {
   },
   USRBG: {
     group: "people",
-    en: "People without a Nitro banner get the one they set in USRBG. Animated banners move. The setting decides which one wins when someone has both. The plugin downloads the whole list from `usrbg.is-hardly.online`, so the site does not learn whose profile you open.",
-    ru: "У людей без баннера Nitro появляется тот, что они задали в USRBG. Анимированные движутся. Настройка решает, какой показывать, если есть оба. Плагин скачивает весь список с `usrbg.is-hardly.online`, поэтому сайт не узнаёт, чей профиль вы открываете.",
-    tr: "Nitro afişi olmayanlar USRBG'de ayarladıkları afişi alır. Hareketli afişler oynar. İkisi de varsa hangisinin görüneceğini ayar belirler. Eklenti listenin tamamını `usrbg.is-hardly.online` adresinden indirir, yani site kimin profilini açtığını öğrenmez.",
+    en: "Banners on profiles without Nitro. It is on by default and shows those PhoeCord users asked for in #banners on our Discord server; everybody with PhoeCord sees them. To set your own, open the page **{phoenix-sidebar-banner}** in PhoeCord's settings: the picture goes from your account in a direct message to our bot and waits for the team's yes. A Nitro banner of the person's own comes first (**{:setting-usrbg-nitro-first}**), so a banner you set in Discord shows. Animated ones move. With **{:setting-usrbg-banners}** on, people get their banner from USRBG too: that whole list comes from `usrbg.is-hardly.online`, which sees your IP address but not whose profile you open.",
+    ru: "Баннеры в профилях без Nitro. Включён по умолчанию и показывает те, что пользователи PhoeCord попросили в #banners на нашем сервере Discord. Их видят все, у кого есть PhoeCord. Чтобы поставить свой, откройте страницу **{phoenix-sidebar-banner}** в настройках PhoeCord: картинка уходит с вашего аккаунта личным сообщением нашему боту и ждёт одобрения команды. Собственный баннер Nitro важнее (**{:setting-usrbg-nitro-first}**), поэтому баннер, который вы поставили в Discord, виден. Анимированные движутся. С настройкой **{:setting-usrbg-banners}** видны и баннеры из USRBG: весь их список скачивается с `usrbg.is-hardly.online`, этот сайт видит ваш IP-адрес, но не то, чей профиль вы открываете.",
+    tr: "Profillerde Nitro'suz afişler. Varsayılan olarak açıktır ve PhoeCord kullanıcılarının Discord sunucumuzdaki #banners kanalında istediği afişleri gösterir; PhoeCord'u olan herkes görür. Kendininkini koymak için PhoeCord ayarlarında **{phoenix-sidebar-banner}** sayfasını aç: resim hesabından botumuza direkt mesajla gider ve ekibin onayını bekler. Kişinin kendi Nitro afişi önce gelir (**{:setting-usrbg-nitro-first}**), yani Discord'da koyduğun afiş görünür. Hareketliler oynar. **{:setting-usrbg-banners}** açıkken USRBG'deki afişler de görünür: listenin tamamı `usrbg.is-hardly.online` adresinden iner; bu site IP adresini görür ama kimin profilini açtığını görmez.",
   },
   FakeProfileThemes: {
     group: "people",
@@ -135,9 +141,9 @@ export const PEOPLE: Record<string, Help> = {
   },
   TimezoneDB: {
     group: "people",
-    en: "The local time of a message's author stands after their name, and **{:menu-local-time}** is in their menu. Set someone's zone yourself with `/phoecord timezone`. With the lookup setting on, which it is from the start, the plugin asks `timezonedb.catvibers.me` for the zones of authors and of people you check: it sends their user IDs, never your token or messages. Switch it off to keep to your own list.",
-    ru: "После имени автора сообщения стоит его местное время, а в меню человека есть **{:menu-local-time}**. Пояс можно задать самому: `/phoecord timezone`. С настройкой запроса, а она включена сразу, плагин спрашивает у `timezonedb.catvibers.me` пояса авторов и тех, кого вы смотрите: отправляются их ID, но не ваш токен и не сообщения. Выключите её, чтобы пользоваться только своим списком.",
-    tr: "Mesaj yazarının yerel saati adından sonra durur, menüsünde de **{:menu-local-time}** vardır. Birinin saat dilimini `/phoecord timezone` ile kendin de ayarlayabilirsin. Baştan açık gelen sorgu ayarıyla eklenti, yazarların ve baktığın kişilerin saat dilimini `timezonedb.catvibers.me` adresine sorar: kullanıcı kimliklerini gönderir, token'ını veya mesajlarını asla göndermez. Yalnızca kendi listeni kullanmak için kapat.",
+    en: "The local time of a message's author stands after their name, and **{:menu-local-time}** is in their menu. Set someone's zone yourself with `/phoecord timezone`. With the lookup setting on, which it is from the start, the plugin asks `timezonedb.catvibers.me` for the zones of authors and of people you check: it sends their user IDs, never your token or messages. Switch it off to keep to your own list. The time is also on their profile.",
+    ru: "После имени автора сообщения стоит его местное время, а в меню человека есть **{:menu-local-time}**. Пояс можно задать самому: `/phoecord timezone`. С настройкой запроса, а она включена сразу, плагин спрашивает у `timezonedb.catvibers.me` пояса авторов и тех, кого вы смотрите: отправляются их ID, но не ваш токен и не сообщения. Выключите её, чтобы пользоваться только своим списком. Время есть и в профиле человека.",
+    tr: "Mesaj yazarının yerel saati adından sonra durur, menüsünde de **{:menu-local-time}** vardır. Birinin saat dilimini `/phoecord timezone` ile kendin de ayarlayabilirsin. Baştan açık gelen sorgu ayarıyla eklenti, yazarların ve baktığın kişilerin saat dilimini `timezonedb.catvibers.me` adresine sorar: kullanıcı kimliklerini gönderir, token'ını veya mesajlarını asla göndermez. Yalnızca kendi listeni kullanmak için kapat. Saat kişinin profilinde de görünür.",
   },
   BetterFriendList: {
     group: "people", on: "YYN",

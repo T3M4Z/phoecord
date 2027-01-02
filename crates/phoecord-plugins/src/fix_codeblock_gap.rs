@@ -16,6 +16,8 @@
 //! The text changes only for this client: editing one of your own messages starts from the text
 //! without that line break, which renders the same everywhere. No settings.
 
+// DISCORD-BUG: the code block rule leaves the line break after the closing fence to the text below; remove when text under a code block has no empty line above it with this plugin off (docs/DISCORD-BUGS.md).
+
 use crate::state::dispatch_data_mut;
 use phoecord_core::route::lists_messages;
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};

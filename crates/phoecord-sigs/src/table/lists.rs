@@ -17,7 +17,8 @@
 //! list. PinDMs sets `force` on the first such call after a change of its categories, so the
 //! list takes the new order at once, as it does after a real change of the DM data.
 //!
-//! `dm_list_row_height` is `(row, section state, rows) -> f32`, the height the sync gives a row it
+//! `dm_list_row_height` is `(row, section state, rows) -> f32` (no `rows` since Canary
+//! 2.0.102253 at the latest: the space after the last DM is no row there), the height the sync gives a row it
 //! hands the virtual list, before the zoom: a top row's own, a DM row's, or the space after the
 //! last one. The list goes by these heights until it has drawn a row; then by the drawn one's.
 //! PinDMs adds its header line's to a category's first DM.
@@ -30,20 +31,23 @@
 //! offset that shows the DM just selected. It takes every DM for one height, so PinDMs adds its
 //! header lines above that DM. Canary 2.0.102242 adds a sixth argument, a byte: whether the
 //! column has a block above the DMs that takes room only once it is scrolled far enough. The
-//! offset given and the offset answered then count that room, and the hook does too.
+//! offset given and the offset answered then count that room, and the hook does too. Linux passes
+//! the same arguments, the numbers in `xmm0`-`xmm1` and the rest in `rdi`, `rsi`, `rdx` and `cl`.
 //!
 //! `window_view_stack` is an offset, not a function: where a `Window` keeps the pointer of its
 //! stack of views being drawn (`Vec<EntityId>`, the length in the next word). Its last one while
 //! a row is drawn is the view that holds the DM list's rows, which the client draws again only
-//! when that view is dirty. All four are Windows only for now ([`crate::check`]).
+//! when that view is dirty. The loader uses all four on
+//! Windows only for now ([`crate::check`]); on Linux the row height has no function of its own.
 //!
 //! `rail_items_clone` has no structural locator yet: nothing tells the rail's item copy from the
 //! other `to_vec`s of 0x48-byte items (about 600 on 0.1.0.2498 and 2.0.x).
 
 use crate::{
     Found,
+    arm64::Insn,
     index::{
-        Func, Index, Op, Reg, Step, Value,
+        Func, Index, Isa, Native, Op, Reg, Step, Value,
         flow::{self, Val},
     },
 };
@@ -141,7 +145,67 @@ fn last_reads(steps: &[Step]) -> Vec<isize> {
         }
         _ => None,
     };
-    steps.windows(5).filter_map(read).collect()
+    steps
+        .windows(5)
+        .filter_map(|five| read(five).or_else(|| last_read_arm64(five)))
+        .collect()
+}
+
+/// [`last_reads`] on arm64 (macOS Stable 2.0.102170 and Canary 2.0.102275): `ldr n, [w, #at + 8];
+/// cbz n; ldr p, [w, #at]; add a, p, n, lsl #3; ldur r, [a, #-8]`, `r` a general or a vector
+/// register.
+fn last_read_arm64(five: &[Step]) -> Option<isize> {
+    let native = |step: &Step| match step.native {
+        Native::Arm64(insn) => Some(insn),
+        _ => None,
+    };
+    let (
+        Op::Load {
+            reg: len,
+            base: list,
+            offset: len_at,
+            size: 8,
+        },
+        Op::Load {
+            reg: ptr,
+            base: same,
+            offset,
+            size: 8,
+        },
+    ) = (five[0].op, five[2].op)
+    else {
+        return None;
+    };
+    let Some(Insn::Cbz {
+        rt, nonzero: false, ..
+    }) = native(&five[1])
+    else {
+        return None;
+    };
+    // `add xd, xn, xm, lsl #3`.
+    let Some(Insn::Other(add)) = native(&five[3]) else {
+        return None;
+    };
+    let field = |word: u32, at: u32| u8::try_from(word >> at & 0x1f).ok();
+    let added = (add & 0xffe0_fc00 == 0x8b00_0c00
+        && field(add, 5) == Some(ptr)
+        && field(add, 16) == Some(len))
+    .then(|| field(add, 0))
+    .flatten()?;
+    // `ldur xt` or `ldur dt` at `[xd, #-8]`.
+    let last = match (five[4].op, native(&five[4])) {
+        (
+            Op::Load {
+                base, offset: -8, ..
+            },
+            _,
+        ) => base == added,
+        (_, Some(Insn::Other(load))) => {
+            matches!(load & 0xffff_fc00, 0xf85f_8000 | 0xfc5f_8000) && field(load, 5) == Some(added)
+        }
+        _ => false,
+    };
+    (rt == len && same == list && last && len_at == offset + 8).then_some(offset)
 }
 
 /// The function that draws a row of the list: the loader of `dm-item` that reads the ids.
@@ -178,6 +242,10 @@ fn row_callees(ix: &Index<'_>) -> Vec<usize> {
     callees
 }
 
+/// Why [`dm_list_row_height`] misses on Linux, as of 2.0.102204 to 2.0.102263.
+const INLINED: &str = "no such function on Linux so far: the loop that collects the rows works \
+     their heights out itself";
+
 /// Among the functions up to [`HEIGHT_DEPTH`] calls below `sync`, the small one with one call
 /// site that reads its second argument (the section's state: a word and, right after it, a byte)
 /// and calls only the two functions the drawn rows take their heights from too: a top row's and
@@ -202,7 +270,10 @@ fn dm_list_row_height(ix: &Index<'_>, sync: &Func<'_>) -> Found<usize> {
         .into_iter()
         .filter(|&at| ix.func(at).is_ok_and(|f| height_shape(ix, &f, &drawn)))
         .collect();
-    crate::only(found, "dm list row height")
+    crate::only(found, "dm list row height").map_err(|missed| match ix.isa {
+        crate::index::Isa::X86_64 { win64: false } => format!("{missed} ({INLINED})"),
+        _ => missed,
+    })
 }
 
 /// Whether `func` has `dm_list_row_height`'s shape (see [`dm_list_row_height`]).
@@ -237,6 +308,51 @@ fn height_shape(ix: &Index<'_>, func: &Func<'_>, drawn: &[usize]) -> bool {
     reads(8).iter().any(|at| bytes.contains(&(at + 8))) && ix.call_sites(func.start).len() == 1
 }
 
+/// The one function `func` calls and how many times, if it calls no other. Linux loads it from
+/// its slot into a register first and calls that, but for a call further off.
+fn only_callee(ix: &Index<'_>, func: &Func<'_>) -> Option<(usize, usize)> {
+    let mut callees = func.calls();
+    let steps = func.steps();
+    let through = steps
+        .iter()
+        .filter(|s| flow::calls(s) && s.op == Op::Other)
+        .count();
+    if through > 0 {
+        // Which register each call goes through is not told, so there may be one such function.
+        let mut slots = steps
+            .iter()
+            .filter(|s| s.writes != 0 && is_mov(s))
+            .filter_map(|s| match s.op {
+                Op::Global {
+                    target,
+                    store: false,
+                } => ix.image.read_usize(target),
+                _ => None,
+            })
+            .filter(|&at| ix.image.is_code(at))
+            .collect::<Vec<_>>();
+        slots.sort_unstable();
+        slots.dedup();
+        let [callee] = slots[..] else {
+            return None;
+        };
+        callees.extend(std::iter::repeat_n(callee, through));
+    }
+    let first = *callees.first()?;
+    callees
+        .iter()
+        .all(|&c| c == first)
+        .then_some((first, callees.len()))
+}
+
+/// Whether `step` is a plain `mov`.
+const fn is_mov(step: &Step) -> bool {
+    matches!(
+        step.native,
+        crate::index::Native::X86(iced_x86::Mnemonic::Mov)
+    )
+}
+
 /// The function called once, by the sync's callee that reads the ids again (it follows the
 /// selected DM), that calls nothing but the zoom's reader, one of [`SCROLL_ZOOMS`] times; a
 /// drawn DM row reads the zoom too.
@@ -250,11 +366,10 @@ fn dm_list_scroll_to(ix: &Index<'_>, ids: usize, sync: &Func<'_>) -> Found<usize
         .flat_map(|follow| follow.calls())
         .filter(|&at| {
             ix.func(at).is_ok_and(|f| {
-                let calls = f.calls();
                 f.size() <= SCROLL_TO
-                    && SCROLL_ZOOMS.contains(&calls.len())
-                    && calls.iter().all(|c| *c == calls[0])
-                    && drawn.contains(&calls[0])
+                    && only_callee(ix, &f).is_some_and(|(zoom, times)| {
+                        SCROLL_ZOOMS.contains(&times) && drawn.contains(&zoom)
+                    })
             }) && ix.call_sites(at).len() == 1
         })
         .collect::<Vec<_>>();
@@ -297,15 +412,39 @@ const IDLE_HEAD: usize = 48;
 /// loader's stub repeats before it forces a sync (with its `visible` byte, the fourth argument).
 /// The argument may be tested in a register it was moved to (2.0.101652 keeps it across an earlier
 /// call) or read back into from its stack slot (Canary 2.0.102113 on Linux); a register written
-/// since no longer holds it.
+/// since no longer holds it. arm64 has no compare with memory: `ldr xN, [xM]; cbnz xN`.
 fn idle_tested(ix: &Index<'_>, func: &Func<'_>) -> bool {
     let mut found = false;
+    let mut word = None;
     follow_given(ix, func, 2, |at, step, holds| {
-        found |= at < IDLE_HEAD
-            && matches!(
-                step.op,
-                Op::CmpMem { base, offset: 0, size: 8, value: 0 } if holds & 1 << base != 0
-            );
+        let tested = match (step.op, step.native) {
+            (
+                Op::CmpMem {
+                    base,
+                    offset: 0,
+                    size: 8,
+                    value: 0,
+                },
+                _,
+            ) => holds & 1 << base != 0,
+            (
+                _,
+                Native::Arm64(Insn::Cbz {
+                    rt, nonzero: true, ..
+                }),
+            ) => word == Some(rt),
+            _ => false,
+        };
+        found |= at < IDLE_HEAD && tested;
+        word = match step.op {
+            Op::Load {
+                reg,
+                base,
+                offset: 0,
+                size: 8,
+            } if holds & 1 << base != 0 => Some(reg),
+            _ => None,
+        };
     });
     found
 }
@@ -340,6 +479,10 @@ fn follow_given(
 ) {
     let mut holds = 0_u32;
     let mut slots = Vec::<isize>::new();
+    // Behind a jump or a return, what was held at the branches that lead there (see
+    // [`flow::follow`]).
+    let mut incoming = std::collections::HashMap::<usize, (u32, Vec<isize>)>::new();
+    let mut ended = false;
     match ix.isa.arg(given) {
         Some(reg) => holds = 1 << reg,
         None => slots
@@ -349,7 +492,22 @@ fn follow_given(
         ix.isa,
         &crate::locate::framed_steps(func),
         |at, step, regs| {
+            if let Some(joined) = incoming.remove(&step.at)
+                && ended
+            {
+                (holds, slots) = joined;
+            }
+            ended = matches!(step.op, Op::Jump(_) | Op::Ret);
             visit(at, step, holds);
+            if let Op::Branch(target) | Op::Jump(target) = step.op {
+                incoming
+                    .entry(target)
+                    .and_modify(|(at, kept)| {
+                        *at &= holds;
+                        kept.retain(|slot| slots.contains(slot));
+                    })
+                    .or_insert_with(|| (holds, slots.clone()));
+            }
             let slot = |base: Reg, offset: isize| match regs[usize::from(base)] {
                 Val::Stack(at) => Some(at + offset),
                 _ => None,
@@ -406,7 +564,8 @@ fn ids_shape(ix: &Index<'_>, func: &Func<'_>) -> bool {
     else {
         return false;
     };
-    let second_ret: u8 = 2;
+    // `rdx` of `rax:rdx`, `x1` of `x0, x1`.
+    let second_ret: Reg = if ix.isa == Isa::Aarch64 { 1 } else { 2 };
     if func.size() > DM_LIST_IDS {
         return false;
     }
@@ -449,10 +608,7 @@ mod tests {
     use super::*;
     use crate::{
         image::{Format, Segment, test_eh_frame},
-        index::{
-            Isa,
-            test_image::{BASE, image},
-        },
+        index::test_image::{BASE, arm64_functions, image},
     };
 
     /// `cmp qword [rdx], 0`: the idle test on the third argument itself.
@@ -623,6 +779,37 @@ mod tests {
     }
 
     #[test]
+    fn a_callee_loaded_into_a_register_is_told_where_it_is_the_only_one() {
+        use crate::index::test_image::{DATA, call, rip, x86_functions};
+        const ZOOM: usize = BASE + 0x100;
+        const OTHER: usize = BASE + 0x140;
+        // `slots` loads of a pointer into r12, three calls of r12, then a call of each of `then`.
+        let read = |slots: usize, then: &[usize]| {
+            let mut code = Vec::new();
+            for slot in 0..slots {
+                // mov r12, [rip + slot]
+                code.extend(rip(&[0x4c, 0x8b, 0x25], BASE + code.len(), DATA + slot * 8));
+            }
+            code.extend([0x41, 0xff, 0xd4].repeat(3)); // call r12
+            for &to in then {
+                code.extend(call(BASE + code.len(), to));
+            }
+            code.push(0xc3);
+            let functions = [(0, code), (0x100, vec![0xc3]), (0x140, vec![0xc3])];
+            let data = [ZOOM.to_le_bytes(), OTHER.to_le_bytes()].concat();
+            x86_functions(&functions, &data, |ix| {
+                only_callee(ix, &ix.func(BASE).unwrap())
+            })
+        };
+        assert_eq!(read(1, &[]), Some((ZOOM, 3)));
+        assert_eq!(read(1, &[ZOOM]), Some((ZOOM, 4)));
+        assert_eq!(read(1, &[OTHER]), None);
+        // Which of two pointers is called is not told; nor is one that comes from elsewhere.
+        assert_eq!(read(2, &[]), None);
+        assert_eq!(read(0, &[]), None);
+    }
+
+    #[test]
     fn a_window_field_is_told_by_the_read_of_its_last_word() {
         let read = |len_at: u8| {
             let code = [
@@ -653,6 +840,28 @@ mod tests {
     }
 
     #[test]
+    fn a_window_field_is_told_by_the_read_of_its_last_word_on_arm64() {
+        // macOS Stable 2.0.102170, the last view's id read into a vector register or a general one.
+        let read = |len_at: u32, last: u32| {
+            let words = [
+                0xF940_02A9 | (len_at / 8) << 10, // ldr x9, [x21, #len_at]
+                0xB400_0809,                      // cbz x9, past the read
+                0xF957_1EAA,                      // ldr x10, [x21, #0x2e38]
+                0x8B09_0D49,                      // add x9, x10, x9, lsl #3
+                last,                             // ldur d1 / x1, [x9, #-8]
+                0xD65F_03C0,                      // ret
+            ];
+            crate::index::test_image::arm64(&words, |ix| {
+                last_reads(&ix.func(BASE).unwrap().steps())
+            })
+        };
+        assert_eq!(read(0x2e40, 0xFC5F_8121), [0x2e38]);
+        assert_eq!(read(0x2e40, 0xF85F_8121), [0x2e38]);
+        // The length of another list.
+        assert_eq!(read(0x2e48, 0xFC5F_8121), []);
+    }
+
+    #[test]
     fn the_row_height_and_the_scroll_are_told_by_the_sync() {
         let found = |ix: &Index<'_>| {
             let (ids, sync) = (BASE + 0x80, ix.func(BASE + 0x40).unwrap());
@@ -676,5 +885,65 @@ mod tests {
             let (height, scroll, _) = found(ix);
             assert!(height.is_err() && scroll.is_err());
         });
+    }
+
+    const RET: u32 = 0xD65F_03C0;
+    const NOP: u32 = 0xD503_201F;
+
+    #[test]
+    fn a_mac_sync_step_tests_its_idle_word_and_hands_its_flag_on() {
+        // `idle`, then mov x2, `flag`; bl sync; ret. The sync calls the ids three times.
+        let step = |idle: [u32; 2], flag: u32| {
+            let words = [
+                idle[0],
+                idle[1],
+                0xAA00_03E2 | flag << 16,
+                0x9400_0002, // bl +2
+                RET,
+                0x9400_0006, // the sync: bl ids, three times
+                0x9400_0005,
+                0x9400_0004,
+                NOP, // longer than an outlined stub
+                NOP,
+                RET,
+                NOP, // the ids
+                NOP,
+                NOP,
+                NOP,
+                NOP,
+                RET,
+            ];
+            arm64_functions(&words, &[0, 5, 11], |ix| dm_list_sync(ix, BASE + 11 * 4))
+        };
+        // ldr x8, [x2]; cbnz x8, +2
+        let idle = [0xF940_0048, 0xB500_0048];
+        assert_eq!(step(idle, 4), Ok(BASE));
+        // Another argument as the flag.
+        assert!(step(idle, 5).is_err());
+        // The word of another argument, another word, and one that is loaded but not tested.
+        assert!(step([0xF940_0068, 0xB500_0048], 4).is_err());
+        assert!(step([0xF940_0448, 0xB500_0048], 4).is_err());
+        assert!(step([0xF940_0048, 0xB500_0049], 4).is_err());
+    }
+
+    #[test]
+    fn mac_ids_come_back_in_the_first_two_registers() {
+        let ids = |empty: [u32; 2]| {
+            let words = [
+                0xB940_0008, // ldr w8, [x0]
+                0xB940_0402, // ldr w2, [x0, #4]
+                0x9100_A020, // add x0, x1, #0x28
+                0x9400_0004, // bl
+                empty[0],
+                empty[1],
+                RET,
+                RET,
+            ];
+            arm64_functions(&words, &[0, 7], |ix| ids_shape(ix, &ix.func(BASE).unwrap()))
+        };
+        // mov w0, #8; mov x1, #0
+        assert!(ids([0x5280_0100, 0xD280_0001]));
+        // The length in x2.
+        assert!(!ids([0x5280_0100, 0xD280_0002]));
     }
 }

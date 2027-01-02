@@ -7,9 +7,10 @@ use crate::config::Config;
 use crate::fonts::{FontSink, NoFonts};
 use crate::message_command::{MessageCommandSink, NoMessageCommands};
 use crate::modal::{ModalSink, NoModals};
+use crate::sprites::{NoOverlay, OverlaySink};
 use crate::streamer_mode::{NoStreamerMode, StreamerModeSink};
 use crate::timers::Timers;
-use phoecord_core::client_link::ClientLink;
+use phoecord_core::client_link::{ClientLink, ClientPlace};
 use phoecord_core::{
     ChainHost, FilePart, FontUpdate, Host, HostResponse, MessageCommand, Modal, Val,
 };
@@ -328,7 +329,57 @@ pub fn desktop_notify(title: &str, body: &str) {
     });
 }
 
-type Notifier = Box<dyn Fn(&str, &str) + Send + Sync>;
+/// [`desktop_notify`] whose click runs `on_click` once: a Windows toast's own click (while it
+/// shows or from the notification centre, as long as this process runs). Elsewhere the click was
+/// not wired: it is the plain notification, as before.
+pub fn desktop_notify_clickable(title: &str, body: &str, on_click: OnClick) {
+    #[cfg(windows)]
+    {
+        tracing::info!("notify: a clickable notification of {} bytes", body.len());
+        if std::env::var_os("PHOECORD_NO_NOTIFY").is_some() {
+            return;
+        }
+        let (title, body) = (title.to_string(), body.to_string());
+        std::thread::spawn(move || {
+            use tauri_winrt_notification::Toast;
+            let app_id = if start_menu_shortcut() {
+                APP_ID
+            } else {
+                Toast::POWERSHELL_APP_ID
+            };
+            // The toast's handler may run more than once (the popup, then the centre); the
+            // click opens its place once.
+            let once = Mutex::new(Some(on_click));
+            let shown = Toast::new(app_id)
+                .title(&title)
+                .text1(&body)
+                .on_activated(move |_| {
+                    let click = once.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    if let Some(click) = click {
+                        click();
+                    }
+                    Ok(())
+                })
+                .show();
+            if let Err(e) = shown {
+                tracing::warn!("notification failed: {e}");
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        drop(on_click);
+        desktop_notify(title, body);
+    }
+}
+
+pub type Notifier = Box<dyn Fn(&str, &str) + Send + Sync>;
+
+/// What a click on a notification does, run once at most, on a thread of the notification's.
+pub type OnClick = Box<dyn FnOnce() + Send>;
+
+/// A notifier whose notification takes a click ([`Shared::click_notifier`]).
+pub type ClickNotifier = Box<dyn Fn(&str, &str, OnClick) + Send + Sync>;
 
 /// Discord API calls (`Host::rest`, `Host::rest_files`) one plugin may make per
 /// [`PLUGIN_REST_WINDOW`]: the same 1 a second on average, with room for a short burst.
@@ -388,6 +439,10 @@ pub struct Shared {
     rest_limit: Mutex<RateLimiter>,
     client_link_limit: Mutex<RateLimiter>,
     notifier: Notifier,
+    /// What shows `Host::notify_with_link`'s notifications, whose click opens the place in the
+    /// client through [`Shared::client_links`]. `None` (a host whose notifications cannot be
+    /// clicked) shows them through the plain notifier, without the link.
+    pub click_notifier: Option<ClickNotifier>,
     /// Pending plugin timers (`Host::schedule`), fired by the proxy's timer driver.
     pub timers: Arc<Timers>,
     /// What the dev console is attached to (task 1.3.9): log lines, plugin runs, replayable events.
@@ -420,6 +475,9 @@ pub struct Shared {
     /// [`NoStreamerMode`] until a host inside the client puts its own here. The observer behind
     /// the proxy may have one too: the switch is the client's own state, not the wire's.
     pub streamer_mode: Arc<dyn StreamerModeSink>,
+    /// Where `Host::pointer` and the sprites go: [`NoOverlay`] until a host that reaches the
+    /// client's window puts its own here.
+    pub overlay: Arc<dyn OverlaySink>,
     /// Where `Host::font_cache_has` and `Host::apply_fonts` reach the cache and client font hook.
     pub fonts: Arc<dyn FontSink>,
     /// Raised by `Engine::apply` on every FontLoader toggle, carrying whether it
@@ -554,7 +612,9 @@ impl Shared {
 
 impl Shared {
     pub fn new(plugins_dir: PathBuf) -> Shared {
-        Shared::with_notifier(plugins_dir, Box::new(desktop_notify))
+        let mut shared = Shared::with_notifier(plugins_dir, Box::new(desktop_notify));
+        shared.click_notifier = Some(Box::new(desktop_notify_clickable));
+        shared
     }
 
     pub fn with_notifier(plugins_dir: PathBuf, notifier: Notifier) -> Shared {
@@ -563,7 +623,9 @@ impl Shared {
 
     /// State with the transport's `net` behind `Host::rest` and `Host::fetch`.
     pub fn with_network(plugins_dir: PathBuf, net: Arc<dyn Network>) -> Shared {
-        Shared::with_parts(plugins_dir, Box::new(desktop_notify), net)
+        let mut shared = Shared::with_parts(plugins_dir, Box::new(desktop_notify), net);
+        shared.click_notifier = Some(Box::new(desktop_notify_clickable));
+        shared
     }
 
     /// [`Shared::with_network`] with a notifier of the caller's own behind `Host::notify`.
@@ -573,6 +635,11 @@ impl Shared {
         notifier: Notifier,
     ) -> Shared {
         Shared::with_parts(plugins_dir, notifier, net)
+    }
+
+    /// Replace what shows `Host::notify`'s notifications (a test keeps them instead).
+    pub fn set_notifier(&mut self, notifier: Notifier) {
+        self.notifier = notifier;
     }
 
     /// State for an observer that only lets plugins learn UI state from what the client decodes
@@ -608,6 +675,7 @@ impl Shared {
             reactors_limit: Mutex::new(RateLimiter::new(REACTORS_BURST, REACTORS_WINDOW)),
             client_link_limit: Mutex::new(RateLimiter::new(CLIENT_LINK_BURST, CLIENT_LINK_WINDOW)),
             notifier,
+            click_notifier: None,
             timers: Arc::new(Timers::default()),
             dev: Arc::new(crate::dev::DevBus::default()),
             strings: Arc::new(PluginStrings::new()),
@@ -620,6 +688,7 @@ impl Shared {
             message_commands: Arc::new(NoMessageCommands),
             client_links: Arc::new(NoClientLinks),
             streamer_mode: Arc::new(NoStreamerMode),
+            overlay: Arc::new(NoOverlay),
             fonts: Arc::new(NoFonts),
             font_plugin_toggle: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             live_config: None,
@@ -641,6 +710,8 @@ pub struct ProxyHost<'a> {
     pub locals: Vec<Val>,
     /// Query string of the REST call being handled ([`Host::request_query`]).
     query: Option<String>,
+    /// What the package answered the command being handled ([`Host::command_reply`]).
+    pub(crate) command_reply: Option<String>,
     /// The account of the connection the event arrived on (a gateway session, a REST token),
     /// when the transport knows it; `Host::self_id` answers it before the newest READY's account.
     session: Option<u64>,
@@ -659,6 +730,7 @@ impl<'a> ProxyHost<'a> {
             sends: Vec::new(),
             locals: Vec::new(),
             query: None,
+            command_reply: None,
             session: None,
             acting: false,
         }
@@ -686,6 +758,20 @@ impl<'a> ProxyHost<'a> {
     /// The account what this event starts belongs to.
     fn actor(&self) -> Option<u64> {
         self.session.filter(|_| self.acting)
+    }
+
+    /// Whether the plugin may show one more notification now (5 a minute).
+    fn notify_allowed(&self) -> bool {
+        let ok = self
+            .shared
+            .notify_limit
+            .lock()
+            .unwrap()
+            .allow(&self.plugin, Instant::now());
+        if !ok {
+            tracing::debug!(plugin = %self.plugin, "notification dropped: rate limit");
+        }
+        ok
     }
 
     /// The same host for one REST call with this query string (no leading `?`).
@@ -879,6 +965,11 @@ impl Host for ProxyHost<'_> {
         self.query.clone()
     }
 
+    fn command_reply(&mut self, text: &str) -> Result<(), String> {
+        self.command_reply = Some(text.to_string());
+        Ok(())
+    }
+
     fn phoenix_message(&self, channel_id: u64, message_id: u64) -> Option<Val> {
         crate::phoenix_store::message(channel_id, message_id).map(Val::from_json)
     }
@@ -918,7 +1009,7 @@ impl Host for ProxyHost<'_> {
             .check(&self.plugin, Instant::now())
             .map_err(|wait| format!("too many links; again in {} ms", wait.as_millis()))?;
         let asked = Asked {
-            link,
+            link: link.into(),
             account,
             several,
         };
@@ -946,17 +1037,46 @@ impl Host for ProxyHost<'_> {
     }
 
     fn notify(&mut self, title: &str, body: &str) {
-        let ok = self
-            .shared
-            .notify_limit
-            .lock()
-            .unwrap()
-            .allow(&self.plugin, Instant::now());
-        if ok {
+        if self.notify_allowed() {
             (self.shared.notifier)(title, body);
-        } else {
-            tracing::debug!(plugin = %self.plugin, "notification dropped: rate limit");
         }
+    }
+
+    fn notify_with_link(&mut self, title: &str, body: &str, link: &str) {
+        if !self.notify_allowed() {
+            return;
+        }
+        let place = ClientPlace::parse(link);
+        if place.is_none() {
+            tracing::debug!(plugin = %self.plugin, "notification link refused: not a place in Discord");
+        }
+        let click = match (&self.shared.click_notifier, place, self.self_id()) {
+            (Some(notifier), Some(link), Some(account)) => {
+                let several = self.self_ids().iter().any(|id| *id != account);
+                let asked = Asked {
+                    link,
+                    account,
+                    several,
+                };
+                Some((notifier, asked))
+            }
+            _ => None,
+        };
+        let Some((notifier, asked)) = click else {
+            (self.shared.notifier)(title, body);
+            return;
+        };
+        let links = self.shared.client_links.clone();
+        let plugin = self.plugin.clone();
+        notifier(
+            title,
+            body,
+            Box::new(move || {
+                if let Err(e) = links.go(&plugin, asked) {
+                    tracing::info!(plugin = %plugin, "notification click: {e}");
+                }
+            }),
+        );
     }
 
     fn log(&mut self, message: &str) {
@@ -1042,6 +1162,31 @@ impl Host for ProxyHost<'_> {
             .channel_guild
             .get(&channel_id)
             .copied()
+    }
+
+    fn pointer(&mut self) -> Option<phoecord_core::overlay::Pointer> {
+        self.shared.overlay.pointer()
+    }
+
+    fn sprite_image(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        if self.shared.read_only {
+            return Ok(());
+        }
+        crate::sprites::save_image(&self.shared.plugins_dir, &self.plugin, name, bytes)
+    }
+
+    fn sprite_show(
+        &mut self,
+        id: &str,
+        sprite: phoecord_core::overlay::Sprite,
+    ) -> Result<(), String> {
+        phoecord_core::overlay::check_name(id)?;
+        let sprite = sprite.checked()?;
+        self.shared.overlay.show(&self.plugin, id, sprite)
+    }
+
+    fn sprite_hide(&mut self, id: &str) {
+        self.shared.overlay.hide(&self.plugin, id);
     }
 
     fn append_data(&mut self, file: &str, line: &str) -> Result<(), String> {

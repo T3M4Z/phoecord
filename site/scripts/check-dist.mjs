@@ -40,6 +40,8 @@ for (const [path, p] of pages) {
     const href = decode(raw);
     if (/^(mailto:|https?:)/.test(href) && !href.startsWith(SITE)) continue;
     const url = new URL(href, SITE + path);
+    // The release's files come after this check: scripts/updates.mjs looks at these links itself.
+    if (url.pathname.startsWith("/releases/download/")) continue;
     const target = pages.get(url.pathname);
     const anchor = decodeURIComponent(url.hash.slice(1));
     if (!target && !existsSync(join(DIST, url.pathname))) bad(`the link ${href} leads nowhere`);

@@ -7,8 +7,10 @@ use anyhow::{Context, bail, ensure};
 use phoecord_android_patcher::one::Way;
 
 pub const USAGE: &str = "usage: phoecord-android-patcher --loader <libpcl.so> --out <folder> \
-                         [--keystore <path>] [--one-apk beside|instead] <base.apk> <split.apk>...
+                         [--keystore <path>] [--one-apk beside|instead]
+                         [--font <file.ttf|otf> [--font-bold <file>]] <base.apk> <split.apk>...
 
+with --font, Discord's text font is replaced by that one (--font-bold: for the bold text)
 with --one-apk, --out is the file for the one APK: beside the normal Discord or instead of it";
 
 #[derive(Debug, PartialEq)]
@@ -20,6 +22,9 @@ pub struct Args {
     pub keystore: Option<PathBuf>,
     /// One APK of them all.
     pub one: Option<Way>,
+    /// A font in place of Discord's text font, and one for its bold text.
+    pub font: Option<PathBuf>,
+    pub font_bold: Option<PathBuf>,
     pub apks: Vec<PathBuf>,
 }
 
@@ -29,6 +34,7 @@ impl Args {
         let mut out = None;
         let mut keystore = None;
         let mut one = None;
+        let (mut font, mut font_bold) = (None, None);
         let mut apks = Vec::new();
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -41,6 +47,8 @@ impl Args {
                 Some("--loader") => loader = Some(value()?),
                 Some("--out") => out = Some(value()?),
                 Some("--keystore") => keystore = Some(value()?),
+                Some("--font") => font = Some(value()?),
+                Some("--font-bold") => font_bold = Some(value()?),
                 Some("--one-apk") => {
                     one = Some(match value()?.to_str() {
                         Some("beside") => Way::Beside,
@@ -53,11 +61,17 @@ impl Args {
             }
         }
         ensure!(!apks.is_empty(), "no APK given\n{USAGE}");
+        ensure!(
+            font.is_some() || font_bold.is_none(),
+            "--font-bold needs --font\n{USAGE}"
+        );
         Ok(Self {
             loader: loader.with_context(|| format!("--loader is missing\n{USAGE}"))?,
             out: out.with_context(|| format!("--out is missing\n{USAGE}"))?,
             keystore,
             one,
+            font,
+            font_bold,
             apks,
         })
     }
@@ -94,6 +108,8 @@ mod tests {
                 out: "o".into(),
                 keystore: None,
                 one: None,
+                font: None,
+                font_bold: None,
                 apks: paths(&["base.apk", "arm.apk"]),
             }
         );
@@ -101,6 +117,20 @@ mod tests {
         assert_eq!(args.keystore, Some("k".into()));
         let args = parse(&["--loader", "l", "--out", "o", "--one-apk", "beside", "a"]).unwrap();
         assert_eq!(args.one, Some(Way::Beside));
+        let args = parse(&[
+            "--loader",
+            "l",
+            "--out",
+            "o",
+            "--font",
+            "a.ttf",
+            "--font-bold",
+            "b.ttf",
+            "x",
+        ])
+        .unwrap();
+        assert_eq!(args.font, Some("a.ttf".into()));
+        assert_eq!(args.font_bold, Some("b.ttf".into()));
     }
 
     #[test]
@@ -112,6 +142,10 @@ mod tests {
             (&["a.apk", "--loader", "l", "--out"], "--out needs a value"),
             (&["--sign", "a.apk"], "unknown flag --sign"),
             (&["--one-apk", "x"], "--one-apk is beside or instead"),
+            (
+                &["--loader", "l", "--out", "o", "--font-bold", "b", "a"],
+                "--font-bold needs --font",
+            ),
         ] {
             let error = parse(args).unwrap_err().to_string();
             assert!(error.contains(want), "{error}");

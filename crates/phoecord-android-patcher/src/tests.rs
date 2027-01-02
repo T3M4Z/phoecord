@@ -117,6 +117,7 @@ impl Fake {
                 loader: &self.loader,
                 keystore: &self.path("key.jks"),
                 out: &self.path("out"),
+                font: None,
             },
             |_| {},
         )
@@ -262,12 +263,14 @@ fn patches_aligns_and_signs_every_apk() {
             loader: &fake.loader,
             keystore: &fake.path("key.jks"),
             out: &fake.path("out"),
+            font: None,
         },
         |step| {
             steps.push(match step {
                 Progress::KeyMade(_) => "key".to_owned(),
                 Progress::Signed { done, total, .. } => format!("{done}/{total}"),
                 Progress::PhoenixForced { found } => format!("phoenix:{found}"),
+                Progress::Font { replaced } => format!("font:{replaced}"),
             });
         },
     )
@@ -330,6 +333,7 @@ fn a_classes_dex_that_does_not_fit_does_not_stop_the_install() {
             loader: &fake.loader,
             keystore: &fake.path("key.jks"),
             out: &fake.path("out"),
+            font: None,
         },
         |step| {
             if let Progress::PhoenixForced { found } = step {
@@ -629,5 +633,53 @@ fn apksigner_accepts_the_results() {
             )
             .unwrap();
         }
+    }
+}
+
+#[test]
+fn the_users_font_goes_in_the_place_of_discords() {
+    let discords = crate::font::tests::made_up("gg sans", 400);
+    let other = crate::font::tests::made_up("Noto Sans", 400);
+    let mine = crate::font::tests::made_up("Mine", 400);
+    let dir = TempDir::new().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    let loader = tiny_elf(&[]);
+    let entries: &[Entry] = &[
+        ("AndroidManifest.xml", &manifest("com.discord"), true),
+        ("res/ab.ttf", &discords, false),
+        ("res/cd.ttf", &other, false),
+    ];
+    write_zip(&path("base.apk"), entries);
+    write_zip(
+        &path("split.apk"),
+        &[
+            ("AndroidManifest.xml", &manifest("com.discord"), true),
+            (TARGET_ENTRY, &tiny_elf(&["liblog.so"]), false),
+        ],
+    );
+    let font = crate::Font::new(mine.clone(), None).unwrap();
+    let apks = [path("base.apk"), path("split.apk")];
+    let mut replaced = None;
+    let patched = patch(
+        &Job {
+            apks: &apks,
+            loader: &loader,
+            keystore: &path("key.jks"),
+            out: &path("out"),
+            font: Some(&font),
+        },
+        |step| {
+            if let Progress::Font { replaced: n } = step {
+                replaced = Some(n);
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(replaced, Some(1));
+    let mut zip = ZipArchive::new(File::open(&patched.apks[0]).unwrap()).unwrap();
+    for (name, expected) in [("res/ab.ttf", &mine), ("res/cd.ttf", &other)] {
+        let mut bytes = Vec::new();
+        zip.by_name(name).unwrap().read_to_end(&mut bytes).unwrap();
+        assert_eq!(&bytes, expected, "{name}");
     }
 }

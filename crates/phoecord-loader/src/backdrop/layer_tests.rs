@@ -2,6 +2,7 @@
 //! window made as GPUI makes its own.
 
 use super::*;
+use crate::backdrop::video::Video;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
 
@@ -153,7 +154,7 @@ fn movie(gpu: &Gpu, colours: &[[u8; 3]], cover: bool) -> Painter {
         file: file.path().to_owned(),
         cover,
     };
-    let movie = Movie::load(file.path()).unwrap();
+    let movie = Movie::load(file.path()).unwrap().map(Source::Picture);
     Painter::new(gpu, &scene, movie).unwrap()
 }
 
@@ -505,6 +506,7 @@ fn under_a_window(tree_taken: bool) {
         image: None,
         effect: Some(Effect::Gradient),
         fit: Default::default(),
+        color: None,
     };
     lock().settings.pause_unfocused = false;
     let look = super::super::follow(Some(&theme));
@@ -583,4 +585,32 @@ fn under_a_window(tree_taken: bool) {
     super::super::follow(None);
     ended();
     drop(lower);
+}
+
+/// The whole way of a video's frame to the picture, colours in order: `PHOECORD_RED_VIDEO` names a
+/// video of plain red. Run by hand: `--ignored`.
+#[test]
+#[ignore = "needs a video file and this PC's codecs"]
+fn a_red_video_is_drawn_red() {
+    let file = std::path::PathBuf::from(std::env::var("PHOECORD_RED_VIDEO").expect("a video"));
+    let gpu = Gpu::new(D3D_DRIVER_TYPE_WARP).unwrap();
+    let video = Video::open(&file).unwrap();
+    let source = Source::Video { video, fps: 30 };
+    let scene = Scene::Video { file };
+    let mut painter = Painter::new(&gpu, &scene, Some(source)).unwrap();
+    // Two seconds of it in steps of a frame: past the end of a short file and on again.
+    for _ in 0..90 {
+        painter.advance(&gpu, Duration::from_millis(34)).unwrap();
+    }
+    let size = (64, 64);
+    let canvas = Canvas::new(&gpu, size);
+    let now = Now {
+        picture: [640.0, 360.0],
+        cover: 1.0,
+        ..now(size, LOOK_DARK, 0.0)
+    };
+    gpu.draw(&canvas.view, &painter, &now);
+    let p = canvas.read(&gpu)[64 * 32 + 32];
+    println!("the middle: {p:?}");
+    assert!(p[0] > 200 && p[1] < 40 && p[2] < 40, "{p:?}");
 }

@@ -103,6 +103,8 @@ export interface Source {
 const PIECE = 8 << 20;
 /** A key file has about 1 KB. */
 export const MAX_KEY = 1 << 20;
+/** As `MAX_FONT` of the patcher. */
+export const MAX_FONT = 32 << 20;
 /** Discord's largest file has some 120 MB. */
 export const MAX_DOWNLOAD = 600e6;
 

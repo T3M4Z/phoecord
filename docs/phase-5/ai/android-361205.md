@@ -52,7 +52,7 @@ Confirmed: the three methods named in `android-facts.md`, the modules `Networkin
 
 ## How our code gets on the bridge (5.2.2)
 
-Read from the host library and the app's Java; the code is built and tested on a desktop, **not run on a phone**.
+Read from the host library and the app's Java; the code is built and tested on a desktop. It runs in an emulator ([`android-359024-live.md`](android-359024-live.md), the [ledger](ledger.md)), **not on a phone** with Phoenix.
 
 - **Rust to Java.** The host library calls `GuestHost.invoke` through `CallObjectMethodA` of ART's JNI table, the first of two entries we replace. Drawing operations come the same way behind four zero bytes, or through `CallVoidMethodA` to `applyOps`, the second one; only the settings page looks at them (below).
 - **Java to Rust.** `nativeDispatch` and `nativeDestroy` are exports of the host library, bound by name. `RegisterNatives` binds them to ours, which call the exports.
@@ -72,12 +72,12 @@ Read from the host library and the app's Java; the code is built and tested on a
 
 ## The settings page (5.4.1)
 
-A "PhoeCord" row in Discord's own Settings, behind it a page with a switch for each plugin, and behind a plugin's row a page with its settings. The row, the first page and the switches work in an emulator ([`android-359024-live.md`](android-359024-live.md)); the pages of the plugins are tested on a desktop against a small Java of our own and **not run on Android yet**. The code is `phoecord-android-ui`, the calls are in `phoecord-loader-android`.
+A "PhoeCord" row in Discord's own Settings, behind it a page with a switch for each plugin, and behind a plugin's row a page with its settings. The row, the first page, the switches and the pages of the plugins work in an emulator ([`android-359024-live.md`](android-359024-live.md), the [ledger](ledger.md), 5.4.1); all of it is also tested on a desktop against a small Java of our own. The code is `phoecord-android-ui`, the calls are in `phoecord-loader-android`.
 
 - **Drawing.** Phoenix's Rust sends batches: a version byte, then operations that create, change, order and delete numbered views (`navigator`, `view`, `text`, `image`, `scroll` and others). Java sends events back in `nativeDispatch`: `00 00 00 00 01 01`, the view, the event, its value.
 - **The row.** The list of settings is known by its row `settings.row.logout`. The batch that draws it gets our views (numbers from `0x50000000` on) and a list of children with ours in it, right behind the search box. As Rust never learns of our row, every later change it makes to that list is written anew with ours in it.
 - **The page** is one more page on the navigator Settings are on. Back, by the arrow or by a gesture, is ours while the page is open. When Rust moves that navigator by itself, our page closes.
-- **A switch** writes `config.toml` and takes effect at once, like `/phoecord toggle`. `commands` is not in the list; the texts are those of `/phoecord plugins`. A plugin switched by the chat command while the page is open shows it after the next press or when the page is opened again.
+- **A switch** writes `config.toml` and takes effect at once, like `/phoecord toggle`. `commands` is not in the list; in English the texts are those of `/phoecord plugins`. A plugin switched by the chat command while the page is open shows it after the next press or when the page is opened again.
 - **A plugin's settings.** A plugin that has some has two places to press in its row: the text with the arrow opens its page, the switch switches it. They stand side by side, so that it does not matter which of two nested views Java gives a press to. The settings, their names and defaults are the desktop's (`phoecord_plugins::settings`); a change goes into `config.toml` and to the running plugin as the desktop's tab does it (`Shared::persist`, `Engine::apply`). What is shown and what is not: "The settings of the plugins" below.
 - **Back** goes from a plugin's page to the list and from there to Discord's settings, by the arrow and by the system's button. Our pages are one or two on top of Rust's. When Rust moves the navigator by itself, both close.
 - **Threads.** Our drawing goes out at the end of a `nativeDispatch`, after Discord's own has returned: that is the thread `wasm-guest`, on which Rust draws too, so the two cannot cross and Rust is in no call. If that is not so (the main thread, Settings drawn on another thread, a dispatch inside a call), nothing is drawn or a later turn is asked for.
@@ -108,7 +108,11 @@ What stays bound to a build, and fails as above when it changes:
 - **Left out**, because they do nothing here or do harm: `collapseDeleted` of MessageLogger (there are no rows of ours to fold up), `showIcon` of SilentTyping (no button at the message box yet), the two settings of GlobalBadges for other mods' badges (nothing draws those here), `showWarning` and `hideTimestamps` of ReviewDB (its section shows neither) and the option "Custom" of the mirrors of FixEmbeds, which is nothing without its text.
 - **In other words than on the desktop:** `deleteStyle` and `editHistory` of MessageLogger have two options each, since both looks of the desktop are one text here.
 - **Keys and passwords** are never shown, nor that there are any, by the desktop's list of words. No plugin here has one.
-- **Language:** English, like the rest of the page.
+- **Language:** the page's, see below.
+
+### The language of the page
+
+The same as on the desktop's own pages: `language` of `config.toml`, else the phone's, else English (`words.rs`). The language chosen inside Discord is not asked. The words around the plugins and what a plugin does on a phone stand in `phoecord-i18n` under `android-`, the other descriptions are its `plugin-desc-<id>`, the labels of settings are the plugins' own. Names of plugins and themes stay as they are, and so do the names of Discord's entries in a description ("Translate message", "View Raw"). The message menu, notifications, `/phoecord` and MessageLogger's lines under a message take the same (`Shared::set_os_language` in `engine.rs`). **Not seen on Android** in any language but English.
 
 Assumed about Discord, on top of what the first page has proved: that a navigator takes a second page of ours like the first, and says the number of the page it goes back to; that two views beside each other in one row are pressed separately; and that `text` and `color` of a text change with an update, as `background` and `translateX` of a view do. Where one is wrong a page looks wrong or a press does nothing; the first page and `/phoecord` stay as they are.
 
@@ -129,7 +133,7 @@ Assumed about Discord, on top of what the first page has proved: that a navigato
 | Change the theme, open Settings again | Row and page have the new colours |
 | Close and open Settings ten times | One row each time, no `Discord draws from a second thread` in the log |
 
-The plugins' settings (5.4.1, second part), not tried yet:
+The plugins' settings (5.4.1, second part). The [ledger](ledger.md) says that a switch, a text, a choice and a number were kept after a restart, that back works and that the row stays after 48 links, but not that each step below was done:
 
 | Step | Expected |
 |:--|:--|
@@ -175,9 +179,11 @@ A filter there does not stop these, so NoTrack on Android must not promise "no t
 - With that fixed, `phoecord-core`, `-transport`, `-plugins`, `-plugin-runtime` and `-i18n` (and their tests) pass unchanged; `phoecord-bypass`, pulled in by `-transport`, does too.
 - `phoecord-sigs` needed one condition in `build.rs`: `desktop_locators` is on for Android arm64 (I agreed to it, 25.12.2026). `arm64_desktop` and the desktop builds stay as they were.
 - `phoecord-loader` is not meant for Android; the new crate drives the engine itself. It has to supply the folders, the settings, notifications and timers, because the shared defaults treat Android as desktop Linux.
-- MessageLogger turns a delete into an update, so the way in must be able to change an event, not only drop it. On the phone it shows its text mark, not red rows, and has no entries in the message menu.
+- MessageLogger turns a delete into an update, so the way in must be able to change an event, not only drop it. On the phone it shows its text mark, not red rows, and had no entries in the message menu until 5.4.3.
 
 ## Only a phone can tell
+
+What of this an emulator has answered since is in the [ledger](ledger.md): our views are drawn and a changed event is taken. A phone with Phoenix has not been tried.
 
 - Does Phoenix accept our own 204 answer to a request, and a changed event?
 - Can ART's JNI table be changed, and do the rebound natives take effect?

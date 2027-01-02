@@ -267,14 +267,19 @@ pub(crate) fn launcher_script(exe: &Path, args: &[String]) -> String {
 
 /// Build the macOS launcher `.app` at `bundle`: `Contents/Info.plist` and an executable
 /// `Contents/MacOS/launch` script. Repeating setup rewrites both in place.
-fn write_macos_bundle(bundle: &Path, exe: &Path, t: &Target) -> Result<()> {
+pub(crate) fn write_macos_bundle(
+    bundle: &Path,
+    exe: &Path,
+    name: &str,
+    args: &[String],
+) -> Result<()> {
     let macos = bundle.join("Contents/MacOS");
     std::fs::create_dir_all(&macos).with_context(|| format!("creating {}", macos.display()))?;
     let plist = bundle.join("Contents/Info.plist");
-    std::fs::write(&plist, plist_text(&target_name(t)))
+    std::fs::write(&plist, plist_text(name))
         .with_context(|| format!("writing {}", plist.display()))?;
     let script = macos.join("launch");
-    std::fs::write(&script, launcher_script(exe, &target_args(t)))
+    std::fs::write(&script, launcher_script(exe, args))
         .with_context(|| format!("writing {}", script.display()))?;
     // The launcher wears PhoeCord's own icon (the one in `PhoeCord.app/Contents/Resources`), so it
     // is not a blank tile in Launchpad and Spotlight. A `phoecord` outside a bundle has none.
@@ -363,7 +368,7 @@ pub fn install_target_shortcut(
                 brand(sys, &file, Some(&env.proxy_exe));
             }
         }
-        Os::MacOs => write_macos_bundle(&file, &env.proxy_exe, t)?,
+        Os::MacOs => write_macos_bundle(&file, &env.proxy_exe, &target_name(t), &target_args(t))?,
         Os::Linux => std::fs::write(&file, desktop_text(&env.proxy_exe, t))
             .with_context(|| format!("writing {}", file.display()))?,
     }
@@ -496,6 +501,132 @@ public static class PcLnk {
 }
 "#;
 
+/// C# that reads and writes an existing `.lnk` through `IShellLinkW`, loaded and saved in place, so
+/// whatever else it holds (its AppUserModel ID, which a taskbar pin groups by) stays. `Read`
+/// prints the program, the arguments, the icon (`path,index`, empty when none) and the show
+/// command, one per line, as UTF-8.
+const LNK_IO_CSHARP: &str = r#"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class PcLnkIo {
+  [ComImport, Guid("00021401-0000-0000-C000-000000000046")] class ShellLink {}
+  [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+  interface IShellLinkW {
+    void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c, IntPtr fd, uint fl);
+    void GetIDList(out IntPtr p);
+    void SetIDList(IntPtr p);
+    void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c);
+    void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c);
+    void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c);
+    void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetHotkey(out short h);
+    void SetHotkey(short h);
+    void GetShowCmd(out int c);
+    void SetShowCmd(int c);
+    void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c, out int i);
+    void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string f, int i);
+    void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string f, uint r);
+    void Resolve(IntPtr w, uint f);
+    void SetPath([MarshalAs(UnmanagedType.LPWStr)] string f);
+  }
+  [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("0000010B-0000-0000-C000-000000000046")]
+  interface IPersistFile {
+    void GetClassID(out Guid g);
+    [PreserveSig] int IsDirty();
+    void Load([MarshalAs(UnmanagedType.LPWStr)] string f, uint m);
+    void Save([MarshalAs(UnmanagedType.LPWStr)] string f, [MarshalAs(UnmanagedType.Bool)] bool r);
+    void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string f);
+    void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string f);
+  }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+  static extern void SHChangeNotify(int e, uint f, string p, IntPtr q);
+  public static string Read(string lnk) {
+    object o = new ShellLink();
+    ((IPersistFile)o).Load(lnk, 0);
+    IShellLinkW l = (IShellLinkW)o;
+    StringBuilder t = new StringBuilder(1024);
+    l.GetPath(t, t.Capacity, IntPtr.Zero, 0);
+    StringBuilder a = new StringBuilder(8192);
+    l.GetArguments(a, a.Capacity);
+    StringBuilder i = new StringBuilder(1024);
+    int at = 0;
+    l.GetIconLocation(i, i.Capacity, out at);
+    int show = 1;
+    l.GetShowCmd(out show);
+    string icon = i.Length > 0 ? i.ToString() + "," + at : "";
+    return t.ToString() + "\n" + a.ToString() + "\n" + icon + "\n" + show;
+  }
+  public static void Write(string lnk, string target, string args, string icon, int at, int show) {
+    object o = new ShellLink();
+    ((IPersistFile)o).Load(lnk, 2);
+    IShellLinkW l = (IShellLinkW)o;
+    l.SetPath(target);
+    l.SetArguments(args);
+    l.SetIconLocation(icon, at);
+    l.SetShowCmd(show);
+    ((IPersistFile)o).Save(lnk, true);
+    SHChangeNotify(0x2000, 5, lnk, IntPtr.Zero);
+  }
+}
+"#;
+
+/// The PowerShell that prints what `lnk` runs ([`LNK_IO_CSHARP`]'s `Read`), as UTF-8.
+pub fn read_script(lnk: &Path) -> String {
+    format!(
+        "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -TypeDefinition @'{LNK_IO_CSHARP}'@; \
+         [Console]::Out.Write([PcLnkIo]::Read({}))",
+        powershell_quoted(&lnk.display().to_string()),
+    )
+}
+
+/// `path,index` split at its last comma; a bare path is index 0.
+fn icon_parts(icon: &str) -> (String, i32) {
+    match icon.rsplit_once(',') {
+        Some((path, at)) if at.trim().parse::<i32>().is_ok() => {
+            (path.to_string(), at.trim().parse().unwrap_or(0))
+        }
+        _ => (icon.to_string(), 0),
+    }
+}
+
+/// The PowerShell that makes `lnk` run `link` ([`LNK_IO_CSHARP`]'s `Write`). Every value is a
+/// single-quoted PowerShell string.
+pub fn write_script(lnk: &Path, link: &crate::discord_shortcuts::Link) -> String {
+    let q = powershell_quoted;
+    let (icon, at) = icon_parts(&link.icon);
+    format!(
+        "Add-Type -TypeDefinition @'{LNK_IO_CSHARP}'@; [PcLnkIo]::Write({}, {}, {}, {}, {at}, {})",
+        q(&lnk.display().to_string()),
+        q(&link.target.display().to_string()),
+        q(&link.args),
+        q(&icon),
+        link.show,
+    )
+}
+
+/// What [`read_script`] printed, as a [`crate::discord_shortcuts::Link`]; `None` when it is not
+/// four lines with a number last.
+pub fn parse_read(text: &str) -> Option<crate::discord_shortcuts::Link> {
+    let text = text.trim_end_matches(['\r', '\n']);
+    let mut lines = text.split('\n').map(|l| l.trim_end_matches('\r'));
+    let target = lines.next()?;
+    let args = lines.next()?;
+    let icon = lines.next()?;
+    let show = lines.next()?.trim().parse().ok()?;
+    if target.is_empty() || lines.next().is_some() {
+        return None;
+    }
+    Some(crate::discord_shortcuts::Link {
+        target: PathBuf::from(target),
+        args: args.to_string(),
+        icon: icon.to_string(),
+        show,
+    })
+}
+
 /// The PowerShell that gives `lnk` the icon (index 0 of `icon`, when there is one) and the
 /// AppUserModel ID `app_id`. Every value is a single-quoted PowerShell string.
 pub fn brand_script(lnk: &Path, icon: Option<&Path>, app_id: &str) -> String {
@@ -547,6 +678,61 @@ pub fn is_branded(lnk: &[u8], icon: Option<&Path>, app_id: &str) -> bool {
         && icon.is_none_or(|i| contains(lnk, &utf16le(&i.display().to_string())))
 }
 
+/// The icon a `.lnk` names (MS-SHLLINK: the last of the strings behind the target's id list and
+/// link info); `None` when it names none or does not read. A path as it is written, not expanded.
+fn icon_of(lnk: &[u8]) -> Option<String> {
+    const HEADER: usize = 0x4c;
+    /// Name, relative path, working folder, arguments, then the icon.
+    const STRINGS: [u32; 5] = [0x04, 0x08, 0x10, 0x20, 0x40];
+    const UNICODE: u32 = 0x80;
+    let bytes = |at: usize, n: usize| lnk.get(at..at.checked_add(n)?);
+    let u16_at = |at| {
+        Some(usize::from(u16::from_le_bytes(
+            bytes(at, 2)?.try_into().ok()?,
+        )))
+    };
+    let u32_at = |at| Some(u32::from_le_bytes(bytes(at, 4)?.try_into().ok()?));
+    if u32_at(0)? as usize != HEADER {
+        return None;
+    }
+    let flags = u32_at(0x14)?;
+    if flags & UNICODE == 0 {
+        return None;
+    }
+    let mut at = HEADER;
+    if flags & 0x01 != 0 {
+        at += 2 + u16_at(at)?;
+    }
+    if flags & 0x02 != 0 {
+        at = at.checked_add(u32_at(at)? as usize)?;
+    }
+    for bit in STRINGS.into_iter().filter(|bit| flags & bit != 0) {
+        let len = 2 * u16_at(at)?;
+        if bit == STRINGS[4] {
+            let units = bytes(at + 2, len)?.as_chunks().0.iter();
+            let units: Vec<u16> = units.map(|c| u16::from_le_bytes(*c)).collect();
+            return String::from_utf16(&units).ok();
+        }
+        at += 2 + len;
+    }
+    None
+}
+
+/// Whether the icon of the shortcut at `lnk` is the program of a Phoenix version that is gone:
+/// `phoenix-<version>\Discord.exe`, as PhoeCord writes it, in a folder Discord's update removed.
+/// An icon the user chose, there or not, is never one.
+pub fn icon_left_with_its_version(lnk: &Path) -> bool {
+    let Some(icon) = std::fs::read(lnk).ok().and_then(|b| icon_of(&b)) else {
+        return false;
+    };
+    let mut parts = icon.rsplit(['\\', '/']);
+    parts
+        .next()
+        .is_some_and(|exe| exe.eq_ignore_ascii_case("Discord.exe"))
+        && parts.next().is_some_and(|dir| dir.starts_with("phoenix-"))
+        && std::fs::symlink_metadata(&icon).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// Gives the shortcut an explicit icon (the client's exe) and [`PHOENIX_APP_ID`]. A failure only
 /// costs the icon, so it is logged and not returned. `true` when the shortcut was changed.
 pub fn brand(sys: &dyn System, lnk: &Path, icon: Option<&Path>) -> bool {
@@ -572,11 +758,40 @@ pub fn repair(sys: &dyn System, lnk: &Path, icon: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::install::install_with;
     use crate::system::fake::{FakeSystem, env};
     use crate::uninstall::uninstall_all;
+
+    #[test]
+    fn what_the_shell_says_about_a_shortcut_reads_back() {
+        let text = "C:\\Users\\u\\AppData\\Local\\Discord\\Discord.exe\r\n--processStart Discord.exe\r\nC:\\Users\\u\\AppData\\Local\\Discord\\app.ico,0\r\n1";
+        let l = parse_read(text).unwrap();
+        assert_eq!(
+            l.target,
+            Path::new(r"C:\Users\u\AppData\Local\Discord\Discord.exe")
+        );
+        assert_eq!(l.args, "--processStart Discord.exe");
+        assert_eq!(l.icon, r"C:\Users\u\AppData\Local\Discord\app.ico,0");
+        assert_eq!(l.show, 1);
+        // No icon of its own, no arguments.
+        let bare = parse_read("C:\\x.exe\n\n\n7").unwrap();
+        assert_eq!(
+            (bare.args.as_str(), bare.icon.as_str(), bare.show),
+            ("", "", 7)
+        );
+        assert_eq!(parse_read("C:\\x.exe\nargs"), None);
+        assert_eq!(parse_read("\n\n\n1"), None, "no program");
+        assert_eq!(
+            icon_parts(r"C:\a,b\app.ico,3"),
+            (r"C:\a,b\app.ico".into(), 3)
+        );
+        assert_eq!(icon_parts(r"C:\app.ico"), (r"C:\app.ico".into(), 0));
+        let w = write_script(Path::new(r"C:\O’Brien\x.lnk"), &l);
+        assert!(w.contains("'C:\\O’’Brien\\x.lnk'"), "{w}");
+        assert!(w.contains("'--processStart Discord.exe', 'C:\\Users\\u\\AppData\\Local\\Discord\\app.ico', 0, 1)"), "{w}");
+    }
 
     #[test]
     fn names_follow_the_channel() {
@@ -966,6 +1181,52 @@ mod tests {
             "{brands:?}"
         );
         assert!(brands[0].ends_with(PHOENIX_APP_ID), "{brands:?}");
+    }
+
+    /// A `.lnk` with an id list, link info, a name and `icon`, PhoeCord's id behind them.
+    pub(crate) fn lnk_with_icon(icon: &str) -> Vec<u8> {
+        let mut b = vec![0; 0x4c];
+        b[0] = 0x4c;
+        b[0x14..0x18].copy_from_slice(&(0x01 | 0x02 | 0x04 | 0x40 | 0x80u32).to_le_bytes());
+        b.extend([3, 0, 1, 2, 3]);
+        b.extend([8, 0, 0, 0, 9, 9, 9, 9]);
+        for s in ["Discord", icon] {
+            b.extend((s.encode_utf16().count() as u16).to_le_bytes());
+            b.extend(utf16le(s));
+        }
+        b.extend(utf16le(PHOENIX_APP_ID));
+        b
+    }
+
+    #[test]
+    fn the_icon_is_read_out_of_a_lnk() {
+        let lnk = lnk_with_icon(r"C:\D\phoenix-2.0.1\Discord.exe");
+        assert_eq!(
+            icon_of(&lnk).as_deref(),
+            Some(r"C:\D\phoenix-2.0.1\Discord.exe")
+        );
+        // Cut anywhere, it reads nothing and does not panic.
+        let end = lnk.len() - utf16le(PHOENIX_APP_ID).len();
+        assert!((0..end).all(|n| icon_of(&lnk[..n]).is_none()));
+        assert_eq!(icon_of(&utf16le(PHOENIX_APP_ID)), None);
+    }
+
+    #[test]
+    fn only_a_removed_phoenix_version_leaves_an_icon_behind() {
+        let t = tempfile::tempdir().unwrap();
+        let lnk = t.path().join("pin.lnk");
+        let here = t.path().join("phoenix-2.0.2");
+        std::fs::create_dir(&here).unwrap();
+        std::fs::write(here.join("Discord.exe"), b"").unwrap();
+        let left = |icon: &Path| {
+            std::fs::write(&lnk, lnk_with_icon(&icon.display().to_string())).unwrap();
+            icon_left_with_its_version(&lnk)
+        };
+        assert!(left(&t.path().join("phoenix-2.0.1").join("Discord.exe")));
+        assert!(!left(&here.join("Discord.exe")), "it is there");
+        assert!(!left(&t.path().join("mine.ico")), "the user's own");
+        assert!(!left(&t.path().join("phoenix-2.0.1").join("mine.ico")));
+        assert!(!icon_left_with_its_version(&t.path().join("none.lnk")));
     }
 
     #[test]

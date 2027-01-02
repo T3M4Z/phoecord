@@ -10,7 +10,8 @@ use crate::widgets::{self, Button, Kind, Tone};
 use eframe::egui::{self, Id};
 use egui_phosphor::regular as icon;
 use phoecord_android_install::{
-    BadFiles, Discord, Failure, Look, Picked, Problem, Put, Refusal, Step, Version,
+    BadFiles, Discord, Failure, Look, Picked, Problem, Put, Refusal, Step, Version, choose_font,
+    chosen_font, forget_font,
 };
 use phoecord_installer::system::Os;
 
@@ -130,6 +131,8 @@ impl App {
             None => {}
         }
         ui.add_space(theme::S5);
+        self.android_font(ui);
+        ui.add_space(theme::S4);
         self.android_key(ui);
     }
 
@@ -397,6 +400,7 @@ impl App {
         };
         let mb = |bytes: u64| (bytes / MB).to_string();
         let (key, done, vars) = match step {
+            Step::Opening => ("gui-android-opening", None, None),
             Step::Copying { done, total } => (
                 "gui-android-copying",
                 part(done, total),
@@ -634,6 +638,49 @@ impl App {
             }
         };
         self.tr.f(key, &[("file", name), ("why", why)])
+    }
+
+    /// The user's own font for Discord's text on the phone.
+    fn android_font(&mut self, ui: &mut egui::Ui) {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(Id::new("setting-n"), 0usize));
+        let title = self.tr.t("gui-android-font");
+        let hint = self.tr.t("gui-android-font-hint");
+        self.setting(ui, &title, &hint, |app, ui| {
+            let data = app.android.data().to_path_buf();
+            let (regular, bold) = chosen_font(&data);
+            let state = match (regular, bold) {
+                (false, _) => "gui-android-font-discord",
+                (true, false) => "gui-android-font-own",
+                (true, true) => "gui-android-font-own-bold",
+            };
+            widgets::caption(ui, app.tr.t(state));
+            ui.add_space(theme::S2);
+            let choose = app.tr.t("gui-android-font-choose");
+            let choose_bold = app.tr.t("gui-android-font-bold");
+            let reset = app.tr.t("gui-android-font-reset");
+            let mut buttons = vec![Button::new(&choose, Kind::Secondary).icon(icon::TEXT_AA)];
+            if regular {
+                buttons.push(Button::new(&choose_bold, Kind::Secondary).icon(icon::TEXT_B));
+                buttons.push(Button::new(&reset, Kind::Ghost));
+            }
+            let pressed = match button_row(ui, buttons) {
+                Some(2) => return forget_font(&data),
+                Some(pressed) => pressed,
+                None => return,
+            };
+            let Some(from) = rfd::FileDialog::new()
+                .set_title(app.tr.t("gui-android-font-choose"))
+                .add_filter("TrueType / OpenType", &["ttf", "otf"])
+                .pick_file()
+            else {
+                return;
+            };
+            if let Err(why) = choose_font(&data, &from, pressed == 1) {
+                let text = app.tr.f("gui-android-font-bad", &[("why", &why)]);
+                app.toast(ui.ctx(), text, Tone::Danger);
+            }
+        });
     }
 
     /// Where the signing key is, and a copy of it for the user.

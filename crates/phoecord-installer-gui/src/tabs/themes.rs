@@ -10,6 +10,7 @@
 
 use crate::app::{App, Dialog, button_row};
 use crate::pds::model::{self, FONT_FAMILIES, Project, Settings};
+use crate::pds::phoecord_theme::Moving;
 use crate::pds::{cssgen, phoecord_theme, presets};
 use crate::sound::Sfx;
 use crate::tabs::theme_preview::{self, Picture, Words};
@@ -61,8 +62,9 @@ enum PicFault {
     Undecodable,
 }
 
-/// A picture being decoded on a worker thread: `None` until it is done.
-type Decoding = std::sync::Arc<std::sync::Mutex<Option<Result<image::RgbaImage, PicFault>>>>;
+/// A picture being decoded on a worker thread, and whether it moves: `None` until it is done.
+type Decoding =
+    std::sync::Arc<std::sync::Mutex<Option<(Result<image::RgbaImage, PicFault>, Moving)>>>;
 
 /// Read and decode the background picture, scaled down for the preview.
 fn decode_picture(path: &Path) -> Result<image::RgbaImage, PicFault> {
@@ -82,6 +84,7 @@ struct Pic {
     /// `None` while decoding or when the file could not be read or decoded.
     base: Option<image::RgbaImage>,
     fault: Option<PicFault>,
+    moving: Moving,
     back: Option<(i64, TextureHandle)>,
     glass: Option<(i64, TextureHandle)>,
 }
@@ -148,9 +151,10 @@ impl State {
             let decoding: Decoding = Default::default();
             let (slot, path, ctx2) = (decoding.clone(), s.bg_image.clone(), ctx.clone());
             std::thread::spawn(move || {
-                let img = decode_picture(Path::new(&path));
+                let path = Path::new(&path);
+                let done = (decode_picture(path), phoecord_theme::moving(path));
                 if let Ok(mut g) = slot.lock() {
-                    *g = Some(img);
+                    *g = Some(done);
                 }
                 ctx2.request_repaint();
             });
@@ -159,6 +163,7 @@ impl State {
                 decoding,
                 base: None,
                 fault: None,
+                moving: Moving::No,
                 back: None,
                 glass: None,
             });
@@ -166,8 +171,9 @@ impl State {
         let pic = self.pic.as_mut()?;
         if pic.base.is_none()
             && pic.fault.is_none()
-            && let Some(done) = pic.decoding.lock().ok().and_then(|mut g| g.take())
+            && let Some((done, moving)) = pic.decoding.lock().ok().and_then(|mut g| g.take())
         {
+            pic.moving = moving;
             match done {
                 Ok(img) => pic.base = Some(img),
                 Err(f) => pic.fault = Some(f),
@@ -204,6 +210,15 @@ impl State {
                 .filter(|_| s.glass_blur > 0)
                 .map(|(_, t)| t),
         })
+    }
+
+    /// Whether the chosen picture moves; [`Moving::No`] until it is decoded.
+    fn picture_moving(&self) -> Moving {
+        let path = &self.s().bg_image;
+        self.pic
+            .as_ref()
+            .filter(|p| p.path == *path)
+            .map_or(Moving::No, |p| p.moving)
     }
 
     /// The picture is set but could not be read.
@@ -473,8 +488,8 @@ impl App {
             Action::SaveToPhoeCord => {
                 self.sounds.play(Sfx::Click);
                 let s = self.themes.s().clone();
-                let baked = phoecord_theme::baked_background(&s);
-                if let Some(Err(path)) = &baked {
+                let picture = phoecord_theme::background_picture(&s);
+                if let Some(Err(path)) = &picture {
                     self.sounds.play(Sfx::Error);
                     let t = self
                         .tr
@@ -502,10 +517,10 @@ impl App {
                             return;
                         }
                     };
-                if let Some(Ok(img)) = baked {
+                if let Some(Ok(picture)) = picture {
                     // The toml above has no id to name the picture after yet; `save_new` just
                     // claimed one, so the picture is saved now and the file rewritten with it.
-                    if let Err(e) = phoecord_theme::save_picture(&dir, &id, &s, &img) {
+                    if let Err(e) = phoecord_theme::save_picture(&dir, &id, &s, &picture) {
                         self.sounds.play(Sfx::Error);
                         let t = self.tr.f("gui-theme-save-failed", &[("error", &e)]);
                         self.toast(ctx, t, Tone::Danger);
@@ -1215,6 +1230,14 @@ fn background(ui: &mut egui::Ui, tr: &Tr, st: &mut State) -> Option<Action> {
                         PicFault::Undecodable => "gui-theme-bg-unreadable",
                     };
                     widgets::pill(ui, Id::new("theme-bg-broken"), &tr.t(key), Tone::Warn);
+                }
+                let note = match st.picture_moving() {
+                    Moving::No => None,
+                    Moving::Plays(_) => Some("gui-theme-bg-animated"),
+                    Moving::TooLarge => Some("gui-theme-bg-too-large"),
+                };
+                if let Some(key) = note {
+                    widgets::caption(ui, tr.t(key));
                 }
                 ui.add_space(theme::S2);
                 let pick = tr.t("gui-theme-bg-pick");

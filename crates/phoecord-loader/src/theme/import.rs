@@ -5,8 +5,9 @@
 //! or `.visual-refresh`. [`import`] reads every such declaration, resolves `var(--x)` references
 //! inside the file, keeps the ones [`MAP`] knows (the last one wins, as in CSS; one set for the light
 //! appearance only gives way to any other) and reports the
-//! rest as unsupported. Everything else in the file (selectors, layouts, fonts, images) has no
-//! counterpart and is not looked at.
+//! rest as unsupported. [`ALIASES`] adds the web client's older names, where nothing else set the
+//! colour. Rules on parts of Discord become element rules ([`super::web_rules`]); what has no
+//! counterpart (layout, fonts, pictures, other selectors) is listed.
 //!
 //! The palette fields are Phoenix's own tokens ([`super::tokens`]); [`MAP`] says which Discord
 //! variable feeds which, and a test checks that every one is a real token. A variable that is
@@ -28,6 +29,7 @@
 use super::css_color;
 use super::parse::parse_color;
 use super::tokens::token_index;
+use super::web_rules::{self, WebRules};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Discord CSS variable → Phoenix palette token. Several variables may feed one token; the one
@@ -63,6 +65,36 @@ pub const MAP: &[(&str, &str)] = &[
     ("red-400", "status-danger"),
 ];
 
+/// Older variable names of the web client → palette tokens, for the colours nothing else in the
+/// file set. One name may feed several.
+pub const ALIASES: &[(&str, &str)] = &[
+    ("header-primary", "text-strong"),
+    ("header-secondary", "text-muted"),
+    ("interactive-normal", "interactive-text-default"),
+    ("interactive-normal", "interactive-icon-default"),
+    ("interactive-hover", "interactive-text-hover"),
+    ("interactive-hover", "interactive-icon-hover"),
+    ("interactive-active", "interactive-text-active"),
+    ("interactive-active", "interactive-icon-active"),
+    ("background-modifier-hover", "interactive-background-hover"),
+    (
+        "background-modifier-selected",
+        "interactive-background-selected",
+    ),
+    (
+        "background-modifier-active",
+        "interactive-background-active",
+    ),
+    ("background-modifier-accent", "border-subtle"),
+    ("background-message-hover", "message-background-hover"),
+    ("background-mentioned", "mention-background"),
+    ("deprecated-card-bg", "card-background-default"),
+    ("text-danger", "status-danger"),
+    ("brand-360", "text-brand"),
+    ("button-filled-brand-background", "background-brand"),
+    ("home-background", "background-base-lower"),
+];
+
 /// What [`import`] made of a CSS file.
 #[derive(Debug, Default, PartialEq)]
 pub struct Imported {
@@ -75,9 +107,51 @@ pub struct Imported {
     /// Variables Midnight's module sets to a bare `lime`/`red`/`blue`/`yellow`/`magenta`: its own
     /// markers for "this element is not themed yet", left out on purpose.
     pub placeholders: Vec<String>,
+    /// The file's rules on parts of Discord, and what of them was left out.
+    pub rules: WebRules,
 }
 
+/// The most lines of what was left out that a theme file keeps as comments.
+const NOTED: usize = 200;
+
 impl Imported {
+    /// Whether nothing in the file carries over.
+    pub fn is_empty(&self) -> bool {
+        self.colors.is_empty() && self.rules.css.is_empty()
+    }
+
+    /// Everything that did not carry over: variables, then selectors, then declarations.
+    pub fn lost(&self) -> impl Iterator<Item = &String> {
+        self.unsupported
+            .iter()
+            .chain(&self.bad)
+            .chain(&self.rules.not_applied)
+            .chain(&self.rules.dropped)
+    }
+
+    /// The theme file: [`Imported::to_toml_by`], with the element rules, and on top what did not
+    /// carry over as comments.
+    pub fn theme_text(&self, name: &str, author: Option<&str>) -> String {
+        let mut out = String::new();
+        let lost: Vec<&String> = self.lost().collect();
+        if !lost.is_empty() {
+            out.push_str("# Not carried over from the CSS theme:\n");
+            for line in lost.iter().take(NOTED) {
+                let line: String = line.chars().filter(|c| !c.is_control()).collect();
+                out.push_str(&format!("#   {line}\n"));
+            }
+            if lost.len() > NOTED {
+                out.push_str(&format!("#   and {} more\n", lost.len() - NOTED));
+            }
+        }
+        out.push_str(&self.to_toml_by(name, author));
+        if !self.rules.css.is_empty() {
+            // `translate` takes no value with a `'`, so the block cannot be closed from inside.
+            out.push_str(&format!("\n[elements]\ncss = '''\n{}'''\n", self.rules.css));
+        }
+        out
+    }
+
     /// The `theme.toml` text: `name`, then `[colors]` in field order.
     pub fn to_toml(&self, name: &str) -> String {
         self.to_toml_by(name, None)
@@ -161,7 +235,11 @@ fn declarations(css: &str) -> Vec<(String, String)> {
 
 /// `value` with `var(--x)` / `var(--x, fallback)` replaced from `vars`, up to a few levels. The
 /// names that were read are added to `used`.
-fn resolve(value: &str, vars: &BTreeMap<String, String>, used: &mut BTreeSet<String>) -> String {
+pub(super) fn resolve(
+    value: &str,
+    vars: &BTreeMap<String, String>,
+    used: &mut BTreeSet<String>,
+) -> String {
     let mut v = value.to_string();
     for _ in 0..16 {
         let Some(start) = v.find("var(") else {
@@ -335,6 +413,8 @@ pub fn import(css: &str) -> Imported {
     let mut out = Imported::default();
     let mut used = BTreeSet::new();
     let mut unmapped = Vec::new();
+    // The colours set by their own names, which an older name does not replace.
+    let direct: BTreeSet<&str> = decls.iter().filter_map(|(n, _, _)| field_for(n)).collect();
     for (name, raw, from_module) in &decls {
         let value = resolve(raw, &vars, &mut used);
         match field_for(name) {
@@ -367,6 +447,22 @@ pub fn import(css: &str) -> Imported {
             None => {}
         }
     }
+    for (name, raw, from_module) in &decls {
+        if *from_module {
+            continue;
+        }
+        let value = resolve(raw, &vars, &mut used);
+        for (_, field) in ALIASES.iter().filter(|(css, _)| css == name) {
+            if let Some(v) = stored(&value) {
+                used.insert(name.clone());
+                if !direct.contains(*field) {
+                    out.colors.insert((*field).to_string(), v);
+                }
+            }
+        }
+    }
+    out.rules = web_rules::translate(css, &vars, &out.colors);
+    used.extend(out.rules.used.iter().cloned());
     // A variable a mapped colour was built from (`--bg-4`, `--accent-2`) is used, not unsupported.
     for name in unmapped {
         let n = format!("--{name}");
@@ -462,7 +558,7 @@ mod tests {
 
     #[test]
     fn every_mapped_field_is_a_real_phoenix_token() {
-        for (var, field) in MAP {
+        for (var, field) in MAP.iter().chain(ALIASES) {
             assert!(
                 crate::theme::tokens::token_index(field).is_some(),
                 "--{var} -> {field}"
@@ -471,9 +567,46 @@ mod tests {
     }
 
     #[test]
+    fn older_names_fill_only_what_nothing_else_set() {
+        let r = import(
+            ":root { --interactive-normal: #111; --header-secondary: #222; --text-muted: #333; }",
+        );
+        assert_eq!(r.colors["interactive-text-default"], "#111");
+        assert_eq!(r.colors["interactive-icon-default"], "#111");
+        assert_eq!(r.colors["text-muted"], "#333");
+        assert!(r.unsupported.is_empty(), "{:?}", r.unsupported);
+    }
+
+    #[test]
+    fn rules_go_into_the_theme_file_and_the_rest_is_listed() {
+        let r = import(
+            ":root { --bg: #101010; --background-primary: var(--bg); }\n\
+             [class*=\"panels_\"] { background: var(--bg); border-radius: 12px; }\n\
+             .name_abc123 { color: #fff; }",
+        );
+        assert_eq!(r.rules.count, 1);
+        assert_eq!(r.rules.not_applied, [".name_abc123"]);
+        let text = r.theme_text("T", None);
+        let (theme, problems) = Theme::from_toml(&text, "x").unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(theme.elements.unwrap().dark.rules.len(), 1);
+        assert!(text.starts_with("# Not carried over"), "{text}");
+        assert!(text.contains("#   .name_abc123"), "{text}");
+    }
+
+    #[test]
+    fn a_theme_of_rules_alone_is_not_empty() {
+        let r = import(".panels_1 { border-radius: 4px; }");
+        assert!(r.colors.is_empty() && !r.is_empty());
+        assert!(Theme::from_toml(&r.theme_text("T", None), "x").is_ok());
+    }
+
+    #[test]
     fn an_empty_or_odd_file_gives_nothing() {
         assert_eq!(import(""), Imported::default());
-        assert_eq!(import("a { color: red } /* unclosed"), Imported::default());
+        let odd = import("a { color: red } /* unclosed");
+        assert!(odd.is_empty());
+        assert_eq!(odd.rules.not_applied, ["a"]);
         let r = import("--x: var(--x); --text-muted: var(--x);");
         assert!(r.colors.is_empty());
     }

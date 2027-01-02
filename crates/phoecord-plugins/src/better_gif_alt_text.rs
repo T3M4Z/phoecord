@@ -14,8 +14,12 @@
 //! digits (`image0.gif`, `12345.gif`) is given whole: `GIF - image0.gif` (task 4.5.2).
 //!
 //! A GIF posted as a bare link to a Discord attachment comes as an embed, whose picture has a
-//! `description` too: it gets the same alt text. Not ported: the GIF picker's and Tenor's GIFs,
-//! whose links do not end in a file's name.
+//! `description` too: it gets the same alt text.
+//!
+//! The GIF picker and pasted links send a page of Tenor, GIPHY or Klipy, which the client shows as
+//! a `gifv` embed. The page's address names the GIF (`tenor.com/view/happy-cat-gif-123`), so the
+//! embed's picture and video get `GIF - happy cat`. A link whose address holds no words (a short
+//! link, a bare id) keeps the client's alt text.
 
 use crate::state::{dispatch_data_mut, is_one_of};
 use phoecord_core::route::lists_messages;
@@ -132,6 +136,65 @@ fn is_gif_picture(picture: &Val, url: &str) -> bool {
     }
 }
 
+/// The words that name the GIF in a Tenor, GIPHY or Klipy page's address.
+fn page_words(url: &str) -> Option<String> {
+    let path = url.split(['?', '#']).next()?;
+    let rest = path.strip_prefix("https://")?;
+    let rest = rest.strip_prefix("www.").unwrap_or(rest);
+    let (host, rest) = rest.split_once('/')?;
+    let slug = rest.trim_end_matches('/').rsplit('/').next()?;
+    let slug = decode(slug);
+    let mut words: Vec<&str> = slug.split(['-', '_', '+', ' ']).collect();
+    match host {
+        // `<words>-gif-<id>`; Tenor's address may start with a language (`/ru/view/...`).
+        "tenor.com" if rest.contains("view/") => {
+            if words
+                .last()
+                .is_some_and(|w| w.bytes().all(|b| b.is_ascii_digit()))
+            {
+                words.pop();
+            }
+            if words.last() == Some(&"gif") {
+                words.pop();
+            }
+        }
+        // `<words>-<id>`; without a dash the whole slug is the id.
+        "giphy.com" if rest.starts_with("gifs/") => {
+            words.pop();
+        }
+        "klipy.com" if rest.starts_with("gifs/") => {}
+        _ => return None,
+    }
+    words.retain(|w| !w.is_empty() && !w.bytes().all(|b| b.is_ascii_digit()));
+    words.truncate(WORDS);
+    let mut name = words.join(" ");
+    if name.chars().count() > CHARS {
+        name = name.chars().take(CHARS).collect::<String>() + "...";
+    }
+    (!name.is_empty()).then_some(name)
+}
+
+/// Gives a `gifv` embed of a GIF page the name its address holds.
+fn altify_page(embed: &mut Val) -> bool {
+    if embed.str_at(&["type"]) != Some("gifv") {
+        return false;
+    }
+    let Some(name) = embed.str_at(&["url"]).and_then(page_words) else {
+        return false;
+    };
+    let alt = format!("GIF - {name}");
+    let mut changed = false;
+    for key in ["thumbnail", "video"] {
+        if let Some(picture @ Val::Map(_)) = embed.get_mut(key)
+            && !has_description(picture)
+        {
+            picture.set("description", Val::Str(alt.clone()));
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// The GIFs of `message` posted as bare links: embeds of type `image` (or `gifv`), whose picture is
 /// in `thumbnail` or `image`. A bot's own embeds are of type `rich` and are left alone.
 fn altify_links(message: &mut Val) -> bool {
@@ -143,6 +206,7 @@ fn altify_links(message: &mut Val) -> bool {
         if !matches!(embed.str_at(&["type"]), Some("image" | "gifv")) {
             continue;
         }
+        changed |= altify_page(embed);
         for key in ["thumbnail", "image"] {
             let Some(picture) = embed.get_mut(key) else {
                 continue;
@@ -262,6 +326,43 @@ impl Plugin for BetterGifAltText {
 mod tests {
     use super::*;
     use crate::testutil::{Rec, j};
+
+    #[test]
+    fn a_gif_page_names_its_gif() {
+        for (url, words) in [
+            (
+                "https://tenor.com/view/happy-cat-gif-123",
+                Some("happy cat"),
+            ),
+            (
+                "https://tenor.com/ru/view/%D0%BA%D0%BE%D1%82-gif-9",
+                Some("кот"),
+            ),
+            (
+                "https://giphy.com/gifs/dancing-dog-AbC123xyz",
+                Some("dancing dog"),
+            ),
+            ("https://klipy.com/gifs/thumbs-up", Some("thumbs up")),
+            ("https://giphy.com/gifs/AbC123xyz", None),
+            ("https://tenor.com/bXyZ1.gif", None),
+            ("https://example.com/view/cat-gif-1", None),
+        ] {
+            assert_eq!(page_words(url).as_deref(), words, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_gifv_embed_of_a_page_gets_the_name() {
+        let mut message = j(
+            r#"{"embeds":[{"type":"gifv","url":"https://tenor.com/view/happy-cat-gif-1",
+            "thumbnail":{"url":"https://media.tenor.com/x.png"},"video":{"url":"https://media.tenor.com/x.mp4"}}]}"#,
+        );
+        assert!(apply(&mut message));
+        let embed = &message.get("embeds").unwrap().as_list()[0];
+        for key in ["thumbnail", "video"] {
+            assert_eq!(embed.str_at(&[key, "description"]), Some("GIF - happy cat"));
+        }
+    }
 
     #[test]
     fn the_name_is_made_as_vencord_makes_it() {

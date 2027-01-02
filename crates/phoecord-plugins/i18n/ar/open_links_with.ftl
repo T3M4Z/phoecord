@@ -1,0 +1,12 @@
+setting-open-links-browser = المتصفح الذي يفتح الروابط
+setting-open-links-command = أمر مخصص: البرنامج ومعاملاته؛ %1 أو {"{url}"} يمثل الرابط
+setting-open-links-browser-option-default = الافتراضي في النظام
+setting-open-links-browser-option-chrome = Google Chrome
+setting-open-links-browser-option-firefox = Firefox
+setting-open-links-browser-option-edge = Microsoft Edge
+setting-open-links-browser-option-brave = Brave
+setting-open-links-browser-option-opera = Opera
+setting-open-links-browser-option-opera_gx = Opera GX
+setting-open-links-browser-option-vivaldi = Vivaldi
+setting-open-links-browser-option-yandex = Yandex Browser
+setting-open-links-browser-option-custom = أمر مخصص

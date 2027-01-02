@@ -155,7 +155,8 @@ impl VisibilityGuard {
 /// Pages 9 to 24 switch on flags through a jump table and the rest are
 /// visible, so each copy has `page - 9`, a compare with 15, a branch, and soon
 /// after the table's address. Builds before 2.0.3 open with it; 2.0.3 first
-/// tests a new flag and handles a few pages, about 20 instructions in.
+/// tests a new flag and handles a few pages, about 20 instructions in. The macOS builds since
+/// 2.0.102170 have no range to lower; [`super::settings_visible`] reads the function there.
 pub fn settings_visibility(ix: &Index<'_>) -> Found<Vec<VisibilityGuard>> {
     const HEAD: usize = 32;
     const OPENS: usize = 24;
@@ -372,17 +373,24 @@ fn section_captures(
 ) -> Found<Option<(usize, RenderCaptures)>> {
     let outer = ix.isa.slot_arg(1).ok_or("no third argument register")?;
     let mut loads = Vec::new();
-    flow::follow(ix.isa, head, outer, |step, holds| {
-        if let Op::Load {
+    flow::follow(ix.isa, head, outer, |step, holds| match step.op {
+        Op::Load {
             reg,
             base,
             offset,
             size: 8,
-        } = step.op
-            && holds(base)
-        {
-            loads.push((step.at, reg, offset));
+        } if holds(base) => loads.push((step.at, reg, offset)),
+        // macOS 2.0.102267 reads them two at a time.
+        Op::LoadPair {
+            regs,
+            base,
+            offset,
+            size: 8,
+        } if holds(base) => {
+            loads.push((step.at, regs[0], offset));
+            loads.push((step.at, regs[1], offset + 8));
         }
+        _ => {}
     });
     let after = |at: usize| head.iter().position(|step| step.at == at).map(|i| i + 1);
     let Some((page_offset, this)) = loads.iter().find_map(|&(at, reg, offset)| {
@@ -419,7 +427,9 @@ fn section_captures(
 }
 
 /// The page byte `steps` read off `this` or a copy of it: the `switched` one if they read it,
-/// else the first byte, unless `far`.
+/// else the first byte, unless `far`. Where neither is read in the order of the code, the
+/// `switched` one read along its branches (Canary 2.0.102263), or on arm64, whose jump tables
+/// [`page_tables`] does not read, the first byte read so.
 fn page_byte(
     ix: &Index<'_>,
     steps: &[Step],
@@ -427,8 +437,7 @@ fn page_byte(
     switched: Option<usize>,
     far: bool,
 ) -> Option<usize> {
-    let mut read = Vec::new();
-    flow::follow(ix.isa, steps, this, |step, holds| {
+    let note = |read: &mut Vec<usize>, step: &Step, holds: &dyn Fn(Reg) -> bool| {
         match step.op {
             // Build 2383 compares the byte in place.
             Op::Load {
@@ -447,9 +456,20 @@ fn page_byte(
             }
             _ => {}
         }
+    };
+    let (mut straight, mut branched) = (Vec::new(), Vec::new());
+    flow::follow(ix.isa, steps, this, |step, holds| {
+        note(&mut straight, step, holds)
     });
-    let first = read.first().copied().filter(|_| !far);
-    switched.filter(|page| read.contains(page)).or(first)
+    flow::follow_branches(ix.isa, steps, this, |step, holds| {
+        note(&mut branched, step, holds)
+    });
+    let first = |read: &[usize]| read.first().copied().filter(|_| !far);
+    let picked = |read: &[usize]| switched.filter(|page| read.contains(page));
+    picked(&straight)
+        .or_else(|| first(&straight))
+        .or_else(|| picked(&branched))
+        .or_else(|| (ix.isa == crate::index::Isa::Aarch64).then(|| first(&branched))?)
 }
 
 /// Settings pages' loading placeholders, which only [`settings_section`] names several of. Every
@@ -528,6 +548,86 @@ fn page_tables(ix: &Index<'_>, func: &Func<'_>, steps: &[Step]) -> Vec<(usize, u
     found
 }
 
+/// A jump table on a page: x86-64's `rel32` entries from the table itself (`base` and `size` 0),
+/// or arm64's `ldrb`/`ldrh` entries, each `size` bytes, in instructions from `base`:
+/// `adrp x10, T; add x10, x10, #t; adr x11, base; ldrh w12, [x10, x9, lsl #1]; add x11, x11, x12,
+/// lsl #2; br x11`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct PageTable {
+    at: usize,
+    base: usize,
+    size: usize,
+}
+
+impl PageTable {
+    const fn rel32(at: usize) -> Self {
+        Self {
+            at,
+            base: 0,
+            size: 0,
+        }
+    }
+}
+
+/// Where `table` sends `page`.
+fn table_entry(ix: &Index<'_>, table: PageTable, page: usize) -> Found<usize> {
+    if table.size == 0 {
+        return page_entry(ix, table.at, page);
+    }
+    let bytes = ix
+        .image
+        .read(table.at + table.size * page, table.size)
+        .ok_or("the page table is out of the image")?;
+    let units = bytes
+        .iter()
+        .rev()
+        .fold(0_usize, |units, &byte| units << 8 | usize::from(byte));
+    Ok(table.base + 4 * units)
+}
+
+/// The arm64 jump tables in `steps`: `(index of the entry's load, the register it is indexed by,
+/// the table)`.
+fn arm64_tables(steps: &[Step]) -> Vec<(usize, Reg, PageTable)> {
+    use crate::arm64::Insn;
+    const NEAR: usize = 4;
+    steps
+        .iter()
+        .enumerate()
+        .filter_map(|(at, step)| {
+            let Native::Arm64(Insn::LoadReg { rn, rm, size, .. }) = step.native else {
+                return None;
+            };
+            if !(1..=2).contains(&size) {
+                return None;
+            }
+            let before = &steps[at.saturating_sub(NEAR)..at];
+            let after = &steps[at + 1..steps.len().min(at + 3)];
+            let addr = |wanted: &dyn Fn(Reg) -> bool| {
+                before.iter().rev().find_map(|step| match step.op {
+                    Op::Addr { reg, target } if wanted(reg) => Some(target),
+                    _ => None,
+                })
+            };
+            let table = addr(&|reg| reg == rn)?;
+            let base = addr(&|reg| {
+                reg != rn
+                    && after.iter().any(|step| {
+                        matches!(step.native, Native::Arm64(Insn::Br { rn: to }) if to == reg)
+                    })
+            })?;
+            Some((
+                at,
+                rm,
+                PageTable {
+                    at: table,
+                    base,
+                    size,
+                },
+            ))
+        })
+        .collect()
+}
+
 /// Where the jump table at `table` sends `page`.
 fn page_entry(ix: &Index<'_>, table: usize, page: usize) -> Found<usize> {
     let bytes = ix
@@ -554,18 +654,19 @@ const CARRIER_LAST: usize = 30;
 /// ([`development_page`]) where that has one no other page shares: Windows Canary since
 /// 2.0.102020 leaves the first two to the default, which draws nothing.
 pub fn settings_carrier(ix: &Index<'_>, section: &Section) -> Found<u8> {
-    if !matches!(ix.isa, crate::index::Isa::X86_64 { .. }) {
-        return Err("the page table is read on x86-64 only".to_owned());
-    }
     let func = ix.func(section.func)?;
-    let tables = page_tables(ix, &func, &func.flat_steps())
-        .into_iter()
-        .filter(|&(offset, _)| offset == section.page_offset)
-        .map(|(_, table)| table)
-        .collect();
+    let tables = match ix.isa {
+        crate::index::Isa::X86_64 { .. } => page_tables(ix, &func, &func.flat_steps())
+            .into_iter()
+            .filter(|&(offset, _)| offset == section.page_offset)
+            .map(|(_, table)| PageTable::rel32(table))
+            .collect(),
+        crate::index::Isa::Aarch64 => arm64_page_tables(ix, &func, section.page_offset),
+        _ => return Err("the page table is read on x86-64 and arm64 only".to_owned()),
+    };
     let table = only(tables, "settings page jump table")?;
     let targets = (0..=CARRIER_LAST)
-        .map(|page| page_entry(ix, table, page))
+        .map(|page| table_entry(ix, table, page))
         .collect::<Found<Vec<usize>>>()?;
     let mut counts = HashMap::<usize, usize>::new();
     for &target in &targets {
@@ -596,6 +697,33 @@ pub fn settings_carrier(ix: &Index<'_>, section: &Section) -> Found<u8> {
     }
 }
 
+/// The arm64 jump tables `func` picks by the page byte at `offset`: indexed by a register loaded
+/// with that byte a few steps before, with an entry inside `func` for every page up to
+/// [`DEVELOPER_PAGE`].
+fn arm64_page_tables(ix: &Index<'_>, func: &Func<'_>, offset: usize) -> Vec<PageTable> {
+    const NEAR: usize = 8;
+    let steps = func.flat_steps();
+    let mut found = arm64_tables(&steps)
+        .into_iter()
+        .filter(|&(at, index, _)| {
+            steps[at.saturating_sub(NEAR)..at].iter().any(|step| {
+                matches!(step.op, Op::Load { reg, offset: read, size: 1, .. }
+                    if reg == index && usize::try_from(read) == Ok(offset))
+            })
+        })
+        .map(|(_, _, table)| table)
+        .filter(|&table| {
+            (0..=usize::from(DEVELOPER_PAGE)).all(|page| {
+                table_entry(ix, table, page)
+                    .is_ok_and(|entry| (func.start..func.end).contains(&entry))
+            })
+        })
+        .collect::<Vec<_>>();
+    found.sort_unstable_by_key(|table| table.at);
+    found.dedup();
+    found
+}
+
 /// The page named "Phoenix Dev" (25 on Canary 2.0.102196), which Discord lists for its own
 /// developers only and loads nothing for.
 ///
@@ -609,31 +737,38 @@ fn development_page(ix: &Index<'_>) -> Found<u8> {
     let func = ix.func(settings_label(ix)?.func)?;
     let steps = func.flat_steps();
     let inside = |target: &usize| (func.start..func.end).contains(target);
-    let tables = steps
-        .iter()
-        .enumerate()
-        .filter_map(|(at, step)| {
-            let Op::LoadIndexed {
-                base,
-                scale: 4,
-                size: 4,
-                ..
-            } = step.op
-            else {
-                return None;
-            };
-            let set = steps[at.saturating_sub(NEAR)..at]
-                .iter()
-                .rfind(|step| step.writes & 1 << base != 0)?;
-            match set.op {
-                Op::Addr { target, .. } => Some(target),
-                _ => None,
-            }
-        })
-        .collect::<Vec<_>>();
+    let tables = if ix.isa == crate::index::Isa::Aarch64 {
+        arm64_tables(&steps)
+            .into_iter()
+            .map(|(_, _, table)| table)
+            .collect()
+    } else {
+        steps
+            .iter()
+            .enumerate()
+            .filter_map(|(at, step)| {
+                let Op::LoadIndexed {
+                    base,
+                    scale: 4,
+                    size: 4,
+                    ..
+                } = step.op
+                else {
+                    return None;
+                };
+                let set = steps[at.saturating_sub(NEAR)..at]
+                    .iter()
+                    .rfind(|step| step.writes & 1 << base != 0)?;
+                match set.op {
+                    Op::Addr { target, .. } => Some(PageTable::rel32(target)),
+                    _ => None,
+                }
+            })
+            .collect::<Vec<_>>()
+    };
     let table = only(tables, "settings page name table")?;
     let arms = (0..=CARRIER_LAST)
-        .map_while(|page| page_entry(ix, table, page).ok().filter(inside))
+        .map_while(|page| table_entry(ix, table, page).ok().filter(inside))
         .collect::<Vec<_>>();
     // An arm runs up to the next one.
     let named = |&start: &usize| {
@@ -852,7 +987,9 @@ fn category_kind(ix: &Index<'_>, addr: usize, key: &[u8]) -> Option<usize> {
 /// 2.0.100825 also loads `us-logout` in a two-call id formatter, so the render
 /// is the one loader that builds a row and pushes it through a push it runs
 /// for every entry.
-fn sidebar_render<'ix>(ix: &'ix Index<'ix>) -> Found<(Func<'ix>, Vec<Step>, usize, usize)> {
+pub(super) fn sidebar_render<'ix>(
+    ix: &'ix Index<'ix>,
+) -> Found<(Func<'ix>, Vec<Step>, usize, usize)> {
     const ID: &[u8] = b"us-logout";
     // Pages, headers, separators and Log Out all go through the push.
     const PUSHES: usize = 3;
@@ -1714,6 +1851,14 @@ pub fn optimistic_delete<'ix>(ix: &'ix Index<'ix>, handler: Func<'ix>) -> Found<
         // 100825 on macOS calls the removal straight from the handler, the
         // store's delete and the channel's, so each finds the other beside it.
         found = found_in(&paired_siblings(handler.start, &parents));
+        found.retain(|&(sibling, _)| {
+            ix.func(sibling)
+                .is_ok_and(|func| delete_ids(ix, &func).takes_message())
+        });
+    }
+    if found.len() > 1 && ix.isa == crate::index::Isa::Aarch64 {
+        // macOS Canary 2.0.102295 has a second pair beside the handler's callees; only the
+        // store's sibling takes a message's ids.
         found.retain(|&(sibling, _)| {
             ix.func(sibling)
                 .is_ok_and(|func| delete_ids(ix, &func).takes_message())

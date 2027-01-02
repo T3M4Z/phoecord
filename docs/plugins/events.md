@@ -121,7 +121,7 @@ Discord never sends these; PhoeCord injects them as ordinary `dispatch` events, 
 
 ## UI events
 
-UI events come from the Phoenix loader's hooks and are **read-only**: whatever you return counts as `Pass`, so no plugin can stop one reaching the next. They come from the Phoenix loader, so they do not fire where the loader's UI layer is off (on Electron clients it is always off). In Rust they are `Event::Ui(UiEvent { name, payload })`; in TypeScript `{ tag: "ui", val: { name, payload } }`. The forms `UiEvent::MenuAction { … }`, `MenuEntry::…` and `Modal::…` named below are the Rust types of PhoeCord's built-in plugins: a package does not have them, it declares entries in `plugin.toml` and reads `payload` as in the example under [`menu_action`](#menu_action). Always match by `name` and ignore names you do not know: more will be added without a new WIT case.
+UI events come from the Phoenix loader's hooks and are **read-only**: whatever you return counts as `Pass`, so no plugin can stop one reaching the next. They come from the Phoenix loader, so they do not fire where the loader's UI layer is off (on Electron clients it is always off). In Rust they are `Event::Ui(UiEvent { name, payload })`; in TypeScript `{ tag: "ui", val: { name, payload } }`. The forms `UiEvent::MenuAction { … }`, `MenuEntry::…` and `Modal::…` named below are the Rust types of PhoeCord's built-in plugins: a package has its own SDK types only: it declares entries in `plugin.toml` and reads `payload` as in the example under [`menu_action`](#menu_action). Always match by `name` and ignore names you do not know: more will be added without a new WIT case.
 
 ### `menu_action`
 
@@ -169,7 +169,7 @@ A click on a button your plugin put in the window's title bar (#541): a `[[menu]
 
 ### settings_page_action
 
-The user opened your plugin's page in PhoeCord's settings section: a `[[menu]]` entry with `kind = "settings_page"` (`MenuEntry::in_menu(MenuKind::SettingsPage)` in Rust). What you give `open_modal` is the page's content, and its buttons answer as a modal's. Payload: `{"entry"}`. Rust: `Event::Ui(UiEvent::SettingsPageAction { entry })`. Only built-in plugins have pages for now (Experiments, BetterSessions, Implicit Friends, QuestMaster).
+The user opened your plugin's page in PhoeCord's settings section: a `[[menu]]` entry with `kind = "settings_page"` (`MenuEntry::in_menu(MenuKind::SettingsPage)` in Rust). What you give `open_modal` is the page's content, and its buttons answer as a modal's. Payload: `{"entry"}`. Rust: `Event::Ui(UiEvent::SettingsPageAction { entry })`. A package has a page too: [Windows, pages and commands](ui.md#a-settings-page).
 
 ### `shortcut_action`
 
@@ -179,13 +179,17 @@ To change the message that is sent next, keep a state the click sets and change 
 
 ### `modal_field`, `modal_action`, `modal_closed`
 
-What the user did with a modal your plugin opened with `Host::open_modal` (task 2.3.12). A modal is `Modal::new(id, title)` with `.text(…)`, `.field(id, label)`, `.image(url, width, height)` (task 2.4.10: an `https` picture, 1 to 2048 pixels a side, drawn with the client's image element; its link as text where that is not located) and `.button(ModalButton::new(id, label))` (a button closes the modal unless it is `.keep_open()`); the user closes it with Escape, a click outside it or a button. Delivered only to the plugin that opened it, ids and texts as strings:
+What the user did with a modal your plugin opened with `Host::open_modal` (task 2.3.12). A package opens one with `open-modal`; its form and limits are in [Windows, pages and commands](ui.md). A modal is `Modal::new(id, title)` with `.text(…)`, `.field(id, label)`, `.image(url, width, height)` (task 2.4.10: an `https` picture, 1 to 2048 pixels a side, drawn with the client's image element; its link as text where that is not located) and `.button(ModalButton::new(id, label))` (a button closes the modal unless it is `.keep_open()`); the user closes it with Escape, a click outside it or a button. Delivered only to the plugin that opened it, ids and texts as strings:
 
 - `modal_field`: `{"modal", "field", "value"}`, once for each field that is not empty, just before the `modal_action` or `modal_closed` it belongs to;
 - `modal_action`: `{"modal", "action"}`, a button's id;
 - `modal_closed`: `{"modal", "reason"}`, `reason` one of `escape`, `outside`, `button` (after its `modal_action`) and `replaced` (you opened a modal with the same id). A modal you close yourself with `Host::close_modal` says nothing.
 
-List `"ui:modal_field"`, `"ui:modal_action"` and `"ui:modal_closed"` in `events`. Rust: `Event::Ui(UiEvent::ModalField { modal, field, value })`, `ModalAction { modal, action }`, `ModalClosed { modal, reason }`. A new field is empty (the client's text field cannot be given a value). `open_modal` answers `Err` where no Phoenix with PhoeCord's loader can show it (on a proxy launch the loader draws it over the pipe) and for a modal `Modal::check` refuses; at most 3 modals are open for one plugin and 8 in all. WASM packages have no host function for modals yet.
+List `"ui:modal_field"`, `"ui:modal_action"` and `"ui:modal_closed"` in `events`. Rust: `Event::Ui(UiEvent::ModalField { modal, field, value })`, `ModalAction { modal, action }`, `ModalClosed { modal, reason }`. A new field is empty (the client's text field cannot be given a value). `open_modal` answers `Err` where no Phoenix with PhoeCord's loader can show it (on a proxy launch the loader draws it over the pipe) and for a modal `Modal::check` refuses; at most 3 modals are open for one plugin and 8 in all. Packages need the `ui` right.
+
+### `slash_command`
+
+The user ran a `/phoecord` subcommand your package declared with `[[command]]` ([Windows, pages and commands](ui.md#a-phoecord-command)). Delivered only to that package. Payload: `{"command", "options": {name: value}, "channel_id"?, "guild_id"?}`, all strings. Answer with `command-reply`. List `"ui:slash_command"` in `events`.
 
 ### `message_click` and `player_action`
 

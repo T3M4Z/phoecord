@@ -162,7 +162,7 @@ export const PAGE: TPage = {
             [["Safe mode (since 1.6.0)", "Безопасный режим (с 1.6.0)", "Güvenli mod (1.6.0'dan beri)"], ["yes", "да", "evet"], ["after crashes, not freezes", "после сбоев, но не зависаний", "çökmelerden sonra, donmalarda değil"], ["only by hand", "только вручную", "yalnızca elle"], ["no", "нет", "hayır"]],
             [["Voice on blocked networks", "Голос в сетях с блокировкой", "Engelli ağlarda ses"], ["yes, experimental", "да, экспериментально", "evet, deneysel"], ["no", "нет", "hayır"], ["no", "нет", "hayır"], ["only on Windows with Flow", "только на Windows с Flow", "yalnızca Windows'ta Flow ile"]],
             [["The **{gui-logs-collect}** button", "Кнопка **{gui-logs-collect}**", "**{gui-logs-collect}** düğmesi"], ["yes", "да", "evet"], ["no", "нет", "hayır"], ["yes", "да", "evet"], ["as the system has it", "как на этой системе", "sistemdeki gibi"]],
-            [["Discord opens at sign-in through PhoeCord", "Discord открывается при входе в систему через PhoeCord", "Oturum açınca Discord PhoeCord üzerinden açılır"], ["yes", "да", "evet"], ["no", "нет", "hayır"], ["no", "нет", "hayır"], ["only on Windows", "только на Windows", "yalnızca Windows'ta"]],
+            [["Discord opens at startup through PhoeCord", "Discord открывается при запуске системы через PhoeCord", "Sistem açılışında Discord PhoeCord üzerinden açılır"], ["yes", "да", "evet"], ["no", "нет", "hayır"], ["no", "нет", "hayır"], ["only on Windows", "только на Windows", "yalnızca Windows'ta"]],
           ],
         } },
         { p: [
@@ -211,9 +211,9 @@ export const PAGE: TPage = {
               "macOS 13 Ventura veya daha yenisi; yalnızca Apple Silicon (Intel işlemcili Mac'lerde 0.10.1'den beri kaynak koddan derlemek gerekiyor)",
             ], "`..._aarch64.dmg`"],
             ["Linux", "x86_64", [
-              "`..._amd64.deb` (Debian, Ubuntu, Mint), `..._x86_64.rpm` (Fedora, openSUSE), or the CLI archive",
-              "`..._amd64.deb` (Debian, Ubuntu, Mint), `..._x86_64.rpm` (Fedora, openSUSE) или архив CLI",
-              "`..._amd64.deb` (Debian, Ubuntu, Mint), `..._x86_64.rpm` (Fedora, openSUSE) veya komut satırı arşivi",
+              "`..._amd64.deb` (Debian, Ubuntu, Mint), `..._x86_64.rpm` (Fedora, openSUSE), `.AppImage` or `.flatpak` (other distributions), or the CLI archive",
+              "`..._amd64.deb` (Debian, Ubuntu, Mint), `..._x86_64.rpm` (Fedora, openSUSE), `.AppImage` или `.flatpak` (другие дистрибутивы) или архив CLI",
+              "`..._amd64.deb` (Debian, Ubuntu, Mint), `..._x86_64.rpm` (Fedora, openSUSE), `.AppImage` ya da `.flatpak` (diğer dağıtımlar) veya komut satırı arşivi",
             ]],
           ],
         } },

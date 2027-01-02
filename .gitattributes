@@ -5,3 +5,5 @@
 *.dll binary
 *.mp3 binary
 *.ogg binary
+# Signed: the bytes must not change between the signature and the download.
+plugin-data/** -text

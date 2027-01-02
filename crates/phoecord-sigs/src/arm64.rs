@@ -357,6 +357,210 @@ pub fn decode(word: u32, pc: usize) -> Insn {
     }
 }
 
+/// `(rd, rn, rm, shift)` of `add xd, xn, xm, lsl #shift`, an array's element address.
+#[must_use]
+pub const fn add_shifted(insn: Insn) -> Option<(Reg, Reg, Reg, u32)> {
+    match insn {
+        Insn::Other(word) if word & 0xFFE0_0000 == 0x8B00_0000 => Some((
+            (word & 0x1F) as Reg,
+            ((word >> 5) & 0x1F) as Reg,
+            ((word >> 16) & 0x1F) as Reg,
+            (word >> 10) & 0x3F,
+        )),
+        _ => None,
+    }
+}
+
+/// `(rt, rn, rm)` of `strb wt, [xn, xm]`, a byte at an offset too far for the instruction.
+#[must_use]
+pub const fn store_byte_at(insn: Insn) -> Option<(Reg, Reg, Reg)> {
+    match insn {
+        Insn::Other(word) if word & 0xFFE0_FC00 == 0x3820_6800 => Some((
+            (word & 0x1F) as Reg,
+            ((word >> 5) & 0x1F) as Reg,
+            ((word >> 16) & 0x1F) as Reg,
+        )),
+        _ => None,
+    }
+}
+
+/// `(rd, rn, rm, ra)` of `madd xd, xn, xm, xa`, an element's address where its size is no power
+/// of two.
+#[must_use]
+pub const fn madd(insn: Insn) -> Option<(Reg, Reg, Reg, Reg)> {
+    match insn {
+        Insn::Other(word) if word & 0xFFE0_8000 == 0x9B00_0000 => Some((
+            (word & 0x1F) as Reg,
+            ((word >> 5) & 0x1F) as Reg,
+            ((word >> 16) & 0x1F) as Reg,
+            ((word >> 10) & 0x1F) as Reg,
+        )),
+        _ => None,
+    }
+}
+
+/// The element size the straight-line head of `code` multiplies the length of the `Vec` whose
+/// address `vec` holds by: the length read at `+0x10` (`ldr`, or the second word of an `ldp` at
+/// `+8`), the size set with `mov`, then `madd`/`mul` of the two. The arm64 form of
+/// [`crate::x86::vec_stride`] (the server menu's record pass, `mov w12, #0x4b0; madd x11, x11,
+/// x12, x10` on 2.0.102170).
+#[must_use]
+pub fn vec_stride(code: &[u8], vec: Reg) -> Option<usize> {
+    const LEN: usize = 0x10;
+    let mut len = 0u32;
+    let mut imm = [None::<u64>; 32];
+    for (_, insn) in decode_all(code, 0) {
+        let wrote = match insn {
+            Insn::Load {
+                rt,
+                rn,
+                offset: LEN,
+                size: 8,
+            } if rn == vec => {
+                len |= 1 << rt;
+                Some(rt)
+            }
+            Insn::MovZ { rd, imm: value, .. } => {
+                imm[usize::from(rd)] = Some(value);
+                len &= !(1 << rd);
+                None
+            }
+            Insn::Bl { .. } | Insn::B { .. } | Insn::Ret | Insn::Br { .. } | Insn::Blr { .. } => {
+                return None;
+            }
+            Insn::Load { rt: rd, .. }
+            | Insn::LoadReg { rt: rd, .. }
+            | Insn::AddImm { rd, .. }
+            | Insn::MovReg { rd, .. }
+            | Insn::MovK { rd, .. }
+            | Insn::MovN { rd, .. }
+            | Insn::Adrp { rd, .. } => {
+                len &= !(1 << rd);
+                Some(rd)
+            }
+            Insn::Other(word) if word & 0xFFC0_0000 == 0xA940_0000 => {
+                // ldp xT, xT2, [xN, #imm7 * 8]
+                let (rt, rt2) = ((word & 0x1F) as Reg, ((word >> 10) & 0x1F) as Reg);
+                let offset = sign_extend((word >> 15) & 0x7F, 7) * 8;
+                let rn = ((word >> 5) & 0x1F) as Reg;
+                len &= !(1 << rt | 1 << rt2);
+                imm[usize::from(rt)] = None;
+                imm[usize::from(rt2)] = None;
+                if rn == vec && offset == 8 {
+                    len |= 1 << rt2;
+                } else if rn == vec && offset == 0x10 {
+                    len |= 1 << rt;
+                }
+                if rt == vec || rt2 == vec {
+                    return None;
+                }
+                continue;
+            }
+            _ => match madd(insn) {
+                Some((_, n, m, _)) => {
+                    let held = |r: Reg| len & (1 << r) != 0;
+                    let size = |r: Reg| imm[usize::from(r)];
+                    let by = match (held(n), held(m)) {
+                        (true, false) => size(m),
+                        (false, true) => size(n),
+                        _ => None,
+                    };
+                    if let Some(by) = by {
+                        return usize::try_from(by).ok();
+                    }
+                    None
+                }
+                None => None,
+            },
+        };
+        if let Some(rt) = wrote {
+            imm[usize::from(rt)] = None;
+            if rt == vec {
+                return None;
+            }
+        }
+    }
+    None
+}
+
+/// A load or store of floating-point registers through a base register and an immediate, which
+/// [`decode`] leaves as [`Insn::Other`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FloatAccess {
+    pub load: bool,
+    /// The one register, or both of a pair, the second `size` bytes on.
+    pub regs: (Reg, Option<Reg>),
+    pub base: Reg,
+    pub offset: isize,
+    /// The bytes of each register: 4 for `s`, 8 for `d`, 16 for `q`.
+    pub size: usize,
+}
+
+/// `ldr`/`str`, `ldur`/`stur` and `ldp`/`stp` of `s`, `d` and `q` registers, not the forms that
+/// move the base.
+#[must_use]
+pub const fn float_access(insn: Insn) -> Option<FloatAccess> {
+    let Insn::Other(word) = insn else {
+        return None;
+    };
+    let rt = (word & 0x1F) as Reg;
+    let base = ((word >> 5) & 0x1F) as Reg;
+    let load = word & 0x40_0000 != 0;
+    // opc 10 1101 010 L imm7 Rt2 Rn Rt.
+    if word & 0x3F80_0000 == 0x2D00_0000 && word >> 30 < 3 {
+        let size = 4 << (word >> 30);
+        return Some(FloatAccess {
+            load,
+            regs: (rt, Some(((word >> 10) & 0x1F) as Reg)),
+            base,
+            offset: sign_extend((word >> 15) & 0x7F, 7) * size as isize,
+            size,
+        });
+    }
+    // size 111 1 0 mode opc: `q` has size 0 and the high bit of opc.
+    let size = match (word >> 30, word & 0x80_0000 != 0) {
+        (0, true) => 16,
+        (2, false) => 4,
+        (3, false) => 8,
+        _ => return None,
+    };
+    let offset = if word & 0x3F00_0000 == 0x3D00_0000 {
+        ((word >> 10) & 0xFFF) as isize * size as isize
+    } else if word & 0x3F20_0C00 == 0x3C00_0000 {
+        sign_extend((word >> 12) & 0x1FF, 9)
+    } else {
+        return None;
+    };
+    Some(FloatAccess {
+        load,
+        regs: (rt, None),
+        base,
+        offset,
+        size,
+    })
+}
+
+/// `(rd, value)` of `orr xd, xzr, #value`, how a 64-bit constant that is one run of ones is set,
+/// around the ends included: an enum's tag `1 << 63 | 1`.
+#[must_use]
+pub const fn mov_mask(insn: Insn) -> Option<(Reg, u64)> {
+    let Insn::Other(word) = insn else {
+        return None;
+    };
+    // N 1, the form of a run over all 64 bits; `imms` is its length less one.
+    if word & 0xFFC0_03E0 != 0xB240_03E0 {
+        return None;
+    }
+    let (rotate, ones) = ((word >> 16) & 0x3F, ((word >> 10) & 0x3F) + 1);
+    if ones == 64 {
+        return None;
+    }
+    Some((
+        (word & 0x1F) as Reg,
+        ((1u64 << ones) - 1).rotate_right(rotate),
+    ))
+}
+
 /// The instructions of `code` at `pc`, one per word.
 pub fn decode_all(code: &[u8], pc: usize) -> impl Iterator<Item = (usize, Insn)> + '_ {
     code.as_chunks::<4>()
@@ -1178,6 +1382,34 @@ pub fn call_site_patch(site: usize, stub: usize) -> Option<[u8; 8]> {
 mod tests {
     use super::*;
 
+    /// The words of `code` as bytes.
+    fn bytes(code: &[u32]) -> Vec<u8> {
+        code.iter().flat_map(|word| word.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn the_stride_is_the_size_the_length_of_the_vec_is_multiplied_by() {
+        // The server menu's record pass on 2.0.102170: stp x1, x2, [sp]; stp x3, x4, [sp, #0x10];
+        // ldp x9, x10, [x0]; ldr x11, [x0, #0x10]; mov w12, #0x4b0; madd x11, x11, x12, x10.
+        let pass = [
+            0xA900_0BE1,
+            0xA901_13E3,
+            0xA940_2809,
+            0xF940_080B,
+            0x5280_960C,
+            0x9B0C_296B,
+        ];
+        assert_eq!(vec_stride(&bytes(&pass), 0), Some(0x4b0));
+        // The Vec in another register: no length read.
+        assert_eq!(vec_stride(&bytes(&pass), 1), None);
+        // ldp x10, x11, [x0, #8]: the length is the second word.
+        let pair = [0xA940_AC0A, 0x5280_960C, 0x9B0C_296B];
+        assert_eq!(vec_stride(&bytes(&pair), 0), Some(0x4b0));
+        // A call before the multiply ends the head.
+        let called = [0xF940_080B, 0x9400_0000, 0x5280_960C, 0x9B0C_296B];
+        assert_eq!(vec_stride(&bytes(&called), 0), None);
+    }
+
     #[test]
     fn adrp_reaches_pages_both_ways() {
         // adrp x16, 0x2000 at 0x1000 is +1 page.
@@ -1329,5 +1561,38 @@ mod tests {
                 target: 0x10000 - 0x30A8,
             }
         );
+    }
+
+    #[test]
+    fn a_constant_that_is_a_run_of_ones_is_read() {
+        let value = |word| mov_mask(decode(word, 0));
+        // `mov x8, #-0x7fffffffffffffff`, `mov x8, #-0x7ffffffffffffffd`, `mov x9, #0xff`.
+        assert_eq!(value(0xB241_07E8), Some((8, 1 << 63 | 1)));
+        assert_eq!(value(0xB241_0BE8), Some((8, 1 << 63 | 3)));
+        assert_eq!(value(0xB240_1FE9), Some((9, 0xFF)));
+        // `orr x8, x9, #1` keeps what `x9` holds.
+        assert_eq!(value(0xB240_0128), None);
+    }
+
+    #[test]
+    fn an_elements_address_and_float_accesses_are_read() {
+        // add x10, x9, x1, lsl #4; the same with lsr
+        assert_eq!(add_shifted(decode(0x8B01_112A, 0)), Some((10, 9, 1, 4)));
+        assert_eq!(add_shifted(decode(0x8B41_0120, 0)), None);
+        // madd x9, x8, x11, x9
+        assert_eq!(madd(decode(0x9B0B_2509, 0)), Some((9, 8, 11, 9)));
+        let access = |word| {
+            float_access(decode(word, 0)).map(|a| (a.load, a.regs, a.base, a.offset, a.size))
+        };
+        // ldr s8, [x9]; str s1, [x2, #4]; ldr d1, [x2, #8]; ldr q0, [x2, #0x10]
+        assert_eq!(access(0xBD40_0128), Some((true, (8, None), 9, 0, 4)));
+        assert_eq!(access(0xBD00_0441), Some((false, (1, None), 2, 4, 4)));
+        assert_eq!(access(0xFD40_0441), Some((true, (1, None), 2, 8, 8)));
+        assert_eq!(access(0x3DC0_0440), Some((true, (0, None), 2, 0x10, 16)));
+        // stur q0, [x1, #-0x10]; stp s1, s0, [x20]
+        assert_eq!(access(0x3C9F_0020), Some((false, (0, None), 1, -0x10, 16)));
+        assert_eq!(access(0x2D00_0281), Some((false, (1, Some(0)), 20, 0, 4)));
+        // ldr x8, [x1]
+        assert_eq!(access(0xF940_0028), None);
     }
 }

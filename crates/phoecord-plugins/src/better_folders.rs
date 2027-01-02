@@ -18,6 +18,9 @@
 //! - `keepIcons` (off): an open folder keeps its small server icons in the server list.
 //! - `showFolderIcon` (1): whether the column shows the folder above its servers: 0 never, 1
 //!   always, 2 with more than one folder open.
+//! - `serverColumns` (1): the server list in 1, 2 or 3 columns side by side
+//!   (`phoecord_loader::hooks::server_grid`), the column of an open folder right of them. PhoeCord's
+//!   own, not Vencord's.
 //!
 //! Not ported: `sidebarAnim`, the column's slide. It opens at once.
 
@@ -57,7 +60,12 @@ pub struct Settings {
     pub force_open: bool,
     pub keep_icons: bool,
     pub show_folder_icon: FolderIcon,
+    /// How many columns the server list has, 1 to [`MOST_COLUMNS`].
+    pub server_columns: u8,
 }
+
+/// The most columns of the server list.
+pub const MOST_COLUMNS: u8 = 3;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -103,6 +111,10 @@ impl Settings {
                 Some(Val::Int(0)) => FolderIcon::Never,
                 Some(Val::Int(2)) => FolderIcon::MoreThanOne,
                 _ => FolderIcon::Always,
+            },
+            server_columns: match get("serverColumns") {
+                Some(Val::Int(columns @ 1..=3)) => u8::try_from(columns).unwrap_or(1),
+                _ => 1,
             },
         }
     }
@@ -241,11 +253,20 @@ mod tests {
                 .find(|spec| spec.key == key)
                 .map(|spec| spec.default.clone())
         };
-        assert_eq!(specs.len(), 8);
+        assert_eq!(specs.len(), 9);
         assert_eq!(Settings::read(default), Settings::default());
         let own = Settings::default();
         assert!(own.sidebar && !own.has_rules() && !own.keep_icons);
         assert_eq!(own.show_folder_icon, FolderIcon::Always);
+        assert_eq!(own.server_columns, 1);
+    }
+
+    #[test]
+    fn the_server_list_has_one_to_three_columns() {
+        let of = |value| {
+            Settings::read(|key| (key == "serverColumns").then_some(Val::Int(value))).server_columns
+        };
+        assert_eq!([0, 1, 2, 3, 4].map(of), [1, 1, 2, 3, 1]);
     }
 
     #[test]

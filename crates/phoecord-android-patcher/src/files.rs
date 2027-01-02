@@ -17,6 +17,7 @@ use anyhow::{Context, bail, ensure};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+use crate::font::{self, Font};
 use crate::keyfile::Key;
 use crate::one::{self, Checked, Part, Way};
 use crate::{ADDED_ENTRY, INJECTED, REPLACED, TARGET_ENTRY, apk, dex, inputs, needed};
@@ -37,6 +38,8 @@ pub struct Job<'a> {
     /// The folder for the results, each under its input's file name. Made if missing; the
     /// results of an earlier run are replaced.
     pub out: &'a Path,
+    /// The user's font in place of Discord's text font.
+    pub font: Option<&'a Font>,
 }
 
 /// What has just been done, for whoever shows it.
@@ -45,6 +48,9 @@ pub struct Job<'a> {
 pub enum Progress<'a> {
     /// There was no signing key at this path; there is one now.
     KeyMade(&'a Path),
+    /// How many of Discord's font files are replaced by the user's. None were found: Discord's
+    /// stay.
+    Font { replaced: usize },
     /// One APK is patched, aligned and signed: `done` of `total`.
     Signed {
         name: &'a OsStr,
@@ -124,6 +130,38 @@ pub(crate) fn force_phoenix(apks: &[PathBuf]) -> anyhow::Result<Option<(usize, S
     Ok(None)
 }
 
+/// Entries of one APK to replace: the name and the new bytes.
+type Replaced<'f> = Vec<(String, &'f [u8])>;
+
+/// For each APK, its entries that are Discord's text fonts, with what goes in their place.
+fn fonts<'f>(apks: &[PathBuf], font: &'f Font) -> anyhow::Result<Vec<Replaced<'f>>> {
+    let mut all = Vec::with_capacity(apks.len());
+    for apk in apks {
+        let mut archive = open(apk).with_context(|| apk.display().to_string())?;
+        let mut found = Vec::new();
+        for index in 0..archive.len() {
+            let entry = archive.by_index_raw(index)?;
+            let name = entry.name()?.into_owned();
+            let skip = !font::is_font_name(&name) || entry.size() > font::MAX_FONT;
+            drop(entry);
+            if skip {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            archive
+                .by_index(index)?
+                .take(font::MAX_FONT)
+                .read_to_end(&mut bytes)
+                .with_context(|| format!("{name} cannot be unpacked"))?;
+            if let Some(instead) = font.instead_of(&name, &bytes) {
+                found.push((name, instead));
+            }
+        }
+        all.push(found);
+    }
+    Ok(all)
+}
+
 /// Patches, aligns and signs one Discord. On an error the output folder holds no new result.
 pub fn patch(job: &Job<'_>, mut progress: impl FnMut(Progress<'_>)) -> anyhow::Result<Patched> {
     // Everything that can be wrong with the inputs is found before anything is written.
@@ -142,6 +180,16 @@ pub fn patch(job: &Job<'_>, mut progress: impl FnMut(Progress<'_>)) -> anyhow::R
     progress(Progress::PhoenixForced {
         found: dex.is_some(),
     });
+
+    let fonts = match job.font {
+        Some(font) => {
+            let found = fonts(job.apks, font)?;
+            let replaced = found.iter().map(Vec::len).sum();
+            progress(Progress::Font { replaced });
+            found
+        }
+        None => Vec::new(),
+    };
 
     let (key, new_key) = Key::open_or_make(job.keystore)?;
     if new_key {
@@ -168,6 +216,9 @@ pub fn patch(job: &Job<'_>, mut progress: impl FnMut(Progress<'_>)) -> anyhow::R
             && *dex_i == i
         {
             replace.push((dex_entry.as_str(), dex_bytes.as_slice()));
+        }
+        if let Some(fonts) = fonts.get(i) {
+            replace.extend(fonts.iter().map(|(name, bytes)| (name.as_str(), *bytes)));
         }
         let patch = (!replace.is_empty()).then(|| Patch {
             replace: &replace,
@@ -227,7 +278,7 @@ pub fn patch_one(job: &Job<'_>, way: Way) -> anyhow::Result<()> {
     let dir = job.out.parent().filter(|dir| !dir.as_os_str().is_empty());
     let mut file = tempfile::NamedTempFile::new_in(dir.unwrap_or(Path::new(".")))?;
     let mut to = BufWriter::new(&mut file);
-    one::merge(&mut apks, job.loader, way, &pair, |part| {
+    one::merge(&mut apks, job.loader, way, &pair, job.font, |part| {
         match part {
             Part::Copy { input, range } => {
                 let from = &mut inputs[input];

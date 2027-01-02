@@ -23,6 +23,8 @@
 //!   confirmation, forgets everything, the saved history too).
 //! * Where no window can ask for that confirmation (Android) the second entry is "Clear This
 //!   Message's History" instead ([`MessageLogger::clearing_one`]): it forgets one message only.
+//! * "Edit History" (on a message with earlier versions, and a click on the versions drawn under
+//!   it) opens a window with every version, its time and a line that copies it ([`history`]).
 //! * `keepAcrossRestarts` saves what it kept, per account, in the plugin's `kv.json` and loads it
 //!   when that account signs in; `daysToKeep` days (0: until newer history pushes it out).
 //! * The ignore settings apply to what is already kept as well: a message they now skip is shown
@@ -34,7 +36,9 @@
 //! message's text as Discord markup (`-# Deleted · <t:…:t>`), since nothing else reaches the
 //! screen; red cannot be written into text. The client's editor starts from that text, so when
 //! the user saves an edit of such a message the plugin takes its own lines off the `PATCH`
-//! (`strip_edit`): the history is never sent to Discord.
+//! (`strip_edit`): the history is never sent to Discord. The lines are in the language of the
+//! moment they are written, from what is kept (the texts and their times, no words of ours), and
+//! are taken off again in whatever language they were written.
 //!
 //! Note: the reference mod reads a message deleted before it saw it from Phoenix's own message
 //! store (SQLite) and names mentions in the history from it; PhoeCord has no access to that store,
@@ -54,10 +58,14 @@
 //! messages remembered before an edit or deletion) and `write_log` (true). Ephemeral messages are
 //! never kept.
 
+mod history;
+
+pub use history::MENU_HISTORY;
+
 use phoecord_core::route::{is_preload, message_route_channel};
 use phoecord_core::{
-    ButtonTone, Event, EventKind, Host, LOCAL_DELETE_EVENT, Manifest, MenuEntry, MenuKind, Modal,
-    ModalButton, ModalItem, Plugin, TIMER_EVENT, UiEvent, Val, Verdict,
+    ButtonTone, CloseReason, Event, EventKind, Host, LOCAL_DELETE_EVENT, Manifest, MenuEntry,
+    MenuKind, Modal, ModalButton, ModalItem, Plugin, TIMER_EVENT, UiEvent, Val, Verdict,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -203,6 +211,8 @@ struct Logged {
     changes: Vec<Change>,
     removed: Vec<Attachment>,
     deleted_at: Option<u64>,
+    /// When the oldest text in `changes` was written (Unix ms), for the history window.
+    first_at: Option<u64>,
 }
 
 impl Logged {
@@ -212,6 +222,7 @@ impl Logged {
             changes: Vec::new(),
             removed: Vec::new(),
             deleted_at: None,
+            first_at: None,
         }
     }
 
@@ -585,6 +596,12 @@ impl Marks {
     }
 
     /// Every message marked deleted.
+    pub fn edited_ids(&self) -> Vec<u64> {
+        let map = self.lock();
+        let edited = map.items.iter().filter(|(_, m)| !m.changes.is_empty());
+        edited.map(|(id, _)| *id).collect()
+    }
+
     pub fn deleted_ids(&self) -> Vec<u64> {
         let map = self.lock();
         map.order
@@ -1089,16 +1106,42 @@ fn without_added(typed: &str, added: &str) -> Option<String> {
         let text = text.strip_suffix('\n').unwrap_or(text);
         return Some(text.trim_end().to_string());
     }
-    let ours: HashSet<&str> = added.lines().filter(|l| l.contains("<t:")).collect();
     let mut lines: Vec<&str> = trimmed.lines().collect();
+    let ours: Vec<&str> = added.lines().collect();
+    // The whole block, also when it was written in another language than `added` is.
+    if let Some(start) = lines.len().checked_sub(ours.len())
+        && lines[start..]
+            .iter()
+            .zip(&ours)
+            .all(|(a, b)| same_line(a, b))
+    {
+        return Some(lines[..start].join("\n").trim_end().to_string());
+    }
+    let stamped: Vec<&str> = ours.into_iter().filter(|l| l.contains("<t:")).collect();
     let before = lines.len();
     while lines
         .last()
-        .is_some_and(|l| l.trim().is_empty() || ours.contains(l.trim_end()))
+        .is_some_and(|l| l.trim().is_empty() || stamped.iter().any(|o| same_line(l, o)))
     {
         lines.pop();
     }
     (lines.len() != before).then(|| lines.join("\n").trim_end().to_string())
+}
+
+/// Whether line `typed` of an edit is line `ours` of the lines written under the message: the
+/// same, or the same one in another language. The text the client holds may be older than a
+/// change of the language (`language` in the config, the phone's), and every line with words of
+/// ours ends with its time in every language.
+fn same_line(typed: &str, ours: &str) -> bool {
+    let typed = typed.trim_end();
+    let time = ours
+        .ends_with(":t>")
+        .then(|| ours.rfind("<t:").map(|at| &ours[at..]))
+        .flatten();
+    typed == ours
+        || time.is_some_and(|time| {
+            typed.ends_with(time) && typed.starts_with("-# ") == ours.starts_with("-# ")
+        })
 }
 
 /// `POST /channels/{id}/messages`, the client sending a message.
@@ -1121,6 +1164,8 @@ fn channel_of_page(route: &str) -> Option<u64> {
 
 #[derive(Default)]
 struct State {
+    /// The "Edit History" window that is open.
+    history: Option<history::Open>,
     cache: Cache,
     /// Messages kept with a deletion or a history.
     logged: HashMap<u64, Logged>,
@@ -1202,6 +1247,7 @@ impl MessageLogger {
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("MessageLogger".into());
                 m.menu = vec![
+                    MenuEntry::new(MENU_HISTORY, "menu-history").with_icon("Clock"),
                     MenuEntry::new(MENU_REMOVE_DELETED, "menu-remove-deleted").with_icon("Trash"),
                     MenuEntry::new(MENU_CLEAR_LOGS, "menu-clear-logs").with_icon("Trash"),
                     MenuEntry::new(MENU_CLEAR_DELETED, "menu-clear-deleted")
@@ -1226,6 +1272,8 @@ impl MessageLogger {
     /// With an entry that clears one message's history in the place of "Clear Message Logs", for
     /// a client without a window that asks first: there one press would clear all of them.
     pub fn clearing_one(mut self) -> Self {
+        // No window there for "Edit History" either.
+        self.manifest.menu.retain(|e| e.id != MENU_HISTORY);
         for entry in &mut self.manifest.menu {
             if entry.id == MENU_CLEAR_LOGS {
                 *entry = MenuEntry::new(MENU_CLEAR_ONE, "menu-clear-one").with_icon("Trash");
@@ -1394,6 +1442,11 @@ impl MessageLogger {
                     .get("deleted_at")
                     .and_then(Val::as_i64)
                     .map(|t| t as u64),
+                first_at: row
+                    .get("first_at")
+                    .and_then(Val::as_i64)
+                    .filter(|at| *at > 0)
+                    .map(|t| t as u64),
             };
             if !e.has_history() || e.last_at() < oldest {
                 continue;
@@ -1533,6 +1586,9 @@ impl MessageLogger {
                     (Val::Str("changes".into()), Val::List(changes)),
                     (Val::Str("removed".into()), Val::List(removed)),
                 ];
+                if let Some(at) = e.first_at {
+                    row.push((Val::Str("first_at".into()), Val::Int(at as i64)));
+                }
                 if let Some(at) = e.deleted_at {
                     row.push((Val::Str("deleted_at".into()), Val::Int(at as i64)));
                 }
@@ -1856,6 +1912,10 @@ impl MessageLogger {
             .map(|e| e.removed.clone())
             .unwrap_or_default();
         let known = changes.len();
+        let mut first_at = st.logged.get(&id).and_then(|e| e.first_at);
+        if changes.is_empty() {
+            first_at = history::written_at(&old);
+        }
         let old_text = content_of(&old).unwrap_or_default();
         if old_text != new {
             changes.push(Change {
@@ -1899,7 +1959,13 @@ impl MessageLogger {
             removed_all.extend(removed);
         }
         if changes.len() > CHANGES_LIMIT {
-            changes.drain(..changes.len() - CHANGES_LIMIT);
+            let drop = changes.len() - CHANGES_LIMIT;
+            // The oldest text left was written when the last dropped one was replaced.
+            first_at = changes
+                .drain(..drop)
+                .rfind(|c| !c.removed)
+                .map(|c| c.at)
+                .or(first_at);
         }
         if changes.len() == known && !st.logged.contains_key(&id) {
             self.remember(s, st, &next);
@@ -1914,6 +1980,7 @@ impl MessageLogger {
             changes,
             removed: removed_all,
             deleted_at: None,
+            first_at,
         };
         let changed = e.changes.len() != known;
         let text = (!self.marks.in_rows() && s.keep_edits && !e.changes.is_empty())
@@ -1941,6 +2008,7 @@ impl MessageLogger {
             return false;
         };
         self.marks.remove(id);
+        self.close_history(host, st, Some(id));
         if e.deleted_at.is_some() {
             let text = |id: u64| Val::Str(id.to_string());
             let mut data = vec![
@@ -1999,6 +2067,7 @@ impl MessageLogger {
         }
         self.marks.clear();
         Self::erase(host, st);
+        self.close_history(host, st, None);
         if let Some(account) = host.self_id() {
             st.loaded.insert(account);
         }
@@ -2328,7 +2397,10 @@ impl Plugin for MessageLogger {
             }
             EventKind::RestRequest { method, route } => edit_route(method, route).is_some(),
             EventKind::Ui { name } => {
-                matches!(*name, "menu_action" | "user_menu_action" | "modal_action")
+                matches!(
+                    *name,
+                    "menu_action" | "user_menu_action" | "modal_action" | "modal_closed"
+                )
             }
             _ => false,
         }
@@ -2394,6 +2466,31 @@ impl Plugin for MessageLogger {
             }) => {
                 if self.forget(host, &s, st, message_id) {
                     self.save_soon(host, st);
+                }
+                Verdict::Pass
+            }
+            Event::Ui(UiEvent::MenuAction {
+                entry: MENU_HISTORY,
+                message_id,
+                ..
+            }) => {
+                self.show_history(host, &s, st, message_id);
+                Verdict::Pass
+            }
+            Event::Ui(UiEvent::ModalAction {
+                modal: history::MODAL,
+                action,
+            }) => {
+                self.history_action(host, st, action);
+                Verdict::Pass
+            }
+            Event::Ui(UiEvent::ModalClosed {
+                modal: history::MODAL,
+                reason,
+            }) => {
+                // Replaced: the window draws another page of itself.
+                if reason != CloseReason::Replaced {
+                    st.history = None;
                 }
                 Verdict::Pass
             }

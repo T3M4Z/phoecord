@@ -17,7 +17,9 @@
 //! Layouts adapted from Vencord's `src/components/settings/tabs/plugins` and `PluginModal`
 //! (GPL-3.0-or-later, <https://github.com/Vendicated/Vencord>); only the arrangement is taken.
 //!
-//! **Catalog (4.5.10):** the community catalog is a page of its own beside Plugins ([`catalog`]).
+//! **One page (1.6.26):** Plugins lists the installed packages, the community's plugins
+//! ([`catalog`], 4.5.10) and the built-in ones, filtered by what to show, the source, the tags
+//! and the search.
 //!
 //! **Text fields:** where the client's text input is located a [`Node::Field`] is one; elsewhere
 //! it is drawn as its value, and the search not at all. What is typed goes to [`State::typed`].
@@ -46,7 +48,6 @@ use crate::safe_mode::Choice;
 use crate::theme::Hsla;
 use crate::theme::link::Preview;
 use crate::theme::looks;
-use phoecord_core::Layer;
 use phoecord_core::{Modal as Modal_, ModalItem, SettingKind, Val};
 use phoecord_transport::config::Config;
 
@@ -83,6 +84,10 @@ pub const KEYS: &[&str] = &[
     "phoenix-sound-windows-only",
     "phoenix-accounts-none",
     "phoenix-section-removed",
+    "gui-turn-on",
+    "gui-turn-off",
+    "gui-plugins-none",
+    "gui-plugins-builtin",
     "phoenix-section-theme-imported",
     "phoenix-section-theme-skipped",
     "phoenix-section-themes-added",
@@ -108,6 +113,7 @@ pub const KEYS: &[&str] = &[
     "phoenix-plugins-tag-network",
     "phoenix-plugins-tag-ui",
     "phoenix-plugins-tag-theme",
+    "phoenix-plugins-tag-fixes-discord",
     "phoenix-plugins-link-page",
     "phoenix-site-base",
     "phoenix-plugins-link-source",
@@ -140,7 +146,6 @@ pub const KEYS: &[&str] = &[
 pub enum SectionPage {
     PhoeCord,
     Plugins,
-    Catalog,
     Themes,
     Backup,
     /// The Experiments plugin's window as a page.
@@ -153,6 +158,10 @@ pub enum SectionPage {
     Quests,
     /// FontLoader's window as a page.
     FontLoader,
+    /// USRBG's page to send your own banner.
+    Banner,
+    /// A package's page, by its slot ([`crate::ui::plugin_pages::slot`]).
+    Package(u8),
 }
 
 /// How a button looks.
@@ -186,8 +195,6 @@ pub struct Button {
 pub enum FieldId {
     LanguageSearch(String),
     Search,
-    /// The search of the catalog.
-    CatalogSearch,
     Upstream,
     /// A text, number or list setting; a list is one item per line.
     Setting {
@@ -243,6 +250,24 @@ impl CardIcon {
     }
 }
 
+/// What a plugin's card is of: the small icon at its foot says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardKind {
+    BuiltIn,
+    /// An installed package, or a community plugin of a list.
+    Community,
+}
+
+impl CardKind {
+    /// The client's bundled icon for it.
+    pub fn icon(self) -> &'static str {
+        match self {
+            CardKind::BuiltIn => "icons/PuzzlePiece.svg",
+            CardKind::Community => "icons/GlobeEarth.svg",
+        }
+    }
+}
+
 /// One plugin's card in the list: all of them have the same size.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginTile {
@@ -252,6 +277,12 @@ pub struct PluginTile {
     pub on: bool,
     /// The switch.
     pub enable: Press,
+    pub kind: CardKind,
+    /// A built-in plugin's: the words of a button that does what the switch does, drawn instead
+    /// of it ("Turn on", "Turn off").
+    pub turn: Option<String>,
+    /// A package's: its "Remove" button, under the text.
+    pub remove: Option<Box<Button>>,
     pub favorite: bool,
     /// The star beside the name.
     pub star: Press,
@@ -316,6 +347,12 @@ pub enum Node {
     Muted(String),
     /// Text that warns.
     Alert(String),
+    /// A picture of PhoeCord's own loopback server, in a box of this many pixels.
+    Picture {
+        url: String,
+        width: u16,
+        height: u16,
+    },
     /// A theme's colours, as squares.
     Swatches(Vec<Hsla>),
     /// The client's own switch row.
@@ -402,20 +439,28 @@ pub enum Press {
     AskRestart,
     /// The restart card's button: restarts at once, as Vencord's does.
     RestartNow,
+    /// The filter's bar: opens or closes its list.
+    FilterMenu,
+    /// The source filter's bar: opens or closes its list.
+    SourceMenu,
+    /// A source of that list.
+    Origin(plugins_page::Origin),
     /// The tags filter's bar: opens or closes its list.
     TagMenu,
+    /// "All Tags" of that list: no tag is picked.
+    AllTags,
     /// A tag of that list: picks it or puts it back.
-    Tag(Layer),
+    Tag(plugins_page::Tag),
     Language(Option<String>),
     FullReady,
     NoExpiry,
+    /// Discord's own tray icon on or off.
+    DiscordTray,
     /// Safe mode on or off.
     SafeMode,
     /// A button of a safe start's card.
     Safe(Choice),
     Filter(Filter),
-    /// The filter's bar: opens or closes its list.
-    FilterMenu,
     /// A plugin card's star.
     Favorite(String),
     /// "Manage plugin UI elements": opens its modal.
@@ -427,6 +472,11 @@ pub enum Press {
     /// The modal's X, a click outside it.
     Close,
     Enable(String),
+    /// A built-in card's "Turn on" / "Turn off": `on` is what it does.
+    Turn {
+        plugin: String,
+        on: bool,
+    },
     /// "Turn all plugins off": asks first.
     AskAllOff,
     /// "Turn them back on".
@@ -445,11 +495,11 @@ pub enum Press {
         key: String,
     },
     Install,
-    /// "Open the catalog", beside the count of updates on the Plugins page.
-    OpenCatalog,
     /// Read the lists again.
     CatalogRefresh,
     CatalogUpdateAll,
+    /// The switch of automatic plugin updates.
+    CatalogAuto,
     /// Install or update the entry `id` of the list `source` (`None`: the official one).
     CatalogInstall {
         id: String,
@@ -509,6 +559,12 @@ pub enum Press {
     ScheduleMenu(Slot),
     /// The animated background.
     Backdrop(crate::backdrop::settings::Edit),
+    /// A video file for the background, picked in Windows' dialog.
+    BackdropPick,
+    /// The list of Wallpaper Engine's video wallpapers: opens or closes it.
+    Wallpapers,
+    /// Another page of that list.
+    WallpapersPage(usize),
     Export,
     Import,
     /// Of a confirm step.
@@ -575,11 +631,10 @@ pub enum Effect {
         path: String,
     },
     Install,
-    /// Show the Catalog page.
-    OpenCatalog,
     /// Read the lists again.
     CatalogLoad,
     CatalogUpdateAll,
+    CatalogAuto,
     CatalogInstall {
         id: String,
         source: Option<String>,
@@ -618,6 +673,10 @@ pub enum Effect {
     IconPackInstall(String),
     IconPackFile,
     IconPackRemove(String),
+    /// Ask for a video file and make it the background.
+    BackdropPick,
+    /// Look for Wallpaper Engine's video wallpapers, for [`State::wallpapers`].
+    Wallpapers,
     Export,
     PickBackup,
     Restore(Box<Plan>),
@@ -663,8 +722,12 @@ pub struct State {
     pub catalog: catalog::Catalog,
     /// The filter's list is open.
     pub filter_open: bool,
+    /// The source filter's list is open.
+    pub source_open: bool,
     /// The tags filter's list is open.
     pub tags_open: bool,
+    /// The list of Wallpaper Engine's wallpapers, while it is open.
+    pub wallpapers: Option<Wallpapers>,
     /// The half of the theme schedule whose list of themes is open.
     schedule_menu: Option<Slot>,
     /// The plugins switched since Discord started whose switch takes effect at the next start.
@@ -703,8 +766,10 @@ impl State {
             self.buttons_open = false;
             self.sources.close();
             self.filter_open = false;
+            self.source_open = false;
             self.tags_open = false;
             self.schedule_menu = None;
+            self.wallpapers = None;
         }
     }
 
@@ -727,8 +792,21 @@ impl State {
             || self.pending.is_some()
     }
 
-    /// Escape, or the page left while a modal was open: closes it. Whether one was.
+    /// Whether a dropdown's list is open on the page.
+    pub fn dropdown_open(&self) -> bool {
+        self.filter_open || self.source_open || self.tags_open || self.schedule_menu.is_some()
+    }
+
+    /// Escape, or the page left while a modal was open: closes an open dropdown's list alone,
+    /// else the modal. Whether anything was open.
     pub fn escape(&mut self) -> bool {
+        if self.dropdown_open() {
+            self.filter_open = false;
+            self.source_open = false;
+            self.tags_open = false;
+            self.schedule_menu = None;
+            return true;
+        }
         let was = self.modal_open();
         self.languages = Default::default();
         self.text_replace = Default::default();
@@ -805,8 +883,11 @@ impl State {
         if !matches!(press, Press::FilterMenu) {
             self.filter_open = false;
         }
+        if !matches!(press, Press::SourceMenu) {
+            self.source_open = false;
+        }
         // The tags list stays open while tags are picked in it.
-        if !matches!(press, Press::TagMenu | Press::Tag(_)) {
+        if !matches!(press, Press::TagMenu | Press::Tag(_) | Press::AllTags) {
             self.tags_open = false;
         }
         let menu = self.schedule_menu.take();
@@ -833,16 +914,29 @@ impl State {
                 self.filter_open = !self.filter_open;
                 return None;
             }
+            Press::SourceMenu => {
+                self.source_open = !self.source_open;
+                return None;
+            }
+            Press::Origin(origin) => {
+                self.view.origin = *origin;
+                return None;
+            }
             Press::TagMenu => {
                 self.tags_open = !self.tags_open;
                 return None;
             }
+            Press::AllTags => {
+                self.view.tags.clear();
+                return None;
+            }
             Press::Tag(tag) => {
-                match self.view.tags.iter().position(|t| t == tag) {
+                let tags = &mut self.view.tags;
+                match tags.iter().position(|t| t == tag) {
                     Some(at) => {
-                        self.view.tags.remove(at);
+                        tags.remove(at);
                     }
-                    None => self.view.tags.push(*tag),
+                    None => tags.push(*tag),
                 }
                 return None;
             }
@@ -925,6 +1019,7 @@ impl State {
             }
             Press::FullReady => Effect::Own(phoecord_page::Edit::FullReady(on)),
             Press::NoExpiry => Effect::Own(phoecord_page::Edit::NoExpiry(on)),
+            Press::DiscordTray => Effect::Own(phoecord_page::Edit::DiscordTray(on)),
             Press::SafeMode => Effect::Own(phoecord_page::Edit::SafeMode(on)),
             Press::Safe(choice) => {
                 self.safe = None;
@@ -998,9 +1093,16 @@ impl State {
                 text: text.clone(),
             },
             Press::Install => Effect::Install,
-            Press::OpenCatalog => Effect::OpenCatalog,
+            Press::Turn { plugin, on } => {
+                self.switched(plugin);
+                Effect::Plugin(settings::Edit::Enable {
+                    plugin: plugin.clone(),
+                    on: *on,
+                })
+            }
             Press::CatalogRefresh => Effect::CatalogLoad,
             Press::CatalogUpdateAll => Effect::CatalogUpdateAll,
+            Press::CatalogAuto => Effect::CatalogAuto,
             Press::CatalogInstall { id, source } => Effect::CatalogInstall {
                 id: id.clone(),
                 source: source.clone(),
@@ -1038,7 +1140,21 @@ impl State {
             ))),
             Press::IconPackRemove(id) => Effect::IconPackRemove(id.clone()),
             Press::Schedule(edit) => Effect::Own(phoecord_page::Edit::ThemeSchedule(edit.clone())),
-            Press::Backdrop(edit) => Effect::Own(phoecord_page::Edit::Backdrop(*edit)),
+            Press::Backdrop(edit) => Effect::Own(phoecord_page::Edit::Backdrop(edit.clone())),
+            Press::BackdropPick => Effect::BackdropPick,
+            Press::Wallpapers => {
+                if self.wallpapers.take().is_some() {
+                    return None;
+                }
+                self.wallpapers = Some(Wallpapers::default());
+                Effect::Wallpapers
+            }
+            Press::WallpapersPage(page) => {
+                if let Some(list) = &mut self.wallpapers {
+                    list.page = *page;
+                }
+                return None;
+            }
             Press::ScheduleMenu(slot) => {
                 self.schedule_menu = (menu != Some(*slot)).then_some(*slot);
                 return None;
@@ -1097,10 +1213,6 @@ impl State {
                 self.open = None;
                 return None;
             }
-            FieldId::CatalogSearch => {
-                self.catalog.query = text.to_string();
-                return None;
-            }
             FieldId::Window { plugin, field } => {
                 self.window_typed
                     .insert((plugin.clone(), field.clone()), text.to_string());
@@ -1143,7 +1255,7 @@ impl State {
 pub fn plugin_window(
     state: &State,
     plugin: &str,
-    name: &str,
+    title: String,
     window: Option<&Modal_>,
     gave_up: bool,
     ui: Ui<'_>,
@@ -1154,7 +1266,7 @@ pub fn plugin_window(
         } else {
             Node::Muted(ui("phoenix-section-loading-page", &[]))
         };
-        return vec![Node::Title(ui(name, &[])), said];
+        return vec![Node::Title(title), said];
     };
     let mut out = vec![Node::Title(window.title.clone())];
     for item in &window.body {
@@ -1521,6 +1633,7 @@ pub fn phoecord(state: &State, config: &Config, ui: Ui<'_>) -> Vec<Node> {
                 on,
                 press: match field.setting {
                     phoecord_page::Setting::NoExpiry => Press::NoExpiry,
+                    phoecord_page::Setting::DiscordTray => Press::DiscordTray,
                     phoecord_page::Setting::SafeMode => Press::SafeMode,
                     phoecord_page::Setting::Analytics => Press::Analytics,
                     phoecord_page::Setting::AutoUpdate => Press::AutoUpdate,
@@ -1569,7 +1682,9 @@ pub fn phoecord(state: &State, config: &Config, ui: Ui<'_>) -> Vec<Node> {
     out
 }
 
-/// The Plugins page. `loaded` is false while the proxy has not said which plugins there are.
+/// The Plugins page: the installed packages, the community's plugins and the built-in ones, as
+/// the filter, the tags and the search have them. `loaded` is false while the proxy has not said
+/// which plugins there are.
 /// `local`: what is installed and what the catalog offers for it.
 pub fn plugins(
     state: &State,
@@ -1578,41 +1693,151 @@ pub fn plugins(
     local: &catalog::Local,
     ui: Ui<'_>,
 ) -> Vec<Node> {
+    use plugins_page::{Filter, Origin};
     let plain = |key: &str| ui(key, &[]);
-    let page = plugins_page::page(src, &state.view);
+    let view = &state.view;
+    let page = plugins_page::page(src, view);
     let mut out = top(state, page.title, page.subtitle, ui);
     if !state.restart.is_empty() {
         out.push(restart_card(ui));
     }
+    out.push(manage_card(
+        state,
+        src,
+        loaded,
+        local,
+        page.install_label,
+        ui,
+    ));
+    out.push(Node::Heading(plain("phoenix-plugins-filters")));
+    // The search goes here, above the filter.
+    out.push(Node::Field {
+        id: FieldId::Search,
+        value: view.query.clone(),
+        shown: String::new(),
+    });
+    out.extend(filter_bars(state, page.filters, ui));
+
+    let seen = state.seen(local);
+    let (packages, builtin): (Vec<&Card>, Vec<&Card>) = page.cards.iter().partition(|c| c.package);
+    if !packages.is_empty() {
+        out.push(Node::Heading(plain("gui-plugins-yours")));
+        let tile = |c: &&Card| {
+            let remove = button(
+                page.remove_label.clone(),
+                ButtonTone::Plain,
+                Press::AskRemove {
+                    id: c.id.clone(),
+                    name: c.name.clone(),
+                },
+            );
+            let from = seen.from(&c.id, true, ui);
+            plugin_tile(c, seen.verified(&c.id, true), from, None, Some(remove))
+        };
+        out.extend(pairs(packages.iter().map(tile).collect()));
+    }
+    // A list's entries have no tags, favorites or switch.
+    let show = match view.filter {
+        _ if !view.tags.is_empty() || view.origin == Origin::BuiltIn => None,
+        Filter::All => Some(catalog::Show::All),
+        Filter::User => Some(catalog::Show::Updates),
+        _ => None,
+    };
+    let community = show.map_or_else(Vec::new, |show| {
+        catalog::nodes(&state.catalog, local, &view.query, show, ui)
+    });
+    let listed = !community.is_empty();
+    if listed {
+        out.push(Node::Heading(plain("phoenix-plugins-source-community")));
+        out.extend(community);
+    }
+    if !builtin.is_empty() {
+        out.push(Node::Heading(plain("gui-plugins-builtin")));
+        let tile = |c: &&Card| {
+            let turn = plain(if c.enabled {
+                "gui-turn-off"
+            } else {
+                "gui-turn-on"
+            });
+            let from = plain("phoenix-plugins-from-builtin");
+            plugin_tile(c, true, from, Some(turn), None)
+        };
+        out.extend(pairs(builtin.iter().map(tile).collect()));
+    }
+    if !loaded {
+        out.push(Node::Muted(plain("phoenix-section-loading")));
+    } else if page.cards.is_empty() && !listed {
+        let none_added =
+            view.filter == Filter::User && view.tags.is_empty() && view.query.trim().is_empty();
+        out.push(Node::Muted(plain(if none_added {
+            "gui-plugins-none"
+        } else {
+            "phoenix-settings-no-match"
+        })));
+    }
+    out.extend(plugin_modal(state, src, seen, &page.remove_label, ui));
+    if state.pending.is_some() {
+        return out;
+    }
+    if state.buttons_open {
+        out.push(buttons_modal(&state.buttons, ui));
+    } else if let Some(at) = &state.sources.at {
+        out.push(seen.modal(at, state.notice.as_ref(), ui));
+    }
+    out
+}
+
+/// What is above the list: the package install, the sources, the lists' refresh and updates, the
+/// chat bar buttons and "Turn all plugins off".
+fn manage_card(
+    state: &State,
+    src: &Source<'_>,
+    loaded: bool,
+    local: &catalog::Local,
+    install: String,
+    ui: Ui<'_>,
+) -> Node {
+    let plain = |key: &str| ui(key, &[]);
     let mut manage = vec![
         Node::Heading(plain("phoenix-plugins-manage")),
         Node::Muted(plain("phoenix-plugins-manage-icons")),
         Node::Muted(plain("phoenix-plugins-manage-cog")),
+        Node::Muted(plain("phoenix-sources-about")),
     ];
-    if !local.updates.is_empty() {
-        let count = local.updates.len().to_string();
-        out.push(card(vec![
-            Node::Text(ui("gui-catalog-updates", &[("count", &count)])),
-            Node::Buttons(vec![button(
-                plain("gui-catalog-title"),
-                ButtonTone::Primary,
-                Press::OpenCatalog,
-            )]),
-        ]));
-    }
     let mut buttons = vec![
-        button(page.install_label, ButtonTone::Primary, Press::Install),
+        button(install, ButtonTone::Primary, Press::Install),
         button(
             plain("phoenix-sources-manage"),
             ButtonTone::Plain,
             Press::Sources,
         ),
-        button(
-            plain("phoenix-plugins-ui-elements"),
-            ButtonTone::Plain,
-            Press::ManageButtons,
-        ),
     ];
+    if matches!(state.catalog.load, catalog::Load::Ready(_)) {
+        buttons.push(button(
+            plain("gui-catalog-refresh"),
+            ButtonTone::Plain,
+            Press::CatalogRefresh,
+        ));
+    }
+    if !local.updates.is_empty() {
+        let count = local.updates.len().to_string();
+        manage.push(Node::Text(ui("gui-catalog-updates", &[("count", &count)])));
+        if state.catalog.job.is_none() {
+            buttons.push(button(
+                plain("gui-catalog-update-all"),
+                ButtonTone::Primary,
+                Press::CatalogUpdateAll,
+            ));
+        }
+    }
+    if state.catalog.job == Some(catalog::Job::UpdateAll) {
+        manage.push(Node::Muted(plain("phoenix-catalog-updating")));
+    }
+    buttons.push(button(
+        plain("phoenix-plugins-ui-elements"),
+        ButtonTone::Plain,
+        Press::ManageButtons,
+    ));
     if loaded {
         // Both only when some were turned on by hand after all went off.
         if on(src).next().is_some() {
@@ -1636,104 +1861,89 @@ pub fn plugins(
         }
     }
     manage.push(Node::Buttons(buttons));
-    out.push(card(manage));
-    out.push(Node::Heading(plain("phoenix-plugins-filters")));
-    // The search goes here, above the filter.
-    out.push(Node::Field {
-        id: FieldId::Search,
-        value: state.view.query.clone(),
-        shown: String::new(),
+    manage.push(Node::Switch {
+        label: plain("phoenix-catalog-auto"),
+        on: local.auto_updates,
+        press: Press::CatalogAuto,
     });
-    let mut picked = String::new();
-    let options = page
-        .filters
-        .into_iter()
-        .map(|(filter, label)| {
-            let tone = if filter == state.view.filter {
-                picked.clone_from(&label);
-                ButtonTone::Selected
-            } else {
-                ButtonTone::Plain
-            };
-            button(label, tone, Press::Filter(filter))
-        })
-        .collect();
-    let mut tags = Vec::new();
-    let tag_options = plugins_page::TAGS
-        .iter()
-        .map(|(tag, key)| {
-            let label = plain(key);
-            let tone = if state.view.tags.contains(tag) {
-                tags.push(label.clone());
-                ButtonTone::Selected
-            } else {
-                ButtonTone::Plain
-            };
-            button(label, tone, Press::Tag(*tag))
-        })
-        .collect();
-    out.push(Node::Columns(vec![
-        Node::Dropdown {
-            label: picked,
-            open: state.filter_open,
-            toggle: Press::FilterMenu,
-            options,
-        },
-        Node::Dropdown {
-            label: if tags.is_empty() {
-                plain("phoenix-plugins-filter-tags")
-            } else {
-                tags.join(", ")
-            },
-            open: state.tags_open,
-            toggle: Press::TagMenu,
-            options: tag_options,
-        },
-    ]));
-    out.push(Node::Heading(plain("phoenix-plugins-title")));
-    if !loaded {
-        out.push(Node::Muted(plain("phoenix-section-loading")));
-        return out;
+    manage.push(Node::Muted(plain("phoenix-catalog-auto-note")));
+    for (name, link) in &local.orphans {
+        manage.push(Node::Muted(ui(
+            "gui-source-orphan",
+            &[
+                ("name", &phoecord_catalog::asks::plain(name)),
+                ("source", &phoecord_catalog::asks::plain(link)),
+            ],
+        )));
     }
-    let seen = state.seen(local);
-    if let Some(empty) = page.empty {
-        out.push(Node::Muted(empty));
-    } else {
-        let tile = |c: &Card| {
-            let from = seen.from(&c.id, c.package, ui);
-            plugin_tile(c, seen.verified(&c.id, c.package), from)
-        };
-        out.extend(pairs(page.cards.iter().map(tile).collect()));
-    }
-    out.extend(plugin_modal(state, src, seen, &page.remove_label, ui));
-    if state.pending.is_some() {
-        return out;
-    }
-    if state.buttons_open {
-        out.push(buttons_modal(&state.buttons, ui));
-    } else if let Some(at) = &state.sources.at {
-        out.push(seen.modal(at, state.notice.as_ref(), ui));
-    }
-    out
+    card(manage)
 }
 
-/// The Catalog page (4.5.10).
-pub fn catalog_page(state: &State, local: &catalog::Local, ui: Ui<'_>) -> Vec<Node> {
+/// What to show and the source beside each other, the tags under them. The row with an open list
+/// comes last, so that the list is over the page and not under the other row
+/// (`hooks::section_draw` paints what is above the last dropdown after it).
+fn filter_bars(
+    state: &State,
+    filters: Vec<(plugins_page::Filter, String)>,
+    ui: Ui<'_>,
+) -> [Node; 2] {
     let plain = |key: &str| ui(key, &[]);
-    let mut out = top(
-        state,
-        plain("gui-catalog-title"),
-        plain("gui-catalog-sub"),
-        ui,
-    );
-    if !state.restart.is_empty() {
-        out.push(restart_card(ui));
-    }
-    out.extend(catalog::nodes(&state.catalog, local, ui));
-    if let Some(at) = &state.sources.at {
-        out.push(state.seen(local).modal(at, state.notice.as_ref(), ui));
-    }
-    out
+    let view = &state.view;
+    let choice = |picked: bool, label: String, press: Press| {
+        let tone = if picked {
+            ButtonTone::Selected
+        } else {
+            ButtonTone::Plain
+        };
+        button(label, tone, press)
+    };
+    let mut shown = String::new();
+    let options = filters
+        .into_iter()
+        .map(|(filter, label)| {
+            if filter == view.filter {
+                shown.clone_from(&label);
+            }
+            choice(filter == view.filter, label, Press::Filter(filter))
+        })
+        .collect();
+    let show = Node::Dropdown {
+        label: shown,
+        open: state.filter_open,
+        toggle: Press::FilterMenu,
+        options,
+    };
+    let source = Node::Dropdown {
+        label: plain(view.origin.key()),
+        open: state.source_open,
+        toggle: Press::SourceMenu,
+        options: plugins_page::Origin::ALL
+            .into_iter()
+            .map(|o| choice(o == view.origin, plain(o.key()), Press::Origin(o)))
+            .collect(),
+    };
+    let mut picked = Vec::new();
+    let every = plain("phoenix-plugins-tag-all");
+    let mut options = vec![choice(view.tags.is_empty(), every.clone(), Press::AllTags)];
+    options.extend(plugins_page::TAGS.iter().map(|(tag, key)| {
+        let label = plain(key);
+        let on = view.tags.contains(tag);
+        if on {
+            picked.push(label.clone());
+        }
+        choice(on, label, Press::Tag(*tag))
+    }));
+    let tags = Node::Columns(vec![Node::Dropdown {
+        label: if picked.is_empty() {
+            every
+        } else {
+            picked.join(", ")
+        },
+        open: state.tags_open,
+        toggle: Press::TagMenu,
+        options,
+    }]);
+    [Node::Columns(vec![show, source]), tags]
 }
 
 /// "Restart required!" over the top of a page.
@@ -1778,12 +1988,31 @@ fn all_off_modal(src: &Source<'_>, ui: Ui<'_>) -> Node {
     )
 }
 
-fn plugin_tile(c: &Card, verified: bool, from: String) -> Node {
+fn plugin_tile(
+    c: &Card,
+    verified: bool,
+    from: String,
+    turn: Option<String>,
+    remove: Option<Button>,
+) -> Node {
     Node::Plugin(PluginTile {
         name: c.name.clone(),
         verified,
         on: c.enabled,
-        enable: Press::Enable(c.id.clone()),
+        enable: match turn {
+            Some(_) => Press::Turn {
+                plugin: c.id.clone(),
+                on: !c.enabled,
+            },
+            None => Press::Enable(c.id.clone()),
+        },
+        kind: if c.package {
+            CardKind::Community
+        } else {
+            CardKind::BuiltIn
+        },
+        turn,
+        remove: remove.map(Box::new),
         favorite: c.favorite,
         star: Press::Favorite(c.id.clone()),
         icon: if c.has_settings {
@@ -2234,14 +2463,96 @@ fn schedule_card(state: &State, page: &themes_page::Page, ui: Ui<'_>) -> Node {
     card(out)
 }
 
+/// The wallpapers on one page of the list.
+pub const WALLPAPERS_PER_PAGE: usize = 8;
+
+/// The list of Wallpaper Engine's video wallpapers as the Themes page shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wallpapers {
+    /// `None` while they are looked for.
+    pub found: Option<crate::backdrop::wallpapers::Found>,
+    /// From 0.
+    pub page: usize,
+}
+
+/// The wallpapers: each with its preview and title, a click on a card takes it.
+fn wallpapers_list(list: &Wallpapers, chosen: Option<&std::path::Path>, ui: Ui<'_>) -> Vec<Node> {
+    use crate::backdrop::settings::Edit;
+    let text = |key: &str, args: &[(&str, &str)]| {
+        ui(&format!("phoenix-themes-backdrop-wallpapers-{key}"), args)
+    };
+    let Some(found) = &list.found else {
+        return vec![Node::Muted(text("looking", &[]))];
+    };
+    if !found.steam {
+        return vec![Node::Muted(text("nosteam", &[]))];
+    }
+    let mut out = vec![Node::Muted(text("only", &[]))];
+    if found.items.is_empty() {
+        out.push(Node::Muted(text("none", &[])));
+        return out;
+    }
+    let pages = found.items.len().div_ceil(WALLPAPERS_PER_PAGE);
+    let page = list.page.min(pages - 1);
+    let cards = found
+        .items
+        .iter()
+        .skip(page * WALLPAPERS_PER_PAGE)
+        .take(WALLPAPERS_PER_PAGE)
+        .map(|item| {
+            let taken = chosen == Some(item.video.as_path());
+            let mut children = Vec::new();
+            if let Some(url) = &item.preview_url {
+                children.push(Node::Picture {
+                    url: url.clone(),
+                    width: 160,
+                    height: 90,
+                });
+            }
+            children.push(Node::Text(item.title.clone()));
+            Node::Card {
+                tone: if taken {
+                    CardTone::Active
+                } else {
+                    CardTone::Plain
+                },
+                press: (!taken).then(|| Press::Backdrop(Edit::Video(item.video.clone()))),
+                children,
+            }
+        });
+    out.extend(pairs(cards.collect()));
+    if pages > 1 {
+        let (number, all) = ((page + 1).to_string(), pages.to_string());
+        out.push(Node::Muted(text(
+            "page",
+            &[("page", &number), ("pages", &all)],
+        )));
+        let step = |label: &str, to: usize| {
+            button(
+                label.to_string(),
+                ButtonTone::Plain,
+                Press::WallpapersPage(to),
+            )
+        };
+        let back = (page > 0).then(|| step("\u{2039}", page - 1));
+        let on = (page + 1 < pages).then(|| step("\u{203a}", page + 1));
+        out.push(Node::Buttons(back.into_iter().chain(on).collect()));
+    }
+    out
+}
+
 /// What moves behind the client: the choice, and while something may, how fast, how much of it
 /// shows and when it stops.
-fn backdrop_card(view: &crate::backdrop::settings::View, ui: Ui<'_>) -> Node {
+fn backdrop_card(
+    view: &crate::backdrop::settings::View,
+    wallpapers: Option<&Wallpapers>,
+    ui: Ui<'_>,
+) -> Node {
     use crate::backdrop::Status;
     use crate::backdrop::settings::{Choice, Edit, FPS_STEP, PANELS_STEP};
     let text =
         |key: &str, args: &[(&str, &str)]| ui(&format!("phoenix-themes-backdrop-{key}"), args);
-    let settings = view.settings;
+    let settings = &view.settings;
     let choices = Choice::all().map(|choice| {
         let tone = if choice == settings.choice {
             ButtonTone::Selected
@@ -2258,7 +2569,31 @@ fn backdrop_card(view: &crate::backdrop::settings::View, ui: Ui<'_>) -> Node {
         Node::Heading(text("title", &[])),
         Node::Muted(text("hint", &[])),
         Node::Buttons(choices.collect()),
+        Node::Muted(text("video-hint", &[])),
     ];
+    let video = settings.choice == Choice::Video;
+    let tone = |on: bool| match on {
+        true => ButtonTone::Selected,
+        false => ButtonTone::Plain,
+    };
+    out.push(Node::Buttons(vec![
+        button(text("video", &[]), tone(video), Press::BackdropPick),
+        button(
+            text("wallpapers", &[]),
+            tone(wallpapers.is_some()),
+            Press::Wallpapers,
+        ),
+    ]));
+    if let Some(file) = settings.video.as_deref().filter(|_| video) {
+        let name = file.file_name().unwrap_or(file.as_os_str());
+        out.push(Node::Text(text(
+            "video-now",
+            &[("name", &name.to_string_lossy())],
+        )));
+    }
+    if let Some(list) = wallpapers {
+        out.extend(wallpapers_list(list, settings.video.as_deref(), ui));
+    }
     if settings.choice == Choice::Off {
         return card(out);
     }
@@ -2280,7 +2615,7 @@ fn backdrop_card(view: &crate::backdrop::settings::View, ui: Ui<'_>) -> Node {
         &[("fps", &settings.fps.to_string())],
     )));
     out.push(steps(Edit::Fps, FPS_STEP));
-    if matches!(settings.choice, Choice::Effect(_)) {
+    if matches!(settings.choice, Choice::Effect(_) | Choice::Video) {
         let percent = settings.panels.to_string();
         out.push(Node::Text(text("panels", &[("percent", &percent)])));
         out.push(steps(Edit::Panels, PANELS_STEP));
@@ -2470,7 +2805,11 @@ pub fn themes(state: &State, page: themes_page::Page, ui: Ui<'_>) -> Vec<Node> {
     out.push(card(vec![Node::Tiles(actions.collect())]));
     out.push(theme_link_card(state, ui));
     out.push(schedule);
-    out.extend(page.backdrop.as_ref().map(|view| backdrop_card(view, ui)));
+    out.extend(
+        page.backdrop
+            .as_ref()
+            .map(|view| backdrop_card(view, state.wallpapers.as_ref(), ui)),
+    );
     out.extend(page.empty.map(Node::Muted));
     out.extend(page.conflict.map(Node::Alert));
     let cards = page.entries.into_iter().map(|entry| {
@@ -2588,7 +2927,10 @@ pub fn presses(nodes: &[Node]) -> Vec<&Press> {
                     out.extend(&row.delete);
                 }
             }
-            Node::Plugin(tile) => out.extend([&tile.enable, &tile.star, &tile.open]),
+            Node::Plugin(tile) => {
+                out.extend([&tile.enable, &tile.star, &tile.open]);
+                out.extend(tile.remove.iter().map(|b| &b.press));
+            }
             Node::Listed { open, .. } => out.push(open),
             Node::Dropdown {
                 toggle,

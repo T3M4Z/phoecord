@@ -1,6 +1,6 @@
 // The page /android at work: download (or take) Discord's files, have the worker check and patch
 // them, hand out the APK. The words are in android-copy.ts, the markup in components/Android.astro.
-import { apkName, BUILT, densities, LIBRARY, MAX_KEY, Problem, proxySource, PROXY, trackerLink, versionName, versions, type Built, type Tell } from "./android";
+import { apkName, BUILT, densities, LIBRARY, MAX_FONT, MAX_KEY, Problem, proxySource, PROXY, trackerLink, versionName, versions, type Built, type Tell } from "./android";
 import { ANDROID } from "./android-copy";
 import { Keys, openStore, willStay, type Bytes } from "./android-key";
 import type { Reply, Request, State } from "./android-worker";
@@ -14,6 +14,8 @@ const start = at<HTMLButtonElement>("a-start");
 const select = at<HTMLSelectElement>("a-version");
 const picker = at<HTMLInputElement>("a-files");
 const keyPicker = at<HTMLInputElement>("a-key-file");
+const fontPicker = at<HTMLInputElement>("a-font");
+const boldPicker = at<HTMLInputElement>("a-font-bold");
 const save = at<HTMLAnchorElement>("a-save");
 
 const address = (import.meta.env.DEV && import.meta.env.PUBLIC_ANDROID_PROXY) || PROXY;
@@ -193,8 +195,14 @@ async function build(built: Built, version: number) {
   const answer = await fetch(`${built.dir}libpcl.so`).catch(() => null);
   if (!answer?.ok) throw new Problem("patcher", `libpcl.so: HTTP ${answer?.status}`);
   const way = beside();
-  const apk = await ask<Blob>({ do: "build", loader: await answer.arrayBuffer(), key: await keys.get(), beside: way }, line.share);
+  const font = await fontBytes(fontPicker);
+  const bold = font && (await fontBytes(boldPicker));
+  const { apk, fonts } = await ask<{ apk: Blob; fonts: number }>(
+    { do: "build", loader: await answer.arrayBuffer(), key: await keys.get(), beside: way, font, bold },
+    line.share,
+  );
   line.done();
+  at("a-font-none").hidden = !font || fonts > 0;
 
   if (save.href) URL.revokeObjectURL(save.href);
   save.href = URL.createObjectURL(apk);
@@ -206,6 +214,14 @@ async function build(built: Built, version: number) {
   at("a-key-lost").hidden = keys.kept;
   at("a-done").hidden = false;
   at("a-done").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/** The bytes of the font chosen there, if any. */
+async function fontBytes(picker: HTMLInputElement): Promise<Uint8Array | undefined> {
+  const file = picker.files?.[0];
+  if (!file) return undefined;
+  if (file.size > MAX_FONT) throw new Problem("font", `${file.size} bytes`);
+  return new Uint8Array(await file.arrayBuffer());
 }
 
 async function download() {

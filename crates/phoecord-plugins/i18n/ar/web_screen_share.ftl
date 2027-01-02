@@ -1,0 +1,25 @@
+# Settings tab labels (P.104)
+setting-web-screen-share-resolution = دقة بثك، بدلًا من المختارة في نافذة Discord (من البث التالي)
+setting-web-screen-share-resolution-option-discord = كما في Discord
+setting-web-screen-share-resolution-option-480 = 480p
+setting-web-screen-share-resolution-option-720 = 720p
+setting-web-screen-share-resolution-option-1080 = 1080p
+setting-web-screen-share-resolution-option-1440 = 1440p
+setting-web-screen-share-resolution-option-2160 = 2160p
+setting-web-screen-share-resolution-option-source = حجم المصدر
+setting-web-screen-share-fps = الإطارات في الثانية. فوق 1440p ومع حجم المصدر يكون الحد الأقصى 60
+setting-web-screen-share-fps-option-discord = كما في Discord
+setting-web-screen-share-fps-option-15 = 15
+setting-web-screen-share-fps-option-30 = 30
+setting-web-screen-share-fps-option-60 = 60
+setting-web-screen-share-fps-option-120 = 120
+setting-web-screen-share-hint = ما يُحافَظ عليه عندما لا يلحق الحاسوب أو الشبكة
+setting-web-screen-share-hint-option-discord = كما في Discord
+setting-web-screen-share-hint-option-motion = فيديو أسلس: الحفاظ على معدل الإطارات
+setting-web-screen-share-hint-option-detail = نص أوضح: الحفاظ على الدقة
+setting-web-screen-share-audio = صوت بثك. إن أوقفت الصوت في Discord فسيبقى متوقفًا
+setting-web-screen-share-audio-option-discord = كما في Discord
+setting-web-screen-share-audio-option-system = كل أصوات الحاسوب ما عدا Discord، حتى عند مشاركة نافذة واحدة
+setting-web-screen-share-audio-option-off = بلا صوت
+setting-web-screen-share-app = Linux: صوت هذا التطبيق وحده، بدلًا من كل أصوات الحاسوب. يحتاج إلى pactl (PulseAudio أو PipeWire)؛ ويجب أن يكون التطبيق في هذه القائمة، فشغّل فيه صوتًا أولًا
+setting-web-screen-share-app-option-discord = من دون الاقتصار على تطبيق واحد

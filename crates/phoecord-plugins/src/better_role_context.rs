@@ -44,14 +44,16 @@ pub enum Entry {
     CopyColor,
     ViewPermissions,
     ViewIcon,
+    ViewMembers,
 }
 
 impl Entry {
-    pub const ALL: [Entry; 4] = [
+    pub const ALL: [Entry; 5] = [
         Entry::EditRole,
         Entry::CopyColor,
         Entry::ViewPermissions,
         Entry::ViewIcon,
+        Entry::ViewMembers,
     ];
 
     /// The plugins that ask for it, one being on is enough. The first has its label.
@@ -59,7 +61,7 @@ impl Entry {
         match self {
             Entry::CopyColor => &[PLUGIN_ID, better_role_dot::ID],
             Entry::ViewPermissions => &[permissions_viewer::PLUGIN_ID],
-            Entry::EditRole | Entry::ViewIcon => &[PLUGIN_ID],
+            Entry::EditRole | Entry::ViewIcon | Entry::ViewMembers => &[PLUGIN_ID],
         }
     }
 
@@ -70,6 +72,7 @@ impl Entry {
             Entry::CopyColor => "menu-copy-role-color",
             Entry::ViewPermissions => "menu-view-permissions",
             Entry::ViewIcon => "menu-view-role-icon",
+            Entry::ViewMembers => "menu-view-role-members",
         }
     }
 
@@ -81,6 +84,7 @@ impl Entry {
             Entry::CopyColor => "PaintPalette",
             Entry::ViewPermissions => "ShieldLock",
             Entry::ViewIcon => "Image",
+            Entry::ViewMembers => "Group",
         }
     }
 }
@@ -101,12 +105,13 @@ pub fn entries(
                 Entry::CopyColor => role.is_some_and(|r| r.color != 0),
                 Entry::ViewPermissions => permissions,
                 Entry::ViewIcon => role.is_some_and(|r| r.icon.is_some()),
+                Entry::ViewMembers => role.is_some(),
             }
     };
     Entry::ALL
         .into_iter()
         .filter(applies)
-        .partition(|entry| *entry != Entry::ViewIcon)
+        .partition(|entry| !matches!(entry, Entry::ViewIcon | Entry::ViewMembers))
 }
 
 /// The format `value` names; anything else is the default.
@@ -120,6 +125,35 @@ pub fn format_of(value: Option<&str>) -> &'static str {
 /// The link of a role's picture.
 pub fn icon_url(role: u64, hash: &str, format: &str) -> String {
     format!("https://cdn.discordapp.com/role-icons/{role}/{hash}.{format}")
+}
+
+/// The most members the window lists.
+const MEMBERS_SHOWN: usize = 100;
+const MEMBERS_WINDOW: &str = "role_members";
+
+/// The window of the members seen with a role; `t` looks a string of this plugin up, with its
+/// `{ $count }`.
+pub fn members_window(t: impl Fn(&str, &[(&str, &str)]) -> String, names: &[String]) -> Modal {
+    let count = names.len().to_string();
+    let mut modal = Modal::new(MEMBERS_WINDOW, t(Entry::ViewMembers.label(), &[])).with(
+        ModalItem::Muted(t("window-members-seen", &[("count", &count)])),
+    );
+    let shown: Vec<&str> = names
+        .iter()
+        .take(MEMBERS_SHOWN)
+        .map(String::as_str)
+        .collect();
+    if !shown.is_empty() {
+        modal = modal.text(shown.join("\n"));
+    }
+    if names.len() > MEMBERS_SHOWN {
+        let more = (names.len() - MEMBERS_SHOWN).to_string();
+        modal = modal.with(ModalItem::Muted(t(
+            "window-members-more",
+            &[("count", &more)],
+        )));
+    }
+    modal.button(ModalButton::new(CLOSE, t("window-close", &[])))
 }
 
 /// The window with a role's picture; `t` looks a string of this plugin up.
@@ -234,14 +268,17 @@ mod tests {
             own(role(255, true, true), true),
             (
                 vec![Entry::EditRole, Entry::CopyColor],
-                vec![Entry::ViewIcon]
+                vec![Entry::ViewIcon, Entry::ViewMembers]
             )
         );
-        assert_eq!(own(role(0, false, false), true), (vec![], vec![]));
+        assert_eq!(
+            own(role(0, false, false), true),
+            (vec![], vec![Entry::ViewMembers])
+        );
         // The mention's menu has "Open in Server Settings" already.
         assert_eq!(
             own(role(255, false, true), false),
-            (vec![Entry::CopyColor], vec![])
+            (vec![Entry::CopyColor], vec![Entry::ViewMembers])
         );
     }
 

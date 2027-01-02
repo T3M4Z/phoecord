@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use crate::{
-    Found,
+    Found, arm64,
     index::{
         Func, Index, Isa, Native, Op, Reg, Step, Value,
         flow::{self, Val},
@@ -16,9 +16,10 @@ use crate::{
     locate::{
         channel::channel_sidebar,
         entry_hookable, framed_steps,
+        header::is_child_node,
         image::reads_before_writing,
         rail::{folders as folder_drawer, item, through_thunk, until_written},
-        selectable, stack_arg, stack_arity,
+        selectable, stack_arg, stack_arity, stack_arity_to_return, views,
     },
     one,
 };
@@ -59,11 +60,18 @@ pub struct Folders {
 
 /// `fn(out: &mut Stateful<Div>, div, name, .., placement: u8, ..) -> out`,
 /// which gives an entry the tooltip with its name.
+///
+/// With `field`, `entry` is instead the `call rel32` of the tooltip's builder,
+/// `fn(out, div, name, settings: &TooltipSettings) -> out`, where the drawer's helper
+/// builds the settings itself (Canary 2.0.102278): `placement` is the argument pointing at
+/// them and `field` where in them the placement is, a byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Tooltip {
     pub entry: usize,
     /// Which argument `placement` is, past the return slot.
     pub placement: usize,
+    #[serde(default)]
+    pub field: Option<usize>,
 }
 
 /// What gives the server list's entries their tooltips.
@@ -84,6 +92,22 @@ pub fn tooltips(ix: &Index<'_>) -> Found<Vec<Tooltip>> {
             found.extend(named_right(ix, helper)?);
         }
     }
+    if found.is_empty() {
+        // Canary 2.0.102278 has that helper build the tooltip's settings itself.
+        for helper in &helpers {
+            found.extend(settings_right(ix, helper));
+        }
+        if found.iter().any(|tip| tip.field != found[0].field) {
+            return Err("the tooltips keep their placement in different fields".into());
+        }
+        // The placement of a server's own, with who is in voice there, is not found this way.
+        return match found.len() {
+            1..=MOST_TOOLTIPS => Ok(found),
+            n => Err(format!(
+                "{n} functions give the server list's entries tooltips"
+            )),
+        };
+    }
     // A server has one of its own, with who is in voice there, given in the drawer of the tiles.
     let mut parts = Vec::new();
     for tooltip in &found {
@@ -100,7 +124,11 @@ pub fn tooltips(ix: &Index<'_>) -> Found<Vec<Tooltip>> {
                 });
                 if alike && at_the_right(ix, entry, placement)? {
                     entry_hookable(ix, entry)?;
-                    found.push(Tooltip { entry, placement });
+                    found.push(Tooltip {
+                        entry,
+                        placement,
+                        field: None,
+                    });
                 }
             }
         }
@@ -131,11 +159,185 @@ fn named_right(ix: &Index<'_>, func: &Func<'_>) -> Found<Vec<Tooltip>> {
         for entry in placed_right(ix, func, placement) {
             if at_the_right(ix, entry, placement)? {
                 entry_hookable(ix, entry)?;
-                found.push(Tooltip { entry, placement });
+                found.push(Tooltip {
+                    entry,
+                    placement,
+                    field: None,
+                });
             }
         }
     }
     Ok(found)
+}
+
+/// How many bytes of the settings the tooltip's builder takes.
+const SETTINGS: isize = 0x140;
+/// The most bytes a copy of the settings moves at once, as the helper copies them on.
+const COPY_MOST: u64 = 0x200;
+
+/// The calls of the tooltip's builder in `func` whose settings, in `func`'s frame, have the
+/// placement `RIGHT`: `func` stores it into a byte of its frame and copies that on with
+/// `memcpy(dst, src, len)`, on arm64 through `q` registers (macOS Canary 2.0.102297), until a call
+/// takes a pointer into the last copy.
+fn settings_right(ix: &Index<'_>, func: &Func<'_>) -> Vec<Tooltip> {
+    let arm64 = ix.isa == Isa::Aarch64;
+    if !arm64 && !matches!(ix.isa, Isa::X86_64 { .. }) {
+        return Vec::new();
+    }
+    let arg = |regs: &flow::Regs, at: usize| {
+        let reg = ix.isa.arg(at)?;
+        match regs[usize::from(reg)] {
+            Val::Stack(at) => Some(at),
+            _ => None,
+        }
+    };
+    // Where in the frame `RIGHT` was stored or copied to, the latest last.
+    let mut right: Vec<isize> = Vec::new();
+    // On arm64, where in each `q` register it is.
+    let mut quads = [None; 32];
+    let mut found = Vec::new();
+    let steps = framed_steps(func);
+    flow::walk(ix.isa, &steps, |index, step, regs| match step.op {
+        _ if arm64 && quad_move(word(ix, step.at)).is_some() => {
+            let Some(moved) = quad_move(word(ix, step.at)) else {
+                return;
+            };
+            let base = match regs[usize::from(moved.base)] {
+                Val::Stack(base) => Some(base),
+                _ => None,
+            };
+            for (quad, offset) in moved.quads.into_iter().flatten() {
+                let at = base.map(|base| base + offset);
+                if !moved.store {
+                    quads[quad] = at.and_then(|at| {
+                        let mut kept = right.iter().rev();
+                        kept.find(|&&kept| (at..at + QUAD).contains(&kept))
+                            .map(|kept| kept - at)
+                    });
+                } else if let Some(at) = at {
+                    right.retain(|kept| !(at..at + QUAD).contains(kept));
+                    right.extend(quads[quad].map(|within| at + within));
+                }
+            }
+        }
+        Op::Store {
+            value,
+            base,
+            offset,
+            size,
+        } => {
+            let Val::Stack(at) = regs[usize::from(base)] else {
+                return;
+            };
+            let at = at + offset;
+            right.retain(|&kept| !(at..at + isize::from(size)).contains(&kept));
+            if size == 1 && flow::imm_of(value, regs) == Some(RIGHT) {
+                right.push(at);
+            }
+        }
+        _ if flow::calls(step) => {
+            let len = ix
+                .isa
+                .arg(2)
+                .map(|reg| regs[usize::from(reg)])
+                .and_then(|len| match len {
+                    Val::Imm(len) if len <= COPY_MOST => isize::try_from(len).ok(),
+                    _ => None,
+                });
+            if let (Some(dst), Some(src), Some(len)) = (arg(regs, 0), arg(regs, 1), len) {
+                right.retain(|&kept| !(dst..dst + len).contains(&kept));
+                let copied: Vec<isize> = right
+                    .iter()
+                    .filter(|&&kept| (src..src + len).contains(&kept))
+                    .map(|&kept| dst + kept - src)
+                    .collect();
+                right.extend(copied);
+                return;
+            }
+            // The latest copy, in the argument nearest below it: the out slot is not one.
+            let Some(&last) = right.last() else {
+                return;
+            };
+            let settings = (1..=3)
+                .filter_map(|at| Some((at, arg(regs, at)?)))
+                .filter(|&(_, start)| start <= last && last < start + SETTINGS)
+                .max_by_key(|&(_, start)| start);
+            // Through a branch island the step is the island's `b`: the `bl` follows the step before.
+            let calls_at = |at| word(ix, at) >> 26 == 0b10_0101;
+            let site = match index.checked_sub(1).map(|before| steps[before].at + 4) {
+                Some(next) if arm64 && !calls_at(step.at) => next,
+                _ => step.at,
+            };
+            // A call the loader can point elsewhere: `call rel32`, or on Linux also
+            // `call [rip + slot]`.
+            let call = match (step.op, ix.image.read(step.at, 2)) {
+                (Op::Call(target), Some([0xE8, _])) => ix.func(target).is_ok(),
+                (_, Some([0xFF, 0x15])) => ix.isa == Isa::X86_64 { win64: false },
+                (Op::Call(_), _) => arm64 && calls_at(site),
+                _ => false,
+            };
+            if let Some((at, start)) = settings
+                && call
+            {
+                found.push(Tooltip {
+                    entry: site,
+                    // Past the return slot, which arm64 passes beside the arguments.
+                    placement: if arm64 { at } else { at - 1 },
+                    field: usize::try_from(last - start).ok(),
+                });
+                right.clear();
+            }
+        }
+        _ => {}
+    });
+    found
+}
+
+/// How many bytes a `q` register holds.
+const QUAD: isize = 16;
+
+/// A load or store of one or two whole `q` registers.
+struct QuadMove {
+    store: bool,
+    base: Reg,
+    /// Each register with its offset from `base`.
+    quads: [Option<(usize, isize)>; 2],
+}
+
+/// The instruction at `at`, 0 where there is none.
+fn word(ix: &Index<'_>, at: usize) -> u32 {
+    let bytes = ix.image.read(at, 4).and_then(|b| b.try_into().ok());
+    bytes.map_or(0, u32::from_le_bytes)
+}
+
+/// Reads `ldp`, `stp`, `ldr`, `str`, `ldur` and `stur` of `q` registers without writeback.
+fn quad_move(word: u32) -> Option<QuadMove> {
+    let field = |low: u32, bits: u32| (word >> low) & ((1 << bits) - 1);
+    let signed = |low: u32, bits: u32| {
+        let value = field(low, bits) as isize;
+        value - ((value >> (bits - 1)) << bits)
+    };
+    let first = field(0, 5) as usize;
+    let (store, quads) = match (word & 0xFFC0_0000, word & 0xFFE0_0C00) {
+        (pair @ (0xAD40_0000 | 0xAD00_0000), _) => {
+            let at = signed(15, 7) * QUAD;
+            let second = (field(10, 5) as usize, at + QUAD);
+            (pair == 0xAD00_0000, [Some((first, at)), Some(second)])
+        }
+        (one @ (0x3DC0_0000 | 0x3D80_0000), _) => {
+            let at = field(10, 12) as isize * QUAD;
+            (one == 0x3D80_0000, [Some((first, at)), None])
+        }
+        (_, one @ (0x3CC0_0000 | 0x3C80_0000)) => {
+            (one == 0x3C80_0000, [Some((first, signed(12, 9))), None])
+        }
+        _ => return None,
+    };
+    Some(QuadMove {
+        store,
+        base: field(5, 5) as Reg,
+        quads,
+    })
 }
 
 /// Whether every caller of `entry` has it put the tooltip at the right.
@@ -264,6 +466,173 @@ pub fn folder_area(ix: &Index<'_>) -> Found<usize> {
     })
 }
 
+/// The server list where its parts are UI nodes, each a pointer that goes in and comes back, and no
+/// longer a `Div` written through a return slot (Canary 2.0.102272 on Windows and Linux).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RailNodes {
+    /// `RailView::render(self, window, cx) -> node`.
+    pub render: usize,
+    /// `into_any(out: &mut AnyElement, node) -> out`, which takes the render's node.
+    pub into_any: usize,
+    /// [`folder_area`] as `fn(node, &[&sliding, &height, &progress]) -> node`.
+    pub area: usize,
+}
+
+/// [`RailNodes`]. The hooks of [`folder_area`] and of the render have the other signature and must
+/// not be installed over these.
+pub fn nodes(ix: &Index<'_>) -> Found<RailNodes> {
+    let area = drawer_call(ix, "server area of a node", |target| {
+        let Ok(found) = ix.func(target) else {
+            return false;
+        };
+        let (Some(node), Some(arg)) = (ix.isa.arg(0), ix.isa.arg(1)) else {
+            return false;
+        };
+        let steps = found.flat_steps();
+        let reads = |reg| reads_before_writing(ix.isa, Some(ix.image), &steps, reg);
+        found.callers().len() == 1
+            && captures_area(ix, &steps, arg)
+            && stack_arity_to_return(ix, &found).is_none()
+            && reads(node)
+            && !(2..8).filter_map(|i| ix.isa.arg(i)).any(reads)
+    })?;
+    let (render, into_any) =
+        views::view_node_render(ix, "discord_desktop_guild_rail::rail::view::RailView")?;
+    entry_hookable(ix, render)?;
+    entry_hookable(ix, area)?;
+    Ok(RailNodes {
+        render,
+        into_any,
+        area,
+    })
+}
+
+/// The calls that put an open folder together where its parts are UI nodes: each a `call` of
+/// `child_node(parent, child) -> parent`, in the order the folder drawer makes them.
+///
+/// The folder is a column with a backdrop, its tile and the list of its servers, and the list
+/// holds the servers in a column of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FolderParts {
+    pub child_node: usize,
+    /// `child_node(folder, backdrop)`, in a closure of the drawer's.
+    pub backdrop: usize,
+    /// `child_node(folder, tile)`.
+    pub tile: usize,
+    /// `child_node(list, servers)`, after [`RailNodes::area`] sized the list.
+    pub servers: usize,
+    /// `child_node(folder, list)`.
+    pub list: usize,
+}
+
+/// [`FolderParts`] around the folder drawer's call of `area` ([`RailNodes::area`]).
+pub fn folder_parts(ix: &Index<'_>, area: usize) -> Found<FolderParts> {
+    let drawer = ix.func(folder_drawer(ix)?)?;
+    let all = drawer.calls_at();
+    let sized = one(
+        "the folder drawer's call of its server area",
+        &all.iter()
+            .filter(|(_, callee)| *callee == area)
+            .map(|&(at, _)| at)
+            .collect::<Vec<_>>(),
+    )?;
+    let after: Vec<_> = all
+        .iter()
+        .filter(|&&(at, callee)| at > sized && is_child_node(ix, callee))
+        .collect();
+    let &[&(servers, child_node), &(list, again)] = &after[..] else {
+        return Err(format!(
+            "the folder drawer adds {} nodes after its list is sized, not the servers and the list",
+            after.len()
+        ));
+    };
+    if again != child_node {
+        return Err("two functions add an open folder's servers and their list".into());
+    }
+    // The calls before the tile's own put the tile together.
+    let tile = all
+        .iter()
+        .filter(|&&(at, callee)| at < sized && callee == child_node)
+        .map(|&(at, _)| at)
+        .next_back()
+        .ok_or("the folder drawer adds no tile")?;
+    let mut backdrops = Vec::new();
+    for &(at, callee) in all.iter().filter(|(at, _)| *at < tile) {
+        let Ok(helper) = ix.func(callee) else {
+            continue;
+        };
+        if helper.callers().len() != 1 {
+            continue;
+        }
+        let adds: Vec<_> = helper
+            .calls_at()
+            .into_iter()
+            .filter(|&(_, callee)| callee == child_node)
+            .collect();
+        if let [(site, _)] = adds[..] {
+            backdrops.push((at, site));
+        }
+    }
+    // The nearest before the tile: the folder's column is made right there.
+    let backdrop = backdrops
+        .last()
+        .map(|&(_, site)| site)
+        .ok_or("nothing adds a backdrop before the folder's tile")?;
+    Ok(FolderParts {
+        child_node,
+        backdrop,
+        tile,
+        servers,
+        list,
+    })
+}
+
+/// The calls that make an element of a node in the entry drawer, for the two nodes a row has to
+/// turn: each a `call` of `into_any(out, node) -> out`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EntryParts {
+    pub into_any: usize,
+    /// The line between the direct messages and the servers.
+    pub line: usize,
+    /// The box around every entry, as wide as the list.
+    pub entry: usize,
+}
+
+/// [`EntryParts`] in the entry drawer. The line and the box are given their names right before
+/// they become elements by `into_any` ([`RailNodes::into_any`]).
+pub fn entry_parts(ix: &Index<'_>, into_any: usize) -> Found<EntryParts> {
+    let drawer = ix.func(item(ix)?)?;
+    let steps = drawer.steps();
+    let into_any = through_thunk(ix, into_any);
+    let made: Vec<_> = drawer
+        .calls_at()
+        .into_iter()
+        .filter(|&(_, callee)| through_thunk(ix, callee) == into_any)
+        .collect();
+    let named = |name: &str| {
+        let texts = ix.text(name.as_bytes());
+        let sites: Vec<_> = steps
+            .iter()
+            .filter(|step| {
+                matches!(step.op, Op::Addr { target, .. } | Op::Global { target, .. }
+                    if texts.contains(&target))
+            })
+            .filter_map(|step| made.iter().find(|(at, _)| *at > step.at).copied())
+            .collect();
+        one(&format!("the entry drawer's `{name}`"), &sites)
+    };
+    let (line, callee) = named("separator")?;
+    let (entry, again) = named("rail-entry")?;
+    if line == entry || callee != again {
+        return Err("the list's line and its entries are not made apart by one function".into());
+    }
+    Ok(EntryParts {
+        into_any: callee,
+        line,
+        entry,
+    })
+}
+
 /// The closure branches on `*args[0]`, then reads one float through each
 /// of `args[1]` and `args[2]` on the sliding path.
 fn captures_area(ix: &Index<'_>, steps: &[Step], arg: Reg) -> bool {
@@ -281,7 +650,7 @@ fn captures_area(ix: &Index<'_>, steps: &[Step], arg: Reg) -> bool {
                 return None;
             };
             let flag = matches!(test.op,
-               Op::CmpMem { base, offset: 0, size: 1, value: 0 }
+               Op::CmpMem { base, offset: 0, size: 1, value: 0 | 1 }
                | Op::Load { base, offset: 0, size: 1, .. } if base == reg
             );
             (base == arg && flag).then_some((at + 3, skip))
@@ -332,7 +701,9 @@ fn captures_area(ix: &Index<'_>, steps: &[Step], arg: Reg) -> bool {
                         .iter()
                         .any(|a| !a.write && a.offset == 0 && a.size == 4 && a.base == reg)
                 }
-                _ => false,
+                _ => floats(step).is_some_and(|a| {
+                    a.load && a.regs.1.is_none() && a.offset == 0 && a.size == 4 && a.base == reg
+                }),
             })
     };
     height != progress && reads(height) && reads(progress)
@@ -347,17 +718,47 @@ fn writes_transition(ix: &Index<'_>, func: usize) -> bool {
     let written = steps
         .iter()
         .zip(&held)
-        .filter(|(step, _)| matches!(step.native, Native::X86(_)))
         .flat_map(|(step, &mask)| {
-            selectable::accesses(ix, step)
+            writes(ix, step)
                 .into_iter()
-                .filter(move |access| access.write && mask & 1 << access.base != 0)
-                .map(|access| (access.offset, access.size))
+                .filter(move |&(base, ..)| mask & 1 << base != 0)
+                .map(|(_, offset, size)| (offset, size))
         })
         .collect::<Vec<_>>();
     [(0, 4), (4, 4), (8, 1), (9, 1)]
         .iter()
         .all(|field| written.contains(field))
+}
+
+/// The floating-point registers an arm64 step loads or stores.
+const fn floats(step: &Step) -> Option<arm64::FloatAccess> {
+    match step.native {
+        Native::Arm64(insn) => arm64::float_access(insn),
+        _ => None,
+    }
+}
+
+/// The memory a step writes, `(base, offset, size)`, an arm64 pair of floats as its two fields.
+fn writes(ix: &Index<'_>, step: &Step) -> Vec<(Reg, isize, usize)> {
+    if matches!(step.native, Native::X86(_)) {
+        return selectable::accesses(ix, step)
+            .into_iter()
+            .filter(|access| access.write)
+            .map(|access| (access.base, access.offset, access.size))
+            .collect();
+    }
+    if let Some(floats) = floats(step).filter(|floats| !floats.load) {
+        let mut fields = vec![(floats.base, floats.offset, floats.size)];
+        if floats.regs.1.is_some() {
+            let second = floats.offset + floats.size.cast_signed();
+            fields.push((floats.base, second, floats.size));
+        }
+        return fields;
+    }
+    if matches!(step.op, Op::Store { .. } | Op::StorePair { .. }) {
+        return memory(ix, step);
+    }
+    Vec::new()
 }
 
 /// What the folder drawer reads of its tile and `Rail`.
@@ -573,7 +974,8 @@ fn entry_head(ix: &Index<'_>, steps: &[Step], rails: &[u32]) -> Found<Head> {
     else {
         return Err("the entry's kind is no load".to_owned());
     };
-    let entries = steps[..kind_at]
+    let (pointer, reach) = element_of(&steps[..kind_at], base).unwrap_or((base, kind_at));
+    let entries = steps[..reach]
         .iter()
         .enumerate()
         .rev()
@@ -583,7 +985,7 @@ fn entry_head(ix: &Index<'_>, steps: &[Step], rails: &[u32]) -> Found<Head> {
                 base: from,
                 offset,
                 size: 8,
-            } if reg == base && through(at, from) => Some(offset),
+            } if reg == pointer && through(at, from) => Some(offset),
             _ => None,
         })
         .ok_or("the entries' pointer is never loaded from Rail")?;
@@ -604,6 +1006,19 @@ fn entry_head(ix: &Index<'_>, steps: &[Step], rails: &[u32]) -> Found<Head> {
         base,
         entries,
     })
+}
+
+/// The array `base` points into where arm64 took an element's address first, `add base, array,
+/// index, lsl #n`, and that step: the register the array's pointer is in before it.
+fn element_of(steps: &[Step], base: Reg) -> Option<(Reg, usize)> {
+    let at = steps
+        .iter()
+        .rposition(|step| step.writes & 1 << base != 0)?;
+    let Native::Arm64(insn) = steps[at].native else {
+        return None;
+    };
+    let (_, array, ..) = arm64::add_shifted(insn)?;
+    Some((array, at))
 }
 
 fn entry_copy(steps: &[Step], head: &Head) -> Found<Copied> {
@@ -702,13 +1117,17 @@ fn tile_case(
                 || (at + 1 + TILE_REACH).min(steps.len()),
                 |end| at + 1 + end,
             );
-        let stride = steps[at + 1..end]
-            .iter()
-            .find_map(|step| match step.op {
-                Op::Imm { value, .. } if value >= 16 && value % 8 == 0 => Some(value),
-                _ => imul_imm(ix, step),
-            })
-            .or_else(|| scaled_index(ix, index, &steps[at + 1..end]));
+        let stride = if ix.isa == Isa::Aarch64 {
+            multiplied(&steps[at + 1..end], index)
+        } else {
+            steps[at + 1..end]
+                .iter()
+                .find_map(|step| match step.op {
+                    Op::Imm { value, .. } if value >= 16 && value % 8 == 0 => Some(value),
+                    _ => imul_imm(ix, step),
+                })
+                .or_else(|| scaled_index(ix, index, &steps[at + 1..end]))
+        };
         let fields = (at + 1..end)
             .flat_map(|read| {
                 memory(ix, &steps[read])
@@ -733,8 +1152,34 @@ fn tile_case(
     one("the entry drawer's tile case", &cases)
 }
 
+/// What arm64 multiplies `index` by for a tile's address, `mov w, #size; madd x, index, w, tiles`.
+fn multiplied(steps: &[Step], index: Reg) -> Option<u64> {
+    let mut sizes = HashMap::<Reg, u64>::new();
+    for step in steps {
+        if let Native::Arm64(insn) = step.native
+            && let Some((_, a, b, _)) = arm64::madd(insn)
+        {
+            let by = if a == index { b } else { a };
+            if (a == index || b == index)
+                && let Some(&size) = sizes.get(&by)
+            {
+                return (size >= 16 && size.is_multiple_of(8)).then_some(size);
+            }
+        }
+        if step.writes & 1 << index != 0 {
+            return None;
+        }
+        sizes.retain(|&reg, _| step.writes & 1 << reg == 0);
+        if let Op::Imm { reg, value } = step.op {
+            sizes.insert(reg, value);
+        }
+    }
+    None
+}
+
 /// The entry kind whose jump table case runs into the tile's index load at
-/// `steps[load_at]`. The tables hold `i32`s from the table's own address.
+/// `steps[load_at]`. The tables hold `i32`s from the table's own address, on
+/// arm64 counts of instructions from the address the branch adds them to.
 fn tile_kind(
     ix: &Index<'_>,
     steps: &[Step],
@@ -773,6 +1218,19 @@ fn tile_kind(
     });
     let (at, start, size) = table.ok_or("the entry's kind picks no jump table")?;
     let target: Box<dyn Fn(u32) -> Option<usize>> = match (ix.isa, size) {
+        (Isa::Aarch64, 1 | 2) => {
+            let from = branch_base(ix, &steps[..load_at], at)
+                .ok_or_else(|| format!("the jump table at {start:#x} is added to no address"))?;
+            Box::new(move |kind| {
+                let size = usize::from(size);
+                let entry = ix.image.read(start + size * kind as usize, size)?;
+                let count = entry
+                    .iter()
+                    .rev()
+                    .fold(0, |count, &byte| count << 8 | usize::from(byte));
+                Some(from + 4 * count)
+            })
+        }
         (Isa::X86_64 { .. }, 4) => Box::new(move |kind| {
             let entry = ix.image.read(start + 4 * kind as usize, 4)?;
             let entry = i32::from_le_bytes(entry.try_into().ok()?);
@@ -797,6 +1255,49 @@ fn tile_kind(
         .filter(|&kind| target(kind).is_some_and(|target| block.contains(&target)))
         .collect::<Vec<u32>>();
     one("the tile's entry kind", &kinds)
+}
+
+/// The address arm64 adds the jump table entry loaded at `steps[at]` to, in instructions, before
+/// it branches there: `adr x9, from; ldrh w10, [table, kind, lsl #1]; add x9, x9, x10, lsl #2;
+/// br x9`.
+fn branch_base(ix: &Index<'_>, steps: &[Step], at: usize) -> Option<usize> {
+    let Op::LoadIndexed { reg: entry, .. } = steps[at].op else {
+        return None;
+    };
+    let add = at
+        + 1
+        + steps[at + 1..]
+            .iter()
+            .take(BRANCH_REACH)
+            .position(|step| step.writes & 1 << entry != 0 || added(step, entry).is_some())?;
+    let (to, base) = added(&steps[add], entry)?;
+    let branch = steps.get(add + 1)?;
+    if !matches!(branch.native, Native::Arm64(arm64::Insn::Br { rn }) if rn == to) {
+        return None;
+    }
+    let mut from = None;
+    flow::walk(ix.isa, &steps[..=add], |index, _, regs| {
+        if index == add
+            && let Val::Addr(at) = regs[usize::from(base)]
+        {
+            from = Some(at);
+        }
+    });
+    from
+}
+
+/// How many steps past loading a jump table's entry arm64 adds it to an address.
+const BRANCH_REACH: usize = 4;
+
+/// `(rd, rn)` of `add rd, rn, entry, lsl #2`.
+const fn added(step: &Step, entry: Reg) -> Option<(Reg, Reg)> {
+    match step.native {
+        Native::Arm64(insn) => match arm64::add_shifted(insn) {
+            Some((rd, rn, rm, 2)) if rm == entry => Some((rd, rn)),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// What carries a value through [`holding`]: the registers holding a copy,
@@ -1098,10 +1599,16 @@ const SIDEBAR_HANDLE_ID: &[u8] = b"channel-sidebar-resize";
 /// Where the call at `site` returns.
 fn returns(ix: &Index<'_>, site: usize) -> Found<usize> {
     // Linux Canary 2.0.102216 calls `rail()` through its address table: `call [rip + rel32]`.
-    if ix.image.read(site, 1) == Some(&[0xE8]) {
+    let x86 = ix.isa != Isa::Aarch64;
+    if x86 && ix.image.read(site, 1) == Some(&[0xE8]) {
         Ok(site + 5)
-    } else if ix.image.read(site, 2) == Some(&[0xFF, 0x15]) {
+    } else if x86 && ix.image.read(site, 2) == Some(&[0xFF, 0x15]) {
         Ok(site + 6)
+    } else if ix.isa == Isa::Aarch64
+        && let Some(word) = ix.image.read_u32(site)
+        && matches!(arm64::decode(word, site), arm64::Insn::Bl { .. })
+    {
+        Ok(site + 4)
     } else {
         Err(format!("the call at {site:#x} is no direct call"))
     }
@@ -1129,7 +1636,14 @@ fn negated(ix: &Index<'_>, steps: &[Step], site: usize) -> bool {
                     return true;
                 }
             }
-            Native::X86(iced_x86::Mnemonic::Call) => {
+            // arm64 turns the sign as it multiplies with the zoom, `fnmul sd, sn, sm`, or alone,
+            // `fneg sd, sn`.
+            Native::Arm64(arm64::Insn::Other(word))
+                if word & 0xFFE0_FC00 == 0x1E20_8800 || word & 0xFFFF_FC00 == 0x1E21_4000 =>
+            {
+                return true;
+            }
+            _ if flow::calls(step) => {
                 calls += 1;
                 if calls == 2 {
                     return false;
@@ -1208,6 +1722,14 @@ fn tests_flag(ix: &Index<'_>, func: usize) -> bool {
     if head[..branch].iter().any(flow::calls) {
         return false;
     }
+    // arm64 tests and branches in one: `tbz w2, #0` or `cbz w2`.
+    if let Native::Arm64(insn) = head[branch].native {
+        return head[..branch]
+            .iter()
+            .all(|step| step.writes & 1 << flag == 0)
+            && matches!(insn, arm64::Insn::Tbz { rt, bit: 0, .. } | arm64::Insn::Cbz { rt, .. }
+                if rt == flag);
+    }
     let Some(test) = branch.checked_sub(1).map(|at| &head[at]) else {
         return false;
     };
@@ -1239,6 +1761,109 @@ mod tests {
             &Index::new(&image, isa),
             &op::decode(&image, isa, BASE, end),
         )
+    }
+
+    /// Canary 2.0.102278's helper, cut short: the side stored into the settings, copied on, and
+    /// the builder called with a pointer to the copy (Linux, `call rel32`).
+    fn settings_helper(side: u8) -> Vec<Tooltip> {
+        use crate::index::test_image::{call, x86_functions};
+        const COPY: usize = 0x200;
+        const BUILDER: usize = 0x300;
+        let mut code = vec![0x48, 0x81, 0xEC, 0x00, 0x04, 0x00, 0x00]; // sub rsp, 0x400
+        code.extend([0xC6, 0x84, 0x24, 0x92, 0x01, 0x00, 0x00, side]); // mov byte [rsp+0x192], side
+        code.extend([0x48, 0x8D, 0xBC, 0x24, 0x00, 0x02, 0x00, 0x00]); // lea rdi, [rsp+0x200]
+        code.extend([0x48, 0x8D, 0xB4, 0x24, 0xE8, 0x00, 0x00, 0x00]); // lea rsi, [rsp+0xe8]
+        code.extend([0xBA, 0xB0, 0x00, 0x00, 0x00]); // mov edx, 0xb0
+        let at = BASE + code.len();
+        code.extend(call(at, BASE + COPY));
+        code.extend([0x48, 0x8D, 0xBC, 0x24, 0xE8, 0x00, 0x00, 0x00]); // lea rdi, [rsp+0xe8]
+        code.extend([0x48, 0x8D, 0x74, 0x24, 0x10]); // lea rsi, [rsp+0x10]
+        code.extend([0x48, 0x8D, 0x54, 0x24, 0x20]); // lea rdx, [rsp+0x20]
+        code.extend([0x48, 0x8D, 0x8C, 0x24, 0x00, 0x02, 0x00, 0x00]); // lea rcx, [rsp+0x200]
+        let site = BASE + code.len();
+        code.extend(call(site, BASE + BUILDER));
+        code.extend([0x48, 0x81, 0xC4, 0x00, 0x04, 0x00, 0x00, 0xC3]); // add rsp, 0x400; ret
+        let found = x86_functions(
+            &[(0, code), (COPY, vec![0xC3]), (BUILDER, vec![0xC3])],
+            &[],
+            |ix| settings_right(ix, &ix.func(BASE).unwrap()),
+        );
+        for tip in &found {
+            assert_eq!(tip.entry, site);
+        }
+        found
+    }
+
+    /// macOS Canary 2.0.102297's helper, cut short: the side stored into the settings, copied on
+    /// through a `q` register, and the builder called through a branch island.
+    #[test]
+    fn arm64_follows_the_side_through_q_registers_to_the_builders_call() {
+        use crate::index::test_image::arm64_functions;
+        let read = |side: u32, load: u32| {
+            let code = [
+                0xD110_03FF,               // sub sp, sp, #0x400
+                0x5280_0008 | (side << 5), // mov w8, #side
+                0x3902_CBE8,               // strb w8, [sp, #0xb2]
+                load,
+                0x3D80_AFE1, // str q1, [sp, #0x2b0]
+                0x9100_43E8, // add x8, sp, #0x10
+                0x9107_43E0, // add x0, sp, #0x1d0
+                0x9107_83E1, // add x1, sp, #0x1e0
+                0x9108_23E2, // add x2, sp, #0x208
+                0x9400_0003, // bl the island
+                0x9110_03FF, // add sp, sp, #0x400
+                0xD65F_03C0, // ret
+                0x1400_0001, // b the builder
+                0xB400_0020, // the builder: cbz x0, +4
+                0xD65F_03C0, // ret
+            ];
+            arm64_functions(&code, &[0, 12, 13], |ix| {
+                settings_right(ix, &ix.func(BASE).unwrap())
+            })
+        };
+        let copied = 0x3DC0_2FE1; // ldr q1, [sp, #0xb0]
+        assert_eq!(
+            read(3, copied),
+            [Tooltip {
+                entry: BASE + 4 * 9,
+                placement: 2,
+                field: Some(0xAA),
+            }]
+        );
+        // Another side, and a copy of what is beside it.
+        assert!(read(1, copied).is_empty());
+        assert!(read(3, 0x3DC0_33E1).is_empty()); // ldr q1, [sp, #0xc0]
+    }
+
+    #[test]
+    fn whole_q_registers_are_read_as_copies() {
+        let read = |word| quad_move(word).map(|m| (m.store, m.base, m.quads));
+        // stp q1, q2, [x22, #0x340]
+        let pair = 0xAD00_0000 | (52 << 15) | (2 << 10) | (22 << 5) | 1;
+        assert_eq!(
+            read(pair),
+            Some((true, 22, [Some((1, 0x340)), Some((2, 0x350))]))
+        );
+        assert_eq!(
+            read(0x3CDF_03A0),
+            Some((false, 29, [Some((0, -0x10)), None]))
+        ); // ldur q0, [x29, #-0x10]
+        assert_eq!(read(0xF940_0000), None); // ldr x0, [x0]
+        assert_eq!(read(0x3D40_0000), None); // ldr b0, [x0]
+    }
+
+    #[test]
+    fn the_side_is_followed_into_the_settings_the_builder_takes() {
+        assert_eq!(
+            settings_helper(3),
+            [Tooltip {
+                entry: settings_helper(3)[0].entry,
+                placement: 2,
+                field: Some(0xAA),
+            }]
+        );
+        // Another side: not the list's.
+        assert!(settings_helper(1).is_empty());
     }
 
     #[test]
@@ -1297,5 +1922,153 @@ mod tests {
         };
         assert!(matches(16));
         assert!(!matches(24));
+    }
+
+    #[test]
+    fn a_nodes_area_asks_whether_the_flag_is_one() {
+        // Canary 2.0.102272: the node in rcx, the captures in rdx.
+        let matches = |flag: u8, other: u8| {
+            let code = vec![
+                0x48, 0x8B, 0x02, // mov rax, [rdx]
+                0x80, 0x38, flag, // cmp byte [rax], flag
+                0x75, 0x10, // jne <ret>
+                0x48, 0x8B, 0x42, 0x08, // mov rax, [rdx + 8]
+                0x48, 0x8B, 0x4A, other, // mov rcx, [rdx + 0x10]
+                0xF3, 0x0F, 0x10, 0x30, // movss xmm6, [rax]
+                0xF3, 0x0F, 0x10, 0x39, // movss xmm7, [rcx]
+                0xC3,
+            ];
+            check(code, |ix, steps| captures_area(ix, steps, 2))
+        };
+        assert!(matches(1, 0x10));
+        assert!(!matches(2, 0x10));
+        assert!(!matches(1, 0x18));
+    }
+
+    fn arm64<T>(words: &[u32], read: impl Fn(&Index<'_>, &[Step]) -> T) -> T {
+        crate::index::test_image::arm64(words, |ix| read(ix, &ix.func(BASE).unwrap().steps()))
+    }
+
+    #[test]
+    fn arm64_reaches_an_entry_through_its_address() {
+        let words = [
+            0xF941_C409, // ldr x9, [x0, #0x388]
+            0xEB09_003F, // cmp x1, x9
+            0xF941_C009, // ldr x9, [x0, #0x380]
+            0x8B01_112A, // add x10, x9, x1, lsl #4
+            0xB940_015B, // ldr w27, [x10]
+            0x3100_077F, // cmn w27, #1
+            0xD65F_03C0, // ret
+        ];
+        let head = |words: &[u32]| {
+            arm64(words, |ix, steps| {
+                entry_head(ix, steps, &holding(ix.isa, steps, 0))
+                    .map(|head| (head.entries, head.kind, head.base))
+            })
+        };
+        assert_eq!(head(&words), Ok((0x380, 27, 10)));
+        // ldr x9, [x2, #0x380]: another struct's
+        let mut other = words;
+        other[2] = 0xF941_C049;
+        assert!(head(&other).is_err());
+    }
+
+    #[test]
+    fn arm64_multiplies_the_index_by_the_tiles_size() {
+        // mov w11, #0x48; madd x9, x8, x11, x9; ret
+        let words = [0x5280_090B, 0x9B0B_2509, 0xD65F_03C0];
+        assert_eq!(arm64(&words, |_, steps| multiplied(steps, 8)), Some(0x48));
+        assert_eq!(arm64(&words, |_, steps| multiplied(steps, 10)), None);
+    }
+
+    #[test]
+    fn arm64_branches_past_the_address_the_table_counts_from() {
+        let base = |words: &[u32]| arm64(words, |ix, steps| branch_base(ix, steps, 1));
+        // adr x9, #0x10; ldrh w10, [x8, x27, lsl #1]; add x9, x9, x10, lsl #2; br x9
+        let words = [0x1000_0089, 0x787B_790A, 0x8B0A_0929, 0xD61F_0120];
+        assert_eq!(base(&words), Some(BASE + 0x10));
+        // ret in the branch's place
+        assert_eq!(base(&[words[0], words[1], words[2], 0xD65F_03C0]), None);
+    }
+
+    #[test]
+    fn arm64_reads_both_floats_of_the_folder_area() {
+        let matches = |last| {
+            let words = [
+                0xF940_0028, // ldr x8, [x1]
+                0x3940_0108, // ldrb w8, [x8]
+                0x3600_0088, // tbz w8, #0, done
+                0xA940_A829, // ldp x9, x10, [x1, #8]
+                0xBD40_0128, // ldr s8, [x9]
+                last,
+                0xD65F_03C0, // done: ret
+            ];
+            arm64(&words, |ix, steps| captures_area(ix, steps, 1))
+        };
+        assert!(matches(0xBD40_0149)); // ldr s9, [x10]
+        assert!(!matches(0xBD40_0549)); // ldr s9, [x10, #4]
+    }
+
+    #[test]
+    fn arm64_counts_no_arguments_in_the_cleanup_after_the_return() {
+        let arity = |loaded| {
+            let words = [
+                0xD101_03FF, // sub sp, sp, #0x40
+                loaded,
+                0x9101_03FF, // add sp, sp, #0x40
+                0xD65F_03C0, // ret
+                0xF940_07E0, // the cleanup: ldr x0, [sp, #0x8]
+                0xD420_0020, // brk
+            ];
+            crate::index::test_image::arm64(&words, |ix| {
+                let func = ix.func(BASE).unwrap();
+                (stack_arity(ix, &func), stack_arity_to_return(ix, &func))
+            })
+        };
+        // ldr x9, [sp, #0x20]: its own frame
+        assert_eq!(arity(0xF940_13E9), (Some(10), None));
+        // ldr x9, [sp, #0x40]: the ninth argument
+        assert_eq!(arity(0xF940_23E9), (Some(10), Some(9)));
+    }
+
+    #[test]
+    fn arm64_writes_a_transitions_floats_as_a_pair() {
+        let writes = |pair| {
+            let words = [
+                0xAA08_03F4, // mov x20, x8
+                0xF940_0008, // ldr x8, [x0]
+                0x3900_2288, // strb w8, [x20, #8]
+                pair,
+                0x3900_2681, // strb w1, [x20, #9]
+                0xD65F_03C0,
+            ];
+            crate::index::test_image::arm64(&words, |ix| writes_transition(ix, BASE))
+        };
+        assert!(writes(0x2D00_0281)); // stp s1, s0, [x20]
+        assert!(!writes(0x2D01_0281)); // stp s1, s0, [x20, #8]
+    }
+
+    #[test]
+    fn arm64_turns_the_width_as_it_multiplies() {
+        let turned = |word| {
+            // bl; <word>; ret
+            arm64(&[0x9400_0000, word, 0xD65F_03C0], |ix, steps| {
+                (returns(ix, BASE), negated(ix, steps, BASE))
+            })
+        };
+        assert_eq!(turned(0x1E20_8900), (Ok(BASE + 4), true)); // fnmul s0, s8, s0
+        assert_eq!(turned(0x1E21_4020), (Ok(BASE + 4), true)); // fneg s0, s1
+        assert_eq!(turned(0x1E20_0900), (Ok(BASE + 4), false)); // fmul s0, s8, s0
+    }
+
+    #[test]
+    fn arm64_tests_the_cached_flag_as_it_branches() {
+        // mov x19, x0; <branch>; ret; ret
+        let words = |branch| [0xAA00_03F3, branch, 0xD65F_03C0, 0xD65F_03C0];
+        let tests =
+            |branch| crate::index::test_image::arm64(&words(branch), |ix| tests_flag(ix, BASE));
+        assert!(tests(0x3600_0042)); // tbz w2, #0
+        assert!(tests(0x3400_0042)); // cbz w2
+        assert!(!tests(0x3600_0043)); // tbz w3, #0
     }
 }

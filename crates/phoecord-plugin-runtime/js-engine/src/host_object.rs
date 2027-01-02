@@ -218,13 +218,85 @@ const CALLS: &[(&str, usize, NativeFunctionPointer)] = &[
         host::cancel_schedule(&text(a, 0, c)?);
         Ok(JsValue::undefined())
     }),
+    // host.openModal({ id, title, card, body: [...], buttons: [...] })
+    ("openModal", 1, |_, a, c| {
+        done(host::open_modal(&to_tree(a.get_or_undefined(0), None, c)?))
+    }),
+    ("closeModal", 1, |_, a, c| {
+        done(host::close_modal(&text(a, 0, c)?))
+    }),
+    ("commandReply", 1, |_, a, c| {
+        done(host::command_reply(&text(a, 0, c)?))
+    }),
     ("requestQuery", 0, |_, _, _| {
         Ok(host::request_query().map_or(JsValue::undefined(), |q| js_string!(q.as_str()).into()))
+    }),
+    ("pointer", 0, |_, _, c| pointer(c)),
+    ("spriteImage", 2, |_, a, c| {
+        let data = a
+            .get_or_undefined(1)
+            .as_object()
+            .and_then(|o| JsUint8Array::from_object(o).ok())
+            .ok_or_else(|| error("a picture is a Uint8Array"))?;
+        let data: Vec<u8> = data.iter(c).collect();
+        done(host::sprite_image(&text(a, 0, c)?, &data))
+    }),
+    ("spriteShow", 3, |_, a, c| sprite_show(a, c)),
+    ("spriteHide", 1, |_, a, c| {
+        done(host::sprite_hide(&text(a, 0, c)?))
     }),
     ("nowMs", 0, |_, _, _| {
         Ok(JsValue::new(host::now_ms() as f64))
     }),
 ];
+
+/// `pointer()`: `{ x, y, width, height }`, or `undefined` while the mouse is elsewhere.
+fn pointer(context: &mut Context) -> JsResult<JsValue> {
+    let Some((x, y, width, height)) = host::pointer().map_err(|e| error(&e))? else {
+        return Ok(JsValue::undefined());
+    };
+    let at = JsObject::with_object_proto(context.intrinsics());
+    for (key, value) in [("x", x), ("y", y), ("width", width), ("height", height)] {
+        at.create_data_property_or_throw(js_string!(key), JsValue::new(value), context)?;
+    }
+    Ok(at.into())
+}
+
+/// `spriteShow(id, image, { x, y, cut: [x, y, width, height], scale })`.
+fn sprite_show(args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let id = text(args, 0, context)?;
+    let image = text(args, 1, context)?;
+    let place = args
+        .get_or_undefined(2)
+        .as_object()
+        .ok_or_else(|| error("a sprite's place is an object"))?;
+    let number = |o: &JsObject, key: u32, or: f64, context: &mut Context| -> JsResult<f64> {
+        let v = o.get(key, context)?;
+        if v.is_undefined() {
+            Ok(or)
+        } else {
+            v.to_number(context)
+        }
+    };
+    let field = |name: &str, or: f64, context: &mut Context| -> JsResult<f64> {
+        let v = place.get(js_string!(name), context)?;
+        if v.is_undefined() {
+            Ok(or)
+        } else {
+            v.to_number(context)
+        }
+    };
+    let at = (field("x", 0.0, context)?, field("y", 0.0, context)?);
+    let scale = field("scale", 1.0, context)?;
+    let mut cut = [0u32; 4];
+    if let Some(list) = place.get(js_string!("cut"), context)?.as_object() {
+        for (i, n) in cut.iter_mut().enumerate() {
+            *n = number(&list, i as u32, 0.0, context)? as u32;
+        }
+    }
+    let cut = (cut[0], cut[1], cut[2], cut[3]);
+    done(host::sprite_show(&id, &image, at, cut, scale))
+}
 
 pub fn build(context: &mut Context) -> JsObject {
     let mut o = ObjectInitializer::new(context);

@@ -16,6 +16,8 @@ use crate::{
 };
 
 const MEMBER_ID: &[u8] = b"member-{}-{}";
+/// The group a member's name with a gradient is hovered by, which the name builder names.
+const NAME_GROUP: &[u8] = b"member-role-name-gradient";
 /// The tooltip of the crown a member row draws.
 const OWNER: &[u8] = b"Server Owner";
 const DM_NAME_BOX: &[u8] = b"dm-name-bounds";
@@ -72,6 +74,9 @@ pub enum MemberName {
         sites: Vec<usize>,
         stack_args: usize,
         adds: Vec<usize>,
+        /// The builder's other copies: macOS arm64 keeps two of the same code, one of them for
+        /// one kind of row alone. `sites` and `adds` are those of every copy.
+        copies: Vec<usize>,
     },
 }
 
@@ -86,6 +91,10 @@ pub struct DmRow {
     pub recipient: Recipient,
     /// x86 offset of the Window spill in the frame handed to the name hook.
     pub window: Option<usize>,
+    /// Where the row is built of UI nodes (Canary 2.0.102293 on): `site` is then the call adding
+    /// the name box's node to its parent, `child_node(parent, child) -> parent`, and this the
+    /// function it calls.
+    pub node: Option<usize>,
 }
 
 /// What [`DmRow`]'s `some` and `user` are offsets into.
@@ -93,9 +102,19 @@ pub struct DmRow {
 pub enum Recipient {
     /// The frame the island at the call hands the detour.
     Frame(Frame),
-    /// The row's props, its second argument. `child` is
-    /// `Div::child::<AnyElement>`, matched by its return to the call.
-    Props { child: usize },
+    /// The row's props, its second argument (`arg` 1; the first, `arg` 0, where the row is built
+    /// of UI nodes, macOS Canary 2.0.102295 on). `child` is `Div::child::<AnyElement>`, or on a
+    /// row of nodes `child_node`, matched by its return to the call.
+    Props {
+        child: usize,
+        #[serde(default = "second_argument")]
+        arg: usize,
+    },
+}
+
+/// [`Recipient::Props`]' argument where an older answer names none.
+const fn second_argument() -> usize {
+    1
 }
 
 /// A function's steps with the registers before each.
@@ -152,12 +171,15 @@ pub fn member_row(ix: &Index<'_>) -> Found<MemberRow> {
     crate::locate::one_decoded("member row", loaders(ix, &anchors), |func| {
         member_row_in(ix, func, &anchors, env_arg, id_arg)
     })
-    .or_else(|err| name_builder(ix, &anchors).map_err(|_| err))
+    .or_else(|err| name_builder(ix, &anchors).map_err(|builder| format!("{err}; {builder}")))
 }
 
 /// Locates [`MemberName::Builder`]: each row loads its user id from a frame
 /// slot next to formatting `member-{}-{}`, itself or through a helper, and
 /// hands the same slot to one name builder as its first argument.
+///
+/// macOS arm64 hands the id on to more functions than that, and keeps two copies of the builder:
+/// there they are told by the name group they alone name ([`arm64_builders`]).
 fn name_builder(ix: &Index<'_>, anchors: &[usize]) -> Found<MemberRow> {
     let first = ix.isa.arg(0).ok_or("no argument registers")?;
     let formatters = loaders(ix, anchors);
@@ -206,27 +228,65 @@ fn name_builder(ix: &Index<'_>, anchors: &[usize]) -> Found<MemberRow> {
     // window also sees the slots of the row's other parts, whose shared helpers every row calls
     // too (an element's `child`, a string's clone), so there the builder must also be called by
     // nothing but those rows, one call each, as the name builder is on every build read so far.
-    let builder =
-        most_handed(NEAR, false).or_else(|err| most_handed(ID_REACH, true).map_err(|_| err))?;
+    let builders = if ix.isa == Isa::Aarch64 {
+        arm64_builders(ix, &rows, anchors, &starts, first)?
+    } else {
+        let handed =
+            most_handed(NEAR, false).or_else(|err| most_handed(ID_REACH, true).map_err(|_| err));
+        // Linux Canary 2.0.102293 on hands the id to a string helper of many callers more often
+        // than to the builder: there the one function naming the name group that the rows alone
+        // call, and hand the id, is taken.
+        match handed {
+            Ok(builder) if names_group(ix, builder) => vec![builder],
+            handed => match named_builder(ix, &rows, anchors, &starts, first) {
+                Some(named) => vec![named],
+                None => vec![handed?],
+            },
+        }
+    };
+    let (builder, copies) = (builders[0], builders[1..].to_vec());
     let func = ix.func(builder)?;
-    let sites = func.flat_call_sites();
+    let mut sites = Vec::new();
+    let mut named = Vec::new();
+    for &builder in &builders {
+        let func = ix.func(builder)?;
+        sites.extend(func.flat_call_sites());
+        named.extend(func.flat_callers().iter().map(|row| (*row, builder)));
+    }
     let mut adds = Vec::new();
-    for row in func.flat_callers().iter() {
-        let code = Code::new(ix, row.flat_steps());
-        for built in (0..code.steps.len()).filter(|&at| callee(&code.steps[at]) == Some(builder)) {
-            let add = adds_name(ix.isa, &code, built)
-                .or_else(|| adds_kept_name(ix.isa, &code, built))
-                .ok_or_else(|| {
-                    format!(
-                        "no row adds the member name built at {:#x}",
-                        code.steps[built].at
-                    )
-                })?;
+    for (row, builder) in named {
+        let read = |steps: Vec<Step>| {
+            let code = Code::new(ix, steps);
+            (0..code.steps.len())
+                .filter(|&at| callee(&code.steps[at]) == Some(builder))
+                .map(|built| {
+                    adds_name(ix.isa, &code, built)
+                        .or_else(|| adds_kept_name(ix.isa, &code, built))
+                        .map(|add| (code.steps[add].at, callee(&code.steps[add])))
+                        .ok_or_else(|| {
+                            format!(
+                                "no row adds the member name built at {:#x}",
+                                code.steps[built].at
+                            )
+                        })
+                })
+                .collect::<Found<Vec<_>>>()
+        };
+        // Since 2.0.102170 a small function the macOS rows call on the way, read in place of its
+        // call, saves and reloads the frame pointer the node is spilled by.
+        let added = read(row.flat_steps()).or_else(|err| {
+            if ix.isa == Isa::Aarch64 {
+                read(row.steps()).map_err(|_| err)
+            } else {
+                Err(err)
+            }
+        })?;
+        for (site, add) in added {
             // arm64 hooks the adds at their entries.
-            if let Some(target) = callee(&code.steps[add]) {
+            if let Some(target) = add {
                 super::entry_hookable(ix, target)?;
             }
-            adds.push(code.steps[add].at);
+            adds.push(site);
         }
     }
     if matches!(ix.isa, Isa::X86_64 { .. })
@@ -237,7 +297,9 @@ fn name_builder(ix: &Index<'_>, anchors: &[usize]) -> Found<MemberRow> {
     {
         return Err(format!("member name call at {site:#x} cannot be hooked"));
     }
-    super::entry_hookable(ix, builder)?;
+    for &builder in &builders {
+        super::entry_hookable(ix, builder)?;
+    }
     let registers = (0..16).take_while(|&n| ix.isa.arg(n).is_some()).count();
     let stack_args = super::stack_arity(ix, &func).map_or(0, |args| args - registers);
     Ok(MemberRow {
@@ -246,9 +308,113 @@ fn name_builder(ix: &Index<'_>, anchors: &[usize]) -> Found<MemberRow> {
             sites,
             stack_args,
             adds,
+            copies,
         },
         window: None,
     })
+}
+
+/// The member name builder and its copies on macOS arm64, the one most rows call first.
+///
+/// It takes what the one on Windows does, `(user id: x0, name: x1, x2, x3, x4, bool: w5) -> node:
+/// x0`, all in registers, and the call adding the node `(row: x0, &parts: x1) -> row: x0`. The
+/// arguments between the name and the flag are pointers into the row's frame.
+///
+/// A builder names [`NAME_GROUP`], and nothing calls it but rows, once each, with the member's id.
+/// A second one counts as a copy only when it is the same code ([`alike`]).
+fn arm64_builders(
+    ix: &Index<'_>,
+    rows: &[Func<'_>],
+    anchors: &[usize],
+    formatters: &[usize],
+    first: Reg,
+) -> Found<Vec<usize>> {
+    let handed = rows
+        .iter()
+        .flat_map(|row| handed_id(ix, row, anchors, formatters, first, ID_REACH))
+        .collect::<Vec<_>>();
+    let mut builders = loaders(ix, &ix.literal_bases(NAME_GROUP))
+        .iter()
+        .map(|func| {
+            let given = handed.iter().filter(|&&to| to == func.start).count();
+            (given, func.start, func.flat_call_sites().len())
+        })
+        .filter(|&(given, _, calls)| given > 0 && given == calls)
+        .collect::<Vec<_>>();
+    builders.sort_unstable_by_key(|&(given, start, _)| (std::cmp::Reverse(given), start));
+    let builders = builders.iter().map(|found| found.1).collect::<Vec<_>>();
+    match builders[..] {
+        [builder] => Ok(vec![builder]),
+        [builder, copy] if alike(ix, builder, copy) => Ok(builders),
+        // macOS Canary 2.0.102295 has a third copy, for a fifth row.
+        [builder, ref copies @ ..]
+            if copies.len() == 2 && copies.iter().all(|&copy| alike(ix, builder, copy)) =>
+        {
+            Ok(builders)
+        }
+        _ => Err(format!(
+            "member name builder matched {} times",
+            builders.len()
+        )),
+    }
+}
+
+/// On x86-64, the function naming [`NAME_GROUP`] that the rows alone call and hand the id, where
+/// one is handed it by more rows than any other (Linux Canary 2.0.102293: three rows, beside two
+/// helpers of one row each).
+fn named_builder(
+    ix: &Index<'_>,
+    rows: &[Func<'_>],
+    anchors: &[usize],
+    formatters: &[usize],
+    first: Reg,
+) -> Option<usize> {
+    let handed = rows
+        .iter()
+        .flat_map(|row| handed_id(ix, row, anchors, formatters, first, ID_REACH))
+        .collect::<Vec<_>>();
+    let mut named = loaders(ix, &ix.literal_bases(NAME_GROUP))
+        .iter()
+        .map(|func| {
+            let given = handed.iter().filter(|&&to| to == func.start).count();
+            (given, func.start, func.flat_call_sites().len())
+        })
+        .filter(|&(given, _, calls)| given > 0 && given == calls)
+        .collect::<Vec<_>>();
+    named.sort_unstable_by_key(|&(given, start, _)| (std::cmp::Reverse(given), start));
+    match named[..] {
+        [(most, builder, _), ref rest @ ..] if most >= 2 && rest.iter().all(|r| r.0 < most) => {
+            Some(builder)
+        }
+        _ => None,
+    }
+}
+
+/// Whether `builder` loads [`NAME_GROUP`].
+fn names_group(ix: &Index<'_>, builder: usize) -> bool {
+    loaders(ix, &ix.literal_bases(NAME_GROUP))
+        .iter()
+        .any(|func| func.start == builder)
+}
+
+/// Whether two arm64 functions run the same instructions, whatever addresses those reach: a copy's
+/// calls may go to copies of their own.
+fn alike(ix: &Index<'_>, first: usize, second: usize) -> bool {
+    let body = |start: usize| {
+        let func = ix.func(start).ok()?;
+        func.steps()
+            .iter()
+            .map(|step| match step.op {
+                Op::Call(_) => Some((0, 0)),
+                Op::Jump(_) => Some((1, 0)),
+                Op::Addr { reg, .. } => Some((2, u32::from(reg))),
+                Op::Global { store, .. } => Some((3, u32::from(store))),
+                // What an `add` or a load after an `adrp` reaches is in `op`, not here.
+                _ => Some((4, ix.image.read_u32(step.at)?)),
+            })
+            .collect::<Option<Vec<_>>>()
+    };
+    body(first).is_some_and(|steps| Some(steps) == body(second))
 }
 
 /// What a member row's renderer reads off the row item it is handed as its second argument, as
@@ -394,6 +560,162 @@ fn phone_in(ix: &Index<'_>, row: &Func<'_>, builder: usize, crowns: &[usize]) ->
         mobile,
         owner,
     })
+}
+
+/// What a member row's renderer reads off the row item on macOS arm64, as offsets into that item:
+/// what ForceOwnerCrown needs of [`RowPhone`], which is read there from other code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RowOwner {
+    /// The renderer, `(slot: x8, item: x0, ..)`, the item by value: a copy made for this call.
+    pub func: usize,
+    /// The member's user id.
+    pub user: usize,
+    /// Whether the member owns the server: the row then has the client's crown, with its tooltip.
+    pub owner: usize,
+}
+
+/// [`RowOwner`] of every function calling one of the member name `builders` (macOS arm64). All or
+/// none: a list left out would be one with no crown. The renderers do not agree on the offsets, as
+/// one kind of row has a smaller item.
+///
+/// Seen on Stable 2.0.102170 and Canary 2.0.102275: `ldrb w25, [x0, #0x29e]` as the renderer
+/// opens, kept in the register or the frame until `cbz w25, <past the crown>; tbz w8, #0, <past
+/// the crown>; ..; bl <crown>`, and further on the id's word handed to the name builder in `x0`.
+pub fn row_owners(ix: &Index<'_>, builders: &[usize]) -> Found<Vec<RowOwner>> {
+    let crowns: Vec<usize> = ix.literal(OWNER).iter().map(|func| func.start).collect();
+    let mut found = Vec::new();
+    for &builder in builders {
+        for row in ix.func(builder)?.flat_callers().iter() {
+            super::entry_hookable(ix, row.start)?;
+            let code = Code::new(ix, row.steps());
+            let (user, owner) = owner_in(ix.isa, &code, builder, &crowns)
+                .ok_or_else(|| format!("the member row at {:#x} keeps no owner flag", row.start))?;
+            found.push(RowOwner {
+                func: row.start,
+                user,
+                owner,
+            });
+        }
+    }
+    if found.is_empty() {
+        return Err("no member row calls the name builder".to_owned());
+    }
+    Ok(found)
+}
+
+/// The `(user id, owner flag)` offsets of one renderer's item. The fields are followed from the
+/// item through registers and frame slots, step by step in the order of the code; anything
+/// written over is forgotten, so what is left at the crown and at the builder is what was loaded.
+fn owner_in(isa: Isa, code: &Code, builder: usize, crowns: &[usize]) -> Option<(usize, usize)> {
+    let steps = &code.steps;
+    let mut calls = (0..steps.len())
+        .filter(|&at| callee(&steps[at]).is_some_and(|target| crowns.contains(&target)));
+    let crown = calls.next().filter(|_| calls.next().is_none())?;
+    // What holds which field of the item: `(offset, size)`.
+    let mut held: [Option<(usize, u8)>; 32] = [None; 32];
+    let mut kept: Vec<(isize, (usize, u8))> = Vec::new();
+    let (mut user, mut owners) = (Vec::new(), Vec::new());
+    let mut at = 0;
+    flow::follow(isa, steps, isa.arg(0)?, |step, holds| {
+        let index = at;
+        at += 1;
+        if callee(step) == Some(builder)
+            && let Some(id) = isa.arg(0)
+        {
+            user.push(held[usize::from(id)].filter(|field| field.1 == 8));
+        }
+        if (crown.saturating_sub(CALL_REACH)..crown).contains(&index)
+            && matches!(step.op, Op::Branch(to) if to > steps[crown].at)
+            && let Native::Arm64(Insn::Cbz {
+                rt, nonzero: false, ..
+            }) = step.native
+            && let Some((field, 1)) = held[usize::from(rt)]
+        {
+            owners.push(field);
+        }
+        // Stores first: they read the registers as they are before the step.
+        let stored: &[(Option<Reg>, isize)] = match step.op {
+            Op::Store { value, offset, .. } => &[(
+                match value {
+                    Value::Reg(reg) => Some(reg),
+                    Value::Imm(_) => None,
+                },
+                offset,
+            )],
+            Op::StorePair {
+                values: [first, second],
+                offset,
+                size,
+                ..
+            } => &[
+                (Some(first), offset),
+                (Some(second), offset + isize::from(size)),
+            ],
+            _ => &[],
+        };
+        if let Op::Store { base, size, .. } | Op::StorePair { base, size, .. } = step.op {
+            for &(value, offset) in stored {
+                let Some(slot) = code.stack(index, base, offset) else {
+                    continue;
+                };
+                kept.retain(|&(other, field)| {
+                    other + isize::from(field.1.max(4)) <= slot || slot + isize::from(size) <= other
+                });
+                if let Some(field) = value.and_then(|reg| held.get(usize::from(reg)).copied()?)
+                    && size >= field.1
+                {
+                    kept.push((slot, field));
+                }
+            }
+        }
+        let mut read: Vec<(Reg, Option<(usize, u8)>)> = Vec::new();
+        let mut load = |reg: Reg, base: Reg, offset: isize, size: u8| {
+            let field = if holds(base) {
+                usize::try_from(offset).ok().map(|field| (field, size))
+            } else {
+                code.stack(index, base, offset).and_then(|slot| {
+                    let from = kept.iter().find(|(other, _)| *other == slot)?;
+                    (size >= from.1.1).then_some(from.1)
+                })
+            };
+            read.push((reg, field));
+        };
+        match step.op {
+            Op::Load {
+                reg,
+                base,
+                offset,
+                size,
+            } => load(reg, base, offset, size),
+            Op::LoadPair {
+                regs: [first, second],
+                base,
+                offset,
+                size,
+            } => {
+                load(first, base, offset, size);
+                load(second, base, offset + isize::from(size), size);
+            }
+            Op::Move { dst, src } => read.push((dst, held[usize::from(src)])),
+            _ => {}
+        }
+        let mut lost = step.writes;
+        if flow::calls(step) {
+            lost |= isa.caller_saved();
+        }
+        for (reg, field) in held.iter_mut().enumerate() {
+            if lost & 1 << reg != 0 {
+                *field = None;
+            }
+        }
+        for (reg, field) in read {
+            held[usize::from(reg)] = field;
+        }
+    });
+    match (&user[..], &owners[..]) {
+        (&[Some((user, _))], &[owner]) => Some((user, owner)),
+        _ => None,
+    }
 }
 
 /// The flag that decides whether the call at `steps[call]` runs: the nearest byte before it
@@ -786,6 +1108,11 @@ fn dm_render<'ix>(ix: &'ix Index<'_>) -> Found<DmRender<'ix>> {
     })
 }
 
+/// The DM row's renderer: the function loading `dm-status`.
+pub(super) fn dm_row_func<'ix>(ix: &'ix Index<'_>) -> Found<Func<'ix>> {
+    dm_render(ix).map(|render| render.row)
+}
+
 pub(super) fn dm_app_accessor(ix: &Index<'_>) -> Option<usize> {
     super::gpui::context_app_accessor(ix, &dm_render(ix).ok()?.row)
 }
@@ -816,7 +1143,7 @@ pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
             }
         })
         .ok_or("DM name box not found in its row")?;
-    let (call, child) = (anchor + 1..code.steps.len().min(anchor + 1 + CHILD_REACH))
+    let child = (anchor + 1..code.steps.len().min(anchor + 1 + CHILD_REACH))
         .find_map(|at| {
             let target = callee(&code.steps[at])?;
             returned_into(ix, &code, anchor, at, code.stack(at, element, 0)?, false)?;
@@ -831,7 +1158,11 @@ pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
                 .any(|other| other == target || same_code(ix, other, target));
             (in_box && is_child(ix, target)).then_some((at, target))
         })
-        .ok_or("DM name child call not found")?;
+        .ok_or("DM name child call not found");
+    let (call, child) = match child {
+        Ok(found) => found,
+        Err(why) => return dm_node_row(ix, &row, &status).map_err(|node| format!("{why}; {node}")),
+    };
     let in_row = |step: &&Step| (row.start..row.end).contains(&step.at);
     let site = match Some(&code.steps[call]).filter(in_row) {
         Some(step) => step.at,
@@ -861,9 +1192,9 @@ pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
             });
         (some, user, Recipient::Frame(frame), window)
     } else {
-        let (some, user) = dm_props(isa, &code.steps)
+        let (some, user) = dm_props(isa, &code.steps, 1)
             .ok_or_else(|| format!("DM recipient props not decoded in {:#x}", row.start))?;
-        (some, user, Recipient::Props { child }, None)
+        (some, user, Recipient::Props { child, arg: 1 }, None)
     };
     Ok(DmRow {
         func: row.start,
@@ -872,7 +1203,217 @@ pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
         user,
         recipient,
         window,
+        node: None,
     })
+}
+
+/// [`DmRow`] where the row is built of UI nodes: the name box is a node with the `dm-name-box` id,
+/// built on by calls that take it first and give it back, until a `child_node` call adds it to
+/// its parent ([`node_site`]). The recipient is read from the frame as on the `Div` rows.
+///
+/// On arm64 (macOS Canary 2.0.102295 on) the recipient stays in the row's props, which come in
+/// its first argument there: the runtime hooks the row's entry and `child_node`'s, and tells the
+/// box's add by where it returns to.
+fn dm_node_row(ix: &Index<'_>, row: &Func<'_>, status: &[usize]) -> Found<DmRow> {
+    let steps = row.flat_steps();
+    let (at, child_node) = node_site(ix, &steps)?;
+    let step = &steps[at];
+    let Isa::X86_64 { win64 } = ix.isa else {
+        if ix.isa != Isa::Aarch64 || !(row.start..row.end).contains(&step.at) {
+            return Err("the DM name box's add cannot be hooked".to_owned());
+        }
+        let (arg, (some, user)) = [0, 1]
+            .into_iter()
+            .find_map(|arg| Some((arg, dm_props(ix.isa, &steps, arg)?)))
+            .ok_or_else(|| format!("DM recipient props not decoded in {:#x}", row.start))?;
+        return Ok(DmRow {
+            func: row.start,
+            site: step.at,
+            some,
+            user,
+            recipient: Recipient::Props {
+                child: child_node,
+                arg: usize::from(arg),
+            },
+            window: None,
+            node: Some(child_node),
+        });
+    };
+    if !(row.start..row.end).contains(&step.at) || !hookable(ix, step) {
+        return Err("the DM name box's add cannot be hooked".to_owned());
+    }
+    let (base, frame) = x86_frame(win64);
+    let anchor = steps.iter().position(|step| status.contains(&step.at));
+    let (some, user) = anchor
+        .and_then(|anchor| option_user(ix, &steps, anchor, base))
+        .ok_or_else(|| format!("DM recipient slots not decoded in {:#x}", row.start))?;
+    Ok(DmRow {
+        func: row.start,
+        site: step.at,
+        some,
+        user,
+        recipient: Recipient::Frame(frame),
+        window: None,
+        node: Some(child_node),
+    })
+}
+
+/// The id of the DM row's name box, a node from Canary 2.0.102293 on.
+const DM_NAME_BOX_ID: &[u8] = b"dm-name-box";
+/// `ElementId::NamedInteger`'s tag.
+const NAMED_INTEGER: u64 = 5;
+/// How many steps past the name box's id the call adding the box may be.
+const NODE_REACH: usize = 600;
+
+/// The step of the `child_node` call that adds the DM name box to its parent, and its callee.
+fn node_site(ix: &Index<'_>, steps: &[Step]) -> Found<(usize, usize)> {
+    let regs = regs_of(ix, steps);
+    let addr = |at: usize, base: Reg, offset: isize| match regs[at][usize::from(base)] {
+        Val::Stack(slot) => Some(slot + offset),
+        _ => None,
+    };
+    let names = ix.text(DM_NAME_BOX_ID);
+    let ret = ix.isa.ret();
+    let (first, second) = (
+        ix.isa.arg(0).ok_or("no argument registers")?,
+        ix.isa.arg(1).ok_or("no argument registers")?,
+    );
+    let saved = callee_saved(ix.isa);
+    let mut found = Vec::new();
+    for (at, step) in steps.iter().enumerate() {
+        let Op::Addr { reg, target } = step.op else {
+            continue;
+        };
+        if !names.contains(&target) {
+            continue;
+        }
+        // The id `(name, integer)`: its name's pointer at `+0x18`, its tag at `+0`.
+        let Some(id) = steps[at + 1..steps.len().min(at + NEAR)]
+            .iter()
+            .enumerate()
+            .find_map(|(n, step)| match step.op {
+                Op::Store {
+                    value: Value::Reg(value),
+                    base,
+                    offset,
+                    size: 8,
+                } if value == reg => addr(at + 1 + n, base, offset - 0x18),
+                _ => None,
+            })
+        else {
+            continue;
+        };
+        let tagged = steps[at.saturating_sub(NEAR)..steps.len().min(at + NEAR)]
+            .iter()
+            .enumerate()
+            .any(|(n, step)| match step.op {
+                Op::Store {
+                    value,
+                    base,
+                    offset,
+                    size: 1,
+                } => {
+                    let n = at.saturating_sub(NEAR) + n;
+                    addr(n, base, offset) == Some(id)
+                        && flow::imm_of(value, &regs[n]) == Some(NAMED_INTEGER)
+                }
+                _ => false,
+            });
+        if !tagged {
+            continue;
+        }
+        // The call taking the node and that id gives the box back.
+        let end = steps.len().min(at + NODE_REACH);
+        let Some(named) = (at + 1..end).find(|&n| {
+            flow::calls(&steps[n])
+                && matches!(regs[n][usize::from(second)], Val::Stack(slot) if slot == id)
+        }) else {
+            continue;
+        };
+        let mut regs_held: u32 = 1 << ret;
+        let mut slots: Vec<isize> = Vec::new();
+        for (n, step) in steps.iter().enumerate().take(end).skip(named + 1) {
+            let held = |reg: Reg| regs_held & 1 << reg != 0;
+            if flow::calls(step) {
+                // On arm64 the first argument is also what a call gives back, so a call taking
+                // nothing seems to take the box when it stays in `x0` from the call before; the
+                // box's own `child_node` gets it second and its parent first.
+                let parent = ix.isa != Isa::Aarch64 || !held(first);
+                if held(second)
+                    && parent
+                    && let Op::Call(callee) = step.op
+                    && super::header::is_child_node(ix, callee)
+                {
+                    found.push((n, callee));
+                    break;
+                }
+                let gives_back = held(first);
+                regs_held &= saved;
+                if gives_back {
+                    regs_held |= 1 << ret;
+                }
+                continue;
+            }
+            match step.op {
+                Op::Move { dst, src } => {
+                    if held(src) {
+                        regs_held |= 1 << dst;
+                    } else {
+                        regs_held &= !(1 << dst);
+                    }
+                }
+                Op::Load {
+                    reg,
+                    base,
+                    offset,
+                    size: 8,
+                } => {
+                    if addr(n, base, offset).is_some_and(|slot| slots.contains(&slot)) {
+                        regs_held |= 1 << reg;
+                    } else {
+                        regs_held &= !(1 << reg);
+                    }
+                }
+                Op::Store {
+                    value,
+                    base,
+                    offset,
+                    ..
+                } => {
+                    if let Some(slot) = addr(n, base, offset) {
+                        let from = matches!(value, Value::Reg(reg) if held(reg));
+                        slots.retain(|&s| s != slot);
+                        if from {
+                            slots.push(slot);
+                        }
+                    }
+                    regs_held &= !step.writes;
+                }
+                _ => regs_held &= !step.writes,
+            }
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    match found.as_slice() {
+        [one] => Ok(*one),
+        [] => Err("the DM name box's node is added nowhere".to_owned()),
+        many => Err(format!(
+            "the DM name box's node is added {} times",
+            many.len()
+        )),
+    }
+}
+
+/// The registers a call keeps, a bit per [`Reg`]: `rbx`, `rbp`, `r12` to `r15`, and on Win64
+/// `rsi` and `rdi`; on arm64 `x19` to `x29`.
+const fn callee_saved(isa: Isa) -> u32 {
+    let common = 1 << 3 | 1 << 5 | 1 << 12 | 1 << 13 | 1 << 14 | 1 << 15;
+    match isa {
+        Isa::X86_64 { win64: true } => common | 1 << 6 | 1 << 7,
+        Isa::Aarch64 => 0x3FF8_0000,
+        _ => common,
+    }
 }
 
 /// Whether `target` can be `Div::child::<AnyElement>`, which on arm64 keeps
@@ -916,17 +1457,18 @@ fn option_user(ix: &Index<'_>, steps: &[Step], anchor: usize, base: Reg) -> Opti
         .iter()
         .position(|step| frame_slot(store(step)).is_some_and(|(_, at)| at == user))?;
     let (user_reg, _) = frame_slot(store(&steps[at]))?;
-    let (id, from, 8) = load(steps.get(at.checked_sub(1)?)?)? else {
-        return None;
-    };
+    // The id is the option's second word: at `+8` of the props up to Canary 2.0.102280, deeper in
+    // them where the row is built of nodes (`+0x40`, Canary 2.0.102293).
+    let (id, from, id_at) = load(steps.get(at.checked_sub(1)?)?)?;
+    let tag_offset = id_at.checked_sub(8).filter(|&offset| offset >= 0)?;
     if id != user_reg {
         return None;
     }
     // The tag's load from the props sits just above the id's; 2.0.3 keeps it
     // in a callee-saved register and spills it to the frame later.
-    let tag_at = (at.saturating_sub(NEAR)..at - 1)
-        .rev()
-        .find(|&before| matches!(load(&steps[before]), Some((_, base, 0)) if base == from))?;
+    let tag_at = (at.saturating_sub(NEAR)..at - 1).rev().find(|&before| {
+        matches!(load(&steps[before]), Some((_, base, offset)) if base == from && offset == tag_offset)
+    })?;
     let (tag, props, _) = load(&steps[tag_at])?;
     let spill = steps[tag_at + 1..]
         .iter()
@@ -971,12 +1513,12 @@ fn tests_itself(ix: &Index<'_>, step: &Step, reg: Reg) -> bool {
         && insn.op0_register().number() == usize::from(reg)
 }
 
-/// The recipient's `Option<UserId>` in the props the row takes in `x1`: the
+/// The recipient's `Option<UserId>` in the props the row takes in `x<arg>`: the
 /// first pair loaded from them whose first word is tested as the tag.
-fn dm_props(isa: Isa, steps: &[Step]) -> Option<(usize, usize)> {
+fn dm_props(isa: Isa, steps: &[Step], arg: Reg) -> Option<(usize, usize)> {
     let mut found = None;
     let mut index = 0;
-    flow::follow(isa, steps, 1, |step, holds| {
+    flow::follow(isa, steps, arg, |step, holds| {
         index += 1;
         let Op::LoadPair {
             regs: [some, _],
@@ -1250,13 +1792,20 @@ pub(crate) fn same_code(ix: &Index<'_>, first: usize, second: usize) -> bool {
 }
 
 /// [`same_code`] on arm64: the same words, but for what an instruction reaches relative to itself,
-/// which has to be the same address.
+/// which has to be the same address. One without a `ret` may end by jumping on to another.
 fn same_code_arm64(ix: &Index<'_>, first: usize, second: usize) -> bool {
     let body = |start: usize| {
         let func = ix.func(start).ok()?;
         let steps = func.head(0x100);
-        let end = steps.iter().position(|step| step.op == Op::Ret)?;
         let local = func.start..func.end;
+        let leaves = |step: &Step| matches!(step.op, Op::Jump(target) if !local.contains(&target));
+        let end = steps
+            .iter()
+            .position(|step| step.op == Op::Ret)
+            .or_else(|| {
+                let whole = steps.len() * 4 == func.size() && steps.last().is_some_and(leaves);
+                whole.then_some(steps.len())
+            })?;
         steps[..end]
             .iter()
             .map(|step| match step.op {
@@ -1378,6 +1927,50 @@ mod tests {
         assert_eq!(asked_before(&asked(Mnemonic::Je, 0x40), 3), Some((0, 5, 8)));
     }
 
+    /// A macOS row renderer calling its crown (word 11) and its name builder (word 12), with
+    /// `keep` after the owner flag's load into `w25` and `asked` before the crown.
+    fn arm64_owner(keep: u32, asked: [u32; 2]) -> Option<(usize, usize)> {
+        let words = [
+            0xD101_03FF, // sub sp, sp, #0x40
+            0x394A_7819, // ldrb w25, [x0, #0x29e]
+            keep,
+            0xF941_3808, // ldr x8, [x0, #0x270]
+            0xF900_0BE8, // str x8, [sp, #0x10]
+            asked[0],
+            asked[1],
+            0x9400_0004, // bl <crown>
+            0xF940_0BE0, // ldr x0, [sp, #0x10]
+            0x9400_0003, // bl <builder>
+            0xD65F_03C0,
+            0xD65F_03C0,
+            0xD65F_03C0,
+        ];
+        crate::index::test_image::arm64_functions(&words, &[0, 11, 12], |ix| {
+            let at = |word: usize| crate::index::test_image::BASE + word * 4;
+            let code = Code::new(ix, ix.func(at(0)).unwrap().steps());
+            owner_in(ix.isa, &code, at(12), &[at(11)])
+        })
+    }
+
+    #[test]
+    fn arm64_reads_the_owner_flag_and_the_id_a_row_keeps() {
+        const NOP: u32 = 0xD503_201F;
+        const OTHER: u32 = 0x3600_0048; // tbz w8, #0, <past the crown>
+        let read = Some((0x270, 0x29E));
+        // cbz w25, <past the crown>
+        assert_eq!(arm64_owner(NOP, [0x3400_0079, OTHER]), read);
+        // str w25, [sp, #0x18]; ldr w9, [sp, #0x18]; cbz w9, <past the crown>
+        assert_eq!(arm64_owner(0xB900_1BF9, [0xB940_1BE9, 0x3400_0049]), read);
+        // mov w25, #1 in between: no longer the item's.
+        assert_eq!(arm64_owner(0x5280_0039, [0x3400_0079, OTHER]), None);
+        // cbnz w25: the crown is for who is not the owner.
+        assert_eq!(arm64_owner(NOP, [0x3500_0079, OTHER]), None);
+        // cbz w25, <the crown>: it runs either way.
+        assert_eq!(arm64_owner(NOP, [0x3400_0059, OTHER]), None);
+        // Nothing of the item is asked.
+        assert_eq!(arm64_owner(NOP, [NOP, OTHER]), None);
+    }
+
     #[test]
     fn a_flag_that_does_not_decide_about_the_call_is_refused() {
         // It skips only what comes before the call.
@@ -1393,8 +1986,37 @@ mod tests {
 }
 
 #[cfg(test)]
+mod props_tests {
+    use super::{Isa, dm_props};
+    use crate::index::test_image::{BASE, arm64};
+
+    /// The recipient's pair is read from the argument asked for: the second on a `Div` row, the
+    /// first on macOS Canary 2.0.102295's row of nodes.
+    #[test]
+    fn arm64_reads_the_recipient_from_the_props_argument() {
+        let read = |keep: u32, arg| {
+            let words = [
+                keep,
+                0xA943_A728, // ldp x8, x9, [x25, #0x38]
+                0x3600_0048, // tbz w8, #0, +8
+                0xA901_2BE9, // stp x9, x10, [sp, #0x10]
+                0xD65F_03C0, // ret
+            ];
+            arm64(&words, |ix| {
+                dm_props(Isa::Aarch64, &ix.func(BASE).unwrap().flat_steps(), arg)
+            })
+        };
+        let (first, second) = (0xAA00_03F9, 0xAA01_03F9); // mov x25, x0; mov x25, x1
+        assert_eq!(read(first, 0), Some((0x38, 0x40)));
+        assert_eq!(read(first, 1), None);
+        assert_eq!(read(second, 1), Some((0x38, 0x40)));
+        assert_eq!(read(second, 0), None);
+    }
+}
+
+#[cfg(test)]
 mod copy_tests {
-    use super::same_code;
+    use super::{alike, same_code};
     use crate::index::test_image::{BASE, arm64_functions};
 
     /// `mov x2, #0x4f8; bl <callee>; cbz x0, +8; nop; ret` at word `at`.
@@ -1420,6 +2042,32 @@ mod copy_tests {
         arm64_functions(&words, &[0, 5, 10, 15, 25], |ix| {
             assert!(same_code(ix, BASE, BASE + 5 * 4));
             assert!(!same_code(ix, BASE, BASE + 10 * 4));
+        });
+    }
+
+    #[test]
+    fn arm64_code_is_alike_whatever_it_calls() {
+        let mut words = [body(0, 15), body(5, 25), body(10, 15)].concat();
+        words[10] = 0xD280_A002; // mov x2, #0x500
+        words.extend([0xD503_201F; 9]);
+        words.push(0xD65F_03C0);
+        words.extend([0xD503_201F; 9]);
+        words.push(0xD65F_03C0);
+        arm64_functions(&words, &[0, 5, 10, 15, 25], |ix| {
+            assert!(alike(ix, BASE, BASE + 5 * 4));
+            assert!(!alike(ix, BASE, BASE + 10 * 4));
+        });
+    }
+
+    #[test]
+    fn arm64_copies_without_a_return_jump_on_to_the_same_function() {
+        // `mov x0, #n; b <there>`: the first two go to word 6, the third to word 7.
+        let jumps = |at: u32, to: u32| [0xD280_0020, 0x1400_0000 | (to - at - 1)];
+        let mut words = [jumps(0, 6), jumps(2, 6), jumps(4, 7)].concat();
+        words.extend([0xD65F_03C0; 2]);
+        arm64_functions(&words, &[0, 2, 4, 6, 7], |ix| {
+            assert!(same_code(ix, BASE, BASE + 2 * 4));
+            assert!(!same_code(ix, BASE, BASE + 4 * 4));
         });
     }
 }

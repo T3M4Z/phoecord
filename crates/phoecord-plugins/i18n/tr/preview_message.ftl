@@ -5,3 +5,4 @@ preview-message-close = Kapat
 preview-message-empty = Önce ön izlenecek mesajı yaz.
 preview-message-no-channel = Önce bir kanal aç veya kanala bir şey yaz ki ön izlemenin nerede gösterileceği belli olsun.
 preview-message-no-window = Bu sürüm ön izleme penceresini açamıyor.
+setting-preview-message-key = Mesaj kutusunda Ctrl+Shift+Enter yeni satır yerine önizlemeyi gösterir (Windows, yeniden başlatma gerekir)

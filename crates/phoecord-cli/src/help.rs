@@ -95,6 +95,8 @@ pub fn localize(mut cmd: Command, l: &Localizer) -> Command {
                         a.help(l.t("cli-arg-safe"))
                     } else if id == "full" {
                         a.help(l.t("cli-arg-full"))
+                    } else if id == "profile" {
+                        a.help(l.t("cli-arg-profile"))
                     } else if id == "release" {
                         a.help(l.t("cli-arg-release"))
                     } else if id == "build" {

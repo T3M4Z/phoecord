@@ -16,12 +16,19 @@
 //! pixels first, since Phoenix draws a `[background]` picture as it is and cannot blur
 //! (`docs/phase-3/ai/ledger.md`'s 3.1.4 progress entry calls this out as 3.1.3's job). A solid
 //! or gradient background has no picture to bake and stays Electron only.
+//!
+//! An animated picture cannot be baked: the loader plays the file itself (Windows), so it is
+//! copied as it is, without blur or brightness ([`moving`]).
 
 use super::color::rgba;
 use super::cssgen::{self, Shade};
 use super::model::Settings;
-use image::RgbaImage;
-use phoecord_loader::theme::{Hsla, Theme, parse_color, tokens};
+use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
+use image::{AnimationDecoder, Frames, ImageDecoder, ImageFormat, RgbaImage};
+use phoecord_loader::theme::serve::{MAX_ANIMATION_PIXELS, MAX_PICTURE};
+use phoecord_loader::theme::{Hsla, Picture, Theme, parse_color, tokens};
+use std::fs::File;
+use std::io::BufReader;
 use std::path::Path;
 
 /// PDSTheme colour → Phoenix palette token, read off the three surfaces PDSTheme shades in
@@ -250,7 +257,20 @@ pub fn from_theme(s: &mut Settings, theme: &Theme) -> Vec<&'static str> {
     if !name.is_empty() {
         s.theme_name = name.to_string();
     }
+    // An animated picture is the file itself, with nothing baked into it: saving again keeps it
+    // moving. A still one may hold the blur already, so the editor's own picture stays.
+    if let Some(Picture::File(file)) = theme.background.as_ref().and_then(|b| b.image.as_ref())
+        && matches!(moving(file), Moving::Plays(_))
+        && put_text(s, "bgImage", &file.to_string_lossy())
+    {
+        put_text(s, "bgType", "image");
+        read.extend(["bgImage", "bgType"]);
+    }
     read
+}
+
+fn put_text(s: &mut Settings, key: &str, value: &str) -> bool {
+    s.set(key, &serde_json::Value::from(value))
 }
 
 /// Fluent keys naming what PDSTheme can do that Phoenix's palette has no token for at all, for
@@ -275,6 +295,93 @@ pub fn electron_only(s: &Settings) -> Vec<&'static str> {
         keys.push("gui-theme-electron-only-background");
     }
     keys
+}
+
+/// Whether a picture file moves, told by its bytes and not by its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moving {
+    /// One picture, or a file that does not read as an animation.
+    No,
+    /// A GIF, animated WebP or APNG the loader plays; the extension its copy takes.
+    Plays(&'static str),
+    /// An animation over the loader's limits ([`MAX_PICTURE`], [`MAX_ANIMATION_PIXELS`]).
+    TooLarge,
+}
+
+/// Reads as far as the second frame of the file at `path`.
+pub fn moving(path: &Path) -> Moving {
+    animation(path).unwrap_or(Moving::No)
+}
+
+fn animation(path: &Path) -> Option<Moving> {
+    let format = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .format()?;
+    let file = || File::open(path).ok().map(BufReader::new);
+    let two = |frames: Frames| frames.take(2).filter(Result::is_ok).count() == 2;
+    let (ext, size, moves) = match format {
+        ImageFormat::Gif => {
+            let d = GifDecoder::new(file()?).ok()?;
+            ("gif", d.dimensions(), two(d.into_frames()))
+        }
+        ImageFormat::WebP => {
+            let d = WebPDecoder::new(file()?).ok()?;
+            let size = d.dimensions();
+            ("webp", size, d.has_animation() && two(d.into_frames()))
+        }
+        ImageFormat::Png => {
+            let d = PngDecoder::new(file()?).ok()?;
+            let size = d.dimensions();
+            let moves = d.is_apng().ok()? && two(d.apng().ok()?.into_frames());
+            // An APNG is a PNG to the client.
+            ("png", size, moves)
+        }
+        _ => return None,
+    };
+    if !moves {
+        return Some(Moving::No);
+    }
+    let bytes = std::fs::metadata(path).ok()?.len();
+    let pixels = u64::from(size.0) * u64::from(size.1);
+    Some(if bytes > MAX_PICTURE || pixels > MAX_ANIMATION_PIXELS {
+        Moving::TooLarge
+    } else {
+        Moving::Plays(ext)
+    })
+}
+
+/// The picture "Save to PhoeCord" puts next to the theme.
+#[derive(Debug, PartialEq)]
+pub enum Saved {
+    /// [`baked_background`]'s pixels, written as a PNG.
+    Still(RgbaImage),
+    /// The chosen file as it is, so that it moves.
+    Animated { ext: &'static str, bytes: Vec<u8> },
+}
+
+/// What to save of the project's background picture; `None` and `Some(Err(_))` as
+/// [`baked_background`]. An animation over the loader's limits is baked too: its first frame.
+pub fn background_picture(s: &Settings) -> Option<Result<Saved, String>> {
+    if s.bg_type != "image" || s.bg_image.trim().is_empty() {
+        return None;
+    }
+    if let Moving::Plays(ext) = moving(Path::new(&s.bg_image)) {
+        // Read now: the file may be one that saving takes away.
+        return Some(match std::fs::read(&s.bg_image) {
+            Ok(bytes) => Ok(Saved::Animated { ext, bytes }),
+            Err(_) => Err(s.bg_image.clone()),
+        });
+    }
+    baked_background(s).map(|r| r.map(Saved::Still))
+}
+
+/// Takes away every picture saved for the theme `id` in `dir`.
+pub fn remove_pictures(dir: &Path, id: &str) {
+    for ext in ["png", "gif", "webp"] {
+        let _ = std::fs::remove_file(dir.join(format!("{id}.bg.{ext}")));
+    }
 }
 
 /// The project's background picture with its blur and brightness baked into its own pixels
@@ -306,18 +413,25 @@ pub fn baked_background(s: &Settings) -> Option<Result<RgbaImage, String>> {
     Some(Ok(brightened(blurred, s.image_brightness)))
 }
 
-/// Writes the baked picture of the theme saved as `<id>.toml` in `dir` and that file again with
-/// the picture's name in it. On a failure (a full disk) both are taken away, so no theme without
-/// its picture is left behind and saving again gets the same name.
-pub fn save_picture(dir: &Path, id: &str, s: &Settings, img: &RgbaImage) -> Result<(), String> {
-    let name = format!("{id}.bg.png");
-    let (picture, theme) = (dir.join(&name), dir.join(format!("{id}.toml")));
-    let saved = img
-        .save(&picture)
-        .map_err(|e| e.to_string())
-        .and_then(|()| std::fs::write(&theme, to_toml(s, Some(&name))).map_err(|e| e.to_string()));
+/// Writes the picture of the theme saved as `<id>.toml` in `dir` and that file again with the
+/// picture's name in it. On a failure (a full disk) both are taken away, so no theme without its
+/// picture is left behind and saving again gets the same name.
+pub fn save_picture(dir: &Path, id: &str, s: &Settings, picture: &Saved) -> Result<(), String> {
+    let ext = match picture {
+        Saved::Still(_) => "png",
+        Saved::Animated { ext, .. } => ext,
+    };
+    let name = format!("{id}.bg.{ext}");
+    let (file, theme) = (dir.join(&name), dir.join(format!("{id}.toml")));
+    // One of another kind may be left from a theme of this name.
+    remove_pictures(dir, id);
+    let saved = match picture {
+        Saved::Still(img) => img.save(&file).map_err(|e| e.to_string()),
+        Saved::Animated { bytes, .. } => std::fs::write(&file, bytes).map_err(|e| e.to_string()),
+    }
+    .and_then(|()| std::fs::write(&theme, to_toml(s, Some(&name))).map_err(|e| e.to_string()));
     if saved.is_err() {
-        let _ = std::fs::remove_file(&picture);
+        let _ = std::fs::remove_file(&file);
         let _ = std::fs::remove_file(&theme);
     }
     saved
@@ -611,6 +725,7 @@ mod tests {
         let (s, img) = (Settings::default(), RgbaImage::new(1, 1));
         let theme = dir.path().join("mine.toml");
         std::fs::write(&theme, to_toml(&s, None)).unwrap();
+        let img = Saved::Still(img);
         save_picture(dir.path(), "mine", &s, &img).unwrap();
         assert!(
             std::fs::read_to_string(&theme)
@@ -624,6 +739,73 @@ mod tests {
         std::fs::create_dir(dir.path().join("other.bg.png")).unwrap();
         assert!(save_picture(dir.path(), "other", &s, &img).is_err());
         assert!(!theme.exists());
+    }
+
+    fn gif(path: &Path, frames: u8) {
+        let mut encoder = image::codecs::gif::GifEncoder::new(File::create(path).unwrap());
+        for n in 0..frames {
+            let picture = RgbaImage::from_pixel(4, 4, image::Rgba([n * 90, 0, 0, 255]));
+            encoder.encode_frame(image::Frame::new(picture)).unwrap();
+        }
+    }
+
+    fn picture_project(path: &Path) -> Settings {
+        Settings {
+            bg_type: "image".into(),
+            bg_image: path.to_string_lossy().into_owned(),
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn a_picture_moves_by_its_bytes_and_within_the_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wall.jpg");
+        gif(&path, 2);
+        assert_eq!(moving(&path), Moving::Plays("gif"), "whatever its name");
+        gif(&path, 1);
+        assert_eq!(moving(&path), Moving::No);
+        assert_eq!(moving(&dir.path().join("none.gif")), Moving::No);
+
+        let testdata =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../phoecord-loader/src/backdrop/testdata");
+        assert_eq!(moving(&testdata.join("two.png")), Moving::Plays("png"));
+        assert_eq!(moving(&testdata.join("two.webp")), Moving::Plays("webp"));
+
+        gif(&path, 2);
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(MAX_PICTURE + 1).unwrap();
+        assert_eq!(moving(&path), Moving::TooLarge);
+    }
+
+    #[test]
+    fn an_animated_picture_is_copied_as_it_is_and_a_still_one_baked() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("wall.gif");
+        gif(&source, 2);
+        let s = picture_project(&source);
+        let picture = background_picture(&s).unwrap().unwrap();
+        std::fs::write(dir.path().join("mine.bg.png"), b"old").unwrap();
+        save_picture(dir.path(), "mine", &s, &picture).unwrap();
+        assert!(!dir.path().join("mine.bg.png").exists());
+        assert_eq!(
+            std::fs::read(dir.path().join("mine.bg.gif")).unwrap(),
+            std::fs::read(&source).unwrap()
+        );
+        let (theme, _) = Theme::load(&dir.path().join("mine.toml")).unwrap();
+        assert_eq!(
+            theme.background.as_ref().unwrap().image,
+            Some(Picture::File(dir.path().join("mine.bg.gif")))
+        );
+
+        // Opened in the editor again, it is still the moving file.
+        let mut back = Settings::default();
+        from_theme(&mut back, &theme);
+        assert_eq!(back.bg_type, "image");
+        assert_eq!(Path::new(&back.bg_image), dir.path().join("mine.bg.gif"));
+
+        gif(&source, 1);
+        assert!(matches!(background_picture(&s), Some(Ok(Saved::Still(_)))));
     }
 
     #[test]

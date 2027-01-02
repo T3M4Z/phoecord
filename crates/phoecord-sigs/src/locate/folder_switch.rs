@@ -3,9 +3,11 @@
 
 use crate::{
     Found,
-    index::{Index, Op, Reg, Step, flow},
+    arm64::Insn,
+    index::{Index, Isa, Native, Op, Reg, Step, flow},
     locate::{
         rail::{folders as folder_drawer, open_server, through_thunk},
+        rows::same_code,
         server_row::{Folders, decode, folders, holding},
     },
     one,
@@ -40,7 +42,8 @@ pub fn folder_switch(ix: &Index<'_>) -> Found<FolderSwitch> {
 /// The one small function that first asks `contains(&rail.open, &id)` with the id its captures
 /// (the first argument) point at and the `Rail` of its second, and hands the answer on.
 ///
-/// The key handler asks the same with an id on its own frame.
+/// The key handler asks the same with an id on its own frame. macOS keeps two copies of the click
+/// that are the same code, which other linkers fold into one: either will do.
 fn toggle(ix: &Index<'_>, folders: &Folders) -> Found<usize> {
     let clicks = ix
         .func(folders.contains)?
@@ -51,6 +54,12 @@ fn toggle(ix: &Index<'_>, folders: &Folders) -> Found<usize> {
         })
         .map(|func| func.start)
         .collect::<Vec<_>>();
+    if ix.isa == Isa::Aarch64
+        && let [first, rest @ ..] = &clicks[..]
+        && rest.iter().all(|&other| same_code(ix, *first, other))
+    {
+        return Ok(*first);
+    }
     one("a server folder's click", &clicks)
 }
 
@@ -104,6 +113,10 @@ fn clicks(ix: &Index<'_>, steps: &[Step], open: isize, contains: usize) -> bool 
 /// Which registers hold what the call right before `steps` returned, at each of them.
 fn holding_from(ix: &Index<'_>, steps: &[Step]) -> Vec<u32> {
     use iced_x86::Mnemonic::{Mov, Movzx};
+    if ix.isa == Isa::Aarch64 {
+        // `x0` is where the answer is as well.
+        return holding(ix.isa, steps, RESULT);
+    }
     let mut held = 1_u32 << RESULT;
     steps
         .iter()
@@ -131,7 +144,7 @@ fn holding_from(ix: &Index<'_>, steps: &[Step]) -> Vec<u32> {
         .collect()
 }
 
-/// `rax`, in which a call returns.
+/// `rax`, `x0` on arm64, in which a call returns.
 const RESULT: Reg = 0;
 
 /// Where a server keeps its id: the folder drawer looks for the open one, whose id it loads from
@@ -172,6 +185,9 @@ fn server_id(ix: &Index<'_>, open: isize) -> Found<isize> {
 fn compared(ix: &Index<'_>, steps: &[Step], id: Reg) -> Vec<isize> {
     use iced_x86::{Mnemonic, OpKind};
     let ids = holding(ix.isa, steps, id);
+    if ix.isa == Isa::Aarch64 {
+        return compared_arm64(steps, &ids);
+    }
     let mut found = Vec::new();
     for (at, pair) in steps.windows(2).enumerate() {
         let (Op::Load {
@@ -207,6 +223,53 @@ fn compared(ix: &Index<'_>, steps: &[Step], id: Reg) -> Vec<isize> {
             && field % 8 == 0
         {
             found.extend(isize::try_from(field));
+        }
+    }
+    found
+}
+
+/// [`compared`] on arm64, which loads the field to compare it: `ldr x10, [x9]; ldr x10, [x10,
+/// #id]; cmp x10, open_id`. `ids` tells the registers holding the open id at each step.
+fn compared_arm64(steps: &[Step], ids: &[u32]) -> Vec<isize> {
+    let mut found = Vec::new();
+    for (at, window) in steps.windows(3).enumerate() {
+        let [pointer, field, compare] = window else {
+            continue;
+        };
+        let (Op::Load {
+            reg: server,
+            size: 8,
+            ..
+        }
+        | Op::LoadIndexed {
+            reg: server,
+            size: 8,
+            ..
+        }) = pointer.op
+        else {
+            continue;
+        };
+        let Op::Load {
+            reg: id,
+            base,
+            offset,
+            size: 8,
+        } = field.op
+        else {
+            continue;
+        };
+        let Native::Arm64(Insn::CmpReg { rn, rm, wide: true }) = compare.native else {
+            continue;
+        };
+        let other = if rn == id { rm } else { rn };
+        if base == server
+            && (rn == id || rm == id)
+            && other != id
+            && ids[at + 2] & 1 << other != 0
+            && u64::try_from(offset).is_ok_and(|offset| SERVER.contains(&offset))
+            && offset % 8 == 0
+        {
+            found.push(offset);
         }
     }
     found
@@ -307,5 +370,44 @@ mod tests {
         let falls = [&[0x75, 0x03][..], &clear].concat();
         assert_eq!(fields(&falls), [0isize; 0]);
         assert_eq!(fields(&clear), [0isize; 0]);
+    }
+
+    #[test]
+    fn an_arm64_click_asks_for_the_captured_id_and_hands_the_answer_on() {
+        let is = |key, answer, open| {
+            let words = [
+                0xF940_0015, // ldr x21, [x0]
+                0x9124_2020, // add x0, x1, #0x908
+                key,
+                0x9400_0007, // bl contains
+                0xAA00_03F6, // mov x22, x0
+                0xF940_02A1, // ldr x1, [x21]
+                answer,
+                0x9400_0003, // bl contains
+                0xD65F_03C0, // ret
+                0xD503_201F, // nop
+                0xD65F_03C0, // contains: ret
+            ];
+            crate::index::test_image::arm64_functions(&words, &[0, 10], |ix| {
+                clicks(ix, &ix.func(BASE).unwrap().steps(), open, BASE + 40)
+            })
+        };
+        let (key, answer) = (0xAA15_03E1, 0xAA16_03E2); // mov x1, x21; mov x2, x22
+        assert!(is(key, answer, 0x908));
+        assert!(!is(key, answer, 0x910), "another set");
+        assert!(!is(0xAA17_03E1, answer, 0x908), "another id"); // mov x1, x23
+        assert!(!is(key, 0xAA17_03E2, 0x908), "the answer is dropped"); // mov x2, x23
+    }
+
+    #[test]
+    fn arm64_loads_a_servers_id_to_compare_it() {
+        let fields = |field| {
+            // ldr x10, [x9]; <field>; cmp x10, x20; ret
+            crate::index::test_image::arm64(&[0xF940_012A, field, 0xEB14_015F, 0xD65F_03C0], |ix| {
+                compared(ix, &ix.func(BASE).unwrap().steps(), 20)
+            })
+        };
+        assert_eq!(fields(0xF940_894A), [0x110]); // ldr x10, [x10, #0x110]
+        assert_eq!(fields(0xF940_896A), [0isize; 0]); // ldr x10, [x11, #0x110]
     }
 }

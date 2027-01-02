@@ -1,0 +1,55 @@
+name: Nix
+
+# The flake (docs/NIXOS.md). Only when the Nix files or this workflow change, and by hand: a change
+# of the Rust code alone does not run it.
+
+on:
+  pull_request:
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - ".github/workflows/nix.yml"
+  push:
+    branches: [main]
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - ".github/workflows/nix.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flake:
+    name: nix flake check, build, run
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      # A flake.lock made here is left as an artifact, to be committed.
+      - name: Lock the inputs
+        run: nix flake lock
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: flake-lock
+          path: flake.lock
+      - name: Check and build
+        run: |
+          nix flake check --print-build-logs
+          nix build --print-build-logs
+      - name: What the package holds
+        run: |
+          ls -lR result/bin result/share/applications result/share/icons
+          test -x result/bin/phoecord-installer
+      # Ubuntu 24.04 keeps unprivileged user namespaces from bubblewrap; NixOS does not.
+      - name: Start the command line in its FHS environment
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          result/bin/phoecord --version
+          nix run . -- --version

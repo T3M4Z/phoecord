@@ -6,13 +6,29 @@
 //! hosts, then runs the render. Any other picture, and any failure, is left as it was.
 //!
 //! The render and the two fields come from the structural locator (`media picture`), Windows
-//! x64, Discord 2.0.x. On with GlobalBadges' `otherMods`. [`read_text`] takes addresses up to 200
+//! x64 and macOS arm64 (`PHOECORD_MAC_TRY=badge_play`), Discord 2.0.x. On with GlobalBadges' `otherMods`. [`read_text`] takes addresses up to 200
 //! bytes; the longest in the badge list had 114 (12,415 badges, 2026-12-27).
 
 use super::abi::Memory;
 use super::friends_page::read_text;
 use phoecord_plugins::global_badges;
 use phoecord_sigs::table::elements::MediaPicture;
+
+/// Whether GlobalBadges and its `otherMods` are on: PhoeCord's own badges stand still.
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+pub fn wanted(config: &phoecord_transport::config::Config) -> bool {
+    let id = global_badges::PLUGIN_ID;
+    config.is_enabled(id)
+        && config.plugins.get(id).is_some_and(|table| {
+            table.iter().any(|(key, v)| {
+                phoecord_transport::config::same_setting(key, "otherMods")
+                    && v.as_bool() == Some(true)
+            })
+        })
+}
 
 /// Whether `component` draws a GlobalBadges picture and does not play it yet.
 fn is_still_badge(mem: &dyn Memory, component: usize, at: MediaPicture) -> bool {
@@ -24,10 +40,16 @@ fn is_still_badge(mem: &dyn Memory, component: usize, at: MediaPicture) -> bool 
             .is_some_and(|t| global_badges::is_art(&t.text))
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 pub use install::prepare;
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 mod install {
     use super::{MediaPicture, global_badges, is_still_badge};
     use crate::hook::{HookError, HookSet};
@@ -46,7 +68,8 @@ mod install {
     static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
     static SEEN: AtomicBool = AtomicBool::new(false);
 
-    /// `render(out, component, window, cx) -> out`.
+    /// `render(out, component, window, cx) -> out`. On macOS arm64 `out` is a plain first
+    /// argument too, not the slot in `x8`; what the function does not take is handed on unread.
     type RenderFn = unsafe extern "C-unwind" fn(usize, usize, usize, usize) -> usize;
 
     /// Prepares the detour over the component's render (not active until the set is installed).

@@ -67,6 +67,9 @@ pub struct ImgPicture {
     pub size: usize,
     /// Where `Img` keeps its boxed `StyleRefinement`.
     pub style_box: usize,
+    /// A `Location` in this process, passed in place of the app where `img` is
+    /// `#[track_caller]` and takes one there (Canary 2.0.102293).
+    pub location: Option<usize>,
 }
 
 /// Room for an `Img`.
@@ -156,7 +159,14 @@ impl ImgPicture {
     ///
     /// # Safety
     /// As [`Images::image`]; the functions are the client's `Img` builders.
-    unsafe fn build(&self, url: &str, size: Size, cx: usize, fill: bool) -> Option<Image> {
+    unsafe fn build(
+        &self,
+        url: &str,
+        size: Size,
+        cx: usize,
+        fill: bool,
+        corners: Option<crate::hooks::style::Corners>,
+    ) -> Option<Image> {
         use crate::hooks::style::{Length, Style, write};
         if self.size > IMG_ROOM || self.style_box + 8 > self.size || !is_pointer(cx) {
             return None;
@@ -171,7 +181,12 @@ impl ImgPicture {
         // SAFETY: the caller's contract; the `Img` is moved once, and its boxed style (made by
         // `img`) is written before it becomes an element.
         unsafe {
-            (self.new)(at, url.as_ptr() as usize, url.len(), cx);
+            (self.new)(
+                at,
+                url.as_ptr() as usize,
+                url.len(),
+                self.location.unwrap_or(cx),
+            );
             let boxed = *((at + self.style_box) as *const usize);
             if boxed < 0x10000 {
                 return None;
@@ -179,6 +194,7 @@ impl ImgPicture {
             let style = Style {
                 width: Some(width),
                 height: Some(height),
+                same_corners: corners,
                 ..Style::default()
             };
             write(boxed as *mut u8, &style);
@@ -307,12 +323,30 @@ impl Images {
         cx: usize,
         cover: bool,
     ) -> Option<Image> {
+        // SAFETY: forwarded.
+        unsafe { self.served_image_rounded(url, size, cx, cover, None) }
+    }
+
+    /// [`Images::served_image_at`] with `corners` on the picture, as GPUI's `img` rounds what it
+    /// paints (a profile background in a card with rounded corners: a `Div` only cuts off what
+    /// lies outside its rectangle). The client's image element, the fallback, is not rounded.
+    ///
+    /// # Safety
+    /// As [`Images::served_image_at`].
+    pub unsafe fn served_image_rounded(
+        &self,
+        url: &str,
+        size: Size,
+        cx: usize,
+        cover: bool,
+        corners: Option<crate::hooks::style::Corners>,
+    ) -> Option<Image> {
         if !takes(url) && !crate::theme::serve::is_served_url(url) {
             return None;
         }
         if let Some(img) = self.img {
             // SAFETY: forwarded.
-            let built = unsafe { img.build(url, size, cx, cover && size == Size::Fill) };
+            let built = unsafe { img.build(url, size, cx, cover && size == Size::Fill, corners) };
             if built.is_some() {
                 return built;
             }
@@ -629,6 +663,7 @@ mod tests {
         into_any: img_any,
         size: 0x568,
         style_box: 0x448,
+        location: None,
     };
 
     #[test]
@@ -727,5 +762,92 @@ mod tests {
         let image = unsafe { both.served_image_at(URL, Size::Fill, 0x7ff6_1234_0000, false) };
         assert_eq!(image.unwrap().fit, Fit::AsMade);
         stand_in::take();
+    }
+}
+
+/// A picture built through the thunks macOS calls the client with, over stand-ins with the
+/// client's own arm64 shapes (read from Stable 2.0.102170 and Canary 2.0.102275): the element and
+/// the `AnyElement` come back through `x8`, the source in `x0`.
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+mod mac_tests {
+    use super::*;
+    use crate::hooks::element::returns_through_slot;
+    use std::cell::RefCell;
+
+    const URL: &str = "https://cdn.discordapp.com/embed/avatars/0.png";
+    /// Where the client's constructor puts the source.
+    const SOURCE_AT: usize = 0x2e0;
+
+    /// An `AnyElement`, by value.
+    #[repr(C)]
+    struct Any([usize; ANY_ELEMENT_WORDS]);
+
+    thread_local! {
+        static GIVEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        /// The width and height `into_any` finds: the tags, then the values.
+        static SIZE: RefCell<Vec<(u32, f32)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// # Safety
+    /// `ptr` is a string of `len` bytes.
+    unsafe fn note(ptr: usize, len: usize) {
+        // SAFETY: the caller's contract.
+        let text = unsafe { std::slice::from_raw_parts(ptr as *const u8, len) };
+        let text = String::from_utf8(text.to_vec()).unwrap();
+        GIVEN.with(|g| g.borrow_mut().push(text));
+    }
+
+    extern "C-unwind" fn source(ptr: usize, len: usize) -> usize {
+        // SAFETY: the code under test passes a `&str`.
+        unsafe { note(ptr, len) };
+        0x5eed
+    }
+
+    extern "C-unwind" fn new(source: usize, id: usize, id_len: usize) -> Buffer {
+        // SAFETY: as above.
+        unsafe { note(id, id_len) };
+        let mut element = Buffer([0; IMAGE_SIZE]);
+        for field in [STYLE_WIDTH, STYLE_HEIGHT] {
+            element.0[field..field + 4].copy_from_slice(&0xffff_fffe_u32.to_le_bytes());
+        }
+        element.0[SOURCE_AT..SOURCE_AT + 8].copy_from_slice(&source.to_le_bytes());
+        element.0[IMAGE_SIZE - 1] = 0xB5;
+        element
+    }
+
+    extern "C-unwind" fn into_any(element: &Buffer) -> Any {
+        assert_eq!(element.0[IMAGE_SIZE - 1], 0xB5);
+        let source = element.0[SOURCE_AT..].first_chunk().unwrap();
+        assert_eq!(usize::from_le_bytes(*source), 0x5eed);
+        for field in [STYLE_WIDTH, STYLE_HEIGHT] {
+            let word = |at: usize| u32::from_le_bytes(*element.0[at..].first_chunk().unwrap());
+            SIZE.with(|s| {
+                s.borrow_mut()
+                    .push((word(field), f32::from_bits(word(field + 4))))
+            });
+        }
+        Any([0x1B, 0x2B, 0x3B, 0])
+    }
+
+    #[test]
+    fn a_picture_is_built_through_the_thunks() {
+        // SAFETY: the stand-ins above, those that return through `x8` behind a thunk.
+        let images = unsafe {
+            Images::at(
+                source as *const () as usize,
+                returns_through_slot(new as *const () as usize),
+                returns_through_slot(into_any as *const () as usize),
+            )
+        };
+        let size = Size::Pixels {
+            width: 48.0,
+            height: 32.0,
+        };
+        // SAFETY: the stand-ins are the client.
+        let image = unsafe { images.image(URL, size) }.unwrap();
+        assert!(image.sized);
+        assert_eq!(image.element, Child::Ready([0x1B, 0x2B, 0x3B, 0]));
+        GIVEN.with(|g| assert_eq!(*g.borrow(), [URL, IMAGE_ID]));
+        SIZE.with(|s| assert_eq!(*s.borrow(), [(REMS, 3.0), (REMS, 2.0)]));
     }
 }

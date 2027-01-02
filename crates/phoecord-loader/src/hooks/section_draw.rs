@@ -22,8 +22,8 @@ use super::input::{self, Fields};
 use super::style::{Align, Border, Direction, Edges, Hsla, Justify, Length, Style};
 use super::switch::Switches;
 use crate::ui::section::{
-    Button, ButtonTone, CardIcon, CardTone, FieldId, ListRow, Modal, Node, PluginTile, Press,
-    has_dropdown, split_modal,
+    Button, ButtonTone, CardIcon, CardKind, CardTone, FieldId, ListRow, Modal, Node, PluginTile,
+    Press, has_dropdown, split_modal,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -35,8 +35,9 @@ pub struct Presses {
     all: Vec<Press>,
     keys: HashMap<Press, usize>,
     fields: HashMap<FieldId, usize>,
-    /// The side picked when opening a filter. Selecting a tag must not move its list.
-    filter_above: bool,
+    /// The room around the filter bar last clicked open. Selecting a tag must not move its
+    /// list, so only a click on a bar changes it.
+    filter_room: Option<Room>,
 }
 
 impl Presses {
@@ -62,8 +63,16 @@ impl Presses {
     pub(super) fn clicked(&mut self, key: usize) -> Option<Press> {
         let press = self.get(key)?.clone();
         if filter_popup(&press).is_some() {
-            self.filter_above = super::click::last_position()
-                .is_some_and(|(_, y)| opens_above(y, super::modal::client_height()));
+            // Where Windows says the pointer is, in the window's own units; the click's own
+            // position was not there on a live run, and the list opened off the window.
+            let window = super::modal::client_height();
+            let pointer = super::modal::pointer_height();
+            let event = super::click::last_position().map(|(_, y)| y);
+            self.filter_room = pointer.or(event).map(|y| Room::around(y, window));
+            crate::log::Logger::from_env().log(&format!(
+                "settings page: filter list room {:?} (pointer {pointer:?}, click {event:?}, window {window:?})",
+                self.filter_room
+            ));
         }
         Some(press)
     }
@@ -95,6 +104,8 @@ const PANEL_TEXT: u32 = 0xDBDEE1;
 /// Every plugin card's least height: the name and switch, two lines of description and the
 /// padding, as Vencord's equal cards. A longer description makes its row higher, never cut off.
 pub const PLUGIN_CARD_HEIGHT: f32 = 96.0;
+/// The side of the icon at a plugin card's foot.
+const KIND_ICON: f32 = 14.0;
 /// A quick action tile's width, a fraction of the row (Vencord's three to a row on its settings
 /// page).
 const TILE_WIDTH: f32 = 0.31;
@@ -136,19 +147,61 @@ const CARD_RESTING: f32 = 0.92;
 /// bars to reach the last option even when a search or a filter returned no cards.
 const FILTER_HEIGHT: f32 = 300.0;
 
-/// Prefer below if the window has room. Without a viewport measurement, use the space
-/// known to be above the click once the full list, bar and settings header fit there.
-#[cfg(any(native_hooks, test))]
-fn opens_above(y: f32, viewport: Option<f32>) -> bool {
-    const HEADER_AND_BAR: f32 = 160.0;
-    const FOOTER_AND_BAR: f32 = 104.0;
-    y >= FILTER_HEIGHT + HEADER_AND_BAR
-        && viewport.is_none_or(|height| height - y < FILTER_HEIGHT + FOOTER_AND_BAR)
+/// One option's row in a filter's list with the gap under it, and the list's padding and
+/// border.
+const OPTION_HEIGHT: f32 = 38.0;
+const LIST_FRAME: f32 = 10.0;
+/// The least a list cut to its room is high: two options and a part of the third.
+const LIST_LEAST: f32 = 96.0;
+/// What is not free above a clicked filter bar (the window's title bar, the settings' margin and
+/// header, half the bar) and below it (half the bar, the gap and the settings' margin).
+const TAKEN_ABOVE: f32 = 112.0;
+const TAKEN_BELOW: f32 = 72.0;
+
+/// How much room a filter's list has on each side of its bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Room {
+    above: f32,
+    /// `None` where the window's height cannot be asked.
+    below: Option<f32>,
+}
+
+impl Room {
+    #[cfg(any(native_hooks, test))]
+    fn around(y: f32, viewport: Option<f32>) -> Room {
+        Room {
+            above: y - TAKEN_ABOVE,
+            below: viewport.map(|height| height - y - TAKEN_BELOW),
+        }
+    }
+}
+
+/// Where the list of `options` opens: above its bar or not, and its most height. Below where it
+/// fits, else above where it fits, else on the roomier side, cut to it and scrolling inside.
+/// Without the window's height: above where it fits there, else below, where the page can be
+/// scrolled to it.
+fn place_list(room: Option<Room>, options: usize) -> (bool, f32) {
+    let Some(room) = room else {
+        return (false, FILTER_HEIGHT);
+    };
+    #[expect(clippy::cast_precision_loss, reason = "a handful of options")]
+    let wanted = (options as f32 * OPTION_HEIGHT + LIST_FRAME).min(FILTER_HEIGHT);
+    match room.below {
+        Some(below) if below >= wanted => (false, FILTER_HEIGHT),
+        _ if room.above >= wanted => (true, FILTER_HEIGHT),
+        Some(below) => {
+            let above = room.above > below;
+            let side = if above { room.above } else { below };
+            (above, side.clamp(LIST_LEAST, FILTER_HEIGHT))
+        }
+        None => (false, FILTER_HEIGHT),
+    }
 }
 
 fn filter_popup(toggle: &Press) -> Option<&'static str> {
     match toggle {
         Press::FilterMenu => Some("phoecord-plugin-filter"),
+        Press::SourceMenu => Some("phoecord-plugin-source"),
         Press::TagMenu => Some("phoecord-plugin-tags"),
         _ => None,
     }
@@ -156,8 +209,10 @@ fn filter_popup(toggle: &Press) -> Option<&'static str> {
 
 /// How far above its place the filter's list starts.
 const LIST_DROP: f32 = 8.0;
-/// The panel's most height when the window cannot be asked, and its least on a small one.
-const MODAL_HEIGHT: f32 = 520.0;
+/// The panel's most height when the window cannot be asked (macOS and Linux, or Windows before
+/// its window was measured), and its least on a small one. It fits a window 550 pixels high with
+/// the title bar and the shade's padding; a longer body scrolls.
+const MODAL_HEIGHT: f32 = 420.0;
 const MODAL_LEAST: f32 = 260.0;
 
 /// The most height of the modal's panel in a window `viewport` logical pixels high: what does
@@ -421,19 +476,33 @@ impl Draw<'_> {
         unsafe {
             // What is above and with the dropdowns is painted after what is below them, so an
             // open list lies over the page instead of under it.
-            let split = nodes.iter().rposition(|n| has_dropdown(n, false));
+            let split = nodes
+                .iter()
+                .rposition(|n| has_dropdown(n, true))
+                .or_else(|| nodes.iter().rposition(|n| has_dropdown(n, false)));
             let children = match split {
                 Some(at) => {
                     let (head, rest) = nodes.split_at(at + 1);
                     // Extra scroll room belongs at the end, not between the filters and cards.
-                    let popup = matches!(&nodes[at], Node::Columns(cells) if cells.iter().any(|cell| {
-                        matches!(cell, Node::Dropdown { open: true, toggle, .. } if filter_popup(toggle).is_some())
-                    }));
+                    // How many options the open filter has, when it is one of those that float.
+                    let popup = match &nodes[at] {
+                        Node::Columns(cells) => cells.iter().find_map(|cell| match cell {
+                            Node::Dropdown {
+                                open: true,
+                                toggle,
+                                options,
+                                ..
+                            } if filter_popup(toggle).is_some() => Some(options.len()),
+                            _ => None,
+                        }),
+                        _ => None,
+                    };
+                    let below = popup
+                        .is_some_and(|options| !place_list(self.presses.filter_room, options).0);
                     let rest = self.nodes(rest);
                     let rest = self.block(
                         Style {
-                            min_height: (popup && !self.presses.filter_above)
-                                .then_some(Length::Px(FILTER_HEIGHT)),
+                            min_height: below.then_some(Length::Px(FILTER_HEIGHT)),
                             ..column(12.0)
                         },
                         None,
@@ -666,7 +735,11 @@ impl Draw<'_> {
     unsafe fn plugin(&mut self, tile: &PluginTile) -> Option<Child> {
         // SAFETY (every call below): forwarded from the caller's contract.
         unsafe {
-            let switch = self.switch(&wrappable(&tile.name), tile.on, &tile.enable);
+            // A built-in card has the name alone here, and its button under the text.
+            let switch = match tile.turn {
+                Some(_) => self.text(&wrappable(&tile.name), text_style(Some(14.0), None)),
+                None => self.switch(&wrappable(&tile.name), tile.on, &tile.enable),
+            };
             // As narrow as the card needs: a flex item is otherwise never narrower than its text on
             // one line, and a long name pushed the star and the cog out of the card.
             let grow = Style {
@@ -718,6 +791,24 @@ impl Draw<'_> {
                 None => None,
             };
             let from = self.text(&tile.from, text_style(Some(12.0), Some(MUTED_TEXT)));
+            let from = self.origin(tile.kind, from);
+            let turn = tile.turn.as_ref().map(|label| {
+                let tone = match tile.on {
+                    true => ButtonTone::Plain,
+                    false => ButtonTone::Primary,
+                };
+                (label, tone, &tile.enable)
+            });
+            let remove = tile.remove.as_ref().map(|b| (&b.label, b.tone, &b.press));
+            let turn = turn.or(remove).and_then(|(label, tone, press)| {
+                let button = self.button(label, button_style(tone), press);
+                // In a row of its own, so that the button is not as wide as the card.
+                let row = Style {
+                    flex: Some(Direction::Row),
+                    ..Style::default()
+                };
+                button.and_then(|b| self.block(row, None, &[b]))
+            });
             // At least one height for all; a longer description makes its whole row higher (the
             // row stretches both cells), so nothing is cut off.
             let style = Style {
@@ -731,6 +822,7 @@ impl Draw<'_> {
                 .chain(description)
                 .chain(from)
                 .chain(alert)
+                .chain(turn)
                 .collect();
             let key = self.presses.key(&tile.open);
             let block = Block {
@@ -743,6 +835,25 @@ impl Draw<'_> {
                 ..Block::default()
             };
             self.builders.block(&block).ok().map(|built| built.element)
+        }
+    }
+
+    /// A card's foot: the client's icon for what the card is of, then `from`. The words alone on
+    /// a build without its icons.
+    ///
+    /// # Safety
+    /// As [`Draw::page`].
+    unsafe fn origin(&mut self, kind: CardKind, from: Option<Child>) -> Option<Child> {
+        // SAFETY (every call below): forwarded from the caller's contract.
+        unsafe {
+            let icon = self.builders.icon(kind.icon(), KIND_ICON, MUTED_TEXT);
+            match icon {
+                Some(icon) => {
+                    let parts: Vec<Child> = std::iter::once(icon).chain(from).collect();
+                    self.block(line_style(6.0), None, &parts)
+                }
+                None => from,
+            }
         }
     }
 
@@ -944,6 +1055,7 @@ impl Draw<'_> {
             let bar_children: Vec<Child> = name.into_iter().chain(arrow).collect();
             let bar = self.block(bar, Some(toggle), &bar_children);
             let popup = filter_popup(toggle);
+            let (above, most) = place_list(self.presses.filter_room, options.len());
             let list = if open {
                 let mut items = Vec::with_capacity(options.len());
                 for option in options {
@@ -981,14 +1093,14 @@ impl Draw<'_> {
                 if let Some(id) = popup {
                     // A zero-height anchor at the bar's edge. The gap is part of the inset,
                     // so opening a list never adds any height to the filter row.
-                    let (top, bottom) = if self.presses.filter_above {
+                    let (top, bottom) = if above {
                         (None, Some(4.0))
                     } else {
                         (Some(4.0), None)
                     };
                     let panel = Style {
                         inset: Some([top, Some(0.0), bottom, Some(0.0)]),
-                        max_height: Some(Length::Px(FILTER_HEIGHT)),
+                        max_height: Some(Length::Px(most)),
                         scroll_y: true,
                         ..list
                     };
@@ -1007,7 +1119,7 @@ impl Draw<'_> {
                 None
             };
             let mut children: Vec<Child> = bar.into_iter().chain(list).collect();
-            if popup.is_some() && self.presses.filter_above {
+            if popup.is_some() && above {
                 children.reverse();
             }
             self.block(
@@ -1380,6 +1492,10 @@ impl Draw<'_> {
             Node::Text(t) => unsafe { self.text(t, Style::default()) },
             Node::Muted(t) => unsafe { self.text(t, text_style(Some(13.0), Some(MUTED_TEXT))) },
             Node::Alert(t) => unsafe { self.text(t, text_style(None, Some(ALERT_TEXT))) },
+            Node::Picture { url, width, height } => unsafe {
+                self.builders
+                    .own_picture(url, f32::from(*width), f32::from(*height))
+            },
             Node::Field { id, value, shown } => {
                 if let Some(field) = unsafe { self.input_field(id, value, shown) } {
                     if self.builders.fields_hold_values() {
@@ -1441,6 +1557,7 @@ impl Draw<'_> {
             } => unsafe {
                 let tick = if *verified { self.tick() } else { None };
                 let name = self.text(name, text_style(Some(16.0), None));
+                let name = self.origin(CardKind::Community, name);
                 // The rest of the line, so that the icon is in the corner as on the other cards.
                 let grow = Style {
                     grow: Some(1.0),
@@ -1763,13 +1880,16 @@ mod tests {
 
     #[test]
     fn plugin_cards_split_the_row_in_halves_and_the_modal_is_drawn_apart_from_the_page() {
-        use crate::ui::section::{CardIcon, Modal, PluginTile};
+        use crate::ui::section::{CardIcon, CardKind, Modal, PluginTile};
         let tile = |name: &str, id: &str| {
             Node::Plugin(PluginTile {
                 name: name.into(),
                 verified: false,
                 on: false,
                 enable: Press::Enable(id.into()),
+                kind: CardKind::BuiltIn,
+                turn: None,
+                remove: None,
                 favorite: false,
                 star: Press::Favorite(id.into()),
                 icon: CardIcon::Settings,
@@ -1922,14 +2042,53 @@ mod tests {
         for viewport in [None, Some(300.0), Some(900.0)] {
             assert!(shade_min_height(viewport) > modal_max_height(viewport));
         }
+        // A window 550 pixels high, under its 32 pixels of title bar, holds the whole shade, so the
+        // panel's buttons stay in sight and its body scrolls, measured or not.
+        const SHORT: f32 = 550.0;
+        const TITLE_BAR: f32 = 32.0;
+        for viewport in [None, Some(SHORT)] {
+            assert!(
+                shade_min_height(viewport) + TITLE_BAR <= SHORT,
+                "{viewport:?}"
+            );
+        }
     }
 
     #[test]
     fn a_filter_near_the_bottom_opens_up_when_it_fits() {
-        assert!(opens_above(500.0, Some(720.0)));
-        assert!(opens_above(500.0, None));
-        assert!(!opens_above(500.0, Some(1080.0)));
-        assert!(!opens_above(180.0, None));
+        let above = |y, viewport| place_list(Some(Room::around(y, viewport)), 7).0;
+        assert!(above(500.0, Some(720.0)));
+        assert!(above(500.0, None));
+        assert!(!above(500.0, Some(1080.0)));
+        assert!(!above(180.0, None));
+        assert_eq!(place_list(None, 7), (false, FILTER_HEIGHT));
+    }
+
+    #[test]
+    fn a_filter_list_fits_a_small_window() {
+        // The live report: the tags bar at about 452 of 540, where All Tags alone was in sight.
+        for options in [3, 4, 7] {
+            assert_eq!(
+                place_list(Some(Room::around(452.0, Some(540.0))), options),
+                (true, FILTER_HEIGHT)
+            );
+        }
+        // Neither side holds seven options: the roomier one, cut to it.
+        assert_eq!(
+            place_list(Some(Room::around(300.0, Some(540.0))), 7),
+            (true, 300.0 - TAKEN_ABOVE)
+        );
+        assert_eq!(
+            place_list(Some(Room::around(200.0, Some(460.0))), 7),
+            (false, 460.0 - 200.0 - TAKEN_BELOW)
+        );
+        // However small the window, two options stay in sight.
+        assert_eq!(
+            place_list(Some(Room::around(150.0, Some(200.0))), 7),
+            (true, LIST_LEAST)
+        );
+        // Three options fit below where seven would not.
+        assert!(!place_list(Some(Room::around(300.0, Some(540.0))), 3).0);
     }
 
     #[test]
@@ -1949,7 +2108,10 @@ mod tests {
             ];
             let builders = elements::BUILDERS;
             let mut presses = Presses {
-                filter_above: above,
+                filter_room: above.then_some(Room {
+                    above: 500.0,
+                    below: Some(0.0),
+                }),
                 ..Presses::default()
             };
             elements::take_looks();

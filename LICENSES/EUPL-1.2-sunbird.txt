@@ -10,8 +10,11 @@ PhoeCord files and modules are:
 
   crates/phoecord-loader/src/element_ids.rs
   crates/phoecord-loader/src/hooks/{element_ids,avatar_viewer,body_tint,codecs,ctrl_enter,
-    dm_name,gif_paste,header_nodes,icon_pack,mana_theme,member_nodes,name_marks,pending_delete,
+    dm_name,emoji_set,gif_paste,header_nodes,icon_pack,mana_theme,member_nodes,name_marks,pending_delete,
     server_row,server_tooltip,user_stack,voice_join}.rs
+  crates/phoecord-loader/src/hooks/element_rules/{mod,blur,fonts,layout,paint,path}.rs
+    dm_name,gif_paste,header_nodes,icon_pack,mana_theme,member_nodes,message_whole,name_marks,
+    pending_delete,server_row,server_tooltip,user_stack,voice_join}.rs
   crates/phoecord-loader/src/hooks/element_rules/{mod,fonts,layout,paint,path}.rs
   crates/phoecord-loader/src/locators/access_gate.rs
   crates/phoecord-loader/src/safe_mode.rs
@@ -21,8 +24,12 @@ PhoeCord files and modules are:
     member_count,message_logger,stream_codec_selector,super_reaction_tweaks,valid_user,
     voice_chat_double_click}.rs
   crates/phoecord-plugins/src/fix_embeds/{mirror,post,received}.rs
+  crates/phoecord-sigs/src/lib.rs and src/locate/{ctrl_enter,effects,elements,emoji_art,gif_send,
+    gpui,paint,server_row,svg,voice_join}.rs, and the locate.rs item marked as third-party code
   crates/phoecord-sigs/src/lib.rs and src/locate/{ctrl_enter,elements,gif_send,gpui,paint,
-    server_row,svg,voice_join}.rs, and the locate.rs item marked as third-party code
+    server_row,svg,voice_join,voice_switch}.rs, and the locate.rs item marked as third-party code
+  crates/phoecord-sigs/src/lib.rs and src/locate/{ctrl_enter,elements,gif_send,gpui,message,
+    paint,server_row,svg,voice_join}.rs, and the locate.rs item marked as third-party code
   crates/phoecord-transport/src/phoenix_store.rs
   crates/phoecord-android-patcher/src/{arsc,bytes,edit,needed,pool}.rs
   crates/phoecord-android-ui/src/{colors,lib,look,menu,ops}.rs

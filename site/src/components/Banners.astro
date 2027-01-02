@@ -1,0 +1,102 @@
+---
+// /banners: the pictures of #banner-gallery with their numbers. Built with the list as it was, then
+// the script below reads it again, so a new or removed picture needs no rebuild.
+import { DISCORD, type Lang } from "../i18n";
+import { banners } from "../lib/banners";
+import { gallery, type GalleryItem } from "../lib/gallery";
+import { inline } from "../lib/richtext";
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const b = banners[lang];
+const items = await gallery();
+const kinds = [
+  { kind: "banner", tab: b.banners, name: b.banner, width: 680, height: 240 },
+  { kind: "profile", tab: b.profiles, name: b.profile, width: 600, height: 1000 },
+] as const;
+const of = (kind: GalleryItem["kind"]) => items.filter((i) => i.kind === kind);
+// The first kind that has pictures is open.
+const open = of("banner").length || !of("profile").length ? "banner" : "profile";
+---
+<section class="page-head gal-head">
+  <div class="wrap">
+    <h1>{b.title}</h1>
+    <p set:html={inline(b.lead)} />
+  </div>
+</section>
+
+<div class="wrap gal" data-gallery={JSON.stringify(items)}>
+  <div class="gal-bar">
+    <a class="btn btn-primary" href={DISCORD} rel="noopener">{b.button}</a>
+    <div class="gal-switch" role="radiogroup" aria-label={b.kinds} hidden={!of("banner").length || !of("profile").length}>
+      {kinds.map((k) => (
+        <label>
+          <input type="radio" name="gal-kind" value={k.kind} checked={k.kind === open} autocomplete="off" />
+          <span>{k.tab}</span>
+        </label>
+      ))}
+    </div>
+  </div>
+
+  {kinds.map((k) => (
+    <ul class="gal-grid" data-kind={k.kind}>
+      {of(k.kind).map((i) => (
+        <li>
+          <a class="shot" href={i.post} rel="noopener">
+            <img src={i.src} alt={`${k.name} #${i.number}`} width={k.width} height={k.height} loading="lazy" decoding="async" />
+            <span class="shot-no" aria-hidden="true">#{i.number}</span>
+          </a>
+        </li>
+      ))}
+    </ul>
+    <template data-kind={k.kind} data-name={k.name}>
+      <li>
+        <a class="shot" rel="noopener">
+          <img alt="" width={k.width} height={k.height} loading="lazy" decoding="async" />
+          <span class="shot-no" aria-hidden="true"></span>
+        </a>
+      </li>
+    </template>
+  ))}
+
+  <p class="gal-empty" hidden={items.length > 0}>{b.empty}</p>
+  <p class="about-more">{b.rights} <a href={DISCORD} rel="noopener">{b.takeDown} →</a></p>
+</div>
+
+<script>
+  import { GALLERY, readGallery, type GalleryItem } from "../lib/gallery";
+
+  const root = document.querySelector<HTMLElement>(".gal")!;
+
+  function show(items: GalleryItem[]) {
+    const has = { banner: false, profile: false };
+    for (const template of root.querySelectorAll("template")) {
+      const kind = template.dataset.kind as GalleryItem["kind"];
+      const cards = items.filter((i) => i.kind === kind).map((item) => {
+        const card = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+        if (item.post) card.querySelector("a")!.href = item.post;
+        const img = card.querySelector("img")!;
+        img.alt = `${template.dataset.name} #${item.number}`;
+        img.src = item.src;
+        card.querySelector(".shot-no")!.textContent = `#${item.number}`;
+        return card;
+      });
+      has[kind] = cards.length > 0;
+      root.querySelector(`.gal-grid[data-kind="${kind}"]`)!.replaceChildren(...cards);
+    }
+    root.querySelector<HTMLElement>(".gal-switch")!.hidden = !(has.banner && has.profile);
+    root.querySelector<HTMLElement>(".gal-empty")!.hidden = items.length > 0;
+    // A kind that has lost its last picture gives way to the other.
+    const open = root.querySelector<HTMLInputElement>("input:checked")!.value as GalleryItem["kind"];
+    if (!has[open]) root.querySelector<HTMLInputElement>(`input[value="${has.banner ? "banner" : "profile"}"]`)!.checked = true;
+  }
+
+  // Without an answer, or with one that is no gallery, the page stays as it was built.
+  fetch(GALLERY, { signal: AbortSignal.timeout(15_000) })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      const items = readGallery(data);
+      if (items && JSON.stringify(items) !== root.dataset.gallery) show(items);
+    })
+    .catch(() => {});
+</script>

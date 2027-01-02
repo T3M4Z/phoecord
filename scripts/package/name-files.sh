@@ -12,9 +12,11 @@ for f in phoecord-installer_*.exe phoecord-installer_*.dmg phoecord-installer_*.
   mv -f -- "$f" "PhoeCord_${f#phoecord-installer_}"
   echo "PhoeCord_${f#phoecord-installer_}"
 done
-for f in phoecord-*-*.x86_64.rpm; do
-  v=${f#phoecord-}
-  v=${v%-*.x86_64.rpm}
-  mv -f -- "$f" "PhoeCord_${v}_x86_64.rpm"
-  echo "PhoeCord_${v}_x86_64.rpm"
+for arch in x86_64 aarch64; do
+  for f in phoecord-*-*."$arch".rpm; do
+    v=${f#phoecord-}
+    v=${v%-*."$arch".rpm}
+    mv -f -- "$f" "PhoeCord_${v}_$arch.rpm"
+    echo "PhoeCord_${v}_$arch.rpm"
+  done
 done

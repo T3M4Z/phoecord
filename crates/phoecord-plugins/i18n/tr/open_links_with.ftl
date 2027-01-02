@@ -1,0 +1,12 @@
+setting-open-links-browser = Bağlantıları açan tarayıcı
+setting-open-links-command = Özel komut: program ve argümanları; %1 veya {"{url}"} bağlantının yerine geçer
+setting-open-links-browser-option-default = Sistemin varsayılanı
+setting-open-links-browser-option-chrome = Google Chrome
+setting-open-links-browser-option-firefox = Firefox
+setting-open-links-browser-option-edge = Microsoft Edge
+setting-open-links-browser-option-brave = Brave
+setting-open-links-browser-option-opera = Opera
+setting-open-links-browser-option-opera_gx = Opera GX
+setting-open-links-browser-option-vivaldi = Vivaldi
+setting-open-links-browser-option-yandex = Yandex Browser
+setting-open-links-browser-option-custom = Özel komut

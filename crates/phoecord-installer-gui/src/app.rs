@@ -6,7 +6,7 @@ use crate::motion::{self, dur};
 use crate::packages::{self, Candidate, Installed, Store};
 use crate::text::Tr;
 use crate::theme::{self, color};
-use crate::widgets::{self, Button, Tone};
+use crate::widgets::{self, Button, Kind, Tone};
 use eframe::egui::{self, Align2, Id, Rect, Sense, StrokeKind, pos2, vec2};
 use egui_phosphor::regular as icon;
 use phoecord_core::Manifest;
@@ -24,8 +24,6 @@ use std::sync::mpsc::Receiver;
 pub enum Tab {
     Install,
     Plugins,
-    /// The community catalog.
-    Catalog,
     Themes,
     Settings,
     /// Reaching Discord on blocked networks (experimental).
@@ -36,10 +34,9 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 8] = [
+    pub const ALL: [Tab; 7] = [
         Tab::Install,
         Tab::Plugins,
-        Tab::Catalog,
         Tab::Themes,
         Tab::Settings,
         Tab::Bypass,
@@ -53,7 +50,6 @@ impl Tab {
         match self {
             Tab::Install => icon::DOWNLOAD_SIMPLE,
             Tab::Plugins => icon::PUZZLE_PIECE,
-            Tab::Catalog => icon::STOREFRONT,
             Tab::Themes => icon::PALETTE,
             Tab::Settings => icon::GEAR_SIX,
             Tab::Bypass => icon::GLOBE_HEMISPHERE_WEST,
@@ -65,7 +61,6 @@ impl Tab {
         match self {
             Tab::Install => "gui-tab-install",
             Tab::Plugins => "gui-tab-plugins",
-            Tab::Catalog => "gui-tab-catalog",
             Tab::Themes => "gui-tab-themes",
             Tab::Settings => "gui-tab-settings",
             Tab::Bypass => "gui-tab-bypass",
@@ -184,9 +179,13 @@ pub struct App {
     pub gateway: HashSet<String>,
     pub config: Config,
     pub search: String,
+    /// What the Plugins tab is filtered by.
+    pub filters: crate::tabs::plugins::Filters,
     pub plugin_busy: bool,
     /// The community catalog (`tabs/catalog.rs`).
     pub catalog: crate::tabs::catalog::State,
+    /// The "Profiles" group of Settings.
+    pub profiles: crate::tabs::profiles::State,
     /// "Open Discord" was clicked and its first seconds are being watched.
     pub launching: bool,
     /// "Collect logs" is running (`tabs/logs.rs`).
@@ -291,8 +290,10 @@ impl App {
             upstream: config.upstream.clone().unwrap_or_default(),
             config,
             search: String::new(),
+            filters: Default::default(),
             plugin_busy: false,
             catalog: Default::default(),
+            profiles: Default::default(),
             launching: false,
             collecting_logs: false,
             leaving: HashSet::new(),
@@ -339,6 +340,9 @@ impl App {
                 Some(what) => app.bypass.pretend(what),
                 None => {}
             }
+            if let Some(n) = crate::devshot::update() {
+                app.update_noted(&cc.egui_ctx, n);
+            }
             if let Some(s) = crate::devshot::step() {
                 app.onboarding = Some(s.min(crate::onboarding::DONE));
             }
@@ -355,6 +359,9 @@ impl App {
     /// Show an update note as a toast and keep it for the Settings line.
     fn update_noted(&mut self, ctx: &egui::Context, n: crate::update::Note) {
         use crate::update::Note;
+        if self.update_note.as_ref().is_some_and(|had| had.covers(&n)) {
+            return;
+        }
         let (text, tone) = match &n {
             Note::Applied { from, to } => (
                 self.tr
@@ -369,6 +376,10 @@ impl App {
                 self.tr.f("gui-update-ready", &[("version", v)]),
                 Tone::Neutral,
             ),
+            Note::Waiting(v) => (
+                self.tr.f("gui-update-waiting", &[("version", v)]),
+                Tone::Warn,
+            ),
             Note::Manual { version, .. } => (
                 self.tr.f("gui-update-manual", &[("version", version)]),
                 Tone::Neutral,
@@ -378,7 +389,75 @@ impl App {
             self.update_error = Some(why.clone());
         }
         self.toast(ctx, text, tone);
+        // Two sentences with something to do: longer on the screen than a plain word.
+        if matches!(n, Note::Waiting(_))
+            && let Some(t) = self.toasts.last_mut()
+        {
+            t.ttl = 9.0;
+        }
         self.update_note = Some(n);
+    }
+
+    /// "Update now", in Settings and in the sidebar. Only a failure comes back.
+    pub fn update_now(&mut self, ctx: &egui::Context) {
+        if let Err(why) = crate::update::install_now(&self.backend.mode) {
+            let t = self.tr.f("gui-update-failed", &[("why", &why)]);
+            self.toast(ctx, t, Tone::Danger);
+            self.update_error = Some(why);
+        }
+    }
+
+    /// The sidebar's word about a downloaded update, with "Update now", above `bottom` and below
+    /// `top` (the last tab). In a low window the words go first, then the button (Settings has
+    /// both).
+    fn sidebar_update(&mut self, ui: &mut egui::Ui, side: Rect, rail: bool, top: f32, bottom: f32) {
+        use crate::update::Note;
+        let Some(note) = &self.update_note else {
+            return;
+        };
+        let Some(v) = note.installable() else {
+            return;
+        };
+        let (short, long) = if matches!(note, Note::Waiting(_)) {
+            ("gui-update-waiting-short", "gui-update-waiting")
+        } else {
+            ("gui-update-ready-short", "gui-update-ready")
+        };
+        let words = self.tr.f(short, &[("version", v)]);
+        let tip = self.tr.f(long, &[("version", v)]);
+        let label = self.tr.t("gui-settings-update-now");
+        let button_h = if rail { 32.0 } else { 36.0 };
+        if bottom - button_h < top {
+            return;
+        }
+        let x = if rail {
+            side.center().x - button_h / 2.0
+        } else {
+            side.left() + 18.0
+        };
+        let at = Rect::from_min_max(pos2(x, bottom - button_h), pos2(side.right(), bottom));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
+        let resp = if rail {
+            widgets::icon_button(&mut child, icon::ARROW_CIRCLE_UP, &label, false)
+        } else {
+            Button::new(&label, Kind::Primary).show(&mut child)
+        };
+        if resp.on_hover_text(tip).clicked() {
+            self.update_now(&ui.ctx().clone());
+        }
+        if rail {
+            return;
+        }
+        let g = ui.painter().layout(
+            words,
+            theme::regular(theme::T_CAPTION),
+            color::MUTED,
+            side.width() - 36.0,
+        );
+        let y = at.top() - 8.0 - g.size().y;
+        if y >= top {
+            ui.painter().galley(pos2(x, y), g, color::MUTED);
+        }
     }
 
     /// The tabs this window has, in order.
@@ -390,6 +469,7 @@ impl App {
     pub fn reload_plugins(&mut self) {
         self.packages = self.store.list();
         self.catalog.refresh_marks(&self.packages);
+        self.read_plugin_marks();
         if let Ok(c) = Config::load(&self.store.config) {
             self.config = c;
         }
@@ -432,7 +512,7 @@ impl App {
             self.tab = tab;
             motion::forget(ctx, Id::new("tab-enter"));
             motion::forget(ctx, Id::new(TAB_AGE));
-            if tab == Tab::Catalog {
+            if tab == Tab::Plugins {
                 self.open_catalog();
             }
         }
@@ -498,6 +578,7 @@ impl App {
             Msg::Android(e) => self.android_event(ctx, e),
             Msg::FlowDriver(e) => self.flow_driver(ctx, e),
             Msg::LogsCollected(r) => self.logs_collected(ctx, r),
+            Msg::Profile(done) => self.profile_done(ctx, done),
             Msg::UpdateChecked(st) => {
                 // No toast: the answer is on the button's line in Settings.
                 match &st {
@@ -568,7 +649,7 @@ impl App {
                     },
                 };
             }
-            Msg::DiscordAutostart(r) => {
+            Msg::DiscordAutostart(r) | Msg::DiscordShortcuts(r) => {
                 if let Err(e) = r {
                     let t = self.tr.f("gui-pkg-err-io", &[("why", &e)]);
                     self.toast(ctx, t, Tone::Danger);
@@ -943,6 +1024,7 @@ impl App {
                 );
                 ui.interact(r, Id::new("dry-chip"), Sense::hover())
                     .on_hover_text(t);
+                y = r.top() - 10.0;
             } else {
                 let g = p.layout_no_wrap(t, theme::medium(theme::T_CAPTION), color::WARN);
                 let r = Rect::from_min_size(
@@ -955,8 +1037,11 @@ impl App {
                     g,
                     color::WARN,
                 );
+                y = r.top() - 10.0;
             }
         }
+        let last_tab = item(tabs.len().saturating_sub(1)).bottom();
+        self.sidebar_update(ui, side, rail, last_tab + 8.0, y - 4.0);
         side
     }
 
@@ -1005,7 +1090,6 @@ impl App {
                         match self.tab {
                             Tab::Install => self.install_tab(ui),
                             Tab::Plugins => self.plugins_tab(ui),
-                            Tab::Catalog => self.catalog_tab(ui),
                             Tab::Settings => self.settings_tab(ui),
                             Tab::Bypass => self.bypass_tab(ui),
                             Tab::Android => self.android_tab(ui),

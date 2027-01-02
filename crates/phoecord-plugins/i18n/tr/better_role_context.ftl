@@ -8,6 +8,9 @@ setting-role-icon-file-format-option-jpg = JPG
 menu-edit-role = Rolü Düzenle
 menu-copy-role-color = Rol Rengini Kopyala
 menu-view-role-icon = Rol Simgesini Görüntüle
+menu-view-role-members = Rol üyelerini gör
+window-members-seen = Bu istemcinin gördüğü üye sayısı: { $count }
+window-members-more = ve { $count } kişi daha
 
 # The window with a role's icon
 window-open = Tarayıcıda Aç

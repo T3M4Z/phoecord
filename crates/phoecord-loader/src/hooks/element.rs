@@ -47,7 +47,7 @@ use crate::div_layout::{Groups, NAME_LEN};
 use crate::hooks::abi::Memory;
 use crate::hooks::click::Clicks;
 use crate::hooks::input::{Draw, Fields, Inputs};
-use crate::hooks::style::{self, Style};
+use crate::hooks::style::{self, Hsla, Style};
 use phoecord_sigs::locate::gpui_layout::DivLayout;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1514,6 +1514,50 @@ impl Builders {
         Ok(())
     }
 
+    /// Puts the element at `out` into a fresh `div` (a column as wide as its slot, where the
+    /// builders may style), hands that `div` to `draw` while it is still one, and makes the
+    /// element at `out` of it. What `draw` pushes onto or pins in it is laid out against the
+    /// element. On an error nothing was called and `out` is as it was.
+    ///
+    /// # Safety
+    /// As [`Builders::mark`]; `draw` uses the `div` only while it runs.
+    pub unsafe fn around(
+        &self,
+        mem: &dyn Memory,
+        out: usize,
+        draw: impl FnOnce(usize),
+    ) -> Result<(), ElementError> {
+        let mut original = AnySlot([0; 4]);
+        for (i, word) in original.0.iter_mut().enumerate() {
+            *word = mem.word(out + 8 * i).ok_or(ElementError::Unreadable)?;
+        }
+        let [arena, data, vtable, zero] = original.0;
+        if arena == 0 || data == 0 || vtable == 0 || zero != 0 {
+            return Err(ElementError::NotAnElement);
+        }
+        let location = (&raw const LOCATION) as usize;
+        // SAFETY: forwarded from the caller's contract. The `Div` is fresh; the original element
+        // is moved into it once, and the `Div` into `out` once, after `out` was read.
+        unsafe {
+            let mut root = DivSlot([0; DIV_ROOM]);
+            (self.div)(address(&mut root), location);
+            if let Some(styling) = self.styling.filter(|_| self.layout) {
+                style::write(
+                    (styling.style)(address(&mut root)) as *mut u8,
+                    &Style {
+                        flex: Some(style::Direction::Column),
+                        width: Some(style::Length::Fraction(1.0)),
+                        ..Style::default()
+                    },
+                );
+            }
+            (self.push_child)(address(&mut root) + CHILDREN, address(&mut original));
+            draw(address(&mut root));
+            (self.into_any)(out, address(&mut root));
+        }
+        Ok(())
+    }
+
     /// Replaces the element at `out` with a root `div` as `composed` says. A part that cannot be
     /// styled is left out: without styling there is no wrapper style, no group and nothing
     /// pinned (unpinned children would take the element's room), and the element is never hidden
@@ -1941,6 +1985,18 @@ impl Builders {
             .then(|| style::describe(&bytes))
     }
 
+    /// The base style of the `Div` at `div`: where it is and its bytes, when it reads as a style.
+    ///
+    /// # Safety
+    /// As [`Builders::push_into`].
+    pub unsafe fn style_of(&self, mem: &dyn Memory, div: usize) -> Option<(usize, Vec<u8>)> {
+        let styling = self.styling?;
+        // SAFETY: the caller's contract: `div` is a live `Div`.
+        let at = unsafe { (styling.style)(div) };
+        let mut bytes = vec![0u8; STYLE_SIZE];
+        (mem.read(at, &mut bytes) && style::looks_like_refinement(&bytes)).then_some((at, bytes))
+    }
+
     /// The width in pixels the style of the `Div` at `div` sets, when it sets one.
     ///
     /// # Safety
@@ -1960,11 +2016,17 @@ impl Builders {
     /// # Safety
     /// As [`Builders::image`].
     pub unsafe fn own_icon(&self, url: &str, size: f32) -> Option<Child> {
+        // SAFETY: forwarded from the caller's contract.
+        unsafe { self.own_picture(url, size, size) }
+    }
+
+    /// [`Builders::own_icon`] in a box of `width` by `height` pixels.
+    ///
+    /// # Safety
+    /// As [`Builders::image`].
+    pub unsafe fn own_picture(&self, url: &str, width: f32, height: f32) -> Option<Child> {
         let images = self.images?;
-        let size = crate::hooks::image::Size::Pixels {
-            width: size,
-            height: size,
-        };
+        let size = crate::hooks::image::Size::Pixels { width, height };
         // SAFETY: forwarded from the caller's contract.
         unsafe { images.served_image(url, size) }.map(|image| image.element)
     }
@@ -2096,6 +2158,34 @@ impl Builders {
         div: usize,
         child: Child,
     ) -> Result<bool, ElementError> {
+        // SAFETY: forwarded.
+        unsafe { self.push_at(mem, layout, div, child, 0) }
+    }
+
+    /// The children of the `Div` at `div`, each an `AnyElement`'s words, as `layout` says;
+    /// `None` when they do not read as elements.
+    pub fn children_words(
+        &self,
+        mem: &dyn Memory,
+        layout: &ChildrenLayout,
+        div: usize,
+    ) -> Option<Vec<[u64; ANY_ELEMENT_WORDS]>> {
+        children_of(mem, div, layout, 0).ok().map(|list| list.items)
+    }
+
+    /// [`Builders::push_first`], but the child goes in at `index` (at most the number of
+    /// children): the ones before it stay before it.
+    ///
+    /// # Safety
+    /// As [`Builders::push_into`].
+    pub unsafe fn push_at(
+        &self,
+        mem: &dyn Memory,
+        layout: &ChildrenLayout,
+        div: usize,
+        child: Child,
+        index: usize,
+    ) -> Result<bool, ElementError> {
         if div == 0 || !div.is_multiple_of(8) || mem.word(div).is_none() {
             return Err(ElementError::Unreadable);
         }
@@ -2113,8 +2203,10 @@ impl Builders {
         if after.len != before.len + 1 || after.last() != Some(words) {
             return Err(ElementError::NotAnElement);
         }
-        let mut moved = vec![words];
-        moved.extend(&after.items[..before.len]);
+        let index = index.min(before.len);
+        let mut moved = after.items[..index].to_vec();
+        moved.push(words);
+        moved.extend(&after.items[index..before.len]);
         // SAFETY: `after.ptr` holds `after.len` elements (read just now), owned by the `Div`; the
         // same words, in a new order, are written back over them, so nothing is lost or doubled.
         unsafe {
@@ -2357,13 +2449,14 @@ impl Builders {
         children: &[Child],
     ) -> Result<bool, ElementError> {
         // SAFETY: forwarded.
-        unsafe { self.layer(mem, out, children, false) }
+        unsafe { self.layer(mem, out, children, false, None) }
     }
 
     /// Puts `children` behind the whole of the element at `out` (3.1.4, a theme's background
     /// picture behind `DiscordApp`'s content): as [`Builders::cover`], but the pinned `div` is the
     /// root's first child, so it is painted first and the element over it. It takes no room in
-    /// the column. The element shows the children only where it is itself translucent.
+    /// the column. The element shows the children only where it is itself translucent. `ground`
+    /// is painted on the pinned `div`, under the children (only with [`Builders::with_layout`]).
     ///
     /// # Safety
     /// As [`Builders::mark`].
@@ -2372,9 +2465,234 @@ impl Builders {
         mem: &dyn Memory,
         out: usize,
         children: &[Child],
+        ground: Option<Hsla>,
     ) -> Result<bool, ElementError> {
         // SAFETY: forwarded.
-        unsafe { self.layer(mem, out, children, true) }
+        unsafe { self.layer(mem, out, children, true, ground) }
+    }
+
+    /// Puts `picture` behind everything the `Div` at `div` (not yet an element) holds, as large
+    /// as it, under a `veil`, a translucent gradient that keeps what is over it readable: a `div`
+    /// pinned to its four edges, holding the picture and then the veil, goes first among its
+    /// children ([`Builders::push_first`]), so it is painted over the `div`'s own background and
+    /// under its content (or at `index`, after the fills a panel puts first). It takes no room.
+    /// What lies outside the `div` is not drawn; `corners`,
+    /// the `div`'s own, round the veil as they round it (the picture is rounded by its builder).
+    /// `Ok(false)` when there is no styling with its layout, a fresh `Div` does not look as
+    /// expected, or the children are not as `layout` says; the `div` is then left as it was.
+    ///
+    /// # Safety
+    /// As [`Builders::push_first`]; `picture` is used here and nowhere else.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn backdrop(
+        &self,
+        mem: &dyn Memory,
+        layout: &ChildrenLayout,
+        div: usize,
+        picture: Child,
+        veil: style::Gradient,
+        corners: Option<style::Corners>,
+        index: usize,
+    ) -> Result<bool, ElementError> {
+        // SAFETY: forwarded.
+        let Some(element) = (unsafe { self.backdrop_element(picture, veil, corners) })? else {
+            return Ok(false);
+        };
+        // SAFETY: forwarded; the element was made just now and is used once.
+        unsafe { self.push_at(mem, layout, div, Child::Ready(element.0), index) }
+    }
+
+    /// The pinned `div` of [`Builders::backdrop`] as an element's words, for a container whose
+    /// children are not read yet (the full profile's card, `hooks::full_profile_card`): `None`
+    /// as [`Builders::backdrop_element`] says.
+    ///
+    /// # Safety
+    /// As [`Builders::push_into`]; `picture` is used here and nowhere else.
+    pub unsafe fn backdrop_child(
+        &self,
+        picture: Child,
+        veil: style::Gradient,
+        corners: Option<style::Corners>,
+    ) -> Result<Option<[usize; ANY_ELEMENT_WORDS]>, ElementError> {
+        // SAFETY: forwarded.
+        Ok(unsafe { self.backdrop_element(picture, veil, corners) }?.map(|slot| slot.0))
+    }
+
+    /// The pinned `div` of [`Builders::backdrop`], with the picture and the veil in it, as an
+    /// element; `None` without styling with its layout or when a fresh `Div` does not take its
+    /// style.
+    ///
+    /// # Safety
+    /// As [`Builders::push_into`]; `picture` is used here and nowhere else.
+    unsafe fn backdrop_element(
+        &self,
+        picture: Child,
+        veil: style::Gradient,
+        corners: Option<style::Corners>,
+    ) -> Result<Option<AnySlot>, ElementError> {
+        let Some(styling) = self.styling.filter(|_| self.layout) else {
+            return Ok(None);
+        };
+        let pinned = Style {
+            inset: Some([Some(0.0); 4]),
+            width: Some(style::Length::Fraction(1.0)),
+            height: Some(style::Length::Fraction(1.0)),
+            clip: true,
+            ..Style::default()
+        };
+        let shaded = Style {
+            gradient: Some(veil),
+            same_corners: corners,
+            ..pinned
+        };
+        let location = (&raw const LOCATION) as usize;
+        let mut holder = DivSlot([0; DIV_ROOM]);
+        let mut shade = DivSlot([0; DIV_ROOM]);
+        // SAFETY: forwarded from the caller's contract; both `Div`s have just been made and their
+        // styles are their own. Nothing is moved until both took their styles: a `Div` given up
+        // here stays in the frame's arena unused.
+        let styled = unsafe {
+            (self.div)(address(&mut holder), location);
+            (self.div)(address(&mut shade), location);
+            style::write((styling.style)(address(&mut holder)) as *mut u8, &pinned)
+                && style::write((styling.style)(address(&mut shade)) as *mut u8, &shaded)
+        };
+        if !styled {
+            return Ok(None);
+        }
+        let mut element = AnySlot([0; 4]);
+        // SAFETY: each value is moved once: a push consumes an `AnyElement`, `into_any` a `Div`.
+        unsafe {
+            let mut picture = self.make(picture)?;
+            (self.push_child)(address(&mut holder) + CHILDREN, address(&mut picture));
+            let mut veil = AnySlot([0; 4]);
+            (self.into_any)(address(&mut veil), address(&mut shade));
+            (self.push_child)(address(&mut holder) + CHILDREN, address(&mut veil));
+            (self.into_any)(address(&mut element), address(&mut holder));
+        }
+        Ok(Some(element))
+    }
+
+    /// Wraps child `index` of the `Div` at `div` (not yet an element) in a new `div` named `id`
+    /// that fills its place (`width` and `height` 100 %, a flex column) and holds, first, the
+    /// pinned picture of [`Builders::backdrop`], then the child: the picture is painted under
+    /// the child and everything in it, and the child's containers have `id` on the window's ID
+    /// stack, for element rules scoped to it. `Ok(false)`, with `div` as it was, without
+    /// styling with its layout, the click functions (which name a `div`), the name, or when the
+    /// children are not as `layout` says.
+    ///
+    /// # Safety
+    /// As [`Builders::push_into`]; `picture` is used here and nowhere else.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn wrap_with_backdrop(
+        &self,
+        mem: &dyn Memory,
+        layout: &ChildrenLayout,
+        div: usize,
+        index: usize,
+        picture: Child,
+        veil: style::Gradient,
+        corners: Option<style::Corners>,
+        id: &str,
+    ) -> Result<bool, ElementError> {
+        let (Some(styling), Some(clicks), Some(id)) = (self.styling, self.clicks, intern(id))
+        else {
+            return Ok(false);
+        };
+        if div == 0 || !div.is_multiple_of(8) || mem.word(div).is_none() {
+            return Err(ElementError::Unreadable);
+        }
+        let Ok(list) = children_of(mem, div, layout, 0) else {
+            return Ok(false);
+        };
+        let Some(original) = list.items.get(index).copied() else {
+            return Ok(false);
+        };
+        let slot = list.ptr + index * 8 * ANY_ELEMENT_WORDS;
+        let location = (&raw const LOCATION) as usize;
+        let mut root = DivSlot([0; DIV_ROOM]);
+        // SAFETY: forwarded from the caller's contract; the `Div` has just been made, with no id.
+        let styled = unsafe {
+            (self.div)(address(&mut root), location);
+            styling.fill_column(address(&mut root))
+        };
+        if !styled {
+            return Ok(false);
+        }
+        // SAFETY: forwarded.
+        let Some(element) = (unsafe { self.backdrop_element(picture, veil, corners) })? else {
+            return Ok(false);
+        };
+        // SAFETY: `root` is a `Div` just made, with no id yet; each value is moved once: the
+        // child's words leave its slot for the root, and the root's element is written over the
+        // slot, which the `Div` at `div` owns (read just now).
+        unsafe {
+            clicks.name(address(&mut root), id);
+            let mut element = element;
+            let mut child = AnySlot(original.map(|w| w as usize));
+            let list_at = address(&mut root) + CHILDREN;
+            (self.push_child)(list_at, address(&mut element));
+            (self.push_child)(list_at, address(&mut child));
+            (self.into_any)(slot, address(&mut root));
+        }
+        Ok(true)
+    }
+
+    /// Wraps the finished element at `slot` (its `AnyElement` words) as
+    /// [`Builders::wrap_with_backdrop`] wraps a child: a new `div` named `id` that holds the
+    /// picture and then the element, written back over `slot`. `Ok(false)`, with the slot as it
+    /// was, without styling, the click functions or the name.
+    ///
+    /// # Safety
+    /// As [`Builders::wrap_with_backdrop`]; `slot` holds an element of this draw that nothing
+    /// else holds now.
+    pub unsafe fn wrap_element_with_backdrop(
+        &self,
+        mem: &dyn Memory,
+        slot: usize,
+        picture: Child,
+        veil: style::Gradient,
+        corners: Option<style::Corners>,
+        id: &str,
+    ) -> Result<bool, ElementError> {
+        let (Some(styling), Some(clicks), Some(id)) = (self.styling, self.clicks, intern(id))
+        else {
+            return Ok(false);
+        };
+        let mut original = [0usize; 4];
+        for (i, word) in original.iter_mut().enumerate() {
+            *word = mem.word(slot + 8 * i).ok_or(ElementError::Unreadable)?;
+        }
+        let [arena, data, vtable, zero] = original;
+        if arena == 0 || data == 0 || vtable == 0 || zero != 0 {
+            return Err(ElementError::NotAnElement);
+        }
+        let location = (&raw const LOCATION) as usize;
+        let mut root = DivSlot([0; DIV_ROOM]);
+        // SAFETY: forwarded from the caller's contract; the `Div` has just been made, with no id.
+        let styled = unsafe {
+            (self.div)(address(&mut root), location);
+            styling.fill_column(address(&mut root))
+        };
+        if !styled {
+            return Ok(false);
+        }
+        // SAFETY: forwarded.
+        let Some(element) = (unsafe { self.backdrop_element(picture, veil, corners) })? else {
+            return Ok(false);
+        };
+        // SAFETY: as in `wrap_with_backdrop`: each value is moved once, the element's words from
+        // the slot into the root, and the root's element is written over the slot.
+        unsafe {
+            clicks.name(address(&mut root), id);
+            let mut element = element;
+            let mut child = AnySlot(original);
+            let list = address(&mut root) + CHILDREN;
+            (self.push_child)(list, address(&mut element));
+            (self.push_child)(list, address(&mut child));
+            (self.into_any)(slot, address(&mut root));
+        }
+        Ok(true)
     }
 
     /// [`Builders::cover`] or, `behind`, [`Builders::underlay`].
@@ -2384,6 +2702,7 @@ impl Builders {
         out: usize,
         children: &[Child],
         behind: bool,
+        ground: Option<Hsla>,
     ) -> Result<bool, ElementError> {
         let Some(styling) = self.styling else {
             return Ok(false);
@@ -2425,6 +2744,17 @@ impl Builders {
         };
         if !styled {
             return Ok(false);
+        }
+        if ground.is_some() && self.layout {
+            let fill = Style {
+                background: ground,
+                ..Style::default()
+            };
+            // SAFETY: the holder is a live `Div` of the matched build, its background unset.
+            unsafe {
+                let at = (styling.style)(address(&mut holder)) as *mut u8;
+                style::write(at, &fill);
+            }
         }
         // SAFETY: as in `overlay`: each value is moved once, and `original` is moved into the
         // root before `out` is written over.
@@ -3205,6 +3535,57 @@ mod tests {
         }
     }
 
+    /// A node stack's element (Canary 2.0.102293) goes into a fresh `div` first; what is drawn
+    /// onto that `div` comes after it, and the `div` becomes the element at `out`.
+    #[test]
+    fn around_puts_the_element_first_into_a_fresh_div_and_makes_out_of_it() {
+        let mut out = ORIGINAL;
+        let at = (&raw mut out) as usize;
+        let mem = Words {
+            at,
+            words: ORIGINAL,
+        };
+        stand_in::take();
+        let mut seen = 0;
+        // SAFETY: the builders are the stand-ins and `out` is four writable words.
+        let done = unsafe {
+            // The `div` handed on is the fresh one being drawn onto.
+            stand_in::BUILDERS.around(&mem, at, |div| {
+                seen = div;
+                stand_in::BUILDERS.push_into(div, Child::EmptyDiv).unwrap();
+            })
+        };
+        assert_eq!(done, Ok(()));
+        let calls = stand_in::take();
+        let Some(stand_in::Call::Div { out: root, .. }) = calls.first() else {
+            panic!("a div first: {calls:?}");
+        };
+        assert_eq!(*root, seen);
+        assert!(calls.contains(&stand_in::Call::Push {
+            children: seen + CHILDREN,
+            child: ORIGINAL,
+        }));
+        let first_push = calls
+            .iter()
+            .position(|c| matches!(c, stand_in::Call::Push { .. }))
+            .unwrap();
+        assert!(matches!(
+            calls[first_push],
+            stand_in::Call::Push { child, .. } if child == ORIGINAL
+        ));
+        assert_eq!(
+            calls.last(),
+            Some(&stand_in::Call::IntoAny { out: at, div: seen })
+        );
+        // Nothing in `out` is no element: left alone.
+        let empty = Words { at, words: [0; 4] };
+        assert_eq!(
+            // SAFETY: as above.
+            unsafe { stand_in::BUILDERS.around(&empty, at, |_| {}) },
+            Err(ElementError::NotAnElement)
+        );
+    }
+
     #[test]
     fn a_placement_from_the_bottom_sets_the_bottom_inset_not_the_top() {
         let mut out = ORIGINAL;
@@ -3584,7 +3965,7 @@ mod tests {
         stand_in::take();
         stand_in::take_looks();
         // SAFETY: the builders are the stand-ins and `out` is four writable words.
-        let done = unsafe { stand_in::BUILDERS.underlay(&mem, at, &[Child::EmptyDiv]) };
+        let done = unsafe { stand_in::BUILDERS.underlay(&mem, at, &[Child::EmptyDiv], None) };
         assert_eq!(done, Ok(true));
         let looks = stand_in::take_looks();
         assert!(
@@ -3610,6 +3991,29 @@ mod tests {
         assert_ne!(into_root[0].1, ORIGINAL, "the pinned div is painted first");
         assert_eq!(into_root[1].1, ORIGINAL, "the element is painted over it");
         assert_ne!(out, ORIGINAL, "`out` holds the new root");
+    }
+
+    #[test]
+    fn a_ground_is_painted_on_the_pinned_div_alone() {
+        let fills = |ground| {
+            let mut out = ORIGINAL;
+            let at = (&raw mut out) as usize;
+            let mem = Words {
+                at,
+                words: ORIGINAL,
+            };
+            stand_in::take();
+            stand_in::take_raw();
+            // SAFETY: the builders are the stand-ins and `out` is four writable words.
+            let done = unsafe { stand_in::BUILDERS.underlay(&mem, at, &[Child::EmptyDiv], ground) };
+            assert_eq!(done, Ok(true));
+            stand_in::take_raw()
+                .iter()
+                .filter_map(|(style, _)| crate::hooks::style::stand_in::background_alpha(style))
+                .collect::<Vec<_>>()
+        };
+        assert!(fills(None).is_empty());
+        assert_eq!(fills(Some(Hsla::rgb(0x17_0812, 1.0))), [1.0]);
     }
 
     #[test]
@@ -4453,6 +4857,74 @@ mod push_first_tests {
         assert_eq!(after[0], stand_in::text_element("first"));
         assert_eq!(after[1], stand_in::text_element("a"));
         assert_eq!(after[3], stand_in::text_element("c"));
+    }
+
+    #[test]
+    fn a_backdrop_goes_first_pinned_and_veiled() {
+        let corners = crate::hooks::style::Corners([(1, 0.5); 4]);
+        let mut div = div();
+        let at = div.as_mut_ptr() as usize;
+        stand_in::take_raw();
+        stand_in::take_looks();
+        // SAFETY: the stand-in builders over a stand-in `Div`.
+        unsafe {
+            let layout = stand_in::STORING.probe_children(&Local).unwrap();
+            for text in ["name", "bio"] {
+                stand_in::STORING.push_into(at, Child::Text(text)).unwrap();
+            }
+            stand_in::take_raw();
+            stand_in::take_looks();
+            let veil = crate::hooks::style::Gradient {
+                angle: 180.0,
+                from: Hsla::rgb(0, 0.2),
+                to: Hsla::rgb(0, 0.45),
+            };
+            assert_eq!(
+                stand_in::STORING.backdrop(
+                    &Local,
+                    &layout,
+                    at,
+                    Child::EmptyDiv,
+                    veil,
+                    Some(corners),
+                    0
+                ),
+                Ok(true)
+            );
+        }
+        let after = kept(&div);
+        assert_eq!(after.len(), 3);
+        assert_ne!(
+            after[0],
+            stand_in::text_element("name"),
+            "the backdrop goes first"
+        );
+        assert_eq!(after[1], stand_in::text_element("name"));
+        assert_eq!(after[2], stand_in::text_element("bio"));
+        let looks = stand_in::take_looks();
+        assert_eq!(
+            looks
+                .iter()
+                .filter(|l| l.layout.position == ABSOLUTE)
+                .count(),
+            2,
+            "the holder and the veil are pinned"
+        );
+        let raw = stand_in::take_raw();
+        let veils: Vec<(f32, f32)> = raw
+            .iter()
+            .filter_map(|(style, _)| crate::hooks::style::stand_in::gradient_alphas(style))
+            .collect();
+        assert_eq!(
+            veils,
+            [(0.2, 0.45)],
+            "only the veil is painted, a translucent gradient"
+        );
+        let rounded = raw
+            .iter()
+            .filter(|(style, _)| crate::hooks::style::corners_in(style) == Some(corners))
+            .count();
+        assert_eq!(rounded, 1, "the veil is rounded as the card is");
     }
 
     #[test]

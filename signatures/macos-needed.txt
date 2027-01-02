@@ -13,9 +13,11 @@ host allocator
 access enforced
 gpui layouts
 style offsets
+hover style
 img builders
 icon names
 native modal
+header text
 build expiry
 media fetch
 spotify auto pause
@@ -23,6 +25,7 @@ spotify idle activity
 gpui builders
 composer buttons
 message header
+node style
 header name color
 composer gift
 native text fields
@@ -38,15 +41,19 @@ quick reaction take
 call buttons
 sticker send
 sticker gates
+super reaction toggle
 stream quality
 stream gates
 stream hd gate
 streamer mode
+server list tooltips
+settings fade
 animation settings
 message context menu
 user menu builder
 voice join
 menu submenu
+clickable
 commands
 client new
 staff flag
@@ -81,6 +88,7 @@ relationship counts
 favorite media
 favorite poster
 server list entry
+open server
 server folder grid
 server list heights
 server tooltip
@@ -90,9 +98,11 @@ channel toolbar
 ready text
 ready session
 resolve font
+add fonts
 name font
 layout bounds
 element styles
+element nodes
 element svg
 window refresh
 http_send
@@ -103,9 +113,12 @@ rust_alloc
 rust_dealloc
 gateway_inflate
 gateway_frame
+gateway_send
 gateway_send_text
 frame_schedule
 app_notify
+bytes_static_vtable
+client_state
 overlay_render
 mana_theme
 switch row layout
@@ -116,9 +129,14 @@ menu item size
 menu icon
 menu submenu item
 sidebar captures
+sidebar list call
 view layout
+typing view
 text field
+interactivity
 element writes
+member nodes
+row owners
 header nodes
 message body colors
 pending delete
@@ -137,9 +155,12 @@ plugin round_down
 plugin streamer_mode
 plugin stream_gates
 plugin stream_hd
+plugin burst_toggle
+plugin rail_tooltips
 plugin animate_emoji
 plugin animate_gifs
 plugin animate_stickers
+plugin settings_fade
 plugin svg
 plugin img
 plugin nav_nitro
@@ -156,8 +177,10 @@ plugin server_tooltip
 plugin folder_grid
 plugin hover_bar
 plugin build_expiry
+plugin alert_hold
 plugin element_ids
 plugin element_rules
+plugin add_fonts
 plugin name_font
 plugin layout_bounds
 table element_div
@@ -180,6 +203,7 @@ table server_menu_dispatch
 table settings_sidebar_row
 table settings_sidebar_row_vtable
 table settings_sidebar_clone_weak
+table settings_sidebar_list
 table link_suspicious_download
 table picture_url_avatar
 table picture_url_user_banner
@@ -199,11 +223,85 @@ table status_bubble_render
 table composer_buttons_render
 table gif_picker_render
 table server_tooltip_render
+table banner_render
 table reaction_add
 table reaction_command_step
+view account_panel_render
 view app_render
+view channel_list_render
+view composer_render
+view dm_row_render
+view full_profile_render
+view layer_host_render
+view media_viewer_render
+view message_row_render
+view profile_render
+view quest_bar_bounty_render
+view quest_bar_render
+view rail_action_render
+view rail_dm_render
 view rail_folder_render
+view rail_tile_render
 view video_player_render
 view video_view_render
+view voice_message_render
+view window_chrome_render
 check menu record layout
+check member list
 plugin access_gate
+pane commands
+settings menu
+role menus
+search menu
+plugin pane_commands
+plugin settings_menu
+table server_menu_submenu
+table voice_user_row
+check menus
+check server menu
+gif picker start
+send limit
+format bar
+plugin loading_tip
+plugin mention_avatars
+plugin voice_user_row
+plugin voice_name_view
+plugin member_header
+table link_protocol_trusted
+table avatar_crop_zoom_slider_call
+avatar viewer
+plugin avatar_viewer
+autocomplete builder
+playback speed
+plugin video_speed
+plugin voice_speed
+plugin sounds
+plugin autocomplete
+plugin quick_switcher
+profile popout
+viewer layout
+plugin panel_height
+table profile_popout_open
+table profile_popout_workspace_type
+mosaic
+plugin mosaic
+profile roles
+plugin friends_page
+plugin friends_tabs
+table profile_roles_render
+view channel_row_render
+view guild_header_render
+view typing_render
+dm name
+voice row flags
+voice menu flag
+voice menu channel
+voice list row
+plugin window_refresh
+attach button
+settings visibility
+element paints
+message row body
+table message_body_render
+table message_body_render_2
+table message_body_render_3

@@ -21,6 +21,7 @@ setting-cache-size = Pesan yang diingat sebelum diedit atau dihapus
 setting-write-log = Tulis messages.jsonl
 
 # Message menu
+menu-history = Riwayat suntingan
 menu-remove-deleted = Hapus Pesan Terhapus
 menu-clear-logs = Bersihkan Log Pesan
 menu-clear-one = Bersihkan Riwayat Pesan Ini
@@ -40,3 +41,15 @@ note-deleted = Dihapus · { $time }
 note-edited = diedit { $time }
 note-removed = { $files } dihapus · { $time }
 note-empty = (kosong)
+
+# The "Edit History" window
+history-title = Riwayat suntingan
+history-current = Saat ini · { $time }
+history-time-unknown = waktu tidak diketahui
+history-copy-line = { $time } · Salin
+history-newer = Lebih baru
+history-older = Lebih lama
+history-copy-all = Salin semua
+history-close = Tutup
+history-copied = Disalin.
+history-no-window = Jendela tidak bisa dibuka.

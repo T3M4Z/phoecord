@@ -21,3 +21,5 @@ setting-web-screen-share-audio = Suara stream kamu. Jika kamu mematikan suara di
 setting-web-screen-share-audio-option-discord = Seperti di Discord
 setting-web-screen-share-audio-option-system = Semua suara PC kecuali Discord, termasuk saat berbagi satu jendela
 setting-web-screen-share-audio-option-off = Tanpa suara
+setting-web-screen-share-app = Linux: hanya suara aplikasi ini, bukan semua suara PC. Perlu pactl (PulseAudio atau PipeWire); aplikasinya harus ada di daftar, jadi putar dulu sesuatu di sana
+setting-web-screen-share-app-option-discord = Tidak dibatasi ke satu aplikasi

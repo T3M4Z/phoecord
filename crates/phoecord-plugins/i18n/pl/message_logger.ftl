@@ -21,6 +21,7 @@ setting-cache-size = Wiadomości zapamiętywane przed edycją lub usunięciem
 setting-write-log = Zapisuj messages.jsonl
 
 # Message menu
+menu-history = Historia edycji
 menu-remove-deleted = Usuń usuniętą wiadomość
 menu-clear-logs = Wyczyść dzienniki wiadomości
 menu-clear-one = Wyczyść historię tej wiadomości
@@ -40,3 +41,15 @@ note-deleted = Usunięto · { $time }
 note-edited = edytowano { $time }
 note-removed = Usunięto { $files } · { $time }
 note-empty = (pusta)
+
+# The "Edit History" window
+history-title = Historia edycji
+history-current = Obecna · { $time }
+history-time-unknown = czas nieznany
+history-copy-line = { $time } · Kopiuj
+history-newer = Nowsze
+history-older = Starsze
+history-copy-all = Kopiuj wszystko
+history-close = Zamknij
+history-copied = Skopiowano.
+history-no-window = Nie udało się otworzyć okna.

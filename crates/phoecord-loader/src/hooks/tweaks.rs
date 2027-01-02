@@ -7,6 +7,7 @@
 //! | SpotifyTweaks | `keepPlayingInVoice` | the function that pauses Spotify after 30 s of talking in voice returns at once |
 //! | SpotifyTweaks | `keepActivityWhenIdle` | the presence builder keeps the Spotify activity while you are idle |
 //! | MoreQuickReactions | `reactionCount` | the message hover bar's `take(3)` of your most used emojis takes 1 to 20 |
+//! | MoreAccounts | `maxAccounts` | the account switcher keeps 5 to 20 accounts: the saved list's split at five, the old app's import, the "Manage Accounts" notice's test and its text (every site of `locate::more_accounts`, written together) |
 //! | HideComposerButtons | `gift` | the chat bar's branch past the Nitro gift button always jumps |
 //! | AlwaysExpandRoles | (enabled) | the profile popout's role list draws every role, with no "View All Roles" button (two patches, written together) |
 //! | DisableCallIdle | `dmCall` | the solo DM call's 3-minute disconnect timer ends its future at once |
@@ -25,6 +26,8 @@
 //! | ColorSighted | (enabled) | the function that cuts a status mark at rest and the one that shapes its animation see every status as online (three patches on Windows, written together): idle, do not disturb, offline and streaming marks are drawn with the online shape and keep their colour |
 //! | PlatformIndicators | `colorMobileIndicator` | the avatar's phone mark is no longer for an online user only (one patch, Windows): the plugin passes an idle or busy phone on as online, and the mark keeps the status' colour |
 //! | AlwaysAnimate | (enabled) | the `animate_emoji` and `gif_auto_play` settings' getters answer true and the `animate_stickers` one "always animate" (four bytes at each entry), so emojis, GIFs and stickers animate whatever the account says; the account's settings and the settings page are left as they are; logged as `enabled (emoji)`, `enabled (GIFs)`, `enabled (stickers)` |
+//! | PermissionFreeWill | `lockout` | Discord's own channel permission editor never sees a change as one that takes a permission from you: the `not` of its lockout test becomes an `xor` of the register with itself, so "Pretty sure you don't want to do this" is not shown and the change is saved |
+//! | PermissionFreeWill | `onboarding` | the same editor's branch into the server onboarding check always skips it, so "Making this change will make your server incompatible with Community Onboarding" is not shown |
 //! | AlwaysAnimate | (enabled) | the profile banner's hover gate asks the media policy for the DM's user profile panel too (its `or` of the panel's "hover only" flag becomes a `test`, two bytes), so the panel's animated banner plays without the pointer on it, as in popouts and the full profile (#1010); logged as `enabled (DM profile panel banner)` |
 //!
 //! The rule is the AOB table's, "exactly one match or off": a switch whose locator missed is off,
@@ -36,7 +39,7 @@
 
 use phoecord_sigs::{
     index::Isa,
-    locate::reactions,
+    locate::{more_accounts, reactions},
     targets::{Patch, Tweaks},
 };
 use phoecord_transport::config::Config;
@@ -66,6 +69,10 @@ pub const ROUND_DOWN_ID: &str = "dont_round_my_timestamps";
 pub const FAKE_NITRO_ID: &str = "fake_nitro";
 /// MoreQuickReactions' table in `config.toml`.
 pub const REACTIONS_ID: &str = "more_quick_reactions";
+/// MoreAccounts' table in `config.toml`.
+pub const ACCOUNTS_ID: &str = "more_accounts";
+/// How many accounts MoreAccounts keeps when `maxAccounts` is not set.
+pub const ACCOUNTS_DEFAULT: u8 = 10;
 /// AlwaysAnimate's table in `config.toml` (P.46), the same plugin as the picture URL hook's
 /// [`super::cdn::ANIMATE_PLUGIN`].
 pub const ANIMATE_ID: &str = "always_animate";
@@ -79,6 +86,8 @@ pub const MESSAGE_BUTTONS_ID: &str = "show_all_message_buttons";
 pub const PLAYBACK_SPEED_ID: &str = "media_playback_speed";
 /// PlatformIndicators' table in `config.toml`.
 pub const PLATFORMS_ID: &str = "platform_indicators";
+/// PermissionFreeWill's table in `config.toml` (P.66).
+pub const PFW_ID: &str = "permission_free_will";
 /// How many quick reactions MoreQuickReactions shows when `reactionCount` is not set (Vencord's
 /// default).
 pub const REACTIONS_DEFAULT: u8 = 5;
@@ -144,13 +153,22 @@ pub enum Switch {
     VoiceSpeed,
     /// PlatformIndicators `colorMobileIndicator`: the phone on an avatar in every status.
     PhoneMark,
+    /// PermissionFreeWill `lockout`: Discord's channel permission editor saves a change that
+    /// takes a permission from you without its lockout warning.
+    PfwLockout,
+    /// PermissionFreeWill `onboarding`: the same editor saves a change to @everyone without its
+    /// server onboarding check.
+    PfwOnboarding,
     /// MoreQuickReactions `reactionCount`: how many quick reactions, 1 to [`REACTIONS_MOST`].
     QuickReactions(u8),
+    /// MoreAccounts `maxAccounts`: how many accounts the switcher keeps, 5 to
+    /// [`more_accounts::MOST`].
+    MoreAccounts(u8),
 }
 
 impl Switch {
     /// The plugins' boolean switches, in the order they are applied and logged.
-    pub const SWITCHES: [Switch; 24] = [
+    pub const SWITCHES: [Switch; 26] = [
         Switch::SpotifyAutoPause,
         Switch::SpotifyIdleActivity,
         Switch::StayAfterForward,
@@ -175,6 +193,8 @@ impl Switch {
         Switch::VideoSpeed,
         Switch::VoiceSpeed,
         Switch::PhoneMark,
+        Switch::PfwLockout,
+        Switch::PfwOnboarding,
     ];
 
     /// The plugin's table in `config.toml`.
@@ -182,6 +202,7 @@ impl Switch {
         match self {
             Switch::SpotifyAutoPause | Switch::SpotifyIdleActivity => SPOTIFY_ID,
             Switch::QuickReactions(_) => REACTIONS_ID,
+            Switch::MoreAccounts(_) => ACCOUNTS_ID,
             Switch::ComposerGift => COMPOSER_ID,
             Switch::StayAfterForward => FORWARD_ID,
             Switch::ExpandRoles => ROLES_ID,
@@ -193,6 +214,7 @@ impl Switch {
             Switch::MutedBadge => MUTED_BADGE_ID,
             Switch::MessageButtons => MESSAGE_BUTTONS_ID,
             Switch::PhoneMark => PLATFORMS_ID,
+            Switch::PfwLockout | Switch::PfwOnboarding => PFW_ID,
             Switch::RoundDown => ROUND_DOWN_ID,
             Switch::StreamQuality | Switch::StreamHd => FAKE_NITRO_ID,
             Switch::AnimateEmoji
@@ -210,8 +232,11 @@ impl Switch {
             Switch::SpotifyAutoPause => "keepPlayingInVoice",
             Switch::SpotifyIdleActivity => "keepActivityWhenIdle",
             Switch::QuickReactions(_) => "reactionCount",
+            Switch::MoreAccounts(_) => "maxAccounts",
             Switch::ComposerGift => "gift",
             Switch::PhoneMark => "colorMobileIndicator",
+            Switch::PfwLockout => "lockout",
+            Switch::PfwOnboarding => "onboarding",
             Switch::StayAfterForward
             | Switch::ExpandRoles
             | Switch::NoOnboardingDelay
@@ -250,6 +275,9 @@ impl Switch {
     /// build. A switch of several patches gets all of them or none: one miss is a miss of the
     /// switch.
     pub fn patches(self, tweaks: &Tweaks) -> Result<Vec<Patch>, String> {
+        if let Switch::MoreAccounts(most) = self {
+            return accounts_patches(tweaks, most);
+        }
         if self == Switch::RoundDown {
             return tweaks
                 .round_down
@@ -291,8 +319,12 @@ impl Switch {
         }
         if self == Switch::PhoneMark {
             // The client has two avatars; a build may have only the first.
-            let first = self.patch(tweaks)?;
-            return Ok(std::iter::once(first)
+            let first = tweaks
+                .phone_mark
+                .clone()
+                .map_err(|e| format!("locator missed: {e}"))?;
+            return Ok(first
+                .into_iter()
                 .chain(tweaks.phone_mark_view.as_ref().ok().copied())
                 .collect());
         }
@@ -321,13 +353,14 @@ impl Switch {
             | Switch::NoOnboardingDelay => {
                 return Err("a switch of two patches".into());
             }
-            Switch::RoundDown => {
+            Switch::RoundDown | Switch::MoreAccounts(_) => {
                 return Err("a switch of several patches".into());
             }
             Switch::SettingsFade => {
                 return Err("a switch of three patches".into());
             }
             Switch::StreamQuality
+            | Switch::PhoneMark
             | Switch::NoFriendCount
             | Switch::StatusShape
             | Switch::VideoSpeed
@@ -335,9 +368,10 @@ impl Switch {
                 return Err("a switch of many patches".into());
             }
             Switch::StreamHd => &tweaks.stream_hd,
+            Switch::PfwLockout => &tweaks.pfw_lockout,
+            Switch::PfwOnboarding => &tweaks.pfw_onboarding,
             Switch::MutedBadge => &tweaks.muted_badge,
             Switch::MessageButtons => &tweaks.message_buttons,
-            Switch::PhoneMark => &tweaks.phone_mark,
             Switch::AnimateEmoji => &tweaks.animate_emoji,
             Switch::AnimateGifs => &tweaks.animate_gifs,
             Switch::AnimateStickers => &tweaks.animate_stickers,
@@ -385,6 +419,45 @@ fn reactions_patch(site: usize, code: [u8; 4], count: u8) -> Patch {
     }
 }
 
+/// MoreAccounts' patches for `most` accounts: every located site or none. A miss leaves the client
+/// at its five, which is safe: the split and the window stay as they ship.
+fn accounts_patches(tweaks: &Tweaks, most: u8) -> Result<Vec<Patch>, String> {
+    let limits = tweaks
+        .more_accounts
+        .as_ref()
+        .map_err(|e| format!("locator missed: {e}"))?;
+    limits
+        .iter()
+        .map(|l| {
+            let patched = l
+                .with(most)
+                .ok_or_else(|| format!("{most} accounts do not fit at rva {:#x}", l.site))?;
+            Ok(Patch {
+                site: l.site,
+                len: l.len(),
+                shipped: l.shipped,
+                patched,
+            })
+        })
+        .collect()
+}
+
+/// MoreAccounts' count: `maxAccounts` rounded into 5..=[`more_accounts::MOST`], or the default.
+fn accounts_count(cfg: &Config) -> u8 {
+    let value = cfg
+        .plugins
+        .get(ACCOUNTS_ID)
+        .and_then(|t| t.get("maxAccounts"))
+        .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)));
+    match value {
+        Some(v) if v.is_finite() => v.round().clamp(
+            f64::from(more_accounts::SHIPPED),
+            f64::from(more_accounts::MOST),
+        ) as u8,
+        _ => ACCOUNTS_DEFAULT,
+    }
+}
+
 /// MoreQuickReactions' count: `reactionCount` rounded into 1..=[`REACTIONS_MOST`], or the default.
 fn reaction_count(cfg: &Config) -> u8 {
     let value = cfg
@@ -404,6 +477,12 @@ pub fn wanted(cfg: &Config) -> Vec<Switch> {
     let reactions = cfg
         .is_enabled(REACTIONS_ID)
         .then(|| Switch::QuickReactions(reaction_count(cfg)));
+    // The count only; five is what the client ships, so there is nothing to write.
+    let accounts = cfg
+        .is_enabled(ACCOUNTS_ID)
+        .then(|| accounts_count(cfg))
+        .filter(|&n| n > more_accounts::SHIPPED)
+        .map(Switch::MoreAccounts);
     Switch::SWITCHES
         .into_iter()
         .filter(|s| cfg.is_enabled(s.plugin()))
@@ -415,6 +494,7 @@ pub fn wanted(cfg: &Config) -> Vec<Switch> {
                 .unwrap_or(true)
         })
         .chain(reactions)
+        .chain(accounts)
         .collect()
 }
 
@@ -841,6 +921,21 @@ mod tests {
     }
 
     #[test]
+    fn the_gift_button_and_the_muted_badge_are_switches_of_their_own() {
+        let on = |text: &str| wanted(&config(text));
+        assert_eq!(
+            on("[plugins.hide_composer_buttons]\nenabled = true"),
+            vec![Switch::ComposerGift]
+        );
+        assert!(on("[plugins.hide_composer_buttons]\nenabled = true\ngift = false").is_empty());
+        assert_eq!(
+            on("[plugins.muted_servers_activity_badge]\nenabled = true"),
+            vec![Switch::MutedBadge]
+        );
+        assert!(on("[plugins.muted_servers_activity_badge]\nenabled = false").is_empty());
+    }
+
+    #[test]
     fn the_reaction_count_is_clamped_and_defaults_to_five() {
         let on = |extra: &str| {
             wanted(&config(&format!(
@@ -853,6 +948,70 @@ mod tests {
         assert_eq!(on("reactionCount = 0"), vec![Switch::QuickReactions(1)]);
         assert_eq!(on("reactionCount = 42"), vec![Switch::QuickReactions(20)]);
         assert!(wanted(&config("[plugins.more_quick_reactions]\nenabled = false")).is_empty());
+    }
+
+    #[test]
+    fn the_account_count_is_clamped_and_five_writes_nothing() {
+        let on = |extra: &str| {
+            wanted(&config(&format!(
+                "[plugins.more_accounts]\nenabled = true\n{extra}"
+            )))
+        };
+        assert_eq!(on(""), vec![Switch::MoreAccounts(ACCOUNTS_DEFAULT)]);
+        assert_eq!(on("maxAccounts = 8"), vec![Switch::MoreAccounts(8)]);
+        assert_eq!(on("maxAccounts = 6.4"), vec![Switch::MoreAccounts(6)]);
+        assert_eq!(on("maxAccounts = 99"), vec![Switch::MoreAccounts(20)]);
+        assert!(on("maxAccounts = 5").is_empty());
+        assert!(on("maxAccounts = 1").is_empty());
+        assert!(wanted(&config("[plugins.more_accounts]\nenabled = false")).is_empty());
+    }
+
+    #[test]
+    fn the_account_limits_are_written_all_or_none() {
+        use more_accounts::{Field, Limit, Meaning};
+        let mut t = Tweaks::missed("x");
+        assert!(Switch::MoreAccounts(8).patches(&t).is_err());
+        let limit = |site, field, meaning, bytes: &[u8]| {
+            let mut shipped = [0; 8];
+            shipped[..bytes.len()].copy_from_slice(bytes);
+            Limit {
+                site,
+                field,
+                meaning,
+                shipped,
+            }
+        };
+        t.more_accounts = Ok(vec![
+            limit(0x10, Field::Imm8, Meaning::Most, &[5]),
+            limit(0x20, Field::Imm8, Meaning::Minus, &[0xFB]),
+            limit(0x30, Field::Imm32, Meaning::Bytes(0x68), &[8, 2, 0, 0]),
+            limit(0x40, Field::Imm8, Meaning::Below, &[4]),
+            limit(
+                0x50,
+                Field::Imm64,
+                Meaning::Float,
+                &5f64.to_bits().to_le_bytes(),
+            ),
+        ]);
+        let p = Switch::MoreAccounts(8).patches(&t).unwrap();
+        assert_eq!(p.len(), 5);
+        assert_eq!(p[0].patched(), &[8]);
+        assert_eq!(p[1].patched(), &[0xF8]);
+        assert_eq!(p[2].patched(), &(8u32 * 0x68).to_le_bytes());
+        assert_eq!(p[3].patched(), &[7]);
+        assert_eq!(p[4].patched(), &8f64.to_bits().to_le_bytes());
+        assert!(p.iter().all(|p| check(p, p.shipped()) == Ok(true)));
+        // One site that cannot hold the count turns the whole switch off.
+        t.more_accounts = Ok(vec![
+            limit(0x10, Field::Imm8, Meaning::Most, &[5]),
+            limit(
+                0x60,
+                Field::Imm12,
+                Meaning::Bytes(0x400),
+                &0x9100_0000u32.to_le_bytes(),
+            ),
+        ]);
+        assert!(Switch::MoreAccounts(20).patches(&t).is_err());
     }
 
     #[test]
@@ -1257,11 +1416,15 @@ enabled = true"
         let mut t = Tweaks::missed("not found");
         assert!(Switch::PhoneMark.patches(&t).is_err());
         let first = patch(&[0x45, 0x84, 0xED, 0x44], &[0x38, 0xC0, 0x90, 0x44]);
-        t.phone_mark = Ok(first);
+        t.phone_mark = Ok(vec![first]);
         assert_eq!(Switch::PhoneMark.patches(&t), Ok(vec![first]));
         let view = patch(&[0x0F, 0x45, 0xC1, 0x88], &[0x0F, 0x1F, 0x00, 0x88]);
         t.phone_mark_view = Ok(view);
         assert_eq!(Switch::PhoneMark.patches(&t), Ok(vec![first, view]));
+        // Canary 2.0.102278 picks the kind in two avatar bodies.
+        let second = patch(&[0x45, 0x84, 0xF6, 0x0F], &[0x38, 0xC0, 0x90, 0x0F]);
+        t.phone_mark = Ok(vec![first, second]);
+        assert_eq!(Switch::PhoneMark.patches(&t), Ok(vec![first, second, view]));
     }
 
     #[test]

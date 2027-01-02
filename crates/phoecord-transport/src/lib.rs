@@ -38,6 +38,7 @@ pub mod net_rules;
 pub mod on_screen;
 pub mod parts;
 pub mod phoenix_store;
+pub mod sprites;
 pub mod streamer_mode;
 pub mod timers;
 
@@ -48,6 +49,7 @@ use phoecord_core::{
 };
 use phoecord_plugin_runtime::package::PackageSet;
 use phoecord_plugin_runtime::{Chain, Outcome};
+use phoecord_plugins::commands;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 /// Translate and what only it is told (its `ID`, `DELETED_MESSAGES`, `LOCAL_UPDATE` and
@@ -450,6 +452,15 @@ impl Engine {
             .lock()
             .unwrap()
             .record_request(method, route, body.as_ref());
+        if let Some(effects) = self.package_command(&cfg, session, method, route, body.as_ref()) {
+            return (
+                RequestOutcome::Reply {
+                    status: 204,
+                    body: None,
+                },
+                effects,
+            );
+        }
         let mut host = self.rest_host(&cfg, session, route, query);
         let outcome = self
             .chain
@@ -481,6 +492,104 @@ impl Engine {
         (outcome, effects)
     }
 
+    /// The package that owns the `/phoecord` command this request runs, and the call. `None`
+    /// for anything else, a built-in command, or with the command plugin off.
+    fn package_command_of(
+        &self,
+        method: &str,
+        route: &str,
+        body: Option<&Val>,
+    ) -> Option<(String, commands::Invocation)> {
+        if !commands::is_interaction(method, route) {
+            return None;
+        }
+        let call = commands::invocation(body?)?;
+        if commands::is_builtin_command(&call.sub) {
+            return None;
+        }
+        let owner = self
+            .package_manifests()
+            .into_iter()
+            .find(|m| m.commands.iter().any(|c| c.name == call.sub))?;
+        Some((owner.id, call))
+    }
+
+    /// The running packages' manifests, by id; none while `/phoecord` itself is off.
+    fn package_manifests(&self) -> Vec<phoecord_core::Manifest> {
+        let running = self.chain.enabled_ids();
+        if !running.iter().any(|id| id == "commands") {
+            return Vec::new();
+        }
+        let mut manifests = self.chain.manifests();
+        manifests.retain(|m| self.chain.is_dynamic(&m.id) && running.contains(&m.id));
+        manifests.sort_by(|a, b| a.id.cmp(&b.id));
+        manifests
+    }
+
+    /// Runs a package's command: the package hears `slash_command`, and what it answered with
+    /// `command_reply` is shown as PhoeCord's own answers are. Nothing reaches Discord.
+    fn package_command(
+        &self,
+        cfg: &Config,
+        session: Option<u64>,
+        method: &str,
+        route: &str,
+        body: Option<&Val>,
+    ) -> Option<Effects> {
+        let (plugin, call) = self.package_command_of(method, route, body)?;
+        let event = UiEvent::SlashCommand {
+            command: &call.sub,
+            options: &call.options,
+            channel_id: call.channel_id,
+            guild_id: call.guild_id,
+        };
+        let account = session.or_else(|| self.place_account(call.channel_id, call.guild_id));
+        let mut host = ProxyHost::new(&self.shared, cfg).acting_as(account);
+        let ran = self.chain.ui_to(&mut host, &plugin, event).is_some();
+        let text = match host.command_reply.take() {
+            Some(text) => text,
+            None if ran => String::new(),
+            None => {
+                let lang = self.shared.language(cfg);
+                let args = [("id", plugin.as_str()), ("name", call.sub.as_str())];
+                self.shared
+                    .strings
+                    .t("commands", &lang, "owned-no-reply", &args)
+            }
+        };
+        host.locals
+            .extend(commands::interaction_frames(body?, &text));
+        Some(self.finish(host))
+    }
+
+    /// Adds the running packages' commands to a command list answer; whether it did.
+    fn list_package_commands(&self, method: &str, route: &str, body: &mut Val) -> bool {
+        if !commands::is_command_list(method, route) {
+            return false;
+        }
+        let list: Vec<commands::Subcommands> = self
+            .package_manifests()
+            .into_iter()
+            .flat_map(|m| {
+                let text = |key: &str| self.plugin_text(&m.id, key);
+                m.commands
+                    .iter()
+                    .filter(|c| !commands::is_builtin_command(&c.name))
+                    .map(|c| commands::Subcommands {
+                        name: c.name.clone(),
+                        description: text(&c.description),
+                        options: c
+                            .options
+                            .iter()
+                            .map(|o| (o.name.clone(), text(&o.description), o.required))
+                            .collect(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        !list.is_empty() && commands::add_subcommands(body, &list)
+    }
+
     /// Whether a plugin will wait for the network inside [`Engine::on_request_as`] with this
     /// request, for a transport that may not wait where it gets one.
     pub fn request_waits(
@@ -491,6 +600,13 @@ impl Engine {
         query: Option<&str>,
         body: &mut Option<Val>,
     ) -> bool {
+        // A package's command may call out while it answers.
+        if self
+            .package_command_of(method, route, body.as_ref())
+            .is_some()
+        {
+            return true;
+        }
         let kind = EventKind::RestRequest { method, route };
         let event = Event::RestRequest {
             method,
@@ -626,7 +742,8 @@ impl Engine {
             .chain
             .rest_response(&mut host, method, route, status, body);
         let effects = self.finish(host);
-        (outcome == Outcome::Changed, effects)
+        let listed = status < 300 && self.list_package_commands(method, route, body);
+        (outcome == Outcome::Changed || listed, effects)
     }
 
     /// A payload a plugin made for the client is going out now: whether it still should. It waited
@@ -886,6 +1003,15 @@ impl Engine {
         let read_all = cfg.is_enabled("read_all_notifications_button");
         let dms =
             (cfg.is_enabled("pin_dms") || read_all) && full_ready::ask_private_channels(payload);
+        // PinDMs' "Muted" section needs every notification setting, not only what changed.
+        if (cfg.plugins.get("pin_dms"))
+            .and_then(|p| p.get("mutedCategory"))
+            .and_then(toml::Value::as_bool)
+            == Some(true)
+            && cfg.is_enabled("pin_dms")
+        {
+            full_ready::ask_full_guild_settings(payload);
+        }
         let reads = read_all && full_ready::ask_full_read_state(payload);
         if reads {
             tracing::info!("IDENTIFY: asked for every read state (ReadAllNotificationsButton)");
@@ -1039,6 +1165,8 @@ pub fn identify_account(payload: &Val) -> Option<u64> {
 mod click_account_tests;
 #[cfg(test)]
 mod event_account_tests;
+#[cfg(test)]
+mod package_command_tests;
 
 #[cfg(test)]
 mod tests {

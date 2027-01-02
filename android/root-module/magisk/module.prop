@@ -1,0 +1,6 @@
+id=phoecord
+name=PhoeCord
+version=@VERSION@
+versionCode=@CODE@
+author=Cheterin Group
+description=Loads PhoeCord into Discord (com.discord) without changing its APK. No other app is touched.

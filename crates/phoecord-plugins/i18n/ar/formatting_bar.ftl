@@ -1,0 +1,9 @@
+setting-formatting-bar-bold = عريض
+setting-formatting-bar-italic = مائل
+setting-formatting-bar-underline = تحته خط
+setting-formatting-bar-strikethrough = يتوسطه خط
+setting-formatting-bar-quote = اقتباس
+setting-formatting-bar-code = شيفرة
+setting-formatting-bar-code-block = كتلة شيفرة (يضيفه PhoeCord)
+setting-formatting-bar-spoiler = محتوى مخفي
+formatting-bar-code-block = كتلة شيفرة

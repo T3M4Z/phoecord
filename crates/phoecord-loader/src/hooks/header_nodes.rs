@@ -11,7 +11,7 @@
 //!
 //! So this is the way (the locators are `phoecord_sigs::locate::header`; third-party code, EUPL-1.2: see LICENSES/):
 //!
-//! - the name's colour: the name producer takes it as its fourth argument, an `Option<Hsla>` by
+//! - the name's colour: the name producer takes it as its fourth or third argument, an `Option<Hsla>` by
 //!   pointer ([`NameColor`]); a detour on the producer passes a pointer to IrcColors' colour
 //!   instead, for the message the row is rendering;
 //! - what goes after the name: each display mode's header adds the name to its line with one
@@ -39,6 +39,11 @@
 //! had no known author, so no colour. The author is now read off the row's message, and the model
 //! is only a fallback. A header built with no frame on its thread gets nothing, and is
 //! logged once; so are the first colour applied and the first message left without one.
+
+//!
+//! macOS (arm64, #1657) has the colour alone: the producers are hooked and no call is pointed
+//! elsewhere, so nothing goes after the name. A name made there also says that the message has a
+//! header ([`note_named`]), as the name calls do on Windows.
 
 use super::abi::Memory;
 use crate::ui::context_menu::plausible_snowflake;
@@ -675,14 +680,14 @@ pub unsafe fn append(fns: &NodeFns, mut row: *mut c_void, pieces: &[Piece]) -> *
     row
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))]
 pub use install::{Decorate, Found, prepare};
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))]
 mod install {
-    use super::{
-        ChildNodeFn, Decor, Message, NameColor, Named, NodeFns, append, name_color, take_pieces,
-    };
+    #[cfg(windows)]
+    use super::{ChildNodeFn, NodeFns, append, take_pieces};
+    use super::{Decor, Message, NameColor, Named, name_color};
     use crate::hook::{HookError, HookSet};
     use crate::hooks::guard::{Breaker, LogFn};
     use std::ffi::c_void;
@@ -696,24 +701,30 @@ mod install {
     #[derive(Clone, Debug)]
     pub struct Found {
         /// The `call rel32`s of `child_node` adding the name.
+        #[cfg(windows)]
         pub sites: Vec<usize>,
+        #[cfg(windows)]
         pub child_node: usize,
         /// `node_new`, `text_color`, `push_text`; `None`: no pieces, only the colour.
+        #[cfg(windows)]
         pub text: Option<[usize; 3]>,
         /// The name producers taking the colour.
         pub producers: Vec<usize>,
+        /// Which argument of theirs the colour is, from 0: 3, or 2 since Canary 2.0.102263.
+        pub color_arg: usize,
     }
 
     /// The most name calls and producers hooked.
     const SITES: usize = 3;
 
-    /// The producer up to its colour, then the rest of its registers and the stack words its
-    /// callers pass, all forwarded untouched: four registers and ten stack words on Windows x64.
-    type ProducerFn = unsafe extern "C" fn(
+    /// The producer's registers and the stack words its callers pass, all forwarded untouched but
+    /// the colour: four registers and ten stack words on Windows x64, eight and six on arm64 (its
+    /// callers pass three at most).
+    type ProducerFn = unsafe extern "C-unwind" fn(
         usize,
         usize,
         usize,
-        *const NameColor,
+        usize,
         usize,
         usize,
         usize,
@@ -727,7 +738,9 @@ mod install {
     ) -> *mut c_void;
 
     struct State {
+        #[cfg(windows)]
         child_node: ChildNodeFn,
+        #[cfg(windows)]
         fns: Option<NodeFns>,
         decorate: Decorate,
         log: LogFn,
@@ -736,9 +749,13 @@ mod install {
 
     static STATE: OnceLock<State> = OnceLock::new();
     static PRODUCERS: [AtomicUsize; SITES] = [const { AtomicUsize::new(0) }; SITES];
+    /// [`Found::color_arg`].
+    static COLOR_ARG: AtomicUsize = AtomicUsize::new(3);
     static LOGGED: AtomicU32 = AtomicU32::new(0);
+    #[cfg(windows)]
     const LOG_APPENDED: u32 = 1;
     const LOG_TINTED: u32 = 2;
+    #[cfg(windows)]
     const LOG_NO_ROW: u32 = 4;
     const LOG_PRODUCER_NO_FRAME: u32 = 8;
     const LOG_KEPT: u32 = 16;
@@ -755,21 +772,31 @@ mod install {
     /// # Safety
     /// Every address must be from `phoecord_sigs::table::views::header_nodes` on this image: the
     /// `call rel32`s of `child_node`, the client's node functions with the signatures above, and
-    /// the name producers whose fourth argument is the name's colour by pointer.
+    /// the name producers taking the name's colour by pointer as argument `color_arg`.
     pub unsafe fn prepare(
         set: &mut HookSet,
         found: &Found,
         decorate: Decorate,
         log: LogFn,
     ) -> Result<(usize, usize), HookError> {
-        if found.sites.len() > SITES || found.producers.len() > SITES {
+        #[cfg(windows)]
+        let sites = found.sites.len();
+        #[cfg(not(windows))]
+        let sites = 0;
+        if sites > SITES || found.producers.len() > SITES {
             return Err(HookError::Detour(format!(
-                "{} name calls, {} producers: more than the hook has detours for",
-                found.sites.len(),
+                "{sites} name calls, {} producers: more than the hook has detours for",
                 found.producers.len()
             )));
         }
+        #[cfg(not(windows))]
+        let state = State {
+            decorate,
+            log,
+            breaker: Breaker::new("header_nodes"),
+        };
         // SAFETY: the caller's contract for each address and signature.
+        #[cfg(windows)]
         let state = unsafe {
             State {
                 child_node: std::mem::transmute::<usize, ChildNodeFn>(found.child_node),
@@ -787,6 +814,13 @@ mod install {
         if STATE.set(state).is_err() {
             return Err(HookError::Detour("header nodes already prepared".into()));
         }
+        if !matches!(found.color_arg, 2 | 3) {
+            return Err(HookError::Detour(format!(
+                "the name's colour is argument {}, which the hook does not swap",
+                found.color_arg
+            )));
+        }
+        COLOR_ARG.store(found.color_arg, Ordering::Release);
         // The producers first: a call pointed elsewhere cannot be taken back here.
         let detours: [usize; SITES] = [
             producer_detour::<0> as *const () as usize,
@@ -801,7 +835,11 @@ mod install {
             original.store(hook.original() as usize, Ordering::Release);
             producers += 1;
         }
+        #[cfg(not(windows))]
+        let pointed = 0;
+        #[cfg(windows)]
         let mut pointed = 0;
+        #[cfg(windows)]
         if found.text.is_some() {
             for &site in &found.sites {
                 // SAFETY: a `call rel32` of the two-argument `child_node` (caller's contract);
@@ -824,6 +862,7 @@ mod install {
     }
 
     /// Adds the name to the header row, then the pieces of the message the row renders.
+    #[cfg(windows)]
     unsafe extern "C" fn name_detour(row: *mut c_void, name: *mut c_void) -> *mut c_void {
         let Some(state) = STATE.get() else {
             return row;
@@ -867,11 +906,11 @@ mod install {
     }
 
     #[allow(clippy::too_many_arguments)]
-    unsafe extern "C" fn producer_detour<const P: usize>(
+    unsafe extern "C-unwind" fn producer_detour<const P: usize>(
         a0: usize,
         a1: usize,
         a2: usize,
-        color: *const NameColor,
+        a3: usize,
         a4: usize,
         a5: usize,
         s0: usize,
@@ -888,14 +927,19 @@ mod install {
             unsafe { std::mem::transmute(PRODUCERS[P].load(Ordering::Acquire)) };
         let Some(state) = STATE.get() else {
             // SAFETY: the producer's own arguments, unchanged.
-            return unsafe { original(a0, a1, a2, color, a4, a5, s0, s1, s2, s3, s4, s5, s6, s7) };
+            return unsafe { original(a0, a1, a2, a3, a4, a5, s0, s1, s2, s3, s4, s5, s6, s7) };
         };
+        // No name call says so here ([`super::note_named`]).
+        #[cfg(target_os = "macos")]
+        super::note_named();
+        let third = COLOR_ARG.load(Ordering::Acquire) == 2;
+        let color = if third { a2 } else { a3 } as *const NameColor;
         // Lives until the producer returns: it reads the colour during the call.
         let mut slot = NameColor {
             tag: 0,
             hsla: [0.0; 4],
         };
-        // SAFETY: the producer reads the same tag byte first (`cmp byte [arg3], 0`): the
+        // SAFETY: the producer reads the same tag byte first (`cmp byte [color], 0`): the
         // client's `Option<Hsla>` for the name, live for the call.
         let client_colored = !color.is_null() && unsafe { color.cast::<u8>().read() } != 0;
         let (given, named) = state.breaker.guard(
@@ -945,7 +989,12 @@ mod install {
         }
         // SAFETY: the producer's own arguments, the colour swapped for one of the same layout
         // that outlives the call.
-        unsafe { original(a0, a1, a2, given, a4, a5, s0, s1, s2, s3, s4, s5, s6, s7) }
+        let (a2, a3) = if third {
+            (given as usize, a3)
+        } else {
+            (a2, given as usize)
+        };
+        unsafe { original(a0, a1, a2, a3, a4, a5, s0, s1, s2, s3, s4, s5, s6, s7) }
     }
 }
 
@@ -975,6 +1024,106 @@ mod tests {
         assert_eq!(p[1].color, Some(MUTED));
         assert!(p[1].pronouns);
         assert!(pieces([], Some("  ")).is_empty());
+    }
+
+    /// A name producer in its arm64 shape: eight registers, the colour in the fourth, and three
+    /// stack words; what it was given goes to [`GIVEN`].
+    #[cfg(target_os = "macos")]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    extern "C-unwind" fn producer(
+        a: usize,
+        b: usize,
+        c: usize,
+        color: *const NameColor,
+        e: usize,
+        f: usize,
+        g: usize,
+        h: usize,
+        i: usize,
+        j: usize,
+        k: usize,
+    ) -> *mut c_void {
+        // SAFETY: the colour the test or the hook points to.
+        let color = unsafe { *std::hint::black_box(color) };
+        *GIVEN.lock().unwrap() = Some((color, [a, b, c, e, f, g, h, i, j, k]));
+        0x77 as *mut c_void
+    }
+
+    #[cfg(target_os = "macos")]
+    static GIVEN: std::sync::Mutex<Option<(NameColor, [usize; 10])>> = std::sync::Mutex::new(None);
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_macos_name_gets_the_colour_of_its_message() {
+        type Producer = extern "C-unwind" fn(
+            usize,
+            usize,
+            usize,
+            *const NameColor,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+        ) -> *mut c_void;
+        const TINTED: u64 = 0x5511;
+        const PLAIN: u64 = 0x5512;
+        let found = Found {
+            producers: vec![producer as Producer as usize],
+            color_arg: 3,
+        };
+        let decorate: Decorate = Box::new(|message| Decor {
+            tint: (message.id == TINTED).then_some(0xFF_0000),
+            keep_client_color: true,
+            ..Decor::default()
+        });
+        let mut set = crate::hook::HookSet::new();
+        // SAFETY: the stand-in above has a producer's shape.
+        let hooked = set.install_new(|set| unsafe {
+            prepare(set, &found, decorate, std::sync::Arc::new(|_: &str| {}))
+        });
+        assert_eq!(hooked.unwrap(), (0, 1));
+        // Called through a pointer the optimizer does not follow, as the client's code would.
+        let producer = std::hint::black_box(producer as Producer);
+        let none = NameColor {
+            tag: 0,
+            hsla: [0.0; 4],
+        };
+        let role = NameColor::rgb(0x00_00FF);
+        let given = |color: &NameColor| {
+            assert_eq!(
+                producer(1, 2, 3, color, 4, 5, 6, 7, 8, 9, 10) as usize,
+                0x77
+            );
+            let (color, rest) = GIVEN.lock().unwrap().take().unwrap();
+            assert_eq!(rest, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+            color
+        };
+        let of = |id| Message {
+            id,
+            ..Message::default()
+        };
+        assert_eq!(
+            building(of(TINTED), || given(&none)),
+            NameColor::rgb(0xFF_0000)
+        );
+        assert_eq!(
+            building(of(TINTED), || given(&role)),
+            role,
+            "a role's is kept"
+        );
+        assert_eq!(building(of(PLAIN), || given(&none)), none);
+        assert_eq!(given(&none), none, "no message is known");
+        assert_eq!(
+            header_of(TINTED),
+            Some(true),
+            "a name says there is a header"
+        );
+        building(of(PLAIN), || ());
+        assert_eq!(header_of(PLAIN), Some(false));
     }
 
     #[test]

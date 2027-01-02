@@ -15,7 +15,10 @@
 //! * turning the option off, and `uninstall`, put every removed value and setting back exactly
 //!   (Discord's `StartupApproved` state too) and drop PhoeCord's own state;
 //! * `phoecord run` and `phoecord launch` call [`enforce`], which takes a value that came back away
-//!   again.
+//!   again;
+//! * Discord's "Start minimized" lives in its own Run value (`--start-minimized`): when the value
+//!   PhoeCord's entry replaces has it, PhoeCord's command gets [`MINIMIZED`] too, and follows when
+//!   Discord writes its value again with the setting changed ([`follow_minimized`]).
 //!
 //! The decisions (which values go, what command is written, what is put back) are plain functions;
 //! the registry goes through [`System`], so tests use the fake one.
@@ -52,6 +55,12 @@ const SETTINGS_KEY: &str = "OPEN_ON_STARTUP";
 /// turn it on again.
 pub const OPT_OUT_FILE: &str = "no-discord-autostart";
 
+/// The switch of Discord's own Run value that starts it without its window.
+pub const START_MINIMIZED: &str = "--start-minimized";
+/// What PhoeCord's command adds then: `phoecord launch --minimized` passes [`START_MINIMIZED`] on
+/// to Discord Phoenix.
+pub const MINIMIZED: &str = "--minimized";
+
 /// What was done.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -76,6 +85,75 @@ pub fn command(env: &Env, t: &Target) -> String {
         env.proxy_exe.display(),
         shortcut::target_arguments(t)
     )
+}
+
+/// `command` with [`MINIMIZED`] at its end, or without it.
+#[must_use]
+pub fn with_minimized(command: &str, on: bool) -> String {
+    let base = command
+        .strip_suffix(MINIMIZED)
+        .map_or(command, str::trim_end);
+    if on {
+        format!("{base} {MINIMIZED}")
+    } else {
+        base.to_string()
+    }
+}
+
+/// Whether Discord's own Run value starts it minimized.
+#[must_use]
+pub fn starts_minimized(value: &str) -> bool {
+    value
+        .split(|c: char| c.is_whitespace() || c == '"')
+        .any(|w| w == START_MINIMIZED)
+}
+
+/// The channel a PhoeCord command starts (`... launch --channel <c> ...`).
+fn channel_of(command: &str) -> Option<Channel> {
+    let mut words = command.split_whitespace();
+    words.find(|w| *w == "--channel")?;
+    crate::launch::parse_channel(words.next()?)
+}
+
+/// What PhoeCord's command should be after Discord's own value for its channel was taken away:
+/// with [`MINIMIZED`] when the newest such value had [`START_MINIMIZED`]. `None`: nothing to
+/// change (no such value logged, or the command already says the same).
+#[must_use]
+pub fn minimized_command(entries: &[Entry]) -> Option<String> {
+    let current = entries.iter().rev().find_map(|e| match &e.step {
+        Step::DiscordRunKey { value, .. } => Some(value.clone()),
+        _ => None,
+    })?;
+    let own = own_value_of(channel_of(&current)?);
+    let minimized = entries.iter().rev().find_map(|e| match &e.step {
+        Step::DiscordRunKeyRemoved { name, value, .. } if name.eq_ignore_ascii_case(own) => {
+            Some(starts_minimized(value))
+        }
+        _ => None,
+    })?;
+    let want = with_minimized(&current, minimized);
+    (want != current).then_some(want)
+}
+
+/// Brings PhoeCord's Run value in line with Discord's "Start minimized" ([`minimized_command`]):
+/// the value is written and its log line changed. `true` when it changed.
+pub fn follow_minimized(sys: &dyn System, log: &InstallLog) -> Result<bool> {
+    let entries = log.read()?;
+    let Some(want) = minimized_command(&entries) else {
+        return Ok(false);
+    };
+    sys.run_key_set(VALUE_NAME, &want)?;
+    let rest: Vec<Entry> = entries
+        .into_iter()
+        .map(|mut e| {
+            if let Step::DiscordRunKey { value, .. } = &mut e.step {
+                value.clone_from(&want);
+            }
+            e
+        })
+        .collect();
+    log.rewrite(&rest)?;
+    Ok(true)
 }
 
 /// Is this Run value one of Discord's own? Its name is one of [`DISCORD_VALUES`] (the registry
@@ -329,6 +407,7 @@ fn enable_with(
     }
     log.record(step)?;
     let taken = suppress_states(env, sys, log)?;
+    follow_minimized(sys, log)?;
     if keep_disabled {
         let states: Vec<_> = taken.iter().map(|(n, b)| (n.clone(), b.clone())).collect();
         if let Some(bytes) = state_to_keep(t.channel, &states) {
@@ -387,11 +466,7 @@ fn suppress_states(
     };
     for (name, value) in list {
         let state = approved_of(&approved, &name);
-        log.record(Step::DiscordRunKeyRemoved {
-            name: name.clone(),
-            value,
-            approved: state.as_deref().map(hex_of),
-        })?;
+        record_removed(log, &name, value, state.as_deref().map(hex_of))?;
         sys.run_key_delete(&name)?;
         if state.is_some() {
             // The orphan would only mislead; undoing writes it back from the log.
@@ -406,6 +481,43 @@ fn suppress_states(
         }
     }
     Ok(removed)
+}
+
+/// Logs a Discord Run value about to be removed. Discord writes its value again when one of its
+/// own start-up settings changes: then the line of the earlier one is changed instead of a second
+/// one added, so undoing puts back Discord's newest value (and the Task Manager state logged
+/// first, when the new value has none).
+fn record_removed(
+    log: &InstallLog,
+    name: &str,
+    value: String,
+    approved: Option<String>,
+) -> Result<()> {
+    let mut entries = log.read()?;
+    let earlier = entries.iter_mut().find_map(|e| match &mut e.step {
+        Step::DiscordRunKeyRemoved {
+            name: n,
+            value: v,
+            approved: a,
+        } if n.eq_ignore_ascii_case(name) => Some((v, a)),
+        _ => None,
+    });
+    match earlier {
+        Some((v, a)) => {
+            *v = value;
+            if approved.is_some() {
+                *a = approved;
+            }
+            log.rewrite(&entries)
+        }
+        None => log
+            .record(Step::DiscordRunKeyRemoved {
+                name: name.to_string(),
+                value,
+                approved,
+            })
+            .map(|_| ()),
+    }
 }
 
 fn switch_off_setting(log: &InstallLog, path: &Path) -> Result<()> {
@@ -450,7 +562,11 @@ pub fn enforce(env: &Env, sys: &dyn System) -> Result<Vec<String>> {
         return Ok(Vec::new());
     }
     let log = InstallLog::in_dir(&env.data_dir);
-    suppress(env, sys, &log)
+    let removed = suppress(env, sys, &log)?;
+    if !removed.is_empty() && follow_minimized(sys, &log)? {
+        tracing::info!("PhoeCord's start-up entry follows Discord's \"Start minimized\" again");
+    }
+    Ok(removed)
 }
 
 /// Turn the option off: delete PhoeCord's Run value, put back every Discord value and setting
@@ -672,6 +788,65 @@ mod tests {
         let (_t, e, sys, _log) = setup();
         assert!(enforce(&e, &sys).unwrap().is_empty());
         assert!(!sys.calls().iter().any(|c| c.starts_with("run_key_delete")));
+    }
+
+    #[test]
+    fn discords_start_minimized_is_carried_over_and_followed() {
+        const MIN: &str = r#""C:\Users\u\AppData\Local\Discord\Update.exe" --processStart Discord.exe --process-start-args "--start-inactive --start-minimized""#;
+        const SHOWN: &str = r#""C:\Users\u\AppData\Local\Discord\Update.exe" --processStart Discord.exe --process-start-args "--start-inactive""#;
+        let (_t, e, sys, log) = setup();
+        *sys.run_values.borrow_mut() = reg(&[("Discord", MIN), ("Steam", "steam.exe")]);
+        let phoenix = Target {
+            channel: Channel::Phoenix,
+            root: None,
+        };
+        enable(&e, &sys, &log, &phoenix).unwrap();
+        let ours = || {
+            sys.run_values
+                .borrow()
+                .iter()
+                .find(|(n, _)| n == VALUE_NAME)
+                .map(|(_, v)| v.clone())
+                .unwrap()
+        };
+        let exe = e.proxy_exe.display().to_string();
+        assert_eq!(
+            ours(),
+            format!("\"{exe}\" launch --channel phoenix --minimized")
+        );
+        assert_eq!(current_command(&e), Some(ours()));
+        // The user turned "Start minimized" off in Discord: Discord writes its value again.
+        sys.run_values
+            .borrow_mut()
+            .push(("Discord".into(), SHOWN.into()));
+        assert_eq!(enforce(&e, &sys).unwrap(), ["Discord"]);
+        assert_eq!(ours(), format!("\"{exe}\" launch --channel phoenix"));
+        // One line per Discord value, its newest: that is what goes back.
+        assert_eq!(
+            restore_list(&log.read().unwrap()),
+            [("Discord".to_string(), SHOWN.to_string())]
+        );
+        disable(&e, &sys, &log).unwrap();
+        let mut now = sys.run_values.borrow().clone();
+        now.sort();
+        assert_eq!(now, reg(&[("Discord", SHOWN), ("Steam", "steam.exe")]));
+    }
+
+    #[test]
+    fn the_minimized_switch_is_added_and_taken_off_once() {
+        assert_eq!(with_minimized("x launch", true), "x launch --minimized");
+        assert_eq!(
+            with_minimized("x launch --minimized", true),
+            "x launch --minimized"
+        );
+        assert_eq!(with_minimized("x launch --minimized", false), "x launch");
+        assert!(starts_minimized(
+            r#"a --process-start-args "--start-minimized""#
+        ));
+        assert!(!starts_minimized(
+            r#"a --process-start-args "--start-inactive""#
+        ));
+        assert!(!starts_minimized("a --start-minimized-later"));
     }
 
     #[test]

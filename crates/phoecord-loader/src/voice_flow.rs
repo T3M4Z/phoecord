@@ -322,18 +322,34 @@ impl Files {
     }
 }
 
-/// Starts it when `[bypass]` is on; `in_process`: a launch without the proxy, whose ladder picks
-/// the recipe. Off, nothing is hooked and no thread runs.
+/// Starts it when `[bypass]` or VoicePing is on; `in_process`: a launch without the proxy, whose
+/// ladder picks the recipe. Off, nothing is hooked and no thread runs.
 pub fn start(log: &crate::log::Logger, in_process: bool) {
-    let files = &mut Files::new(&Paths::resolve());
-    if !files.read().on {
+    let paths = Paths::resolve();
+    let bypass = Files::new(&paths).read().on;
+    let ping = Config::load(&paths.config).is_ok_and(|c| crate::voice_ping::wanted(&c).is_some());
+    if !bypass && !ping {
         return;
     }
     #[cfg(all(windows, target_arch = "x86_64"))]
-    if in_process {
-        log.log("voice flow: off (this launch has no proxy to pick a recipe)");
-    } else {
-        crate::hooks::voice_flow::watch(log);
+    {
+        if bypass && in_process {
+            log.log("voice flow: no fakes (this launch has no proxy to pick a recipe)");
+        }
+        if ping {
+            crate::hooks::voice_flow::note_pings();
+            if Config::load(&paths.config)
+                .ok()
+                .and_then(|c| crate::voice_ping::wanted(&c))
+                .is_some_and(|o| o.others)
+            {
+                crate::hooks::voice_flow::note_voices();
+            }
+        }
+        let fakes = bypass && !in_process;
+        if fakes || ping {
+            crate::hooks::voice_flow::watch(log, fakes);
+        }
     }
     #[cfg(not(all(windows, target_arch = "x86_64")))]
     {

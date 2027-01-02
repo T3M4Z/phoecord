@@ -117,6 +117,47 @@ h1, h2, h3 { font-family: var(--font); font-weight: 600; letter-spacing: -.02em;
 .page-head h1:is(:lang(ru), :lang(tr)) { font-size: clamp(36px, 5.4vw, 76px); }
 .page-head p { max-width: 40em; margin: 14px 0 0; color: var(--muted); font-size: 19px; }
 
+/* ---------- Banners: the gallery, the pictures are the design ---------- */
+.gal-head { padding: 48px 0 24px; }
+.gal-head p { max-width: 48em; }
+.gal-head strong { color: var(--text); font-weight: 600; }
+.gal-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+.gal-bar .btn { order: 1; }
+.gal-switch { display: inline-flex; gap: 4px; margin: 0; padding: 4px; border: 1px solid var(--line); border-radius: var(--r-tile); background: var(--surface); }
+.gal-switch label { position: relative; cursor: pointer; }
+.gal-switch input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.gal-switch span { position: relative; display: block; padding: 8px 16px; border-radius: 10px; color: var(--muted); font-size: 16px; font-weight: 600; pointer-events: none; }
+.gal-switch label:hover span { color: var(--text); }
+.gal-switch input:checked + span { background: var(--raised-hover); color: var(--text); }
+.gal-switch input:focus-visible + span { outline: 2px solid var(--flame-3); outline-offset: 2px; }
+.gal-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.gal-grid[data-kind="profile"] { grid-template-columns: repeat(auto-fill, minmax(224px, 1fr)); }
+.gal-grid[data-kind="profile"], .gal:has(input[value="profile"]:checked) .gal-grid[data-kind="banner"] { display: none; }
+.gal:has(input[value="profile"]:checked) .gal-grid[data-kind="profile"] { display: grid; }
+.shot { position: relative; display: block; overflow: hidden; border: 1px solid var(--rim); border-radius: var(--r-tile); background: var(--surface); }
+.shot img { width: 100%; height: auto; aspect-ratio: 17 / 6; object-fit: cover; color: var(--muted); font-size: 15px; transition: transform .2s var(--ease-out); }
+.gal-grid[data-kind="profile"] img { aspect-ratio: 3 / 5; }
+.shot-no { position: absolute; left: 8px; bottom: 8px; padding: 4px 12px; border-radius: 999px; background: var(--glass-strong); color: var(--text); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) { a.shot[href]:hover img { transform: scale(1.04); } }
+a.shot[href]:hover { border-color: var(--muted); }
+.gal-empty { max-width: 40em; margin: 0; padding: 32px 0; border-block: 1px solid var(--line); color: var(--text); }
+.gal .about-more { margin-top: 48px; }
+/* The newest banner leads: two columns and two rows, once there are pictures to stand beside it. */
+@media (min-width: 1024px) {
+  .gal-grid[data-kind="banner"] > :first-child:nth-last-child(n + 3) { grid-column: span 2; grid-row: span 2; position: relative; }
+  .gal-grid[data-kind="banner"] > :first-child:nth-last-child(n + 3) .shot { position: absolute; inset: 0; }
+  .gal-grid[data-kind="banner"] > :first-child:nth-last-child(n + 3) img { height: 100%; aspect-ratio: auto; }
+}
+@media (max-width: 1023px) { .gal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 639px) {
+  .gal-head { padding: 32px 0 24px; }
+  .gal-bar { flex-direction: column; align-items: stretch; }
+  .gal-bar .btn { order: 0; }
+  .gal-switch label { flex: auto; text-align: center; }
+  .gal-grid[data-kind="banner"] { grid-template-columns: minmax(0, 1fr); }
+  .gal-grid[data-kind="profile"] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+}
+
 /* ---------- The phoenix: a canvas behind the page ---------- */
 .phoenix { --still: url("/phoenix.webp"); position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; opacity: 0; pointer-events: none; background: center / cover no-repeat; }
 .phoenix.on, .phoenix.off { opacity: 1; }

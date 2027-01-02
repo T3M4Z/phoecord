@@ -8,14 +8,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, anyhow, bail};
 use jni_sys::{JNIEnv, jobject, jvalue};
-use phoecord_android_bridge::{Names, view_names};
+use phoecord_android_bridge::{Names, needs, view_names};
 
 use crate::calls::Calls;
 use crate::env::{self, checked, clear_exception, jni};
 use crate::jvm::{self, Attached};
 use crate::starts::{self, Exit};
-use crate::{engine, hooks, log, notices, watch};
+use crate::{bluetooth, engine, hooks, log, notices, watch};
 
+/// How long Discord's library may take to be loaded, and for how long it is looked for often.
+const HOST_WAIT: Duration = Duration::from_secs(120);
+const HOST_QUICK: Duration = Duration::from_secs(15);
 /// How long the app may take to make its `Application` object.
 const APPLICATION_WAIT: Duration = Duration::from_secs(30);
 
@@ -28,6 +31,11 @@ static INIT: extern "C" fn() = on_load;
 extern "C" fn on_load() {
     // A constructor must never unwind into the dynamic linker.
     let _ = catch_unwind(|| {
+        if !first_here() {
+            // A patched Discord with the root module on the same phone, say.
+            log::line("already in this process, this copy does nothing");
+            return;
+        }
         log::line(&format!("alive, pid {}", std::process::id()));
         // The linker's lock is held here, so nothing else is done on this thread: our own waits
         // in its first `dlopen` until the library has finished loading.
@@ -44,6 +52,23 @@ extern "C" fn on_load() {
     });
 }
 
+/// Whether no other copy of this library has started in this process. The mark is an environment
+/// variable with the process's number; constructors run one at a time, under the linker's lock.
+fn first_here() -> bool {
+    const MARK: &std::ffi::CStr = c"PHOECORD_LOADED";
+    let pid = std::process::id().to_string();
+    // SAFETY: the name is NUL-terminated, and what `getenv` gives is read at once.
+    let seen = unsafe {
+        let set = libc::getenv(MARK.as_ptr());
+        !set.is_null() && std::ffi::CStr::from_ptr(set).to_bytes() == pid.as_bytes()
+    };
+    if !seen && let Ok(value) = std::ffi::CString::new(pid) {
+        // SAFETY: both strings are NUL-terminated.
+        unsafe { libc::setenv(MARK.as_ptr(), value.as_ptr(), 1) };
+    }
+    !seen
+}
+
 fn run() {
     if let Err(e) = start() {
         log::line(&format!("start failed: {e:#}; Discord runs without us"));
@@ -51,6 +76,9 @@ fn run() {
 }
 
 fn start() -> anyhow::Result<()> {
+    // The patched APK loads us as Discord's own library comes in; the root module earlier, while
+    // the process has only just started. Nothing of Java's is touched before the library is there.
+    wait_for_host()?;
     let vm = jvm::vm().context("Java VM")?;
     // SAFETY: `vm` is the process's VM, and this thread was made by `on_load` a moment ago.
     let attached = unsafe { Attached::new(vm) }.context("Java VM")?;
@@ -62,6 +90,9 @@ fn start() -> anyhow::Result<()> {
     log::line("start: application");
 
     let names = Names::from_apk(&app.base_apk).context("table of names")?;
+    if !names.has_send_text() {
+        log::line("the gateway's sendText is not in the table: plugins' frames are dropped");
+    }
     log::line("start: table of names");
 
     // SAFETY: `env` is this thread's, with no exception pending, and `app.object` live on it.
@@ -112,6 +143,9 @@ fn start() -> anyhow::Result<()> {
     if let Err(e) = start_notices() {
         log::line(&format!("notices of plugins are not shown: {e:#}"));
     }
+    if let Err(e) = start_bluetooth(calls) {
+        log::line(&format!("bluetooth: not watched: {e:#}"));
+    }
     // SAFETY: as above. The thread stays attached: `attached` lives as long as the loop does.
     unsafe { calls.run_timers(env) }
 }
@@ -159,6 +193,29 @@ fn start_notices() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Starts the thread of KeepBluetoothQuality, which looks at the audio mode while it is on.
+fn start_bluetooth(calls: &'static Calls) -> anyhow::Result<()> {
+    let started = std::thread::Builder::new().name("phoecord-audio".into());
+    started.spawn(|| {
+        let run = || -> anyhow::Result<()> {
+            // SAFETY: this is the process's VM, and the thread is new.
+            let attached = unsafe { Attached::new(jvm::vm()?) }?;
+            // SAFETY: `env` is this thread's, with no exception pending. It stays attached, and
+            // the reference to the application live, for as long as the loop runs.
+            unsafe {
+                let app = application(attached.env)?;
+                bluetooth::run(attached.env, app, calls)
+            }
+        };
+        match catch_unwind(AssertUnwindSafe(run)) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => log::line(&format!("bluetooth: not watched: {e:#}")),
+            Err(_) => log::line("bluetooth: not watched: panic"),
+        }
+    })?;
+    Ok(())
+}
+
 /// Lets PhoeCord into Discord's settings (5.4.1), and with `record` starts the recorder of
 /// 5.4.3, which sees the same drawing.
 ///
@@ -191,6 +248,22 @@ struct App {
     loader: jobject,
     files: PathBuf,
     base_apk: PathBuf,
+}
+
+/// Waits until Discord's new client is loaded. It never is while the old one runs.
+fn wait_for_host() -> anyhow::Result<()> {
+    let asked = Instant::now();
+    loop {
+        match jvm::library_symbol(needs::HOST_LIBRARY, needs::DISPATCH_EXPORT) {
+            Ok(_) => return Ok(()),
+            Err(e) if asked.elapsed() > HOST_WAIT => {
+                return Err(e).context("Discord's new client did not start");
+            }
+            // Quickly at first, where the patched APK and a normal start are.
+            Err(_) if asked.elapsed() < HOST_QUICK => std::thread::sleep(Duration::from_millis(10)),
+            Err(_) => std::thread::sleep(Duration::from_millis(250)),
+        }
+    }
 }
 
 /// The running `Application`, once there is one, as a local reference.

@@ -324,7 +324,7 @@ unsafe fn enter(call: &Call) -> Leave {
                 // children without changing them.
                 let children = unsafe { children(parent.div as *mut u8) }?;
                 let index = holding(children, div)?;
-                Some(place(index, children.len(), parent.added))
+                Some(place(index, children.len(), parent.added, parent.before_at))
             });
             if child == Some(None) {
                 leave.adding = ADDING.try_with(|cell| cell.set(cell.get() + 1)).is_ok();
@@ -424,13 +424,13 @@ pub(crate) unsafe fn place_in(parent: usize, div: usize) -> Option<crate::elemen
                     .iter()
                     .rev()
                     .find(|frame| frame.div == parent)
-                    .map(|frame| frame.added)
+                    .map(|frame| (frame.added, frame.before_at))
             })
         })
         .ok()
         .flatten()
         .unwrap_or_default();
-    let (nth, of) = place(index, children.len(), added)?;
+    let (nth, of) = place(index, children.len(), added.0, added.1)?;
     Some(crate::element_ids::Place { nth, of })
 }
 
@@ -471,11 +471,22 @@ pub(crate) unsafe fn base_style(div: usize) -> Option<crate::element_ids::StyleS
 
 /// Child `index`'s place among the `count` of a container, `added` a `::before` first and an
 /// `::after` last: none for those, which CSS does not count.
-fn place(index: usize, count: usize, [before, after]: [bool; 2]) -> Option<(u32, u32)> {
-    let ours = (before && index == 0) || (after && index + 1 == count);
+fn place(
+    index: usize,
+    count: usize,
+    [before, after]: [bool; 2],
+    before_at: u32,
+) -> Option<(u32, u32)> {
+    let at = before_at as usize;
+    let ours = (before && index == at) || (after && index + 1 == count);
     let total = count.saturating_sub(usize::from(before) + usize::from(after));
     let number = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-    (!ours).then(|| (number(index + 1 - usize::from(before)), number(total)))
+    (!ours).then(|| {
+        (
+            number(index + 1 - usize::from(before && index > at)),
+            number(total),
+        )
+    })
 }
 
 /// The children `SmallVec<[AnyElement; 2]>` of the `Div` at `div`: the elements inline or a heap
@@ -526,6 +537,12 @@ fn holding(children: &[[usize; ANY_ELEMENT_WORDS]], div: *const u8) -> Option<us
         .map(|(index, _)| index)
 }
 
+/// Whether `child`, an element among a `Div`'s children, is a `Div` element as the client's
+/// builders make one (known once [`div_shape`] was learnt; `false` before).
+pub(crate) fn is_div_element(child: &[usize; ANY_ELEMENT_WORDS]) -> bool {
+    div_shape().is_some_and(|(vtable, _)| child[2] == vtable)
+}
+
 /// A `Div` element's vtable and where in its data the `Div` lies, learnt once on the UI thread
 /// during a layout from a `div` the client's builders make.
 fn div_shape() -> Option<(usize, usize)> {
@@ -573,7 +590,9 @@ unsafe fn style(found: &'static Found, window: usize, div: *mut u8, depth: usize
     // SAFETY: the `Div`'s base style, as `interactivity` has it.
     let base = LazyCell::new(|| unsafe { Boxed::open(base, found) });
     let mut hover = None;
+    let mut blurs = false;
     let styled = container(stack, depth, has_id, |rule| {
+        blurs |= rule.block == Block::Set && rule.props.iter().any(super::blur::blurs);
         let boxed = match rule.block {
             Block::Set => base.as_ref(),
             Block::Hover if has_id => {
@@ -592,12 +611,45 @@ unsafe fn style(found: &'static Found, window: usize, div: *mut u8, depth: usize
     let Some((sheet, since)) = styled else {
         return;
     };
-    let Some(builders) = builders() else {
+    if blurs && let Some(base) = base.as_ref() {
+        backdrop_background(&base.style);
+    }
+    // SAFETY: the client's builders, on its UI thread during this layout.
+    let [before, after] = match builders() {
+        Some(builders) => [Target::Before, Target::After].map(|ending| unsafe {
+            added(builders, &sheet, stack, since, ending, &found.rules.style)
+        }),
+        None => [None, None],
+    };
+    // PhoeCord's own, no rule's: the picture of the full profile's card, which goes in only where
+    // a theme added no `::before`, and the clear backgrounds of the containers over it.
+    // SAFETY: the caller's `Div`, whose style and children are not read yet.
+    let own = unsafe {
+        crate::hooks::full_profile_card::container(div as usize, depth, stack, before.is_none())
+    };
+    let mut before_at = 0;
+    let before = match own {
+        crate::hooks::full_profile_card::Asked::At(element, at) => {
+            before_at = at;
+            Some(element)
+        }
+        crate::hooks::full_profile_card::Asked::Clear => {
+            if let Some(base) = base.as_ref() {
+                let clear = Prop::BackgroundTint(crate::theme::Hsla {
+                    h: 0.0,
+                    s: 0.0,
+                    l: 1.0,
+                    a: 0.0,
+                });
+                write(&base.style, base.under, [&clear]);
+            }
+            before
+        }
+        crate::hooks::full_profile_card::Asked::Nothing => before,
+    };
+    let Some(builders) = builders().or_else(crate::hooks::full_profile_card::builders) else {
         return;
     };
-    // SAFETY: the client's builders, on its UI thread during this layout.
-    let [before, after] = [Target::Before, Target::After]
-        .map(|ending| unsafe { added(builders, &sheet, stack, since, ending, &found.rules.style) });
     let present = [before.is_some(), after.is_some()];
     if present == [false; 2] {
         return;
@@ -618,7 +670,8 @@ unsafe fn style(found: &'static Found, window: usize, div: *mut u8, depth: usize
             && let Some(children) = children(div)
             && existing < children.len()
         {
-            children[..=existing].rotate_right(1);
+            before_at = before_at.min(existing);
+            children[before_at..=existing].rotate_right(1);
         }
     }
     let _ = FRAMES.try_with(|frames| {
@@ -626,6 +679,7 @@ unsafe fn style(found: &'static Found, window: usize, div: *mut u8, depth: usize
             && let Some(frame) = frames.get_mut(depth)
         {
             frame.added = present;
+            frame.before_at = u32::try_from(before_at).unwrap_or(0);
         }
     });
 }
@@ -777,7 +831,7 @@ impl Style {
     }
 
     /// What `field` holds.
-    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))] // only the server row reads
+    #[cfg_attr(not(native_hooks), allow(dead_code))] // only the server list's hooks read
     pub(crate) fn read<T: Copy>(&self, field: usize) -> Option<T> {
         (field + size_of::<T>() <= self.at.bytes)
             // SAFETY: `ptr` is a live `StyleRefinement` of `at.bytes` bytes, and the read is
@@ -1009,6 +1063,23 @@ fn write_box(
         _ => return false,
     }
     true
+}
+
+/// The alpha a box with a backdrop blur and no background of its own is painted with: GPUI paints
+/// no quad for a transparent box, and the blur is pushed around its quad.
+pub(super) const BACKDROP_ALPHA: f32 = 1.0 / 255.0;
+
+/// Gives a box a backdrop blur matched whose background is none or fully transparent the least
+/// alpha, so that it is painted.
+fn backdrop_background(style: &Style) {
+    match style.solid() {
+        Some(mut hsla) if hsla[3] <= 0.0 => {
+            hsla[3] = BACKDROP_ALPHA;
+            style.solid_background(hsla);
+        }
+        None => style.solid_background([0.0, 0.0, 0.0, BACKDROP_ALPHA]),
+        Some(_) => {}
+    }
 }
 
 /// Writes `props` into a `StyleRefinement`, a tint over `under`.
@@ -1293,6 +1364,23 @@ pub(crate) mod tests {
         assert_eq!(sheet.dark.rules[1].props, sheet.dark.rules[0].props);
     }
 
+    /// A box with a backdrop blur keeps its own background, and gets the least alpha without one.
+    #[test]
+    fn a_blurred_box_without_a_background_is_still_painted() {
+        let at = offsets();
+        let mut bytes = vec![0u8; 0x280];
+        // SAFETY: a buffer of `at.bytes` bytes.
+        let style = unsafe { Style::at(bytes.as_mut_ptr(), at) };
+        backdrop_background(&style);
+        assert_eq!(style.solid().map(|hsla| hsla[3]), Some(BACKDROP_ALPHA));
+        style.solid_background([0.0, 0.0, 0.0, 0.0]);
+        backdrop_background(&style);
+        assert_eq!(style.solid().map(|hsla| hsla[3]), Some(BACKDROP_ALPHA));
+        style.solid_background([0.5, 0.5, 0.5, 0.4]);
+        backdrop_background(&style);
+        assert_eq!(style.solid(), Some([0.5, 0.5, 0.5, 0.4]));
+    }
+
     /// A tint recolours only a solid background Discord set, its alpha times the tint's; a flex
     /// keyword and `display: none` are written where the refinement keeps them.
     #[test]
@@ -1358,7 +1446,7 @@ pub(crate) mod tests {
     /// they would without them.
     #[test]
     fn an_added_child_takes_no_place() {
-        let places = |added| (0..4).map(|i| place(i, 4, added)).collect::<Vec<_>>();
+        let places = |added| (0..4).map(|i| place(i, 4, added, 0)).collect::<Vec<_>>();
         assert_eq!(
             places([false; 2]),
             [Some((1, 4)), Some((2, 4)), Some((3, 4)), Some((4, 4))]
@@ -1366,6 +1454,13 @@ pub(crate) mod tests {
         assert_eq!(
             places([true, true]),
             [None, Some((1, 2)), Some((2, 2)), None]
+        );
+        // Put after a fill: the fill keeps its place, the ones after it move back.
+        assert_eq!(
+            (0..4)
+                .map(|i| place(i, 4, [true, false], 1))
+                .collect::<Vec<_>>(),
+            [Some((1, 3)), None, Some((2, 3)), Some((3, 3))]
         );
     }
 

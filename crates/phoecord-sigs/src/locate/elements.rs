@@ -628,7 +628,7 @@ pub fn element_styles(
 
 /// Where `Div::style_mut` finds the base style: the box it loads from the
 /// `Interactivity` it loads from the `Div`.
-fn style_box(ix: &Index<'_>, style_mut: usize, interactivity: usize) -> Found<usize> {
+pub(crate) fn style_box(ix: &Index<'_>, style_mut: usize, interactivity: usize) -> Found<usize> {
     let div = ix.isa.arg(0).ok_or("no first argument register")?;
     let interactivity = isize::try_from(interactivity).map_err(|err| err.to_string())?;
     let boxes = ix
@@ -661,7 +661,7 @@ fn style_box(ix: &Index<'_>, style_mut: usize, interactivity: usize) -> Found<us
 /// The hover box: `Interactivity::paint` listens for the pointer when it is
 /// set or when the base style has a cursor, so its test of the box is
 /// followed by a load of the base style and a test of its cursor for `None`.
-fn hover_slot(ix: &Index<'_>, style: usize, cursor: usize) -> Found<usize> {
+pub(crate) fn hover_slot(ix: &Index<'_>, style: usize, cursor: usize) -> Found<usize> {
     const WINDOW: usize = 8;
     let (style, cursor) = (
         isize::try_from(style).map_err(|err| err.to_string())?,
@@ -778,16 +778,6 @@ pub fn node_layout(ix: &Index<'_>) -> Found<NodeLayout> {
         .iter()
         .map(|func| func.start)
         .collect::<Vec<_>>();
-    let (request, style_arg, to_taffy, read) =
-        match one("TaffyLayoutEngine::request_layout", &found) {
-            Ok(request) => {
-                let to_taffy = ix.func(request)?.call(0)?;
-                let read = reads(ix, &to_taffy);
-                (request, style_arg_uncached(), to_taffy, read)
-            }
-            Err(why) => cached_request(ix).map_err(|cached| format!("{why}; {cached}"))?,
-        };
-    passes_on(ix, &ix.func(request)?)?;
     let style = node_style(ix)?;
     let fields = [
         style.display,
@@ -800,11 +790,26 @@ pub fn node_layout(ix: &Index<'_>) -> Found<NodeLayout> {
         style.min_size[0],
         style.max_size[0],
     ];
-    for field in fields {
-        if !read.contains(&field) {
-            return Err(format!("{to_taffy:?} reads no Style field at {field:#x}"));
+    let checked = |(request, style_arg, to_taffy, read): (usize, usize, Func, Vec<usize>)| {
+        passes_on(ix, &ix.func(request)?)?;
+        match fields.iter().find(|field| !read.contains(field)) {
+            Some(field) => Err(format!("{to_taffy:?} reads no Style field at {field:#x}")),
+            None => Ok((request, style_arg)),
         }
-    }
+    };
+    let uncached = one("TaffyLayoutEngine::request_layout", &found).and_then(|request| {
+        let to_taffy = ix.func(request)?.call(0)?;
+        let read = reads(ix, &to_taffy);
+        checked((request, style_arg_uncached(), to_taffy, read))
+    });
+    // macOS Canary 2.0.102275 has one function of the uncached request's shape that is not it,
+    // beside the node cache's request.
+    let (request, style_arg) = match uncached {
+        Ok(found) => found,
+        Err(why) => cached_request(ix, &fields)
+            .and_then(checked)
+            .map_err(|cached| format!("{why}; {cached}"))?,
+    };
     Ok(NodeLayout {
         request,
         style_arg,
@@ -819,7 +824,10 @@ pub fn node_layout(ix: &Index<'_>) -> Found<NodeLayout> {
 /// children, an empty slice whose dangling pointer is 8; the request is the
 /// one caller that passes its own on. Returns the request, its style
 /// argument, the body and what it reads through the style.
-fn cached_request<'ix>(ix: &'ix Index<'ix>) -> Found<(usize, usize, Func<'ix>, Vec<usize>)> {
+fn cached_request<'ix>(
+    ix: &'ix Index<'ix>,
+    fields: &[usize],
+) -> Found<(usize, usize, Func<'ix>, Vec<usize>)> {
     const STYLE: usize = 2;
     const DANGLING: u64 = 8;
     let style = ix.isa.arg(STYLE).ok_or("no style argument register")?;
@@ -854,10 +862,26 @@ fn cached_request<'ix>(ix: &'ix Index<'ix>) -> Found<(usize, usize, Func<'ix>, V
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
-    let (request, body) = one("the node cache's request", &found)?;
-    let body = ix.func(body)?;
-    let read = covered(ix, &body, style);
-    Ok((request, STYLE, body, read))
+    // macOS Canary 2.0.102275 has a second body of that shape, which reads no `Style`: the one
+    // that reads every field a rule writes is the cache's.
+    let mut found = found
+        .into_iter()
+        .filter_map(|(request, body)| {
+            let body = ix.func(body).ok()?;
+            let read = covered(ix, &body, style);
+            Some((request, body, read))
+        })
+        .collect::<Vec<_>>();
+    if found.len() > 1 {
+        found.retain(|(_, _, read)| fields.iter().all(|field| read.contains(field)));
+    }
+    match found.len() {
+        1 => {
+            let (request, body, read) = found.remove(0);
+            Ok((request, STYLE, body, read))
+        }
+        count => Err(format!("the node cache's request matched {count} times")),
+    }
 }
 
 /// Whether `func` stores its children, argument 2, anywhere but its own
@@ -1050,6 +1074,36 @@ fn covered(ix: &Index<'_>, func: &Func<'_>, arg: Reg) -> Vec<usize> {
             read(load.offset, load.regs.len() * load.size);
         }
     });
+    // arm64 also reads through pointers into the style it made once (`add x27, x2, #0x1b8`, then
+    // `ldp q0, q6, [x27]`): followed as offsets from the argument.
+    if ix.isa == crate::index::Isa::Aarch64 {
+        let steps = super::seeded_steps(ix, func.steps(), &[(arg, 0)]);
+        flow::walk(ix.isa, &steps, |_, step, regs| {
+            let into = |base: Reg| super::arg_offset(regs[usize::from(base)]);
+            match step.op {
+                Op::Load {
+                    base, offset, size, ..
+                } => {
+                    if let Some(at) = into(base) {
+                        read(at + offset, size.into());
+                    }
+                }
+                Op::LoadPair {
+                    base, offset, size, ..
+                } => {
+                    if let Some(at) = into(base) {
+                        read(at + offset, 2 * usize::from(size));
+                    }
+                }
+                _ => {}
+            }
+            if let Some(super::paint::Float::Load(load)) = super::paint::float(ix, step)
+                && let Some(at) = into(load.base)
+            {
+                read(at + load.offset, load.regs.len() * load.size);
+            }
+        });
+    }
     bytes.sort_unstable();
     bytes.dedup();
     bytes
@@ -1089,6 +1143,13 @@ pub struct ElementRules {
     pub nodes: Found<NodeLayout>,
     /// `Window`'s paints, for rules ending in `::text`, `::icon`, `::image` and `::box`.
     pub paints: Found<Paints>,
+    /// The scene's effect layers, for `backdrop-filter: blur(...)`; found only with the paints.
+    #[serde(default = "effects_not_run")]
+    pub effects: Found<crate::locate::effects::Effects>,
+}
+
+fn effects_not_run() -> Found<crate::locate::effects::Effects> {
+    Err("not located by this build of the cache".to_owned())
 }
 
 impl ElementRules {
@@ -1110,6 +1171,9 @@ impl ElementRules {
             code.extend(paints.svg.map(|svg| ("paint svg", svg)));
             code.push(("paint quad", paints.quad));
         }
+        if let Ok(effects) = &self.effects {
+            code.extend([("effect push", effects.push), ("effect pop", effects.pop)]);
+        }
         code
     }
 
@@ -1130,6 +1194,10 @@ impl ElementRules {
             paints.svg = paints.svg.map(&map);
             paints.quad = map(paints.quad);
         }
+        if let Ok(effects) = &mut self.effects {
+            effects.push = map(effects.push);
+            effects.pop = map(effects.pop);
+        }
         self
     }
 }
@@ -1147,6 +1215,10 @@ pub fn element_rules(ix: &Index<'_>) -> Found<ElementRules> {
     let svg_layout = crate::locate::svg::svg_layout(ix, &svg);
     let nodes = node_layout(ix);
     let paints = crate::locate::paint::paints(ix);
+    let effects = paints
+        .as_ref()
+        .map_err(|why| format!("no paints ({why})"))
+        .and_then(|paints| crate::locate::effects::effects(ix, paints));
     Ok(ElementRules {
         ids,
         styles,
@@ -1155,6 +1227,7 @@ pub fn element_rules(ix: &Index<'_>) -> Found<ElementRules> {
         svg: svg_layout,
         nodes,
         paints,
+        effects,
     })
 }
 

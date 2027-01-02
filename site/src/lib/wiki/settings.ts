@@ -11,9 +11,9 @@ export const PAGE: TPage = {
     "Discord Phoenix'te PhoeCord'un, Discord ayarlarının sonunda kendi bölümü vardır.",
   ],
   description: [
-    "PhoeCord's section in Discord Phoenix's settings: its own options, the Plugins page with filters, the Catalog, Themes, Backup & Restore, and pages of plugins.",
-    "Раздел PhoeCord в настройках Discord Phoenix: свои параметры, страница плагинов с фильтрами, каталог, темы, резервная копия и страницы плагинов.",
-    "Discord Phoenix ayarlarındaki PhoeCord bölümü: kendi seçenekleri, filtreli Eklentiler sayfası, katalog, temalar, yedekleme ve eklentilerin sayfaları.",
+    "PhoeCord's section in Discord Phoenix's settings: its own options, the one Plugins page, Themes, Backup & Restore, and pages of plugins.",
+    "Раздел PhoeCord в настройках Discord Phoenix: свои параметры, одна страница «Плагины», темы, резервная копия и страницы плагинов.",
+    "Discord Phoenix ayarlarındaki PhoeCord bölümü: kendi seçenekleri, tek Eklentiler sayfası, temalar, yedekleme ve eklentilerin sayfaları.",
   ],
   sections: [
     {
@@ -21,9 +21,9 @@ export const PAGE: TPage = {
       title: ["The section", "Раздел", "Bölüm"],
       blocks: [
         { p: [
-          "Open Discord's settings and scroll the list on the left to its end. There are always five pages: **{phoenix-sidebar-phoecord}**, **{phoenix-sidebar-plugins}**, **{phoenix-sidebar-catalog}**, **{phoenix-sidebar-themes}** and **{phoenix-sidebar-backup}**. Some plugins add their own while they are on: **{phoenix-sidebar-experiments}** (Experiments), **{phoenix-sidebar-sessions}** (BetterSessions), **{phoenix-sidebar-implicit}** (ImplicitRelationships) and **{phoenix-sidebar-quests}**.",
-          "Откройте настройки Discord и прокрутите список слева до конца. Пять страниц есть всегда: **{phoenix-sidebar-phoecord}**, **{phoenix-sidebar-plugins}**, **{phoenix-sidebar-catalog}**, **{phoenix-sidebar-themes}** и **{phoenix-sidebar-backup}**. Некоторые плагины добавляют свою, пока включены: **{phoenix-sidebar-experiments}** (Experiments), **{phoenix-sidebar-sessions}** (BetterSessions), **{phoenix-sidebar-implicit}** (ImplicitRelationships) и **{phoenix-sidebar-quests}**.",
-          "Discord ayarlarını aç ve soldaki listeyi sonuna kadar kaydır. Beş sayfa her zaman vardır: **{phoenix-sidebar-phoecord}**, **{phoenix-sidebar-plugins}**, **{phoenix-sidebar-catalog}**, **{phoenix-sidebar-themes}** ve **{phoenix-sidebar-backup}**. Bazı eklentiler açıkken kendi sayfasını ekler: **{phoenix-sidebar-experiments}** (Experiments), **{phoenix-sidebar-sessions}** (BetterSessions), **{phoenix-sidebar-implicit}** (ImplicitRelationships) ve **{phoenix-sidebar-quests}**.",
+          "Open Discord's settings and scroll the list on the left to its end. There are always four pages: **{phoenix-sidebar-phoecord}**, **{phoenix-sidebar-plugins}**, **{phoenix-sidebar-themes}** and **{phoenix-sidebar-backup}**. Some plugins add their own while they are on: **{phoenix-sidebar-experiments}** (Experiments), **{phoenix-sidebar-sessions}** (BetterSessions), **{phoenix-sidebar-implicit}** (ImplicitRelationships) and **{phoenix-sidebar-quests}**.",
+          "Откройте настройки Discord и прокрутите список слева до конца. Четыре страницы есть всегда: **{phoenix-sidebar-phoecord}**, **{phoenix-sidebar-plugins}**, **{phoenix-sidebar-themes}** и **{phoenix-sidebar-backup}**. Некоторые плагины добавляют свою, пока включены: **{phoenix-sidebar-experiments}** (Experiments), **{phoenix-sidebar-sessions}** (BetterSessions), **{phoenix-sidebar-implicit}** (ImplicitRelationships) и **{phoenix-sidebar-quests}**.",
+          "Discord ayarlarını aç ve soldaki listeyi sonuna kadar kaydır. Dört sayfa her zaman vardır: **{phoenix-sidebar-phoecord}**, **{phoenix-sidebar-plugins}**, **{phoenix-sidebar-themes}** ve **{phoenix-sidebar-backup}**. Bazı eklentiler açıkken kendi sayfasını ekler: **{phoenix-sidebar-experiments}** (Experiments), **{phoenix-sidebar-sessions}** (BetterSessions), **{phoenix-sidebar-implicit}** (ImplicitRelationships) ve **{phoenix-sidebar-quests}**.",
         ] },
       ],
     },
@@ -57,14 +57,19 @@ export const PAGE: TPage = {
       blocks: [
         { ul: [
           [
+            "**{phoenix-sidebar-plugins}** is the one list of everything: PhoeCord's built-in plugins, with **{gui-turn-on}** and **{gui-turn-off}**, the packages you added, and the plugins other people published in PhoeCord's catalog (since 1.6.10) or in a list of your own. An icon on each card says whether it is built in or from the community. **{gui-catalog-update-all}** updates all you installed from a list.",
+            "**{phoenix-sidebar-plugins}**: один список всего: встроенные плагины PhoeCord с кнопками **{gui-turn-on}** и **{gui-turn-off}**, добавленные вами пакеты и плагины, которые другие люди опубликовали в каталоге PhoeCord (с 1.6.10) или в вашем списке. Значок на карточке говорит, встроенный это плагин или от сообщества. **{gui-catalog-update-all}** обновляет все, что поставлено из списков.",
+            "**{phoenix-sidebar-plugins}** her şeyin tek listesidir: PhoeCord'un yerleşik eklentileri (**{gui-turn-on}** ve **{gui-turn-off}** ile), senin eklediğin paketler ve başkalarının PhoeCord kataloğunda (1.6.10'dan beri) veya kendi listende yayımladığı eklentiler. Her karttaki simge yerleşik mi topluluktan mı olduğunu söyler. **{gui-catalog-update-all}** listelerden kurduklarının hepsini günceller.",
+          ],
+          [
             "**The card** of each plugin has a switch, a star for your favourites and a cog (or an info icon when there is nothing to set). A plugin that is read at start shows a restart card when you switch it.",
             "**Карточка** каждого плагина: переключатель, звёздочка для избранного и шестерёнка (или значок «i», если настроек нет). Если плагин читается при запуске, после переключения появится карточка о перезапуске.",
             "Her eklentinin **kartında** bir anahtar, favori yıldızı ve dişli (ayarı yoksa bilgi simgesi) vardır. Başlangıçta okunan bir eklentiyi değiştirince yeniden başlatma kartı çıkar.",
           ],
           [
-            "**Finding one:** the search, and filters: **{phoenix-plugins-filter-all}**, **{phoenix-plugins-filter-favorites}**, **{phoenix-plugins-filter-on}**, **{phoenix-plugins-filter-off}**, **{phoenix-plugins-filter-new}**, **{phoenix-plugins-filter-user}**, **{phoenix-plugins-filter-api}** and **{phoenix-plugins-filter-tags}**.",
-            "**Найти нужный:** поиск и фильтры: **{phoenix-plugins-filter-all}**, **{phoenix-plugins-filter-favorites}**, **{phoenix-plugins-filter-on}**, **{phoenix-plugins-filter-off}**, **{phoenix-plugins-filter-new}**, **{phoenix-plugins-filter-user}**, **{phoenix-plugins-filter-api}** и **{phoenix-plugins-filter-tags}**.",
-            "**Birini bulmak:** arama ve filtreler: **{phoenix-plugins-filter-all}**, **{phoenix-plugins-filter-favorites}**, **{phoenix-plugins-filter-on}**, **{phoenix-plugins-filter-off}**, **{phoenix-plugins-filter-new}**, **{phoenix-plugins-filter-user}**, **{phoenix-plugins-filter-api}** ve **{phoenix-plugins-filter-tags}**.",
+            "**Finding one:** the search and three choices: what to show (**{phoenix-plugins-filter-all}**, **{phoenix-plugins-filter-favorites}**, **{phoenix-plugins-filter-on}**, **{phoenix-plugins-filter-off}**, **{phoenix-plugins-filter-new}**, **{phoenix-plugins-filter-user}**, **{phoenix-plugins-filter-api}**), the source (**{phoenix-plugins-source-all}**, **{phoenix-plugins-source-builtin}**, **{phoenix-plugins-source-community}**) and the tags (**{phoenix-plugins-tag-all}**, **{phoenix-plugins-tag-network}**, **{phoenix-plugins-tag-ui}** and **{phoenix-plugins-tag-fixes-discord}**, plugins that work around something broken or missing in Discord).",
+            "**Найти нужный:** поиск и три списка: что показать (**{phoenix-plugins-filter-all}**, **{phoenix-plugins-filter-favorites}**, **{phoenix-plugins-filter-on}**, **{phoenix-plugins-filter-off}**, **{phoenix-plugins-filter-new}**, **{phoenix-plugins-filter-user}**, **{phoenix-plugins-filter-api}**), источник (**{phoenix-plugins-source-all}**, **{phoenix-plugins-source-builtin}**, **{phoenix-plugins-source-community}**) и теги (**{phoenix-plugins-tag-all}**, **{phoenix-plugins-tag-network}**, **{phoenix-plugins-tag-ui}** и **{phoenix-plugins-tag-fixes-discord}**, плагины, которые обходят что-то сломанное или недостающее в Discord).",
+            "**Birini bulmak:** arama ve üç seçim: ne gösterileceği (**{phoenix-plugins-filter-all}**, **{phoenix-plugins-filter-favorites}**, **{phoenix-plugins-filter-on}**, **{phoenix-plugins-filter-off}**, **{phoenix-plugins-filter-new}**, **{phoenix-plugins-filter-user}**, **{phoenix-plugins-filter-api}**), kaynak (**{phoenix-plugins-source-all}**, **{phoenix-plugins-source-builtin}**, **{phoenix-plugins-source-community}**) ve etiketler (**{phoenix-plugins-tag-all}**, **{phoenix-plugins-tag-network}**, **{phoenix-plugins-tag-ui}** ve **{phoenix-plugins-tag-fixes-discord}**: Discord'da bozuk veya eksik bir şeyi gideren eklentiler).",
           ],
           [
             "**{phoenix-plugins-all-off}** switches everything off and remembers what was on. **{phoenix-plugins-back-on}** brings the same ones back, also after a restart.",
@@ -88,17 +93,6 @@ export const PAGE: TPage = {
           ],
         ] },
         { p: ["How plugins work: [Plugins](/wiki/plugins).", "Как устроены плагины: [Плагины](/wiki/plugins).", "Eklentiler nasıl çalışır: [Eklentiler](/wiki/plugins)."] },
-      ],
-    },
-    {
-      id: "page-catalog",
-      title: ["The page “{phoenix-sidebar-catalog}”", "Страница «{phoenix-sidebar-catalog}»", "\"{phoenix-sidebar-catalog}\" sayfası"],
-      blocks: [
-        { p: [
-          "Plugins other people published in PhoeCord's catalog (since 1.6.10). Look for one, see what it asks for and whether the team has read its code, then install or update it without leaving Discord. **{gui-catalog-update-all}** updates all of them, **{phoenix-sources-manage}** adds lists of your own, which PhoeCord does not check.",
-          "Плагины, которые другие люди опубликовали в каталоге PhoeCord (с 1.6.10). Найдите нужный, посмотрите, что он просит и читала ли команда его код, и установите или обновите, не выходя из Discord. **{gui-catalog-update-all}** обновляет все сразу, **{phoenix-sources-manage}** добавляет свои списки, их PhoeCord не проверяет.",
-          "Başkalarının PhoeCord kataloğunda yayımladığı eklentiler (1.6.10'dan beri). Birini ara, ne istediğine ve ekibin kodunu okuyup okumadığına bak, sonra Discord'dan çıkmadan kur veya güncelle. **{gui-catalog-update-all}** hepsini günceller, **{phoenix-sources-manage}** ile kendi listelerini eklersin; PhoeCord onları denetlemez.",
-        ] },
       ],
     },
     {

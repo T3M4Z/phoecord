@@ -14,7 +14,7 @@ const en = {
   title: "PhoeCord: plugins for Discord's native client",
   description:
     "PhoeCord brings Vencord-style plugins to Discord's native Phoenix client and to today's Discord. Free, open source, GPL-3.0.",
-  nav: { home: "Home", plugins: "Plugins", download: "Download", guides: "Guides", wiki: "Wiki", credits: "Credits", source: "Source", discord: "Discord", about: "About", badge: "Badge", menu: "Menu", main: "Main" },
+  nav: { home: "Home", plugins: "Plugins", download: "Download", guides: "Guides", wiki: "Wiki", credits: "Credits", source: "Source", discord: "Discord", about: "About", badge: "Badge", banners: "Banners", menu: "Menu", main: "Main" },
   skip: "Skip to content",
   switchLang: "Language",
   // What a search result shows, where the page's own heading says too little.
@@ -104,7 +104,7 @@ const en = {
       worksOn: "Works on",
       systems: { windows: "Windows", linux: "Linux", macos: "macOS (Apple Silicon)", electron: "Ordinary Discord" },
       works: { yes: "yes", part: "in part", no: "no", some: "depends on the build" },
-      worksHint: "\"Depends on the build\": the plugin runs where PhoeCord finds what it needs in that Discord. The Plugins page says so when a part is off.",
+      worksHint: "\"Depends on the build\": the plugin runs where PhoeCord finds what it needs in that Discord. The plugin's card says so when a part is off.",
       restart: "Restart of Discord",
       restarts: { live: "not needed", switch: "after switching it on or off", settings: "after switching it and after changing its settings" },
       ranges: "from {a} to {b}",
@@ -125,7 +125,7 @@ const en = {
       note: "Where it stands",
       settings: "Settings",
       setting: "Setting",
-      settingsLead: "Set them on PhoeCord's Plugins page, or in config.toml under",
+      settingsLead: "Set them on the plugin's card in PhoeCord, or in config.toml under",
       key: "Key",
       kind: "Kind",
       default: "Default",
@@ -143,10 +143,11 @@ const en = {
     lead: "Pick your system. The installer sets everything up and keeps PhoeCord up to date on its own.",
     release: "Release",
     allFiles: "All files and checksums",
+    mirror: "GitHub doesn't open for you? The same files from this site:",
     os: {
       windows: { name: "Windows", note: "Windows 10 and 11, x64", button: "Download installer (.exe)" },
       macos: { name: "macOS", note: "Apple Silicon (M series)", arm: "Apple Silicon (.dmg)", intel: "Intel Mac: no download since 0.10.1, build from source.", intelLink: "How" },
-      linux: { name: "Linux", note: "x86_64", deb: "Debian / Ubuntu (.deb)", rpm: "Fedora / openSUSE (.rpm)" },
+      linux: { name: "Linux", note: "x86_64", deb: "Debian / Ubuntu (.deb)", rpm: "Fedora / openSUSE (.rpm)", arm: "ARM64 (Discord has no Phoenix for it yet):", appimage: "Any distribution (.AppImage)", flatpak: "Flatpak (.flatpak)", flatpakNote: "The Flatpak copies PhoeCord to your user folder and runs it outside the sandbox." },
     },
     android: {
       title: "Android (beta)",
@@ -217,7 +218,7 @@ const ru: typeof en = {
   title: "PhoeCord: плагины для нативного клиента Discord",
   description:
     "PhoeCord добавляет плагины в стиле Vencord в нативный клиент Discord Phoenix и в нынешний Discord. Бесплатно, открытый код, GPL-3.0.",
-  nav: { home: "Главная", plugins: "Плагины", download: "Скачать", guides: "Инструкции", wiki: "Вики", credits: "Авторы", source: "Код", discord: "Discord", about: "О программе", badge: "Значок", menu: "Меню", main: "Основное" },
+  nav: { home: "Главная", plugins: "Плагины", download: "Скачать", guides: "Инструкции", wiki: "Вики", credits: "Авторы", source: "Код", discord: "Discord", about: "О программе", badge: "Значок", banners: "Баннеры", menu: "Меню", main: "Основное" },
   skip: "К содержимому",
   switchLang: "Язык",
   heads: {
@@ -306,7 +307,7 @@ const ru: typeof en = {
       worksOn: "Где работает",
       systems: { windows: "Windows", linux: "Linux", macos: "macOS (Apple Silicon)", electron: "Обычный Discord" },
       works: { yes: "да", part: "частично", no: "нет", some: "зависит от сборки" },
-      worksHint: "«Зависит от сборки»: плагин работает там, где PhoeCord находит нужное в этой сборке Discord. Если какая-то часть выключена, страница плагинов об этом скажет.",
+      worksHint: "«Зависит от сборки»: плагин работает там, где PhoeCord находит нужное в этой сборке Discord. Если какая-то часть выключена, об этом скажет карточка плагина.",
       restart: "Перезапуск Discord",
       restarts: { live: "не нужен", switch: "после включения или выключения", settings: "после переключения и после смены настроек" },
       ranges: "от {a} до {b}",
@@ -327,7 +328,7 @@ const ru: typeof en = {
       note: "Что сделано",
       settings: "Настройки",
       setting: "Настройка",
-      settingsLead: "Меняются на странице «Плагины» в PhoeCord или в config.toml, в разделе",
+      settingsLead: "Меняются на карточке плагина в PhoeCord или в config.toml, в разделе",
       key: "Ключ",
       kind: "Вид",
       default: "По умолчанию",
@@ -345,10 +346,11 @@ const ru: typeof en = {
     lead: "Выберите систему. Установщик всё настроит и дальше сам будет обновлять PhoeCord.",
     release: "Релиз",
     allFiles: "Все файлы и контрольные суммы",
+    mirror: "GitHub не открывается? Те же файлы с этого сайта:",
     os: {
       windows: { name: "Windows", note: "Windows 10 и 11, x64", button: "Скачать установщик (.exe)" },
       macos: { name: "macOS", note: "Apple Silicon (серия M)", arm: "Apple Silicon (.dmg)", intel: "Intel Mac: с 0.10.1 готовой сборки нет, соберите из исходников.", intelLink: "Как" },
-      linux: { name: "Linux", note: "x86_64", deb: "Debian / Ubuntu (.deb)", rpm: "Fedora / openSUSE (.rpm)" },
+      linux: { name: "Linux", note: "x86_64", deb: "Debian / Ubuntu (.deb)", rpm: "Fedora / openSUSE (.rpm)", arm: "ARM64 (Phoenix для него у Discord пока нет):", appimage: "Любой дистрибутив (.AppImage)", flatpak: "Flatpak (.flatpak)", flatpakNote: "Flatpak копирует PhoeCord в вашу папку и запускает его вне песочницы." },
     },
     android: {
       title: "Android (бета)",
@@ -419,7 +421,7 @@ const tr: typeof en = {
   title: "PhoeCord: Discord'un yerel istemcisi için eklentiler",
   description:
     "PhoeCord, Discord'un yerel istemcisi Phoenix'e ve bugünkü Discord'a Vencord tarzı eklentiler ekler. Ücretsiz, açık kaynak, GPL-3.0.",
-  nav: { home: "Ana sayfa", plugins: "Eklentiler", download: "İndir", guides: "Rehberler", wiki: "Wiki", credits: "Ekip", source: "Kaynak kodu", discord: "Discord", about: "Hakkında", badge: "Rozet", menu: "Menü", main: "Ana menü" },
+  nav: { home: "Ana sayfa", plugins: "Eklentiler", download: "İndir", guides: "Rehberler", wiki: "Wiki", credits: "Ekip", source: "Kaynak kodu", discord: "Discord", about: "Hakkında", badge: "Rozet", banners: "Afişler", menu: "Menü", main: "Ana menü" },
   skip: "İçeriğe geç",
   switchLang: "Dil",
   heads: {
@@ -508,7 +510,7 @@ const tr: typeof en = {
       worksOn: "Nerede çalışır",
       systems: { windows: "Windows", linux: "Linux", macos: "macOS (Apple Silicon)", electron: "Normal Discord" },
       works: { yes: "evet", part: "kısmen", no: "hayır", some: "derlemeye bağlı" },
-      worksHint: "\"Derlemeye bağlı\": eklenti, PhoeCord o Discord derlemesinde gerekeni bulduğunda çalışır. Bir bölümü kapalıysa Eklentiler sayfası bunu söyler.",
+      worksHint: "\"Derlemeye bağlı\": eklenti, PhoeCord o Discord derlemesinde gerekeni bulduğunda çalışır. Bir bölümü kapalıysa eklentinin kartı bunu söyler.",
       restart: "Discord'u yeniden başlatmak",
       restarts: { live: "gerekmez", switch: "açtıktan veya kapattıktan sonra", settings: "açıp kapattıktan ve ayarlarını değiştirdikten sonra" },
       ranges: "{a} ile {b} arası",
@@ -529,7 +531,7 @@ const tr: typeof en = {
       note: "Son durum",
       settings: "Ayarlar",
       setting: "Ayar",
-      settingsLead: "PhoeCord'un Eklentiler sayfasından veya config.toml dosyasından değiştirebilirsin. Dosyadaki bölümü:",
+      settingsLead: "PhoeCord'daki eklenti kartından veya config.toml dosyasından değiştirebilirsin. Dosyadaki bölümü:",
       key: "Anahtar",
       kind: "Tür",
       default: "Varsayılan",
@@ -547,10 +549,11 @@ const tr: typeof en = {
     lead: "Sistemini seç. Kurulum programı her şeyi ayarlar, sonra PhoeCord kendini günceller.",
     release: "Sürüm",
     allFiles: "Tüm dosyalar ve sağlama toplamları",
+    mirror: "GitHub açılmıyor mu? Aynı dosyalar bu siteden:",
     os: {
       windows: { name: "Windows", note: "Windows 10 ve 11, x64", button: "Kurulum dosyasını indir (.exe)" },
       macos: { name: "macOS", note: "Apple Silicon (M serisi)", arm: "Apple Silicon (.dmg)", intel: "Intel işlemcili Mac: 0.10.1'den beri hazır indirme yok, kaynak koddan derle.", intelLink: "Nasıl?" },
-      linux: { name: "Linux", note: "x86_64", deb: "Debian / Ubuntu (.deb)", rpm: "Fedora / openSUSE (.rpm)" },
+      linux: { name: "Linux", note: "x86_64", deb: "Debian / Ubuntu (.deb)", rpm: "Fedora / openSUSE (.rpm)", arm: "ARM64 (Discord'un bunun için henüz Phoenix'i yok):", appimage: "Her dağıtım (.AppImage)", flatpak: "Flatpak (.flatpak)", flatpakNote: "Flatpak, PhoeCord'u kullanıcı klasörünüze kopyalar ve korumalı alanın dışında çalıştırır." },
     },
     android: {
       title: "Android (beta)",

@@ -199,16 +199,32 @@ fn apply_while_idle(paths: &Paths, u: &Updater<'_>) {
     }
 }
 
+/// How long a mark of [`resume_launch`] holds, in seconds: that launch reads it within moments.
+const RESUMED_FOR: u64 = 120;
+
+/// Whether this launch is the one an update has just started again, by its mark
+/// ([`ENV_RESUMED`], when that was). The client inherits the mark, and so does every restart from
+/// inside it, for days: an old one (or the `1` of builds up to 1.6.13) must not keep the next
+/// update out.
+fn just_resumed(mark: Option<&str>, now: u64) -> bool {
+    mark.and_then(|m| m.parse::<u64>().ok())
+        .is_some_and(|at| now.abs_diff(at) <= RESUMED_FOR)
+}
+
 /// Start of `phoecord launch` (the "Discord Phoenix (PhoeCord)" shortcut): a downloaded, verified
 /// update is installed first when no Discord runs ([`update::apply_at_launch`]); the setup then
 /// starts this launch again through the new build (`/LAUNCHCLIENT`, [`resume_launch`]). `env` is
 /// what picked the client and must come back with it. `true`: the setup took over, exit now.
 /// Any failure is logged and kept for the window, and the client starts with this build.
 pub fn at_launch_start(paths: &Paths, l10n: &Localizer, env: Vec<(String, String)>) -> bool {
+    // PhoeCord is updated by the main launch, not by a profile's.
+    if phoecord_core::profile::current().is_some() {
+        return false;
+    }
     let fetch = HttpFetch;
     let u = updater(paths, &fetch);
     say_applied(&u, l10n);
-    if std::env::var_os(ENV_RESUMED).is_some() {
+    if just_resumed(std::env::var(ENV_RESUMED).ok().as_deref(), update::now()) {
         return false;
     }
     if u.being_applied() {
@@ -371,6 +387,9 @@ pub fn spawn_launch_check(paths: &Paths) -> std::thread::JoinHandle<()> {
         data: paths.data.clone(),
     };
     std::thread::spawn(move || {
+        if phoecord_core::profile::current().is_some() {
+            return;
+        }
         let fetch = HttpFetch;
         let u = updater(&paths, &fetch);
         if !update::launch_check_due(auto_enabled(&paths), &u.state(), update::now()) {
@@ -409,7 +428,9 @@ pub fn resume_launch(paths: &Paths, l10n: &Localizer) -> Result<()> {
     };
     let exe = std::env::current_exe()?;
     let mut cmd = std::process::Command::new(exe);
-    cmd.args(&r.args).envs(r.env).env(ENV_RESUMED, "1");
+    cmd.args(&r.args)
+        .envs(r.env)
+        .env(ENV_RESUMED, update::now().to_string());
     phoecord_proxy::process::hide_console(&mut cmd);
     cmd.spawn()?;
     Ok(())
@@ -488,4 +509,21 @@ pub fn stop(l10n: &Localizer) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_launch_an_update_started_skips_the_next_update() {
+        assert!(just_resumed(Some("1000"), 1000));
+        assert!(just_resumed(Some("1000"), 1000 + RESUMED_FOR));
+        // Inherited by a restart from inside the client, hours later.
+        assert!(!just_resumed(Some("1000"), 1001 + RESUMED_FOR));
+        // The mark of builds up to 1.6.13, still in a running client.
+        assert!(!just_resumed(Some("1"), 1_798_470_000));
+        assert!(!just_resumed(Some("x"), 1000));
+        assert!(!just_resumed(None, 1000));
+    }
 }

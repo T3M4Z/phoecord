@@ -46,6 +46,31 @@ pub type Picker = fn(&str, u64, Picked) -> bool;
 /// window was opened.
 pub type Player = fn(&Video) -> bool;
 
+/// A file the user picked without reading it (FileUpload): its name without the folder, its path
+/// and its size in bytes; `None` when the dialog was closed without one or the file is gone.
+pub type PickedPath = Option<(String, String, u64)>;
+/// Where a [`PathPicker`] hands the file, on a thread of its own.
+pub type PathPicked = Box<dyn FnOnce(PickedPath) + Send>;
+/// Shows a dialog titled with the first argument to pick one file, without waiting for it;
+/// `false` when no dialog can be shown here.
+pub type PathPicker = fn(&str, PathPicked) -> bool;
+
+/// One file sent to a file host (FileUpload): `multipart/form-data` to `url` with `fields` as
+/// text parts and the file at `path` as the part `field`, under `name`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Upload {
+    pub url: String,
+    pub fields: Vec<(String, String)>,
+    pub field: String,
+    pub path: String,
+    pub name: String,
+}
+
+/// What a file host answered: its status and its text, or why nothing was sent.
+pub type Uploaded = Box<dyn FnOnce(Result<(u16, String), String>) + Send>;
+/// Starts sending an [`Upload`] on a thread of its own; `false` when it was refused at once.
+pub type Uploader = fn(Upload, Uploaded) -> bool;
+
 /// A file ExportMessages writes, page by page, the newest page first. Dropped, what was not saved
 /// is gone.
 pub trait ExportFile: Send {
@@ -132,6 +157,8 @@ static EXPORTER: OnceLock<Exporter> = OnceLock::new();
 static FILE_SAVER: OnceLock<FileSaver> = OnceLock::new();
 static REVEALER: OnceLock<Revealer> = OnceLock::new();
 static PICKER: OnceLock<Picker> = OnceLock::new();
+static PATH_PICKER: OnceLock<PathPicker> = OnceLock::new();
+static UPLOADER: OnceLock<Uploader> = OnceLock::new();
 static TOASTER: OnceLock<Toaster> = OnceLock::new();
 
 /// How links are opened. The first one set stays.
@@ -157,6 +184,28 @@ pub fn set_downloader(download: Downloader) {
 /// How files are picked. The first one set stays.
 pub fn set_picker(pick: Picker) {
     let _ = PICKER.set(pick);
+}
+
+/// How one file is picked without being read. The first one set stays.
+pub fn set_path_picker(pick: PathPicker) {
+    let _ = PATH_PICKER.set(pick);
+}
+
+/// How files go to a file host. The first one set stays.
+pub fn set_uploader(send: Uploader) {
+    let _ = UPLOADER.set(send);
+}
+
+/// Asks the user for one file in a dialog titled `title`; `done` gets it later, on another thread.
+/// `false` when there is no picker or no dialog could be shown: then `done` is never called.
+pub fn pick_path(title: &str, done: PathPicked) -> bool {
+    PATH_PICKER.get().is_some_and(|pick| pick(title, done))
+}
+
+/// Starts sending `upload`; `done` gets the answer later, on another thread. `false` when there is
+/// no uploader or it refused: then `done` is never called.
+pub fn upload(upload: Upload, done: Uploaded) -> bool {
+    UPLOADER.get().is_some_and(|send| send(upload, done))
 }
 
 /// How toasts are shown. The first one set stays.
@@ -226,6 +275,101 @@ pub fn show_pdf(pdf: Pdf) -> bool {
 /// without one) or no dialog could be shown: then `done` is never called.
 pub fn pick(title: &str, max: u64, done: Picked) -> bool {
     PICKER.get().is_some_and(|pick| pick(title, max, done))
+}
+
+/// Files pasted into the box message `message` is edited in, kept for AddAttachments' click on
+/// that message (the loader's `hooks::edit_box`): the click comes right after the paste.
+struct Pasted {
+    message: u64,
+    pick: Pick,
+    at: std::time::Instant,
+}
+
+static PASTED: std::sync::Mutex<Vec<Pasted>> = std::sync::Mutex::new(Vec::new());
+
+/// How long pasted files wait for their click; past that they are dropped.
+const PASTED_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Keeps `pick`, what was pasted into the edit box of `message`, for [`take_pasted`]. A newer
+/// paste for the same message takes the place of an older one.
+pub fn put_pasted(message: u64, pick: Pick) {
+    let mut kept = PASTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    kept.retain(|p| p.message != message && p.at.elapsed() < PASTED_FOR);
+    kept.push(Pasted {
+        message,
+        pick,
+        at: std::time::Instant::now(),
+    });
+}
+
+/// What was pasted into the edit box of `message` lately, once.
+pub fn take_pasted(message: u64) -> Option<Pick> {
+    let mut kept = PASTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    kept.retain(|p| p.at.elapsed() < PASTED_FOR);
+    let at = kept.iter().position(|p| p.message == message)?;
+    Some(kept.remove(at).pick)
+}
+
+/// A bitmap from the clipboard (`CF_DIB` or `CF_DIBV5`: a `BITMAPINFOHEADER` or a larger header,
+/// then its pixels) as a PNG file. 24 and 32 bits per pixel, uncompressed or with the usual
+/// masks (`BI_BITFIELDS` as screenshots have it); anything else is `None`. A 32-bit bitmap whose
+/// alpha is 0 everywhere, as most programs leave it, is taken as opaque.
+pub fn dib_to_png(dib: &[u8]) -> Option<Vec<u8>> {
+    let u32_at = |at: usize| Some(u32::from_le_bytes(dib.get(at..at + 4)?.try_into().ok()?));
+    let i32_at = |at: usize| u32_at(at).map(|v| v as i32);
+    let header = u32_at(0)? as usize;
+    let width = i32_at(4)?;
+    let height = i32_at(8)?;
+    let bits = u16::from_le_bytes(dib.get(14..16)?.try_into().ok()?);
+    let compression = u32_at(16)?;
+    let colours = u32_at(32)? as usize;
+    if header < 40 || width <= 0 || height == 0 || !matches!(bits, 24 | 32) {
+        return None;
+    }
+    // BI_RGB, or BI_BITFIELDS with the masks after a 40-byte header.
+    let masks = match compression {
+        0 => 0,
+        3 if header == 40 => 12,
+        3 => 0,
+        _ => return None,
+    };
+    let (w, h) = (width as usize, height.unsigned_abs() as usize);
+    if w > 16384 || h > 16384 {
+        return None;
+    }
+    let start = header + masks + colours * 4;
+    let stride = (w * bits as usize / 8).div_ceil(4) * 4;
+    let pixels = dib.get(start..start.checked_add(stride.checked_mul(h)?)?)?;
+    let step = bits as usize / 8;
+    let mut rgba = vec![0u8; w * h * 4];
+    let mut any_alpha = false;
+    for y in 0..h {
+        // A positive height is drawn bottom row first.
+        let row = if height > 0 { h - 1 - y } else { y };
+        let line = &pixels[row * stride..row * stride + w * step];
+        for x in 0..w {
+            let px = &line[x * step..x * step + step];
+            let out = &mut rgba[(y * w + x) * 4..(y * w + x) * 4 + 4];
+            out[0] = px[2];
+            out[1] = px[1];
+            out[2] = px[0];
+            out[3] = if step == 4 { px[3] } else { 255 };
+            any_alpha |= step == 4 && px[3] != 0;
+        }
+    }
+    if step == 4 && !any_alpha {
+        for a in rgba.iter_mut().skip(3).step_by(4) {
+            *a = 255;
+        }
+    }
+    let image = image::RgbaImage::from_raw(w as u32, h as u32, rgba)?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
 }
 
 /// Shows `toast` in the client, else as a notification. Whether the client took it.
@@ -301,6 +445,55 @@ pub fn encode_uri_component(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// A `BITMAPINFOHEADER` of `w` by `h` (bottom-up when `h` is positive) and `bits`.
+    fn dib(w: i32, h: i32, bits: u16, pixels: &[u8]) -> Vec<u8> {
+        let mut d = Vec::new();
+        d.extend(40u32.to_le_bytes());
+        d.extend(w.to_le_bytes());
+        d.extend(h.to_le_bytes());
+        d.extend(1u16.to_le_bytes());
+        d.extend(bits.to_le_bytes());
+        d.extend([0u8; 24]);
+        d.extend(pixels);
+        d
+    }
+
+    #[test]
+    fn a_pasted_bitmap_becomes_a_png() {
+        // 2x2, 24 bits, rows padded to 8 bytes; bottom row first: blue, green / red, white.
+        let px = [
+            255, 0, 0, 0, 255, 0, 0, 0, //
+            0, 0, 255, 255, 255, 255, 0, 0,
+        ];
+        let png = dib_to_png(&dib(2, 2, 24, &px)).unwrap();
+        let img = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(img.get_pixel(0, 0).0, [255, 0, 0, 255], "top left is red");
+        assert_eq!(
+            img.get_pixel(1, 1).0,
+            [0, 255, 0, 255],
+            "bottom right is green"
+        );
+        // 32 bits with no alpha anywhere is opaque.
+        let png = dib_to_png(&dib(1, -1, 32, &[1, 2, 3, 0])).unwrap();
+        let img = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(img.get_pixel(0, 0).0, [3, 2, 1, 255]);
+        assert_eq!(
+            dib_to_png(&dib(1, 1, 8, &[0, 0, 0, 0])),
+            None,
+            "palettes are not read"
+        );
+        assert_eq!(dib_to_png(&dib(4, 4, 24, &[0; 8])), None, "too short");
+    }
+
+    #[test]
+    fn pasted_files_wait_for_a_click_on_their_message() {
+        let files = Pick::Files(vec![("a.png".into(), vec![1])]);
+        put_pasted(7, files.clone());
+        assert_eq!(take_pasted(8), None);
+        assert_eq!(take_pasted(7), Some(files));
+        assert_eq!(take_pasted(7), None, "taken once");
+    }
     use super::*;
 
     #[test]

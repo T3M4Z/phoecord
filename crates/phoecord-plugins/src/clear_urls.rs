@@ -110,14 +110,22 @@ fn on_site(host: &str, site: &str) -> bool {
 
 fn is_tracking(host: &str, name: &str, extra: &[String]) -> bool {
     let name = name.to_ascii_lowercase();
-    GLOBAL.iter().any(|r| rule_matches(r, &name))
+    let written = |e: &str| match e.split_once(':') {
+        Some((site, rule)) => on_site(host, site) && rule_matches(rule, &name),
+        None => rule_matches(e, &name),
+    };
+    // Rules a signed data bundle adds or, with `-`, takes away (docs/plugin-updates.md).
+    let data = phoecord_core::plugin_data::get("clear_urls");
+    let (added, removed) = data
+        .as_deref()
+        .map(phoecord_core::plugin_data::entries)
+        .unwrap_or_default();
+    let built_in = GLOBAL.iter().any(|r| rule_matches(r, &name))
         || PER_SITE.iter().any(|(site, rules)| {
             on_site(host, site) && rules.iter().any(|r| rule_matches(r, &name))
-        })
-        || extra.iter().any(|e| match e.split_once(':') {
-            Some((site, rule)) => on_site(host, site) && rule_matches(rule, &name),
-            None => rule_matches(e, &name),
-        })
+        });
+    extra.iter().any(|e| written(e))
+        || ((built_in || added.iter().any(|e| written(e))) && !removed.iter().any(|e| written(e)))
 }
 
 /// Lowercase host of `https://user@Host:443/path`, without the port.

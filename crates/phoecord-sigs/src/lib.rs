@@ -24,7 +24,11 @@ pub mod locate;
 #[cfg(desktop_locators)]
 pub mod media_gain;
 #[cfg(desktop_locators)]
+pub mod media_gain_arm64;
+#[cfg(desktop_locators)]
 pub mod mic_block;
+#[cfg(desktop_locators)]
+pub mod mic_block_arm64;
 pub mod pattern;
 pub mod registry;
 pub mod sorted;
@@ -34,6 +38,8 @@ pub mod soundshare;
 pub mod table;
 #[cfg(desktop_locators)]
 pub mod targets;
+#[cfg(desktop_locators)]
+pub mod video_decode;
 #[cfg(desktop_locators)]
 pub mod x86;
 

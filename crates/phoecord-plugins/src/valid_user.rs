@@ -29,6 +29,8 @@
 //! Not ported: the hover trigger, the fake profile badges and the profile fetch-failure dispatch
 //! (they only exist for the client's user popout, Phase 2).
 
+// DISCORD-BUG: a mention of a user the client does not know shows as @unknown-user; remove when such a mention shows the name with this plugin off (docs/DISCORD-BUGS.md).
+
 use crate::late::{self, Late};
 use crate::state::{Shared, dispatch_data, dispatch_data_mut, is_one_of};
 use phoecord_core::plugin::TIMER_EVENT;

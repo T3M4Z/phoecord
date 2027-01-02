@@ -439,6 +439,42 @@ fn the_page_opens_switches_and_closes() {
     assert!(!on(&s, "phoecord.one") && on(&s, "phoecord.two"));
 }
 
+#[test]
+fn the_pages_say_what_the_caller_gives() {
+    let mut s = app();
+    s.screens.set_words(Words {
+        plugins: "Плагины".into(),
+        back: "Назад".into(),
+        less: "Меньше".into(),
+        more: "Больше".into(),
+    });
+    s.open_settings();
+    s.press("phoecord.entry");
+    let said = |s: &Setup, key: u16, text: &str| {
+        let text = Value::Str(text.to_string().into());
+        s.java.views.values().any(|v| v.1.get(&key) == Some(&text))
+    };
+    assert!(said(&s, s.k.text, "Плагины"));
+    let back = s.java.named("phoecord.back");
+    assert_eq!(
+        s.java.prop(back, s.k.a11y_label),
+        Some(&Value::Str("Назад".into()))
+    );
+    s.press("phoecord.options.three");
+    // The ids of the buttons stay as they are, whatever they are called.
+    let labels: Vec<_> = (s.java.views.values())
+        .filter_map(|v| v.1.get(&s.k.a11y_label)?.str())
+        .collect();
+    assert!(
+        labels.iter().any(|l| l.starts_with("Меньше, ")),
+        "{labels:?}"
+    );
+    assert!(
+        labels.iter().any(|l| l.starts_with("Больше, ")),
+        "{labels:?}"
+    );
+}
+
 /// With the page of the third plugin open.
 fn options() -> Setup {
     let mut s = opened();

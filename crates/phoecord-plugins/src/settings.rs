@@ -13,9 +13,11 @@ use phoecord_core::{SettingKind, SettingSpec, Val};
 
 /// The plugins [`specs`] describes.
 pub const KNOWN: &[&str] = &[
+    "emoji_set",
     "view_raw",
     "user_voice_show",
     "platform_indicators",
+    "platform_spoofer",
     "view_icons",
     "show_connections",
     "expression_manager",
@@ -27,6 +29,9 @@ pub const KNOWN: &[&str] = &[
     "sort_friend_requests",
     "permission_free_will",
     "replace_google_search",
+    "open_links_with",
+    "direct_file_download",
+    "plain_call_tiles",
     "permissions_viewer",
     "anonymise_file_names",
     "anti_rickroll",
@@ -104,6 +109,7 @@ pub const KNOWN: &[&str] = &[
     "user_messages_pronouns",
     "show_me_your_name",
     "block_keywords",
+    "mute_mass_mentions",
     "fix_embeds",
     "keyword_notify",
     "global_badges",
@@ -114,17 +120,22 @@ pub const KNOWN: &[&str] = &[
     "disable_call_idle",
     "ignore_calls",
     "stream_codec_selector",
+    "hdr_streams",
+    "software_video_decode",
     "web_screen_share",
     "no_f1",
     "no_pending_count",
     "no_animations",
     "better_settings",
     "voice_chat_double_click",
+    "voice_ping",
     "instant_screenshare",
     "fix_spotify_embeds",
     "better_youtube_embeds",
     "more_quick_reactions",
+    "more_accounts",
     "hide_composer_buttons",
+    "menu_rows",
     "hide_nitro_clutter",
     "character_counter",
     "composer_select",
@@ -219,6 +230,38 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 vec![Val::Int(0), Val::Int(1), Val::Int(2)],
                 Val::Int(1),
                 "setting-better-folders-icon",
+            ),
+            SettingSpec::choice(
+                "serverColumns",
+                vec![Val::Int(1), Val::Int(2), Val::Int(3)],
+                Val::Int(1),
+                "setting-better-folders-columns",
+            ),
+        ],
+        "file_upload" => vec![
+            SettingSpec::choice(
+                crate::file_upload::SETTING_HOST,
+                crate::file_upload::HOSTS
+                    .iter()
+                    .map(|h| Val::Str(h.id.into()))
+                    .collect(),
+                Val::Str(crate::file_upload::HOSTS[0].id.into()),
+                "setting-file-upload-host",
+            ),
+            SettingSpec::choice(
+                crate::file_upload::SETTING_KEEP,
+                crate::file_upload::KEEPS
+                    .iter()
+                    .map(|&k| Val::Str(k.into()))
+                    .collect(),
+                Val::Str(crate::file_upload::KEEPS[0].into()),
+                "setting-file-upload-keep",
+            ),
+            SettingSpec::new(
+                crate::file_upload::SETTING_ASK,
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-file-upload-ask",
             ),
         ],
         "horizontal_server_list" => vec![SettingSpec::choice(
@@ -540,13 +583,21 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-show-button",
             ),
         ],
-        // The loader's: the account panel button.
-        "game_activity_toggle" => vec![SettingSpec::new(
-            "showButton",
-            SettingKind::Bool,
-            Val::Bool(true),
-            "setting-show-button",
-        )],
+        "game_activity_toggle" => vec![
+            SettingSpec::new(
+                "hideGame",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-hide-game",
+            ),
+            // The loader's: the account panel button.
+            SettingSpec::new(
+                "showButton",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-show-button",
+            ),
+        ],
         "fake_nitro" => vec![
             SettingSpec::new(
                 "transformEmojis",
@@ -775,6 +826,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Bool(true),
             "setting-sort-by-affinity",
         )],
+        "platform_spoofer" => vec![SettingSpec::choice(
+            crate::platform_spoofer::PLATFORM,
+            crate::platform_spoofer::options(),
+            Val::Str(crate::platform_spoofer::DEFAULT.into()),
+            "setting-platform",
+        )],
         "platform_indicators" => vec![
             SettingSpec::new(
                 "list",
@@ -787,6 +844,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 SettingKind::Bool,
                 Val::Bool(true),
                 "setting-platforms-badges",
+            ),
+            SettingSpec::new(
+                "messages",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-platforms-messages",
             ),
             SettingSpec::new(
                 "colorMobileIndicator",
@@ -1094,12 +1157,20 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             ),
         ],
         // Read by the loader at start: whether the DM list draws the categories' headers.
-        "pin_dms" => vec![SettingSpec::new(
-            crate::pin_dms::SETTING_HEADERS,
-            SettingKind::Bool,
-            Val::Bool(true),
-            "setting-category-headers",
-        )],
+        "pin_dms" => vec![
+            SettingSpec::new(
+                crate::pin_dms::SETTING_HEADERS,
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-category-headers",
+            ),
+            SettingSpec::new(
+                crate::pin_dms::SETTING_MUTED,
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-muted-category",
+            ),
+        ],
         "call_timer" => vec![SettingSpec::choice(
             "format",
             vec![Val::Int(0), Val::Int(1)],
@@ -1840,6 +1911,40 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Bool(false),
             "setting-show-full-url",
         )],
+        "direct_file_download" => vec![SettingSpec::new(
+            crate::direct_file_download::SETTING_MEDIA,
+            SettingKind::Bool,
+            Val::Bool(false),
+            "setting-direct-download-media",
+        )],
+        "open_links_with" => vec![
+            SettingSpec::choice(
+                crate::open_links_with::SETTING_BROWSER,
+                crate::open_links_with::browser_options(),
+                Val::Str(crate::open_links_with::DEFAULT.into()),
+                "setting-open-links-browser",
+            ),
+            SettingSpec::new(
+                crate::open_links_with::SETTING_COMMAND,
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-open-links-command",
+            ),
+        ],
+        "plain_call_tiles" => vec![
+            SettingSpec::new(
+                crate::plain_call_tiles::SETTING_COLOR,
+                SettingKind::Text,
+                Val::Str(crate::plain_call_tiles::BLACK.into()),
+                "setting-plain-tiles-color",
+            ),
+            SettingSpec::new(
+                crate::plain_call_tiles::SETTING_BACKGROUND,
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-plain-tiles-background",
+            ),
+        ],
         "replace_google_search" => vec![
             SettingSpec::new(
                 "customEngineName",
@@ -1896,6 +2001,32 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Int(0),
             "setting-permissions-sort-order",
         )],
+        "mute_mass_mentions" => vec![
+            SettingSpec::new(
+                "everyone",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-mute-mass-mentions-everyone",
+            ),
+            SettingSpec::new(
+                "here",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-mute-mass-mentions-here",
+            ),
+            SettingSpec::new(
+                "roles",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-mute-mass-mentions-roles",
+            ),
+            SettingSpec::new(
+                "exceptServers",
+                SettingKind::List,
+                Val::List(vec![]),
+                "setting-mute-mass-mentions-except",
+            ),
+        ],
         "block_keywords" => vec![
             SettingSpec::new(
                 "blockedWords",
@@ -2045,12 +2176,32 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-global-badges-vault",
             ),
         ],
-        "usrbg" => vec![SettingSpec::new(
-            "nitroFirst",
-            SettingKind::Bool,
-            Val::Bool(true),
-            "setting-usrbg-nitro-first",
+        "emoji_set" => vec![SettingSpec::new(
+            crate::emoji_set::ZIP,
+            SettingKind::Text,
+            Val::Str(String::new()),
+            "setting-emoji-set-zip",
         )],
+        "usrbg" => vec![
+            SettingSpec::new(
+                "usrbgBanners",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-usrbg-banners",
+            ),
+            SettingSpec::new(
+                "nitroFirst",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-usrbg-nitro-first",
+            ),
+            SettingSpec::new(
+                "profileBackgrounds",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-usrbg-profile-backgrounds",
+            ),
+        ],
         "quick_reply" => vec![SettingSpec::new(
             "shouldMention",
             SettingKind::Bool,
@@ -2475,6 +2626,32 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 ),
             ]
         }
+        "voice_ping" => vec![
+            SettingSpec::new(
+                "warnMs",
+                SettingKind::Number,
+                Val::Int(150),
+                "setting-voice-ping-warn-ms",
+            ),
+            SettingSpec::new(
+                "showGraph",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-voice-ping-show-graph",
+            ),
+            SettingSpec::new(
+                "notify",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-voice-ping-notify",
+            ),
+            SettingSpec::new(
+                "others",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-voice-ping-others",
+            ),
+        ],
         "voice_chat_double_click" => vec![
             SettingSpec::new(
                 "windowMs",
@@ -2545,7 +2722,8 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
         ],
         "web_screen_share" => {
             use crate::web_screen_share::{
-                AS_DISCORD, AUDIO, AUDIO_CHOICES, FPS, HINT, HINTS, RATES, RESOLUTION, RESOLUTIONS,
+                AS_DISCORD, AUDIO, AUDIO_APP, AUDIO_CHOICES, FPS, HINT, HINTS, RATES, RESOLUTION,
+                RESOLUTIONS,
             };
             let choice = |key: &'static str, values: &[&str], label: &'static str| {
                 SettingSpec::choice(
@@ -2555,7 +2733,7 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                     label,
                 )
             };
-            vec![
+            let mut specs = vec![
                 choice(
                     RESOLUTION,
                     &RESOLUTIONS,
@@ -2564,7 +2742,18 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 choice(FPS, &RATES, "setting-web-screen-share-fps"),
                 choice(HINT, &HINTS, "setting-web-screen-share-hint"),
                 choice(AUDIO, &AUDIO_CHOICES, "setting-web-screen-share-audio"),
-            ]
+            ];
+            // Linux, where the loader knows what plays.
+            if let Some(apps) = crate::web_screen_share::apps() {
+                let values = std::iter::once(AS_DISCORD.to_owned()).chain(apps);
+                specs.push(SettingSpec::choice(
+                    AUDIO_APP,
+                    values.map(Val::Str).collect(),
+                    Val::Str(AS_DISCORD.into()),
+                    "setting-web-screen-share-app",
+                ));
+            }
+            specs
         }
         "stream_codec_selector" => vec![
             SettingSpec::choice(
@@ -2601,12 +2790,68 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-codec-force",
             ),
         ],
+        "more_accounts" => vec![SettingSpec::new(
+            "maxAccounts",
+            SettingKind::Number,
+            Val::Int(10),
+            "setting-max-accounts",
+        )],
         "more_quick_reactions" => vec![SettingSpec::new(
             "reactionCount",
             SettingKind::Number,
             Val::Int(5),
             "setting-reaction-count",
         )],
+        "menu_rows" => vec![
+            SettingSpec::new(
+                "messageHidden",
+                SettingKind::List,
+                Val::List(vec![]),
+                "setting-menu-rows-message-hidden",
+            ),
+            SettingSpec::new(
+                "messageFirst",
+                SettingKind::List,
+                Val::List(vec![]),
+                "setting-menu-rows-message-first",
+            ),
+            SettingSpec::new(
+                "userHidden",
+                SettingKind::List,
+                Val::List(vec![]),
+                "setting-menu-rows-user-hidden",
+            ),
+            SettingSpec::new(
+                "userFirst",
+                SettingKind::List,
+                Val::List(vec![]),
+                "setting-menu-rows-user-first",
+            ),
+            SettingSpec::new(
+                "channelHidden",
+                SettingKind::List,
+                Val::List(vec![]),
+                "setting-menu-rows-channel-hidden",
+            ),
+            SettingSpec::new(
+                "channelFirst",
+                SettingKind::List,
+                Val::List(vec![]),
+                "setting-menu-rows-channel-first",
+            ),
+            SettingSpec::new(
+                "serverHidden",
+                SettingKind::List,
+                Val::List(vec![]),
+                "setting-menu-rows-server-hidden",
+            ),
+            SettingSpec::new(
+                "serverFirst",
+                SettingKind::List,
+                Val::List(vec![]),
+                "setting-menu-rows-server-first",
+            ),
+        ],
         "hide_composer_buttons" => vec![SettingSpec::new(
             "gift",
             SettingKind::Bool,
@@ -2636,6 +2881,18 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             .iter()
             .map(|b| SettingSpec::new(b.key, SettingKind::Bool, Val::Bool(true), b.label))
             .collect(),
+        "grammar_check" => vec![SettingSpec::new(
+            crate::grammar_check::SETTING_LANGUAGE,
+            SettingKind::Text,
+            Val::Str("auto".into()),
+            "setting-grammar-check-language",
+        )],
+        "preview_message" => vec![SettingSpec::new(
+            crate::preview_message::SETTING_KEY,
+            SettingKind::Bool,
+            Val::Bool(false),
+            "setting-preview-message-key",
+        )],
         "split_large_messages" => vec![
             SettingSpec::new(
                 crate::split_large_messages::SETTING_MAX,
@@ -2648,6 +2905,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 SettingKind::Number,
                 Val::Int(crate::split_large_messages::DELAY),
                 "setting-split-large-messages-delay",
+            ),
+            SettingSpec::new(
+                crate::split_large_messages::SETTING_MARKER,
+                SettingKind::Text,
+                Val::Str(crate::split_large_messages::MARKER.into()),
+                "setting-split-large-messages-marker",
             ),
         ],
         "composer_select" => vec![SettingSpec::new(

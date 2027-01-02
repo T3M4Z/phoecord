@@ -1,0 +1,12 @@
+setting-open-links-browser = Браузер, в котором открываются ссылки
+setting-open-links-command = Своя команда: программа и её аргументы; %1 или {"{url}"} заменяется ссылкой
+setting-open-links-browser-option-default = Как в системе
+setting-open-links-browser-option-chrome = Google Chrome
+setting-open-links-browser-option-firefox = Firefox
+setting-open-links-browser-option-edge = Microsoft Edge
+setting-open-links-browser-option-brave = Brave
+setting-open-links-browser-option-opera = Opera
+setting-open-links-browser-option-opera_gx = Opera GX
+setting-open-links-browser-option-vivaldi = Vivaldi
+setting-open-links-browser-option-yandex = Yandex Browser
+setting-open-links-browser-option-custom = Своя команда

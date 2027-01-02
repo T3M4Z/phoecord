@@ -38,6 +38,7 @@ use phoecord_plugins::show_connections::{
     Model as ConnectionModel, profile_url, service, shared_options,
 };
 use phoecord_plugins::show_hidden_things::{Hidden, ModView, shared_hidden};
+use phoecord_plugins::timezone_db::{Zones, shared_zones};
 use phoecord_plugins::user_voice_show::{Voice as VoiceModel, shared_voice};
 use phoecord_plugins::view_icons::{Icons, shared_icons};
 use std::collections::{HashMap, VecDeque};
@@ -105,6 +106,8 @@ pub struct Facts {
     pub owner: bool,
     pub permissions: Vec<Permission>,
     pub voice: Option<Voice>,
+    /// The user's local time (TimezoneDB), when their zone is known.
+    pub local_time: Option<String>,
     /// Where the user is online (PlatformIndicators).
     pub platforms: Vec<(Platform, Status)>,
     pub mutual_groups: Vec<Group>,
@@ -150,6 +153,7 @@ pub struct Section {
 pub const PLUGINS: &[&str] = &[
     "show_connections",
     "user_voice_show",
+    "timezone_db",
     "platform_indicators",
     "mutual_group_dms",
     "review_db",
@@ -167,6 +171,7 @@ pub const KEYS: &[&str] = &[
     "phoenix-profile-voice",
     "phoenix-profile-voice-in",
     "phoenix-profile-voice-call",
+    "phoenix-profile-time",
     "phoenix-profile-platforms",
     "phoenix-profile-platform-desktop",
     "phoenix-profile-platform-mobile",
@@ -241,6 +246,8 @@ pub struct Models {
     pub connections: Arc<ConnectionModel>,
     /// Who is in voice (UserVoiceShow, P.82).
     pub voice: VoiceModel,
+    /// Each user's time zone (TimezoneDB).
+    pub zones: Zones,
     /// Your group DMs (MutualGroupDMs, P.2).
     pub groups: Arc<Groups>,
     /// Timeouts and moderator view fields (ShowHiddenThings, P.3).
@@ -259,6 +266,7 @@ impl Models {
             reviews: shared_reviews(),
             connections: shared_options(),
             voice: shared_voice(),
+            zones: shared_zones(),
             groups: shared_groups(),
             hidden: shared_hidden(),
             activities: shared_activities(),
@@ -276,6 +284,7 @@ impl Models {
                 self.voice.label(channel_id)
             },
         });
+        facts.local_time = local_time(self.zones.clock_of_user(user));
         facts.mutual_groups = self
             .groups
             .mutual(user)
@@ -452,6 +461,15 @@ pub fn sections(facts: &Facts, ui: Ui<'_>, enabled: &dyn Fn(&str) -> bool) -> Ve
             voice_rows(facts.voice.as_ref(), ui),
         ),
         (
+            "timezone_db",
+            "phoenix-profile-time",
+            facts
+                .local_time
+                .iter()
+                .map(|time| plain_row(time.clone(), None))
+                .collect(),
+        ),
+        (
             "platform_indicators",
             "phoenix-profile-platforms",
             platform_rows(&facts.platforms, ui),
@@ -517,6 +535,15 @@ fn plain_row(text: String, detail: Option<String>) -> Row {
         detail,
         action: None,
     }
+}
+
+/// TimezoneDB's clock as the profile shows it: nothing while the zone is not known.
+fn local_time(clock: phoecord_plugins::timezone_db::Clock) -> Option<String> {
+    phoecord_plugins::timezone_db::offset_time(
+        clock.offset_min?,
+        clock.h24,
+        crate::ui::clock::now() * 1000,
+    )
 }
 
 fn connection_rows(connections: &[Connection], ui: Ui<'_>) -> Vec<Row> {
@@ -616,6 +643,7 @@ mod tests {
         Facts {
             theme: None,
             guild: Some(3),
+            local_time: None,
             owner: false,
             permissions: vec![Permission {
                 bit: 10,

@@ -1,5 +1,6 @@
 setting-split-large-messages-max-parts = Bir metnin en fazla kaç mesaja bölüneceği (1 ile 10 arası)
 setting-split-large-messages-delay = Mesajlar arasındaki bekleme, milisaniye olarak
+setting-split-large-messages-marker = Yalnızca bunu içeren bir satır mesajı orada böler, kısa olsa da (boş: kapalı)
 split-large-messages-title = SplitLargeMessages
 split-large-messages-too-many = Bu metin izin verilenden ({ $max }) fazla mesaj gerektiriyor, bu yüzden gönderilmedi. Sayıyı eklenti ayarlarından artırabilirsin.
 split-large-messages-slow-mode = Bu kanalda yavaş mod var, bu yüzden uzun metin burada bölünmez. Hiçbir şey gönderilmedi.

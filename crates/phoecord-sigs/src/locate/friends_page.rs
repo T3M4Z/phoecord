@@ -15,14 +15,17 @@
 //! - the gathering copies the status and the relationship from the list's item, one byte after the
 //!   other ([`copies_bytes_side_by_side`]).
 //!
-//! The tabs' texts come from one function with a jump table on the tab's number; which number is
-//! which tab is read from the keys its cases load.
+//! The tabs' texts come from one function that branches on the tab's number, through a jump table
+//! or, on arm64, by comparing ([`compared_case`]); which number is which tab is read from the keys
+//! its cases load.
 //!
-//! Windows and Linux x86-64.
+//! Windows and Linux x86-64, and macOS arm64, whose loads and compares are read as one
+//! ([`crate::locate::fold_compares`]).
 
 use crate::{
     Found,
-    index::{Func, Index, Op, Step, Value},
+    arm64::Insn,
+    index::{Func, Index, Isa, Native, Op, Step, Value},
     one, only,
 };
 
@@ -34,6 +37,8 @@ const ALL: &[u8] = b"ALL_TAB_LABEL";
 const FRIEND: u64 = 1;
 /// The largest function that gathers the rows or one row of them.
 const GATHER: usize = 0x800;
+/// The largest function the list hands its key and rows to.
+const CACHE: usize = 0x2000;
 /// The largest function that gives a tab its text, and the most tabs it may have.
 const LABEL: usize = 0x600;
 const TABS: usize = 16;
@@ -72,28 +77,64 @@ pub struct TabLabel {
 pub fn friends_page(ix: &Index<'_>) -> Found<FriendsPage> {
     let list = loader(ix, RESULTS, usize::MAX)?;
     super::floats::no_floats(ix, list.start)?;
-    let steps = list.steps();
-    let (kept, key) = only(cache_key(&steps), "friends page cache key")?;
+    let steps = crate::locate::fold_compares(list.steps());
+    let mut keys = cache_key(&steps);
+    if keys.is_empty() && ix.isa == Isa::Aarch64 {
+        keys = offset_cache_key(&steps);
+    }
     let mut callees = list.calls();
+    let (kept, key) = match only(keys, "friends page cache key") {
+        Ok(found) => found,
+        Err(why) => {
+            let (helper, found) = cache_helper(ix, &list).ok_or(why)?;
+            callees.extend(helper.calls());
+            found
+        }
+    };
     callees.sort_unstable();
     callees.dedup();
     let callees = callees
         .into_iter()
         .filter_map(|at| ix.func(at).ok())
         .collect::<Vec<_>>();
-    let (row_size, user, relationship) = only(
-        callees
+    let ids_in = |funcs: &[Func<'_>]| {
+        funcs
             .iter()
-            .flat_map(|func| friend_ids(&func.steps()))
-            .collect(),
-        "friends page row",
-    )?;
-    let gathers = callees
-        .iter()
-        .filter(|func| func.size() <= GATHER)
-        .filter(|func| gathers(ix, func, row_size))
-        .map(|func| func.start)
-        .collect::<Vec<_>>();
+            .flat_map(|func| friend_ids(&crate::locate::fold_compares(func.steps())))
+            .collect::<Vec<_>>()
+    };
+    // macOS Canary 2.0.102299 picks the friends and gathers the rows one call further down, or
+    // in the list itself.
+    let deeper = || {
+        let mut deeper = callees
+            .iter()
+            .flat_map(|func| func.calls())
+            .collect::<Vec<_>>();
+        deeper.sort_unstable();
+        deeper.dedup();
+        let mut funcs = vec![list];
+        funcs.extend(deeper.into_iter().filter_map(|at| ix.func(at).ok()));
+        funcs
+    };
+    let mut rows = ids_in(&callees);
+    if rows.is_empty() && ix.isa == Isa::Aarch64 {
+        rows = ids_in(&deeper());
+    }
+    let (row_size, user, relationship) = only(rows, "friends page row")?;
+    let gathers_in = |funcs: &[Func<'_>]| {
+        funcs
+            .iter()
+            .filter(|func| func.size() <= GATHER)
+            .filter(|func| gathers(ix, func, row_size))
+            .map(|func| func.start)
+            .collect::<Vec<_>>()
+    };
+    let mut gathers = gathers_in(&callees);
+    if gathers.is_empty() && ix.isa == Isa::Aarch64 {
+        gathers = gathers_in(&deeper());
+        gathers.sort_unstable();
+        gathers.dedup();
+    }
     let gather = one("friends page rows", &gathers)?;
     super::floats::no_floats(ix, gather)?;
     let field = |offset: isize| usize::try_from(offset).map_err(|e| e.to_string());
@@ -116,6 +157,65 @@ pub fn friends_page(ix: &Index<'_>) -> Found<FriendsPage> {
         relationship,
         label: tab_label(ix),
     })
+}
+
+/// The function the list hands its page to first, which compares the page's key and gathers the
+/// rows when it differs (Canary 2.0.102299 on), with the key's place in the page.
+fn cache_helper<'ix>(ix: &'ix Index<'ix>, list: &Func<'ix>) -> Option<(Func<'ix>, (isize, isize))> {
+    let page = ix.isa.arg(1)?;
+    let first = ix.isa.arg(0)?;
+    let steps = crate::locate::seeded_steps(ix, list.steps(), &[(page, 0)]);
+    let regs = crate::locate::regs_of(ix, &steps);
+    // Handed the page itself, or (where the list keeps the page in its frame, Linux) a function
+    // only the list calls.
+    let mut helpers = steps
+        .iter()
+        .enumerate()
+        .filter_map(|(n, step)| match step.op {
+            Op::Call(callee) => {
+                let handed = crate::locate::arg_offset(regs[n][usize::from(first)]) == Some(0);
+                let only_list = || {
+                    ix.func(callee).is_ok_and(|func| {
+                        let callers = func.flat_callers();
+                        !callers.iter().any(|caller| caller.start != list.start)
+                    })
+                };
+                (handed || only_list()).then_some(callee)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    helpers.sort_unstable();
+    helpers.dedup();
+    let found = helpers
+        .into_iter()
+        .filter_map(|at| ix.func(at).ok())
+        .filter(|func| func.size() <= CACHE)
+        .filter_map(|func| {
+            let steps = crate::locate::fold_compares(func.steps());
+            let key = only(cache_key(&steps), "friends page cache key").ok()?;
+            // The key is the page's own: the first argument the helper is handed.
+            let seeded = crate::locate::seeded_steps(ix, steps, &[(first, 0)]);
+            let regs = crate::locate::regs_of(ix, &seeded);
+            let own = seeded.iter().enumerate().any(|(n, step)| match step.op {
+                Op::CmpMem {
+                    base,
+                    offset,
+                    size: 8,
+                    value: u64::MAX,
+                } => {
+                    offset == key.0
+                        && crate::locate::arg_offset(regs[n][usize::from(base)]) == Some(0)
+                }
+                _ => false,
+            });
+            own.then_some((func, key))
+        })
+        .collect::<Vec<_>>();
+    match <[_; 1]>::try_from(found) {
+        Ok([one]) => Some(one),
+        Err(_) => None,
+    }
 }
 
 /// The one function of at most `size` bytes that loads the text `needle`.
@@ -150,6 +250,59 @@ fn cache_key(steps: &[Step]) -> Vec<(isize, isize)> {
             else {
                 return None;
             };
+            steps[n + 1..]
+                .iter()
+                .take(NEXT)
+                .find_map(|step| match step.op {
+                    Op::Load {
+                        base,
+                        offset,
+                        size: 1,
+                        ..
+                    } if base == page && (kept + 8..kept + KEY).contains(&offset) => {
+                        Some((kept, offset))
+                    }
+                    _ => None,
+                })
+        })
+        .collect()
+}
+
+/// [`cache_key`] where the word is read through its address, `add a, page, #kept; ..; ldr w, [a];
+/// cmn w, #1` (macOS Canary 2.0.102299).
+fn offset_cache_key(steps: &[Step]) -> Vec<(isize, isize)> {
+    /// How far before the comparison the address is made.
+    const BEFORE: usize = 12;
+    const NEXT: usize = 6;
+    const KEY: isize = 0x40;
+    steps
+        .iter()
+        .enumerate()
+        .filter_map(|(n, step)| {
+            let Op::CmpMem {
+                base: at,
+                offset: 0,
+                size: 8,
+                value: u64::MAX,
+            } = step.op
+            else {
+                return None;
+            };
+            let (page, kept) = steps[n.saturating_sub(BEFORE)..n]
+                .iter()
+                .rev()
+                // The load the comparison folds stays in front of it.
+                .filter(|step| {
+                    !matches!(step.op, Op::Load { reg, base, offset: 0, size: 8 }
+                        if reg == at && base == at)
+                })
+                .find(|step| step.writes & (1 << at) != 0)
+                .and_then(|step| match step.op {
+                    Op::Offset { reg, base, offset } if reg == at && base != at => {
+                        Some((base, offset))
+                    }
+                    _ => None,
+                })?;
             steps[n + 1..]
                 .iter()
                 .take(NEXT)
@@ -228,18 +381,37 @@ fn gathers(ix: &Index<'_>, func: &Func<'_>, row_size: usize) -> bool {
 }
 
 /// Whether `steps` write the pointer of an empty `Vec` of 8-aligned items into its second word.
+/// arm64 stores it as one pair with the capacity, which is read as two stores.
 fn writes_empty_vec(steps: &[Step]) -> bool {
-    steps.iter().any(|step| {
-        matches!(
-            step.op,
-            Op::Store {
-                value: Value::Imm(8),
-                offset: 8,
-                size: 8,
-                ..
+    let single = steps
+        .iter()
+        .flat_map(|step| match step.op {
+            Op::StorePair {
+                values: [first, second],
+                base,
+                offset,
+                size,
+            } => {
+                let store = |value, offset, writes| Step {
+                    op: Op::Store {
+                        value: Value::Reg(value),
+                        base,
+                        offset,
+                        size,
+                    },
+                    writes,
+                    ..*step
+                };
+                let second = store(second, offset + isize::from(size), step.writes);
+                [Some(store(first, offset, 0)), Some(second)]
             }
-        )
-    })
+            _ => [Some(*step), None],
+        })
+        .flatten()
+        .collect::<Vec<_>>();
+    crate::locate::imm_stores(&single)
+        .iter()
+        .any(|&(value, size, _, offset)| value == 8 && size == 8 && offset == 8)
 }
 
 fn has_constant(steps: &[Step], value: u64) -> bool {
@@ -277,14 +449,20 @@ fn copies_bytes_side_by_side(steps: &[Step]) -> bool {
 fn tab_label(ix: &Index<'_>) -> Found<TabLabel> {
     let text = loader(ix, ALL, LABEL)?;
     let steps = text.steps();
-    let table = only(tables(&steps), "friends tabs jump table")?;
-    let cases = (0..TABS)
-        .map_while(|n| {
-            let to = ix.image.read_u32(table + 4 * n)? as i32;
-            let case = table.checked_add_signed(to as isize)?;
-            (text.start..text.end).contains(&case).then_some(case)
-        })
-        .collect::<Vec<_>>();
+    let cases = if ix.isa == Isa::Aarch64 {
+        (0..TABS)
+            .map_while(|tab| compared_case(&steps, tab))
+            .collect::<Vec<_>>()
+    } else {
+        let table = only(tables(&steps), "friends tabs jump table")?;
+        (0..TABS)
+            .map_while(|n| {
+                let to = ix.image.read_u32(table + 4 * n)? as i32;
+                let case = table.checked_add_signed(to as isize)?;
+                (text.start..text.end).contains(&case).then_some(case)
+            })
+            .collect()
+    };
     let tab = |key: &[u8]| {
         let keys = ix.text(key);
         let numbers = cases
@@ -302,6 +480,60 @@ fn tab_label(ix: &Index<'_>) -> Found<TabLabel> {
         pending: tab(b"PENDING")?,
         blocked: tab(b"BLOCKED")?,
     })
+}
+
+/// Where arm64 code that compares the tab's number with one constant after another goes for `tab`:
+/// the first instruction there that is no compare of it and no branch. `None` when a branch asks
+/// something else.
+fn compared_case(steps: &[Step], tab: usize) -> Option<usize> {
+    const MOST: usize = 4 * TABS;
+    let (mut n, number) = steps
+        .iter()
+        .enumerate()
+        .find_map(|(n, step)| match step.native {
+            Native::Arm64(Insn::CmpImm { rn: reg, .. } | Insn::Cbz { rt: reg, .. }) => {
+                Some((n, reg))
+            }
+            _ => None,
+        })?;
+    let mut with = None;
+    for _ in 0..MOST {
+        let step = steps.get(n)?;
+        let Native::Arm64(insn) = step.native else {
+            return None;
+        };
+        let to = match insn {
+            Insn::CmpImm { rn, imm, .. } if rn == number => {
+                with = Some(imm);
+                None
+            }
+            Insn::BCond { cond, target } => {
+                let with = with?;
+                let holds = match cond {
+                    0 => tab == with,
+                    1 => tab != with,
+                    2 | 10 => tab >= with,
+                    3 | 11 => tab < with,
+                    8 | 12 => tab > with,
+                    9 | 13 => tab <= with,
+                    _ => return None,
+                };
+                holds.then_some(target)
+            }
+            Insn::Cbz {
+                rt,
+                nonzero,
+                target,
+            } if rt == number => ((tab != 0) == nonzero).then_some(target),
+            Insn::B { target } => Some(target),
+            _ => return Some(step.at),
+        };
+        n = match to {
+            Some(to) => steps.binary_search_by_key(&to, |step| step.at).ok()?,
+            None => n + 1,
+        };
+    }
+    None
 }
 
 /// The tables of 4-byte offsets `steps` jump through: an address, then a load from it by index.
@@ -435,6 +667,60 @@ mod tests {
         let others = [store(Value::Imm(0), 8), store(Value::Imm(8), 0x10)];
         assert!(!writes_empty_vec(&steps(&others)));
         assert!(!writes_empty_vec(&steps(&[store(Value::Reg(0), 8)])));
+        // arm64: `mov w8, #8`, `stp xzr, x8, [x3]`.
+        let imm = Op::Imm { reg: 8, value: 8 };
+        let pair = |offset| Op::StorePair {
+            values: [31, 8],
+            base: OTHER,
+            offset,
+            size: 8,
+        };
+        assert!(writes_empty_vec(&steps(&[imm, pair(0)])));
+        assert!(!writes_empty_vec(&steps(&[imm, pair(8)])));
+        assert!(!writes_empty_vec(&steps(&[pair(0)])));
+    }
+
+    /// The branches of the tabs' texts as both macOS builds write them; each case is one `ret`.
+    #[test]
+    fn compares_lead_to_a_tabs_case() {
+        use crate::image::{Format, FunctionStarts, Segment};
+        use crate::index::test_image::{BASE, image};
+        const CODE: [u32; 16] = [
+            0x1200_1C09, // and w9, w0, #0xff
+            0x7100_093F, // cmp w9, #0x2
+            0x5400_00AC, // b.gt 7
+            0x3400_0129, // cbz w9, 12
+            0x7100_053F, // cmp w9, #0x1
+            0x5400_0101, // b.ne 13
+            0xD65F_03C0, // ret: 1
+            0x7100_0D3F, // cmp w9, #0x3
+            0x5400_00C0, // b.eq 14
+            0x7100_113F, // cmp w9, #0x4
+            0x5400_00A1, // b.ne 15
+            0xD65F_03C0, // ret: 4
+            0xD65F_03C0, // ret: 0
+            0xD65F_03C0, // ret: 2
+            0xD65F_03C0, // ret: 3
+            0xD65F_03C0, // ret: the others
+        ];
+        let bytes = CODE.iter().flat_map(|word| word.to_le_bytes()).collect();
+        let mut img = image(Format::MachO, bytes);
+        img.segments.push(Segment {
+            addr: BASE + 0x400,
+            bytes: std::borrow::Cow::Borrowed(&[1, 0x40]),
+            executable: false,
+            writable: false,
+        });
+        img.function_starts = Some(FunctionStarts::new(BASE + 0x400, 2, BASE - 1));
+        let ix = Index::new(&img, Isa::Aarch64);
+        let steps = ix.func(BASE).unwrap().steps();
+        let cases = (0..7).map(|tab| compared_case(&steps, tab).map(|at| (at - BASE) / 4));
+        assert_eq!(
+            cases.collect::<Vec<_>>(),
+            [12, 6, 13, 14, 11, 15, 15].map(Some)
+        );
+        // Nothing is compared: no case.
+        assert_eq!(compared_case(&steps[11..], 0), None);
     }
 
     #[test]

@@ -315,15 +315,26 @@ fn option_string_field(ix: &Index<'_>, setter: usize) -> Option<usize> {
                 .find_map(|callee| tag_load(&ix.func(callee).ok()?))
         })
         .or_else(|| field_dropped(ix, &func))
+        // Canary 2.0.102275 trims the description in a setter around the old one, which it hands
+        // a copy of the Switch from its first byte.
+        .or_else(|| {
+            func.calls()
+                .into_iter()
+                .find_map(|callee| field_dropped(ix, &ix.func(callee).ok()?))
+        })
 }
 
 /// Third route for [`option_string_field`]: since Canary 2.0.101441 the description setter
 /// drops the old value first through `drop_in_place::<Option<SharedString>>`, handed
 /// `&self.field` (`lea rcx, [self + off]`), which tests the tag at its own offset 0; the field is
-/// then that `off`.
+/// then that `off`. Only the code up to the return counts: the unwinding after it drops the
+/// Switch's other fields too (Linux 2.0.102275).
 fn field_dropped(ix: &Index<'_>, func: &Func<'_>) -> Option<usize> {
     let arg0 = ix.isa.arg(0)?;
-    let steps = func.flat_steps();
+    let mut steps = func.flat_steps();
+    if let Some(ret) = steps.iter().position(|step| step.op == Op::Ret) {
+        steps.truncate(ret);
+    }
     let regs = regs_of(ix, &steps);
     let tests_tag = |callee: usize| {
         ix.func(callee).is_ok_and(|callee| {

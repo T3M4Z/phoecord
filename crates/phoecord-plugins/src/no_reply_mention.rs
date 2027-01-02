@@ -2,9 +2,15 @@
 //!
 //! Ported from Vencord `src/plugins/NoReplyMention/index.tsx` (GPL-3.0-or-later, Copyright (c)
 //! Vendicated, DustyAngel47, rae, pylix, outfoxxed and contributors). Vencord decides in
-//! `shouldMention(message, isHoldingShift)` whether the reply button pings the author; on the wire
-//! that decision is `allowed_mentions.replied_user` of `POST /channels/{id}/messages` with a
-//! `message_reference`. This plugin sets it to `false` when Vencord's rule says "do not ping".
+//! `shouldMention(message, isHoldingShift)` how the reply's ping switch starts; the user's own
+//! click on the switch (or Shift with the reply button) still wins.
+//!
+//! On desktop the loader does the same: it hooks what starts a reply (`hooks::reply_ping`),
+//! asks [`reply_started`] whether this reply should ping and starts the switch accordingly. The
+//! send of such a reply is left as the client wrote it. Where nothing hooks the client (Android,
+//! or a build the hook is not found on) the send cannot tell the default from the user's own
+//! choice, and this plugin sets `allowed_mentions.replied_user = false` of
+//! `POST /channels/{id}/messages` with a `message_reference` when the rule says "do not ping".
 //!
 //! The author of the replied-to message is not in the request, so the plugin remembers the author
 //! (and, in servers, the member's roles) of messages it saw in `MESSAGE_CREATE`, `MESSAGE_UPDATE`
@@ -24,17 +30,47 @@
 //! means the proxy never handed the body to the plugin (it logs that itself: `message write body
 //! not read`).
 //!
-//! Not ported: `inverseShiftReply`. Holding Shift is a keyboard state of the client; the request
-//! does not say whether it was held.
+//! Not ported: `inverseShiftReply`. With the hook Shift does what Vencord's default does (turns
+//! the start around); without it the request does not say whether it was held.
 
 use phoecord_core::route::lists_messages;
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 /// How many messages' authors are remembered.
 const CACHE: usize = 5000;
+/// How many replies started by the loader's hook are remembered.
+const HOOKED: usize = 100;
+
+/// One per process: the loader's hook asks it outside of any plugin chain.
+static SEEN: LazyLock<Mutex<Seen>> = LazyLock::new(Mutex::default);
+
+fn seen() -> MutexGuard<'static, Seen> {
+    SEEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The settings' lists, as the plugin last read them.
+#[derive(Clone)]
+struct Lists {
+    users: HashSet<u64>,
+    roles: HashSet<u64>,
+    ping_listed: bool,
+}
+
+impl Lists {
+    fn read(host: &dyn Host) -> Lists {
+        Lists {
+            users: id_set(host, "user_list"),
+            roles: id_set(host, "role_list"),
+            ping_listed: host
+                .setting("should_ping_listed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+        }
+    }
+}
 
 #[derive(Default)]
 struct Seen {
@@ -43,6 +79,10 @@ struct Seen {
     order: VecDeque<u64>,
     /// author id -> role ids from the latest server message.
     roles: HashMap<u64, Vec<u64>>,
+    /// The settings, once the plugin ran; `None` while it has not (off, or no event yet).
+    lists: Option<Lists>,
+    /// Messages whose reply the loader's hook started, oldest first.
+    hooked: VecDeque<u64>,
 }
 
 impl Seen {
@@ -68,11 +108,37 @@ impl Seen {
             );
         }
     }
+
+    /// Whether the author of `message` is in the lists; an unknown message is not.
+    fn listed(&self, lists: &Lists, message: u64) -> bool {
+        self.authors.get(&message).is_some_and(|author| {
+            lists.users.contains(author)
+                || self
+                    .roles
+                    .get(author)
+                    .is_some_and(|rs| rs.iter().any(|r| lists.roles.contains(r)))
+        })
+    }
+}
+
+/// The loader's hook is starting a reply to `message`: whether it should ping, `None` when the
+/// plugin has not run (then the client's own start is kept). The send of this reply is not
+/// rewritten afterwards: what its switch says is the user's choice.
+pub fn reply_started(message: u64) -> Option<bool> {
+    let mut seen = seen();
+    let lists = seen.lists.as_ref()?;
+    let ping = should_mention(seen.listed(lists, message), lists.ping_listed);
+    if !seen.hooked.contains(&message) {
+        seen.hooked.push_back(message);
+        if seen.hooked.len() > HOOKED {
+            seen.hooked.pop_front();
+        }
+    }
+    Some(ping)
 }
 
 pub struct NoReplyMention {
     manifest: Manifest,
-    seen: Mutex<Seen>,
     /// Whether the shape of a send without a reference was logged already.
     shape_logged: AtomicBool,
 }
@@ -91,7 +157,6 @@ impl NoReplyMention {
                 m.vencord = Some("NoReplyMention".into());
                 m
             },
-            seen: Mutex::new(Seen::default()),
             shape_logged: AtomicBool::new(false),
         }
     }
@@ -149,10 +214,12 @@ impl Plugin for NoReplyMention {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
+        let lists = Lists::read(host);
+        seen().lists = Some(lists.clone());
         match event {
             Event::Dispatch { name, payload, .. } if dispatch_matches(name) => {
                 if let Some(m) = payload.get("d") {
-                    self.seen.lock().unwrap().remember(m);
+                    seen().remember(m);
                 }
                 Verdict::Pass
             }
@@ -162,7 +229,7 @@ impl Plugin for NoReplyMention {
                 body,
                 ..
             } if lists_messages(method, route) => {
-                let mut seen = self.seen.lock().unwrap();
+                let mut seen = seen();
                 for m in body.as_list() {
                     seen.remember(m);
                 }
@@ -193,21 +260,16 @@ impl Plugin for NoReplyMention {
                     ));
                     return Verdict::Pass;
                 };
-                let users = id_set(host, "user_list");
-                let roles = id_set(host, "role_list");
-                let ping_listed = host
-                    .setting("should_ping_listed")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true);
+                let ping_listed = lists.ping_listed;
                 let listed = {
-                    let seen = self.seen.lock().unwrap();
-                    seen.authors.get(&target).is_some_and(|author| {
-                        users.contains(author)
-                            || seen
-                                .roles
-                                .get(author)
-                                .is_some_and(|rs| rs.iter().any(|r| roles.contains(r)))
-                    })
+                    let seen = seen();
+                    if seen.hooked.contains(&target) {
+                        host.log(&format!(
+                            "no_reply_mention: reply to {target}: its switch started by the rule, sent as it is"
+                        ));
+                        return Verdict::Pass;
+                    }
+                    seen.listed(&lists, target)
                 };
                 if should_mention(listed, ping_listed) {
                     host.log(&format!(
@@ -315,6 +377,28 @@ mod tests {
     fn seen_message(chain: &Chain, host: &mut Cfg, json: &str) {
         let mut frame = j(json);
         chain.dispatch(host, "MESSAGE_CREATE", &mut frame, &mut Vec::new());
+    }
+
+    #[test]
+    fn a_reply_started_by_the_hook_keeps_the_users_choice() {
+        let chain = Chain::new(vec![Box::new(NoReplyMention::new())]);
+        let mut h = Cfg::default();
+        // Any event: the plugin reads its settings.
+        seen_message(
+            &chain,
+            &mut h,
+            r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"700","author":{"id":"8"}}}"#,
+        );
+        // What it answers is `should_mention`'s (tested below; the lists are the process's).
+        assert!(reply_started(700).is_some());
+        // The user switched the ping on: the client's own send stands.
+        let mut body = j(
+            r#"{"message_reference":{"message_id":"700"},"allowed_mentions":{"replied_user":true}}"#,
+        );
+        assert_eq!(reply(&chain, &mut h, &mut body), Outcome::Untouched);
+        // A reply the hook never saw (QuickReply's own) still follows the rule.
+        let mut body = j(r#"{"message_reference":{"message_id":"701"}}"#);
+        assert_eq!(reply(&chain, &mut h, &mut body), Outcome::Changed);
     }
 
     #[test]

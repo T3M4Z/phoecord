@@ -10,7 +10,9 @@
 //! message was deleted". Replies whose `referenced_message` is already there (even `null`) are left
 //! alone. In a page of history the plugin first looks for the message in the same page, which costs
 //! no request. A gateway message does not wait for the lookup: it goes on as it is and gets the
-//! referenced message in a `MESSAGE_UPDATE` ([`crate::late`]).
+//! referenced message in a `MESSAGE_UPDATE` ([`crate::late`]). The client does not read the field
+//! from an update (seen on an iPhone in the old client), so an open chat keeps the error; the page
+//! of the chat opened again gets the message from the cache.
 //!
 //! The `around` form is used because `GET /channels/{id}/messages/{id}` is closed to user accounts.
 //!
@@ -21,6 +23,8 @@
 //! Switching it on: `[plugins.valid_reply] enabled = true`, or `/phoecord toggle valid_reply`.
 //!
 //! Not ported: the hover trigger and the client's reply store (Phase 2).
+
+// DISCORD-BUG: a reply to a message the client does not have says "Message could not be loaded"; remove when a reply to an old message shows it with this plugin off (docs/DISCORD-BUGS.md).
 
 use crate::late::{self, Late};
 use crate::state::{Shared, dispatch_data_mut};

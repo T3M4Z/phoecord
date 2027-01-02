@@ -15,8 +15,9 @@
 
 /// The largest entry record of any build and menu ([`RecordShape::size`]), for the buffers that
 /// hold one: Discord 2.0.x's server menu records are 0x488 bytes (2.0.101321), 0x498 bytes
-/// (2.0.101441), 0x4b0 bytes (Stable 2.0.101989) or 0x500 bytes (Canary 2.0.102222).
-pub const ITEM_MAX: usize = 0x500;
+/// (2.0.101441), 0x4b0 bytes (Stable 2.0.101989), 0x500 bytes (Canary 2.0.102222) or 0x548 bytes
+/// (Canary 2.0.102280).
+pub const ITEM_MAX: usize = 0x548;
 /// The handler: `Rc<dyn Fn>` data pointer (to the `RcBox`) and vtable.
 pub const HANDLER_RC: usize = 0x10;
 pub const HANDLER_VTABLE: usize = 0x18;
@@ -340,10 +341,10 @@ pub struct RecordShape {
     /// a copy would be drawn grey and run nothing. [`RecordShape::build`] clears it; `None` for
     /// records that hold no such byte.
     pub disabled: Option<usize>,
-    /// The tag byte of a field that owns memory where it is set, and is [`UNSET`] in the entries
-    /// PhoeCord copies: a record that has it is never copied ([`RecordShape::copyable`]), or both
-    /// would free it. `None` for records without such a field.
-    pub owned: Option<usize>,
+    /// The tag bytes of the fields that own memory where they are set, and are [`UNSET`] in the
+    /// entries PhoeCord copies: a record that has one set is never copied
+    /// ([`RecordShape::copyable`]), or both would free it. Empty for records without such fields.
+    pub owned: &'static [usize],
 }
 
 /// The tag byte of an `Option` that holds nothing, in a menu record.
@@ -367,7 +368,7 @@ impl RecordShape {
         static_label: false,
         submenu: None,
         disabled: None,
-        owned: None,
+        owned: &[],
     };
 
     /// Canary 2.0.102222's record of the message, user, channel and role menus. Read in its code,
@@ -380,7 +381,7 @@ impl RecordShape {
         label_ptr: 0x100,
         label_len: 0x108,
         element_id: 0x110,
-        owned: Some(0x90),
+        owned: &[0x90],
         ..RecordShape::ITEM
     };
 
@@ -410,7 +411,7 @@ impl RecordShape {
         // 2.0.101321: `xor al, 1; mov [record + 0x476], al` right after "Mark As Read" is built,
         // `al` its server's unread test; the record pass reads it into the item.
         disabled: Some(0x476),
-        owned: None,
+        owned: &[],
     };
 
     /// Discord 2.0.101441's server menu record (Canary): [`RecordShape::SERVER_2_0`]'s id and label
@@ -447,7 +448,25 @@ impl RecordShape {
         element_id: 0x1e8,
         submenu: Some((0x4ed, 0x4f2)),
         disabled: Some(0x4ec),
-        owned: Some(0x1a0),
+        owned: &[0x1a0],
+        ..RecordShape::SERVER_2_0
+    };
+
+    /// Canary 2.0.102280's server menu record, 0x548 bytes, the same on Windows and Linux: a
+    /// second `Option` of 0x48 bytes at `+0x1e8`, right after the one at `+0x1a0` (the record
+    /// constructor sets both to [`UNSET`], the submenu record constructor clones both), moved
+    /// everything after it by 0x48: the id to `+0x230`, the label to `+0x248`. The submenu record
+    /// constructor sets `+0x535`, the server builder stores `+0x53a` right after it
+    /// ("Notification Settings"), and `xor al, 1; mov [record + 0x534], al` follows "Mark As
+    /// Read".
+    pub const SERVER_2_0_548: RecordShape = RecordShape {
+        size: 0x548,
+        label_ptr: 0x250,
+        label_len: 0x258,
+        element_id: 0x230,
+        submenu: Some((0x535, 0x53a)),
+        disabled: Some(0x534),
+        owned: &[0x1a0, 0x1e8],
         ..RecordShape::SERVER_2_0
     };
 
@@ -460,6 +479,7 @@ impl RecordShape {
             0x498 => Some(RecordShape::SERVER_2_0_498),
             0x4b0 => Some(RecordShape::SERVER_2_0_4B0),
             0x500 => Some(RecordShape::SERVER_2_0_500),
+            0x548 => Some(RecordShape::SERVER_2_0_548),
             _ => None,
         }
     }
@@ -488,10 +508,10 @@ impl RecordShape {
     }
 
     /// Whether a copy of the native `record` shares nothing with it that both would free: its
-    /// [`RecordShape::owned`] field holds nothing.
+    /// [`RecordShape::owned`] fields hold nothing.
     #[must_use]
     pub fn copyable(&self, record: &[u8]) -> bool {
-        self.owned.is_none_or(|at| record.get(at) == Some(&UNSET))
+        self.owned.iter().all(|&at| record.get(at) == Some(&UNSET))
     }
 
     /// This shape with `size` (the build's own item size).
@@ -1153,6 +1173,26 @@ mod tests {
         record[0x1a0] = UNSET;
         assert!(canary.copyable(&record));
         const { assert!(RecordShape::SERVER_2_0_500.size <= ITEM_MAX) };
+        // Canary 2.0.102280's 0x548-byte records: a second owned field moved the rest by 0x48.
+        let canary = RecordShape::server(0x548).unwrap();
+        let mut record = vec![0u8; canary.size];
+        record[0x53a] = 1;
+        record[0x230..0x240].copy_from_slice(&inline_id(SERVER_ANCHOR_ID).unwrap());
+        assert_eq!(canary.id_of(&record), Some(SERVER_ANCHOR_ID));
+        assert!(canary.set_submenu(&mut record, true));
+        assert_eq!((record[0x535], record[0x53a]), (1, 0));
+        let built = canary.build(&record, (0, 0), 0x3000, 8, &id);
+        assert_eq!(built[0x248], STATIC_FORM);
+        assert_eq!(
+            (word_at(&built, 0x250), word_at(&built, 0x258)),
+            (0x3000, 8)
+        );
+        assert!(!canary.copyable(&record), "both owned fields are set");
+        record[0x1a0] = UNSET;
+        assert!(!canary.copyable(&record), "the field at +0x1e8 is set");
+        record[0x1e8] = UNSET;
+        assert!(canary.copyable(&record));
+        const { assert!(RecordShape::SERVER_2_0_548.size <= ITEM_MAX) };
         // Not a dispatcher entry: a click on the submenu itself sends nothing.
         assert_eq!(
             phoecord_entry(SUBMENU_ID.as_bytes(), &[inline_id("phoecord-0").unwrap()]),
@@ -1315,6 +1355,7 @@ mod tests {
             RecordShape::SERVER_2_0_498,
             RecordShape::SERVER_2_0_4B0,
             RecordShape::SERVER_2_0_500,
+            RecordShape::SERVER_2_0_548,
         ] {
             let mut template = vec![0u8; shape.size];
             let at = shape.disabled.unwrap();

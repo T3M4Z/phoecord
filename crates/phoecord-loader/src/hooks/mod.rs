@@ -96,11 +96,18 @@ pub mod avatar_viewer;
 /// The theme's background picture behind the client, on the view-render wrap (task 3.1.4).
 pub mod background;
 /// GlobalBadges' animated pictures play.
-#[cfg(any(all(windows, target_arch = "x86_64"), test))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64"),
+    test
+))]
 pub mod badge_play;
 /// ViewIcons' click on a profile's banner, on `BaseUserProfileBanner`'s render closures (P.1).
 pub mod banner;
 pub mod behaviour;
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub mod browser;
+pub mod call_feed;
 pub mod call_timer;
 /// NoAccidentalCalls: the DM header's call buttons function replaced as a whole (task 2.4.23).
 pub mod calls;
@@ -116,7 +123,7 @@ pub mod chat_bar;
 /// A click on a `div` of PhoeCord's own (task 2.3.24).
 pub mod click;
 pub mod client_state;
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(native_hooks)]
 mod client_string;
 /// ShikiCodeblocks' colours in the client's own code block (P.9).
 pub mod code_block;
@@ -144,6 +151,9 @@ pub mod frame_scripts;
 /// Asking the client for one more frame, for motion (task 2.4.9).
 pub mod frames;
 pub mod friends_page;
+/// USRBG's profile background in the full profile window, added as its card is laid out.
+#[cfg(native_hooks)]
+pub mod full_profile_card;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod gateway_frame;
 #[cfg(native_hooks)]
@@ -174,14 +184,25 @@ pub mod mention_colour;
 pub mod menu_gate;
 /// What a menu hook shows and where its clicks go, on every target (`context_menu`, `chat_bar`, `shortcut`).
 pub mod menu_sink;
-#[cfg(all(native_hooks, target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    native_hooks,
+    any(windows, target_os = "linux"),
+    target_arch = "x86_64"
+))]
 pub mod node_image;
 pub mod radial_status;
-#[cfg(all(native_hooks, target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    native_hooks,
+    any(windows, target_os = "linux"),
+    target_arch = "x86_64"
+))]
 pub mod reaction_nodes;
 /// WhoReacted's reactions on the proxy transport, asked of the proxy for the drawn rows.
 #[cfg(native_hooks)]
 pub mod reactions;
+/// NoReplyMention: a reply's ping switch starts by the plugin's rule (desktop).
+#[cfg(native_hooks)]
+pub mod reply_ping;
 /// The account this client window shows, read off the account panel (ActiveAccountNotifications).
 pub mod shown_account;
 /// SpotifyControls' now-playing card over the account panel (task 2.3.17).
@@ -194,6 +215,9 @@ pub mod toolbar;
 /// The bypass's light step for voice: the socket calls of the voice engine (`docs/BYPASS.md`).
 #[cfg(all(windows, target_arch = "x86_64", feature = "dll"))]
 pub mod voice_flow;
+/// VoicePing's `others`: who sends which audio stream, from the voice gateway.
+#[cfg(all(windows, target_arch = "x86_64", feature = "dll"))]
+pub mod voice_gateway;
 /// VoiceChatDoubleClick (P.74): a voice channel joins on the second click.
 pub mod voice_join;
 /// The same in Discord's new channel list, whose voice names have a render of their own (P.97).
@@ -222,6 +246,11 @@ pub mod dm_name;
 pub mod element_ids;
 #[cfg(native_hooks)]
 pub mod element_rules;
+/// The open server's emoji asked of the proxy, for NoServerEmojis on macOS.
+#[cfg(all(feature = "dll", any(target_os = "macos", test)))]
+pub mod emoji_feed;
+/// EmojiSet: standard emoji drawn from a ZIP the user picked (`locate::emoji_art`).
+pub mod emoji_set;
 /// The media engine's library in this process: waiting for it, and its sections.
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod engine_module;
@@ -229,8 +258,11 @@ pub mod engine_module;
 #[cfg(feature = "dll")]
 pub mod fake_pictures;
 /// An open server folder in a column of its own beside the server list (BetterFolders).
-#[cfg(all(native_hooks, target_arch = "x86_64"))]
+#[cfg(native_hooks)]
 pub mod folder_column;
+/// The calls that put an open server folder together where it is made of UI nodes.
+#[cfg(all(native_hooks, target_arch = "x86_64"))]
+pub mod folder_nodes;
 /// FontLoader's active cached font packs pushed by the proxy.
 pub mod fonts_feed;
 /// FormattingBar: a code block button in the client's bar over selected text.
@@ -281,6 +313,9 @@ pub mod media_buttons;
 pub mod media_gain;
 /// MessageLogger's red over a deleted message's media (Vencord parity).
 pub mod media_tint;
+/// What the proxy knows of a member list row, for the marks on macOS.
+#[cfg(all(feature = "dll", target_os = "macos"))]
+pub mod member_facts;
 /// The member list's marks on Discord 2.0.x, whose rows are UI nodes.
 #[cfg(feature = "dll")]
 pub mod member_nodes;
@@ -294,11 +329,27 @@ pub mod message_body;
 pub mod message_click;
 pub mod message_command;
 pub mod message_row;
-/// SoundboardToVoice's detour in the media engine (P.72): the microphone's block.
+/// HideMedia's stickers: a local `MESSAGE_UPDATE` the client takes whole (a Discord bug's
+/// workaround, docs/DISCORD-BUGS.md).
 #[cfg(all(windows, target_arch = "x86_64", feature = "dll"))]
+pub mod message_whole;
+/// SoundboardToVoice's detour in the media engine (P.72): the microphone's block.
+#[cfg(all(
+    any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ),
+    feature = "dll"
+))]
 pub mod mic_block;
 /// SoundboardToVoice's sounds from the proxy's plugin (P.72).
-#[cfg(all(windows, target_arch = "x86_64", feature = "dll"))]
+#[cfg(all(
+    any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ),
+    feature = "dll"
+))]
 pub mod mic_feed;
 /// NoMiddleClickPaste (P.38): a middle click does not paste the primary selection (Linux).
 pub mod middle_paste;
@@ -326,6 +377,9 @@ pub mod open_server;
 /// The overlay over the whole client, on the view-render wrap (task 2.3.21).
 pub mod overlay;
 pub mod owner_crown;
+/// CharacterCounter's draft on macOS, read from the pane its row is drawn for (#1657).
+#[cfg(any(target_os = "macos", test))]
+pub mod pane_draft;
 /// Buttons of the plugins on the account panel, beside mute and deafen (#1159).
 pub mod panel_buttons;
 /// Room under the sidebar's lists for the card at the top of the panel stack.
@@ -349,10 +403,17 @@ pub mod portable;
 #[cfg(windows)]
 pub mod portable_env;
 pub mod profile;
+/// Profile backgrounds: a picture behind a user's whole profile card (USRBG).
+pub mod profile_background;
 /// A log-only probe of `ProfileView`'s state where the viewed user's offset is not known.
 pub mod profile_probe;
+/// Push-to-talk on a mouse button while the fullscreen stream viewer has the focus (Windows).
+pub mod ptt_mouse;
 /// QuickSwitcherFilter (P.108): people who are no friends go last in the quick switcher's list.
 pub mod quick_switcher;
+/// What the hooks on the server list share (HorizontalServerList, BetterFolders).
+#[cfg(native_hooks)]
+pub mod rail_parts;
 /// Phoenix's own restart (Ctrl+R) goes through `phoecord launch`, so it keeps PhoeCord.
 #[cfg(windows)]
 pub mod restart;
@@ -360,8 +421,14 @@ pub mod restart;
 /// (P.1).
 pub mod role_button;
 pub mod role_dots;
+/// The role colours RoleColorEverywhere draws with on macOS, pushed by the proxy.
+#[cfg(all(feature = "dll", any(target_os = "macos", test)))]
+pub mod role_feed;
 /// BetterRoleContext's entries in the client's own role menus.
 pub mod role_menu;
+/// The tooltip and the click of UserVoiceShow's badge in the member list (2.0.x).
+#[cfg(feature = "dll")]
+pub mod row_mark;
 /// PlatformIndicators' phone in every status, on the member list's rows (2.0.x).
 #[cfg(feature = "dll")]
 pub mod row_phone;
@@ -377,6 +444,9 @@ pub mod secondary;
 pub mod section_draw;
 /// SplitLargeMessages: a long text gets through the message box's length check.
 pub mod send_limit;
+/// The server list in two or three columns (BetterFolders' `serverColumns`).
+#[cfg(native_hooks)]
+pub mod server_grid;
 /// Plugin buttons under Home in the server list (task 2.4.24).
 #[cfg(feature = "dll")]
 pub mod server_list;
@@ -392,6 +462,9 @@ pub mod settings_host;
 pub mod settings_menu;
 #[cfg(native_hooks)]
 pub mod settings_page;
+/// Keeps the settings sidebar in place when a row of PhoeCord's is clicked.
+#[cfg(windows)]
+pub mod settings_scroll;
 /// PhoeCord's section in the settings sidebar (task 2.3.24).
 #[cfg(native_hooks)]
 pub mod settings_sidebar;
@@ -407,6 +480,8 @@ pub mod skip;
 /// NotificationVolume (P.103) and SecretRingToneEnabler (P.71): the volume of the client's own
 /// sounds, by kind, and the ring tone.
 pub mod sounds;
+/// No empty window frame on a minimized start (Windows): a redundant display-affinity call skipped.
+pub mod start_minimized;
 /// StickerServerIcons: the server icons Discord leaves empty in the sticker picker.
 pub mod sticker_server_icons;
 /// StreamerModeOnStream's switch: the client's own streamer mode setter at the next frame (P.73).
@@ -430,6 +505,9 @@ pub mod tweaks;
 /// TypingTweaks' typing line, drawn with the UI kit (task 2.3.15).
 #[cfg(feature = "dll")]
 pub mod typing;
+/// The typing line asked of the proxy, where the plugins run on macOS.
+#[cfg(all(feature = "dll", any(target_os = "macos", test)))]
+pub mod typing_feed;
 pub mod typing_row;
 /// BetterUploadButton: a plain click on "+" opens the file dialog, Shift+click the menu.
 pub mod upload_button;
@@ -439,13 +517,21 @@ pub mod user_stack;
 #[cfg(native_hooks)]
 pub mod user_time;
 pub mod user_volume;
+/// SoftwareVideoDecode's patch of the media engine: received videos decode in software (2.0.x,
+/// `discord_media_core.dll`).
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub mod video_decode;
 pub mod view_layout;
 pub mod view_wrap;
 /// UserVoiceShow's speaker icon on the DM list (task P.82).
 #[cfg(feature = "dll")]
 pub mod voice_dm;
+/// Who is in voice, pushed by the proxy for the member list's badges on macOS.
+#[cfg(all(feature = "dll", any(target_os = "macos", test)))]
+pub mod voice_feed;
 /// FakeDeafen's marks on your own voice row (P.98).
 pub mod voice_mark;
+pub mod voice_ping;
 /// VoiceTimeMachine's state, hotkey and saving; its red mark is on the account panel.
 pub mod voice_replay;
 /// UserVoiceShow's speaker icon on the member list (task 2.4.27).

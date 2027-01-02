@@ -9,9 +9,9 @@ export const EMOJI: Record<string, Help> = {
   },
   FavoriteEmojiFirst: {
     group: "emoji",
-    en: "Type `:` and your favourite emoji come first in the list. They are first in the picker's \"Frequently Used\" row too. There is nothing to set.",
-    ru: "Наберите `:`, и избранные эмодзи будут в списке первыми. Первыми они стоят и в ряду часто используемых окна эмодзи. Настроек нет.",
-    tr: "`:` yazınca listede önce favori emojilerin gelir. Seçicinin sık kullanılanlar satırında da öndedirler. Ayarı yok.",
+    en: "Type `:` and your favourite emoji come first in the list. They are first in the picker's \"Frequently Used\" row too. There is nothing to set. In the iPhone trial, close Discord on the phone before you stop PhoeCord: otherwise Discord can save the plugin's order into your account, and your favourites stay on top on all your devices. The next time emoji are saved with the plugin on, PhoeCord cleans that up.",
+    ru: "Наберите `:`, и избранные эмодзи будут в списке первыми. Первыми они стоят и в ряду часто используемых окна эмодзи. Настроек нет. В пробной версии для iPhone закройте Discord на телефоне, прежде чем останавливать PhoeCord: иначе Discord может сохранить порядок плагина в вашем аккаунте, и избранные эмодзи останутся первыми на всех ваших устройствах. Когда эмодзи в следующий раз сохранятся при включённом плагине, PhoeCord это уберёт.",
+    tr: "`:` yazınca listede önce favori emojilerin gelir. Seçicinin sık kullanılanlar satırında da öndedirler. Ayarı yok. iPhone denemesinde PhoeCord'u durdurmadan önce telefondaki Discord'u kapat: yoksa Discord eklentinin sıralamasını hesabına kaydedebilir ve favorilerin tüm cihazlarında üstte kalır. Eklenti açıkken emojiler bir sonraki kez kaydedildiğinde PhoeCord bunu temizler.",
   },
   CopyEmojiMarkdown: {
     group: "emoji",
@@ -24,6 +24,18 @@ export const EMOJI: Record<string, Help> = {
     en: "**{:em-menu}** in the menu of a message with a custom emoji opens a window: copy the emoji to a server you manage, or rename and delete emoji of your servers. Discord checks your permissions and the server's free places.",
     ru: "**{:em-menu}** в меню сообщения с эмодзи сервера открывает окно: можно скопировать эмодзи на сервер, которым вы управляете, или переименовать и удалить эмодзи своих серверов. Права и свободные места проверяет Discord.",
     tr: "Özel emojisi olan bir mesajın menüsündeki **{:em-menu}** bir pencere açar: emojiyi yönettiğin bir sunucuya kopyalayabilir, sunucularının emojilerini yeniden adlandırıp silebilirsin. İzinlerini ve sunucudaki boş yerleri Discord denetler.",
+  },
+  EmojiSet: {
+    group: "emoji", on: "SSN",
+    en: "Put the path of a ZIP with your own emoji pictures in the setting and restart Discord. Name each SVG or PNG by the emoji's code points, as free emoji sets do: `1f600.svg`, `emoji_u1f600.png`. The set shows in messages, reactions, the picker, the list after `:` and the message box; an emoji the ZIP lacks keeps Discord's picture. If nothing changes, `phoecord.log` says why the ZIP was refused. Emoji other people see stay Discord's.",
+    ru: "Укажите в настройке путь к ZIP со своими картинками эмодзи и перезапустите Discord. Назовите каждый SVG или PNG кодами символов эмодзи, как это делают свободные наборы: `1f600.svg`, `emoji_u1f600.png`. Набор виден в сообщениях, реакциях, окне эмодзи, списке после `:` и поле сообщения; эмодзи, которого нет в ZIP, остаётся как у Discord. Если ничего не поменялось, в `phoecord.log` написано, почему ZIP не подошёл. Другие люди видят эмодзи Discord.",
+    tr: "Ayara kendi emoji resimlerinin olduğu bir ZIP dosyasının yolunu yaz ve Discord'u yeniden başlat. Her SVG veya PNG'yi, özgür emoji setlerinin yaptığı gibi emojinin kod noktalarıyla adlandır: `1f600.svg`, `emoji_u1f600.png`. Set mesajlarda, tepkilerde, seçicide, `:` sonrası listede ve mesaj kutusunda görünür; ZIP'te olmayan emoji Discord'daki gibi kalır. Hiçbir şey değişmezse ZIP'in neden reddedildiği `phoecord.log` içinde yazar. Başkaları Discord'un emojilerini görür.",
+  },
+  OnePicker: {
+    group: "emoji",
+    en: "Turn it on and restart Discord, twice if the message box still shows three buttons. One button then opens emoji, stickers and GIFs together, and one search looks through all three. It is Discord's own picker: PhoeCord turns on Discord's chat bar settings and picks \"Condensed\" there. Turn the plugin off and your old format comes back after a restart.",
+    ru: "Включите и перезапустите Discord, ещё раз, если в поле сообщения по-прежнему три кнопки. Тогда одна кнопка открывает эмодзи, стикеры и GIF вместе, а один поиск ищет по всем трём. Это окно самого Discord: PhoeCord включает настройки панели чата Discord и выбирает там компактный вид. Выключите плагин, и после перезапуска вернётся прежний вид.",
+    tr: "Aç ve Discord'u yeniden başlat; mesaj kutusunda hâlâ üç düğme varsa bir kez daha. Sonra tek düğme emoji, çıkartma ve GIF'leri birlikte açar, tek arama üçünde de arar. Bu Discord'un kendi seçicisidir: PhoeCord Discord'un sohbet çubuğu ayarlarını açar ve orada birleşik görünümü seçer. Eklentiyi kapatınca yeniden başlattıktan sonra eski görünüm geri gelir.",
   },
   NoServerEmojis: {
     group: "emoji", on: "YNN",

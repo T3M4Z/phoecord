@@ -187,6 +187,8 @@ pub struct Rec {
     pub written: Vec<(String, Val)>,
     pub kv: HashMap<String, Val>,
     pub notes: Vec<(String, String)>,
+    /// The link of each note `notify_with_link` showed, in order (a plain `notify` has none).
+    pub note_links: Vec<String>,
     pub logs: Vec<String>,
     pub sent: Vec<(i64, Val)>,
     pub dispatched: Vec<Val>,
@@ -328,6 +330,10 @@ impl Host for Rec {
     fn notify(&mut self, title: &str, body: &str) {
         self.notes.push((title.into(), body.into()));
     }
+    fn notify_with_link(&mut self, title: &str, body: &str, link: &str) {
+        self.notes.push((title.into(), body.into()));
+        self.note_links.push(link.into());
+    }
     fn log(&mut self, message: &str) {
         self.logs.push(message.into());
     }
@@ -462,6 +468,9 @@ impl Host for DuringFetch<'_> {
     }
     fn notify(&mut self, title: &str, body: &str) {
         self.rec.notify(title, body)
+    }
+    fn notify_with_link(&mut self, title: &str, body: &str, link: &str) {
+        self.rec.notify_with_link(title, body, link)
     }
     fn log(&mut self, message: &str) {
         self.rec.log(message)

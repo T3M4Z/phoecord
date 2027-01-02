@@ -60,6 +60,23 @@ pub enum Step {
     /// Windows: Discord's own `OPEN_ON_STARTUP` in the `settings.json` at `path` was `true` and was
     /// set to `false`, so Discord stops adding its Run value again. Undoing sets it back to `true`.
     DiscordOpenOnStartup { path: PathBuf },
+    /// Windows: one of Discord's own shortcuts (`path`, a `.lnk`) was made to start Discord through
+    /// PhoeCord (`crate::discord_shortcuts`). `target`, `args`, `icon` (`path,index` or empty) and
+    /// `show` (`SW_*`) are what it had; undoing puts them back while it still starts PhoeCord.
+    DiscordShortcutRouted {
+        path: PathBuf,
+        target: PathBuf,
+        args: String,
+        #[serde(default)]
+        icon: String,
+        #[serde(default = "normal_show")]
+        show: i32,
+    },
+}
+
+/// `SW_SHOWNORMAL`, what a shortcut runs with unless it says otherwise.
+fn normal_show() -> i32 {
+    1
 }
 
 impl Step {
@@ -84,7 +101,10 @@ impl Step {
                 format!("Task Manager 'disabled' state of {name} (kept from Discord's entry)")
             }
             Step::DiscordOpenOnStartup { path } => {
-                format!("Discord's open-at-sign-in setting in {}", path.display())
+                format!("Discord's open-at-startup setting in {}", path.display())
+            }
+            Step::DiscordShortcutRouted { path, .. } => {
+                format!("Discord's own shortcut {}", path.display())
             }
         }
     }

@@ -24,9 +24,13 @@
 //! client's warning, and with `onboarding` off a save that would hide a default channel of the
 //! server's onboarding from @everyone is held once with its warning; "Save" again sends it.
 //!
-//! Not ported: the bypass inside the client's own permission editor (not located; the window
-//! stands in for it), and the editor's permission groups and descriptions (the window lists
-//! them flat, in Discord's bit order).
+//! **Discord's own editor.** The same two settings also skip the checks in the client's own
+//! channel permission editor: the loader patches its lockout test and its branch into the
+//! onboarding check (`hooks::tweaks`, `phoecord_sigs::locate::permission_editor`; Windows and
+//! Linux x86-64, read at start, so a change needs a restart).
+//!
+//! Not ported: the editor's permission groups and descriptions in the window (it lists them flat,
+//! in Discord's bit order).
 
 use crate::permissions_viewer::{known_bits, permission_label};
 use phoecord_core::{

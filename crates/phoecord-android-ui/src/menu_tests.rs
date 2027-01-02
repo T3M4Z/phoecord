@@ -459,12 +459,12 @@ fn without_a_certain_message_there_is_no_entry() {
     )]);
     s.long_press(12, 3);
     s.refused("ids of two messages");
-    // A line with a date, say.
+    // A message row whose ids are gone: only the plugins could tell which it is.
     let mut s = Setup::with_chat();
     let none = [("accessibilityId", Value::Null)];
     s.draw(&[update(322, &none), update(323, &none)]);
     s.long_press(12, 3);
-    s.refused("no id of a message");
+    s.refused("its message is not certain");
     let mut s = Setup::with_chat();
     s.long_press(12, 3);
     s.now += SCENE + Duration::from_millis(1);
@@ -703,4 +703,84 @@ fn a_frame_that_breaks_off_goes_on_as_it_came() {
             assert!(menus.menus.take_chosen(GUEST).is_empty());
         }
     }
+}
+
+/// Row `at`, the next in a group without text: a message row with nothing that has an id.
+fn grouped_row(at: i32) -> (i32, Vec<Op<'static>>) {
+    let id = 200 + at * 10;
+    let ops = vec![
+        create(id + 2, "image", &[]),
+        create(id + 1, "view", &[]),
+        children(id + 1, &[id + 2]),
+        create(id, "view", &[("accessibilityId", word("message-row"))]),
+        children(id, &[id + 1]),
+    ];
+    (id, ops)
+}
+
+/// Rows 10 to 12 with text, 13 a day's line, 14 and 15 more pictures of row 12's author.
+fn grouped_chat() -> Vec<Op<'static>> {
+    let mut rows = Vec::new();
+    let mut ops: Vec<Op<'static>> = Vec::new();
+    for at in 10..13 {
+        let (id, row) = chat_row(at);
+        rows.push(id);
+        ops.extend(row);
+    }
+    ops.push(create(330, "view", &[("accessibilityId", word("day"))]));
+    rows.push(330);
+    for at in 14..16 {
+        let (id, row) = grouped_row(at);
+        rows.push(id);
+        ops.extend(row);
+    }
+    let on = Value::List(vec![word("rowLongPress")]);
+    let state = [
+        ("first", Value::I32(10)),
+        ("count", Value::I32(50)),
+        ("epoch", Value::I32(3)),
+        ("on", on),
+    ];
+    ops.push(create(LIST, "list", &state));
+    ops.push(children(LIST, &rows));
+    ops
+}
+
+/// The plugins' answer: the messages after row 12's are known.
+fn near_twelve(anchor: u64, offset: i64) -> Option<u64> {
+    (anchor == OLDEST + 12 && offset > 0).then(|| anchor + offset as u64 * 100)
+}
+
+#[test]
+fn a_row_without_ids_is_counted_from_the_nearest_message() {
+    let mut s = Setup::new();
+    s.menus.set_near(near_twelve);
+    assert!(!s.draw(&grouped_chat()));
+    // The day's line is no message: 15 is the second after 12.
+    s.long_press(15, 3);
+    assert!(s.draw(&menu(false)));
+    let message = OLDEST + 12 + 200;
+    assert_eq!(
+        s.asked,
+        [Opened {
+            message,
+            own: false
+        }]
+    );
+}
+
+#[test]
+fn without_the_plugins_answer_such_a_row_gets_nothing() {
+    let mut s = Setup::new();
+    assert!(!s.draw(&grouped_chat()));
+    s.long_press(14, 3);
+    s.refused("its message is not certain");
+    assert!(s.asked.is_empty());
+
+    // Nor a row that is no message.
+    let mut s = Setup::new();
+    s.menus.set_near(near_twelve);
+    assert!(!s.draw(&grouped_chat()));
+    s.long_press(13, 3);
+    s.refused("the row has no id of a message");
 }

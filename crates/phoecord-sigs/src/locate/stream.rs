@@ -6,7 +6,7 @@ use crate::arm64::Insn;
 
 use crate::{
     Found,
-    index::{Func, Index, Isa, Native, Op, Reg},
+    index::{Func, Index, Isa, Native, Op, Reg, Step},
     locate::CodePatch,
 };
 
@@ -201,8 +201,7 @@ pub fn stream_quality(ix: &Index<'_>) -> Found<StreamQuality> {
     })
 }
 
-fn has_imms(func: Func<'_>, imms: &[u64]) -> bool {
-    let steps = func.steps();
+fn has_imms(steps: &[Step], imms: &[u64]) -> bool {
     imms.iter().all(|&imm| {
         steps
             .iter()
@@ -210,12 +209,64 @@ fn has_imms(func: Func<'_>, imms: &[u64]) -> bool {
     })
 }
 
+/// The account's premium type packed with the tier it stands for, a byte per type: what the HD
+/// stream check shifts to turn an overriding premium type into a tier.
+const PREMIUM_TIERS: u64 = 0x0103_0200;
+
+/// How far into a function [`locate_hd_by_shape`] reads: the check is under 100 instructions.
+const HD_CHECK_STEPS: usize = 160;
+
+/// [`locate_hd_near_banner`], then on x86-64 and arm64 [`locate_hd_by_shape`]: since Canary
+/// 2.0.102267 the banner is drawn by one much larger function that no longer reaches the check
+/// within four calls (macOS: Canary 2.0.102275). When both miss, the banner walk's reason is the one reported.
+fn locate_hd(ix: &Index<'_>) -> Found<HdGate> {
+    ix.memo("stream HD gate", || {
+        locate_hd_near_banner(ix).or_else(|why| match ix.isa {
+            Isa::X86_64 { .. } | Isa::Aarch64 => {
+                locate_hd_by_shape(ix).map_err(|shape| format!("{why}; {shape}"))
+            }
+            _ => Err(why),
+        })
+    })
+}
+
+/// The one function of the image that turns a premium type into a tier with [`PREMIUM_TIERS`]
+/// and asks for both stream features: `can_use_hd_stream` itself.
+fn locate_hd_by_shape(ix: &Index<'_>) -> Found<HdGate> {
+    let arg = ix.isa.arg(1).ok_or("no second argument register")?;
+    let checks: Vec<usize> = ix
+        .heads(HD_CHECK_STEPS, |steps| {
+            steps
+                .iter()
+                .any(|step| matches!(step.op, Op::Imm { value, .. } if value == PREMIUM_TIERS))
+        })
+        .iter()
+        .filter(|func| {
+            let steps = func.steps();
+            let calls = func.calls();
+            asks_both_features(&steps, &calls, arg)
+        })
+        .map(|func| func.start)
+        .collect();
+    crate::one("stream HD check by its shape", &checks).map(HdGate::Check)
+}
+
+/// Whether the function of `steps` and `calls` asks one feature check for both stream features:
+/// two calls of one callee beside both constants, or one call with `high_quality + 0x0D`.
+fn asks_both_features(steps: &[Step], calls: &[usize], arg: Reg) -> bool {
+    calls
+        .iter()
+        .any(|call| calls.iter().filter(|&other| other == call).count() >= 2)
+        && has_imms(steps, &STREAM_FEATURES.map(u64::from))
+        || offsets_feature(steps, arg)
+}
+
 /// Within three calls of the `"Stream in HD resolution"` banner (past
 /// Windows' `__chkstk` probe), either the function calling one feature check
 /// for both stream features (build 2383 makes one call with `high_quality +
 /// 0x0D`), or the feature check called with the high one. macOS reaches the
 /// store through two more calls of the entity read wrappers.
-fn locate_hd(ix: &Index<'_>) -> Found<HdGate> {
+fn locate_hd_near_banner(ix: &Index<'_>) -> Found<HdGate> {
     let banner = ix
         .literal(b"Stream in HD resolution")
         .one("HD stream banner")?;
@@ -235,14 +286,8 @@ fn locate_hd(ix: &Index<'_>) -> Found<HdGate> {
             .iter()
             .copied()
             .filter(|&at| {
-                ix.func(at).is_ok_and(|func| {
-                    let calls = func.calls();
-                    calls
-                        .iter()
-                        .any(|call| calls.iter().filter(|&other| other == call).count() >= 2)
-                        && has_imms(func, &imms)
-                        || offsets_feature(func, arg)
-                })
+                ix.func(at)
+                    .is_ok_and(|func| asks_both_features(&func.steps(), &func.calls(), arg))
             })
             .collect();
         if !checks.is_empty() {
@@ -275,10 +320,10 @@ fn locate_hd(ix: &Index<'_>) -> Found<HdGate> {
 /// Whether `func` calls with `arg` set to a register plus the mid stream
 /// feature (arm64's `csinc` off a register holding it), which near the banner
 /// only `can_use_hd_stream` does.
-fn offsets_feature(func: Func<'_>, arg: Reg) -> bool {
+fn offsets_feature(steps: &[Step], arg: Reg) -> bool {
     let mut feature = false;
     let mut mid = None;
-    for step in func.steps() {
+    for step in steps {
         match (step.op, step.native) {
             (Op::Offset { reg, offset, .. }, _) if reg == arg => {
                 feature = offset == isize::from(STREAM_FEATURES[0]);
@@ -319,7 +364,7 @@ fn locate_perks(ix: &Index<'_>) -> Found<(usize, u8, u8)> {
     let (check, mid, high) = crate::one("stream quality check", &meets)?;
     let limits = |at: &usize| {
         ix.func(*at)
-            .is_ok_and(|func| has_imms(func, &[0x00A0_0000, 0x4000_0000]))
+            .is_ok_and(|func| has_imms(&func.steps(), &[0x00A0_0000, 0x4000_0000]))
     };
     let mut builders: BTreeSet<usize> = users
         .iter()
@@ -427,6 +472,85 @@ mod tests {
                     .chain(tail.iter().copied())
             })
             .collect()
+    }
+
+    /// A Linux x86-64 `can_use_hd_stream` in the shape of Canary 2.0.102267: the premium type
+    /// shifted out of [`PREMIUM_TIERS`], then one feature check with `high_quality + 0x0D`.
+    fn check_at(at: usize, tiers: bool) -> Vec<u8> {
+        use crate::index::test_image::{BASE, call};
+        let mut code = vec![0x41, 0xB8];
+        let constant: u32 = if tiers { 0x0103_0200 } else { 7 };
+        code.extend(constant.to_le_bytes()); // mov r8d, constant
+        code.extend([0x8D, 0x73, 0x0D]); // lea esi, [rbx + 0x0d]
+        code.extend(call(BASE + at + code.len(), BASE + 0x100));
+        code.push(0xC3);
+        code
+    }
+
+    #[test]
+    fn the_hd_check_is_found_by_its_shape_only_when_one_function_has_it() {
+        use crate::index::test_image::{BASE, x86_functions};
+        let found = |first: bool, second: bool| {
+            x86_functions(
+                &[
+                    (0, check_at(0, first)),
+                    (0x40, check_at(0x40, second)),
+                    (0x100, vec![0xC3]),
+                ],
+                &[],
+                |ix| {
+                    locate_hd_by_shape(ix).map(|gate| match gate {
+                        HdGate::Check(at) => at - BASE,
+                        HdGate::Feature(at) => panic!("feature {at:#x}"),
+                    })
+                },
+            )
+        };
+        assert_eq!(found(true, false), Ok(0));
+        assert_eq!(found(false, true), Ok(0x40));
+        assert!(found(true, true).unwrap_err().contains("2 times"));
+        assert!(found(false, false).unwrap_err().contains("0 times"));
+    }
+
+    #[test]
+    fn the_hd_check_is_found_by_its_shape_on_arm64() {
+        use crate::{
+            image::{Format, FunctionStarts},
+            index::test_image::{BASE, image},
+        };
+        use std::borrow::Cow;
+        // The check at offset 0, the one feature check it calls at 40h.
+        let found = |feature: u32| {
+            let words = [
+                0x5280_4008, // mov w8, #200h
+                0x72A0_2068, // movk w8, #103h, lsl #16
+                feature,     // mov w8, #feature
+                0x1A88_0501, // cinc w1, w8, ne
+                0x9400_000C, // bl BASE + 40h
+                0xD65F_03C0, // ret
+            ];
+            let mut code = words
+                .iter()
+                .flat_map(|word| word.to_le_bytes())
+                .collect::<Vec<_>>();
+            code.resize(0x40, 0);
+            code.extend(0xD65F_03C0_u32.to_le_bytes());
+            let mut img = image(Format::MachO, code);
+            // The two functions, as distances from `BASE - 1`: 1, then 40h.
+            img.segments.push(crate::image::Segment {
+                addr: BASE + 0x400,
+                bytes: Cow::Borrowed(&[1, 0x40]),
+                executable: false,
+                writable: false,
+            });
+            img.function_starts = Some(FunctionStarts::new(BASE + 0x400, 2, BASE - 1));
+            locate_hd(&Index::new(&img, Isa::Aarch64)).map(|gate| match gate {
+                HdGate::Check(at) => at - BASE,
+                HdGate::Feature(at) => panic!("feature {at:#x}"),
+            })
+        };
+        assert_eq!(found(0x5280_01A8), Ok(0)); // mov w8, #0Dh
+        assert!(found(0x5280_01E8).is_err()); // mov w8, #0Fh
     }
 
     #[test]

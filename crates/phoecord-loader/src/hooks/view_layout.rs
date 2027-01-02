@@ -24,8 +24,9 @@ pub struct ViewLayout {
     /// The element in `MemberRowView`'s output.
     pub member_element: usize,
     /// How far `TypingIndicator`'s leading fields (channel, server, typers) sit from where
-    /// 0.1.0.2208 has them ([`crate::hooks::typing`]).
-    pub typing_shift: usize,
+    /// 0.1.0.2208 has them ([`crate::hooks::typing`]). `None` where the render was not decoded:
+    /// only what reads the typing line is off then.
+    pub typing_shift: Option<usize>,
 }
 
 /// 0.1.0.2208.
@@ -33,7 +34,7 @@ pub const LAYOUT_2208: ViewLayout = ViewLayout {
     profile_user: 0x1018,
     member_user: 0x80,
     member_element: 0x40,
-    typing_shift: 0,
+    typing_shift: Some(0),
 };
 
 /// 0.1.0.2498.
@@ -44,7 +45,7 @@ pub const LAYOUT_2498: ViewLayout = ViewLayout {
     // Read from the render's prologue, not live: its flags moved from +0x408/+0x409 to
     // +0x3f0/+0x3f1 and its first reads of the self (channel, server tag and id, typers' Vec)
     // from +0x10/+0x18/+0x20/+0x28 to +0x240/+0x248/+0x250/+0x258.
-    typing_shift: 0x230,
+    typing_shift: Some(0x230),
 };
 
 /// The layout of the build `file_version` (`None` for a build nobody read).
@@ -91,27 +92,33 @@ fn roles_builder_user() -> Option<usize> {
     found.roles_member.as_ref().ok().map(|at| at.user)
 }
 
-/// The layout decoded from the running build's code (2.0.x Stable and Canary). Only with the
-/// profile's user id decoded, since the profile wrap reads it as soon as the layout is set. The
-/// member row's fields are taken as decoded or, where they miss, as 0: they are read only by the
-/// member row wraps, whose render (`MemberRowView`'s) a build without that view never resolves.
+/// The layout decoded from the running build's code (2.0.x Stable and Canary). Each field stands
+/// alone: one that misses turns off what reads it, never the other views (Canary 2.0.102253 and
+/// 2.0.102263 have no typing shift, and lost every window and list header with it). The member
+/// row's fields are 0 where they miss: they are read only by the member row wraps, whose render
+/// (`MemberRowView`'s) a build without that view never resolves.
 fn structural_layout() -> Option<ViewLayout> {
     let found = crate::structural::layouts()?.view_layout.as_ref().ok()?;
-    let typing_shift = *found.typing_shift.as_ref().ok()?;
-    // 0 where a field is not decoded (2.0.x: the profile's user id; the member row view is gone):
-    // the loader then leaves out the wraps that read it (`ViewLayout::profile_known`, `member_known`).
-    Some(ViewLayout {
+    Some(layout_of(found))
+}
+
+/// 0 where a field is not decoded (2.0.x: the profile's user id; the member row view is gone): the
+/// loader then leaves out the wraps that read it (`ViewLayout::profile_known`, `member_known`).
+fn layout_of(found: &phoecord_sigs::table::views::ViewLayoutFound) -> ViewLayout {
+    ViewLayout {
         profile_user: found.profile_user.clone().unwrap_or(0),
         member_user: found.member_user.clone().unwrap_or(0),
         member_element: found.member_element.clone().unwrap_or(0),
-        typing_shift,
-    })
+        typing_shift: found.typing_shift.clone().ok(),
+    }
 }
 
 static PROFILE_USER: AtomicUsize = AtomicUsize::new(LAYOUT_2208.profile_user);
 static MEMBER_USER: AtomicUsize = AtomicUsize::new(LAYOUT_2208.member_user);
 static MEMBER_ELEMENT: AtomicUsize = AtomicUsize::new(LAYOUT_2208.member_element);
-static TYPING_SHIFT: AtomicUsize = AtomicUsize::new(LAYOUT_2208.typing_shift);
+static TYPING_SHIFT: AtomicUsize = AtomicUsize::new(0);
+/// [`TYPING_SHIFT`] of a build whose typing line was not decoded.
+const NO_SHIFT: usize = usize::MAX;
 
 impl ViewLayout {
     /// Whether the profile wrap can read the viewed user's id (0: not decoded on this build).
@@ -132,7 +139,19 @@ pub fn set_current(layout: ViewLayout) {
     PROFILE_USER.store(layout.profile_user, Ordering::Release);
     MEMBER_USER.store(layout.member_user, Ordering::Release);
     MEMBER_ELEMENT.store(layout.member_element, Ordering::Release);
-    TYPING_SHIFT.store(layout.typing_shift, Ordering::Release);
+    TYPING_SHIFT.store(layout.typing_shift.unwrap_or(NO_SHIFT), Ordering::Release);
+}
+
+/// The typing line's shift of the running build, decoded from its code, for macOS: there
+/// [`set_current`] runs only where the profile's user is known, and until it runs [`current`] has
+/// 0.1.0.2208's shift. `false` when it was not decoded, and the line stays off.
+#[cfg(target_os = "macos")]
+pub fn set_typing_shift() -> bool {
+    let shift = crate::structural::layouts()
+        .and_then(|found| found.view_layout.as_ref().ok())
+        .and_then(|found| found.typing_shift.clone().ok());
+    TYPING_SHIFT.store(shift.unwrap_or(NO_SHIFT), Ordering::Release);
+    shift.is_some()
 }
 
 /// The layout the wraps use now (0.1.0.2208's until [`set_current`]).
@@ -141,7 +160,7 @@ pub fn current() -> ViewLayout {
         profile_user: PROFILE_USER.load(Ordering::Acquire),
         member_user: MEMBER_USER.load(Ordering::Acquire),
         member_element: MEMBER_ELEMENT.load(Ordering::Acquire),
-        typing_shift: TYPING_SHIFT.load(Ordering::Acquire),
+        typing_shift: Some(TYPING_SHIFT.load(Ordering::Acquire)).filter(|&shift| shift != NO_SHIFT),
     }
 }
 
@@ -158,6 +177,23 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_field_turns_off_only_what_reads_it() {
+        fn miss<T>() -> Result<T, String> {
+            Err("missed".to_owned())
+        }
+        let layout = layout_of(&phoecord_sigs::table::views::ViewLayoutFound {
+            profile_user: miss(),
+            member_user: miss(),
+            member_element: miss(),
+            typing_shift: miss(),
+            roles_member: miss(),
+        });
+        assert!(!layout.profile_known());
+        assert!(!layout.member_known());
+        assert_eq!(layout.typing_shift, None);
+    }
+
+    #[test]
     fn the_moves_of_2498_are_the_ones_read_live() {
         // The profile id and its copy moved together; the member's id by 8.
         assert_eq!(LAYOUT_2498.profile_user - LAYOUT_2208.profile_user, 0x88);
@@ -169,6 +205,6 @@ mod tests {
         assert_eq!(0x11b0 - 0x1128, 0x88);
         assert_eq!(LAYOUT_2498.member_user, LAYOUT_2208.member_user + 8);
         assert_eq!(LAYOUT_2498.member_element, 0);
-        assert_eq!(LAYOUT_2498.typing_shift, 0x230);
+        assert_eq!(LAYOUT_2498.typing_shift, Some(0x230));
     }
 }

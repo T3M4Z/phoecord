@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use js_sys::{Array, Function, Uint8Array};
 use phoecord_android_patcher::one::{self, Checked, Lack, Part, Refused, TooLarge, Way};
-use phoecord_android_patcher::{Pair, Unfit};
+use phoecord_android_patcher::{Font, Pair, Unfit};
 use wasm_bindgen::prelude::*;
 use web_sys::{Blob, BlobPropertyBag, FileReaderSync};
 
@@ -170,6 +170,8 @@ pub struct Discord {
     apks: Vec<Checked<Page>>,
     blobs: Vec<Blob>,
     meter: Rc<RefCell<Meter>>,
+    /// How many font files the last build replaced.
+    fonts_replaced: usize,
     /// Whose files are taken instead of Discord's.
     #[cfg(feature = "made-up")]
     certificate: Option<String>,
@@ -253,6 +255,11 @@ impl Discord {
         Some(code.to_owned())
     }
 
+    #[wasm_bindgen(js_name = fontsReplaced)]
+    pub fn fonts_replaced(&self) -> usize {
+        self.fonts_replaced
+    }
+
     /// The names of the splits that are there; `base` for the main one.
     pub fn splits(&self) -> Vec<String> {
         let name = |apk: &Checked<Page>| apk.about().split.clone();
@@ -267,14 +274,22 @@ impl Discord {
         Some(self.apks.first()?.about().version_code as f64)
     }
 
-    /// The one signed APK: beside the normal Discord or instead of it.
+    /// The one signed APK: beside the normal Discord or instead of it. With `font` (and `bold`
+    /// for the bold text) Discord's text font is replaced; what is not a font is an error.
+    #[allow(clippy::too_many_arguments)]
     pub fn build(
         &mut self,
         loader: &[u8],
         keystore: &[u8],
         beside: bool,
+        font: Option<Vec<u8>>,
+        bold: Option<Vec<u8>>,
         progress: Function,
     ) -> Result<Blob, JsError> {
+        let font = font
+            .map(|regular| Font::new(regular, bold))
+            .transpose()
+            .map_err(|why| error("font", why))?;
         let pair = pair(keystore)?;
         // All of it once for the signature, and the library, the largest, once more.
         let size = |name: &str| {
@@ -291,10 +306,12 @@ impl Discord {
         let way = if beside { Way::Beside } else { Way::Instead };
         let parts = Parts::default();
         let blobs = &self.blobs;
-        one::merge(&mut self.apks, loader, way, &pair, |part| {
+        let replaced = one::merge(&mut self.apks, loader, way, &pair, font.as_ref(), |part| {
             Ok(parts.add(part, blobs)?)
         })
         .map_err(failed)?;
+        // The page says so beside the finished APK.
+        self.fonts_replaced = replaced;
         Ok(parts.whole()?)
     }
 }

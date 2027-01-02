@@ -7,15 +7,17 @@
 //!   `fn(this: &ITaskbarList3, hwnd, icon: HICON, description: PCWSTR) -> Result<()>`.
 //! - The tray icon's picture is picked by a function that lays out the six names
 //!   [`TRAY_NAMES`] as a table of `&str` and indexes it with its second argument (`dl` on
-//!   Win64), the tray's state; [`TrayIcon::unread`] is the state that names `tray-unread.png`.
+//!   Win64, `sil` on Linux), the tray's state; [`TrayIcon::unread`] is the state that names
+//!   `tray-unread.png`.
 //!
 //! Read on Stable 2.0.101652. 0.1.0.2498 has the same overlay wrapper but picks the tray picture
 //! inline in its tray update, where no argument holds the state: [`tray_icon`] misses there.
-//! Windows only: other systems draw their badges elsewhere.
+//! The overlay is Windows only. Linux has the same picker, `fn(out, state: u8, sized: bool,
+//! size: u32)`, but no hook of the loader's uses it there.
 
 use crate::{
     Found,
-    index::{Func, Index, Op},
+    index::{Func, Index, Isa, Op},
 };
 
 /// `IID_ITaskbarList3`, `{EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF}`, as it is stored.
@@ -43,7 +45,7 @@ const PICKER_HEAD: usize = 80;
 /// The tray icon's picture picker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TrayIcon {
-    /// `fn(out, state: u8, ...)`: picks the picture of `state` (Win64 `dl`).
+    /// `fn(out, state: u8, ...)`: picks the picture of `state` (Win64 `dl`, System V `sil`).
     pub picker: usize,
     /// The state that picks [`TRAY_UNREAD`].
     pub unread: u8,
@@ -91,17 +93,31 @@ pub fn tray_icon(ix: &Index<'_>) -> Found<TrayIcon> {
     for name in TRAY_NAMES {
         found = found.and(&ix.literal(name));
     }
-    let picker = found.one("loader of every tray picture")?;
     // The table's entries in the order the picker writes them.
     let bases: Vec<Vec<usize>> = TRAY_NAMES.iter().map(|n| ix.literal_bases(n)).collect();
-    let order: Vec<usize> = picker
-        .steps()
-        .iter()
-        .filter_map(|step| match step.op {
-            Op::Addr { target, .. } => bases.iter().position(|b| b.contains(&target)),
-            _ => None,
+    let order_of = |picker: &Func<'_>| -> Vec<usize> {
+        picker
+            .steps()
+            .iter()
+            .filter_map(|step| match step.op {
+                Op::Addr { target, .. } => bases.iter().position(|b| b.contains(&target)),
+                _ => None,
+            })
+            .collect()
+    };
+    // Linux has the names a second time, inside the list of the client's embedded files. That is
+    // one literal, whose loader counts as one of every name in it, but loads no name by itself.
+    let picker = if found.len() > 1 {
+        found.filter(|func| {
+            let mut names = order_of(func);
+            names.sort_unstable();
+            names.into_iter().eq(0..TRAY_NAMES.len())
         })
-        .collect();
+    } else {
+        found
+    }
+    .one("loader of every tray picture")?;
+    let order = order_of(&picker);
     if order.len() != TRAY_NAMES.len() {
         return Err(format!(
             "the tray picker at {:#x} loads {} pictures, not {}",
@@ -117,7 +133,7 @@ pub fn tray_icon(ix: &Index<'_>) -> Found<TrayIcon> {
             .and_then(|s| u8::try_from(s).ok())
             .ok_or_else(|| format!("the tray picker does not load {:?}", TRAY_NAMES[name]))
     };
-    if !reads_state_from_dl(ix, &picker) {
+    if !reads_state(ix, &picker) {
         return Err(format!(
             "the tray picker at {:#x} reads no byte of its second argument",
             picker.start
@@ -130,10 +146,15 @@ pub fn tray_icon(ix: &Index<'_>) -> Found<TrayIcon> {
     })
 }
 
-/// Whether `picker` widens `dl` (its second argument's low byte) before anything writes `rdx`:
-/// the state it indexes its table with.
-fn reads_state_from_dl(ix: &Index<'_>, picker: &Func<'_>) -> bool {
+/// Whether `picker` widens its second argument's low byte (Win64 `dl`, System V `sil`) before
+/// anything writes that register: the state it indexes its table with.
+fn reads_state(ix: &Index<'_>, picker: &Func<'_>) -> bool {
     use iced_x86::{Mnemonic, OpKind, Register};
+    let (state, whole) = match ix.isa {
+        Isa::X86_64 { win64: true } => (Register::DL, Register::RDX),
+        Isa::X86_64 { win64: false } => (Register::SIL, Register::RSI),
+        _ => return false,
+    };
     let Some(code) = ix.image.read(picker.start, picker.size()) else {
         return false;
     };
@@ -150,16 +171,16 @@ fn reads_state_from_dl(ix: &Index<'_>, picker: &Func<'_>) -> bool {
         let ins = decoder.decode();
         if ins.mnemonic() == Mnemonic::Movzx
             && ins.op1_kind() == OpKind::Register
-            && ins.op1_register() == Register::DL
+            && ins.op1_register() == state
         {
             return true;
         }
-        let writes_rdx = ins.op_count() > 0
+        let writes_state = ins.op_count() > 0
             && ins.op0_kind() == OpKind::Register
-            && ins.op0_register().full_register() == Register::RDX
+            && ins.op0_register().full_register() == whole
             && ins.mnemonic() != Mnemonic::Cmp
             && ins.mnemonic() != Mnemonic::Test;
-        if writes_rdx {
+        if writes_state {
             return false;
         }
     }
@@ -169,6 +190,39 @@ fn reads_state_from_dl(ix: &Index<'_>, picker: &Func<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Linux: the picker, and the loader of the embedded files' list, which has the names too.
+    #[test]
+    fn the_picker_is_told_from_the_loader_of_a_list_with_the_names_in_it() {
+        use crate::index::test_image::{BASE, DATA, rip, x86_functions};
+        const LIST: usize = 0x400;
+        // Each name at a start of its own, then all of them in one literal.
+        let mut data = TRAY_NAMES.concat();
+        data.resize(LIST, 0);
+        data.extend(b"files:");
+        data.extend(TRAY_NAMES.concat());
+        let find = |widen: u8, names: usize| {
+            let (mut picker, mut at) = (Vec::new(), DATA);
+            for name in &TRAY_NAMES[..names] {
+                // lea rax, [rip + name]
+                picker.extend(rip(&[0x48, 0x8d, 0x05], BASE + picker.len(), at));
+                at += name.len();
+            }
+            picker.extend([0x40, 0x0f, 0xb6, widen, 0xc3]); // movzx eax, sil; ret
+            let mut list = rip(&[0x48, 0x8d, 0x05], BASE + 0x100, DATA + LIST);
+            list.push(0xc3);
+            x86_functions(&[(0, picker), (0x100, list)], &data, tray_icon)
+        };
+        let found = TrayIcon {
+            picker: BASE,
+            unread: 1,
+            plain: 0,
+        };
+        assert_eq!(find(0xc6, 6), Ok(found));
+        // movzx eax, dil: another argument.
+        assert!(find(0xc7, 6).is_err());
+        assert!(find(0xc6, 5).is_err());
+    }
 
     #[test]
     fn the_iid_is_itaskbarlist3_as_stored() {

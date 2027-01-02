@@ -58,9 +58,6 @@ pub struct Workspace {
 
 /// Locates [`RoleMenus`].
 pub fn role_menus(ix: &Index<'_>) -> Found<RoleMenus> {
-    if !matches!(ix.isa, Isa::X86_64 { .. }) {
-        return Err("only x86-64 is supported".to_owned());
-    }
     let pill = ix.literal(PILL).one("role pill menu")?;
     let copies: Vec<usize> = ix.literal(COPY_ID).iter().map(|func| func.start).collect();
     let calls = pill.calls_at();
@@ -198,16 +195,20 @@ fn settings_click(ix: &Index<'_>, mention: &Func<'_>) -> Found<usize> {
 }
 
 /// Whether the vtable of a `Fn` closure of two words with nothing to drop is at `at`: no drop,
-/// its size and alignment, then the one function for all three ways to call it.
+/// its size and alignment, then the one function for all three ways to call it. macOS arm64
+/// (2.0.102170) has a `call_once` of its own, which takes the two words by value and jumps to the
+/// one function of the other two.
 fn is_click(ix: &Index<'_>, at: usize) -> bool {
     let word = |n: usize| ix.image.read_usize(at + 8 * n);
-    let Some(call) = word(3) else {
+    let Some(call) = word(4) else {
         return false;
     };
+    let call_once = word(3)
+        .is_some_and(|once| once == call || ix.isa == Isa::Aarch64 && ix.image.is_function(once));
     word(0) == Some(0)
         && word(1) == Some(16)
         && word(2) == Some(8)
-        && word(4) == Some(call)
+        && call_once
         && word(5) == Some(call)
         && ix.image.is_function(call)
 }

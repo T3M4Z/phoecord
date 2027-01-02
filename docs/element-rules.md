@@ -105,6 +105,7 @@ Example, for a short title bar: `#phoecord-title-buttons { top: 90px; }` or `#ph
 |---|---|---|
 | `background: #16181d`, `background: rgb(22 24 29 / 50%)` | yes | any colour `[colors]` reads |
 | `background-tint: #ffffff20` | yes | the colour of a solid background Discord set itself, its alpha times the tint's, whatever rules set before: the hover and selection fills Discord's components draw keep their states and fades. On a container or `::box` |
+| `backdrop-filter: blur(20px)`, `backdrop-filter: none` | yes | on a container whose selector is IDs alone: what lies behind its own box is blurred, inside its `border-radius`, and its background is painted over it, so give it a see-through one. A box with no background gets an almost invisible one, so that it is painted at all. `none` turns a blur off. Only `blur(<length>)`, no other filter. Needs Discord's effect layers, found on Windows, Linux and macOS (the log says when they are missing) |
 | `color: #fff` | yes | on a container, also the text painted inside it, unless its `:hover` sets a colour; on `svg`, the icon |
 | `border: 2px solid #333`, `border: 1px solid rgb(83, 96, 121)` | yes | solid only |
 | `border-color: #333`, `border-top-width: 0`, `border-width: 1px 0` | yes | |
@@ -137,6 +138,8 @@ Example, for a short title bar: `#phoecord-title-buttons { top: 90px; }` or `#ph
 
 Lengths are pixels at 100% zoom: `px` are written as rems, a 16th of one, which Discord's zoom scales as it scales its own sizes; `dpx` are not.
 
+`backdrop-filter` is matched while the box is painted, when only IDs are on the stack: its selector must be IDs alone, with no `div`, `[id]`, position or `:hover`. On any other selector it is refused with a problem and left out. Every box painted with those IDs on top of the stack blurs, so a child without an ID of its own and with a background of its own blurs once more inside it.
+
 ## At-rules
 
 | CSS | Read | |
@@ -154,7 +157,7 @@ Lengths are pixels at 100% zoom: `px` are written as rems, a 16th of one, which 
 
 | Rule ends in | Applied | Hook |
 |---|---|---|
-| a container (`#id`, `div`) | as the container is laid out, into its style or its hover style; `background-tint` only where Discord set a solid background | `Div`'s layout |
+| a container (`#id`, `div`) | as the container is laid out, into its style or its hover style; `background-tint` only where Discord set a solid background; `backdrop-filter` as its box is painted | `Div`'s layout, `Window::paint_quad` |
 | `svg` | as an `Svg` is laid out, into its style; with no position in the selector, also its colour as any icon is painted | `Svg`'s layout |
 | `node` | into the style the box hands the layout engine | the layout request, which also reads the rem size painted `px` lengths follow |
 | `::text`, `::icon`, `::image`, `::box` | as GPUI paints it, on a copy of the colour, corners or quad; so `::text` takes a colour, not a font | `Window::paint_glyph`, `paint_svg`, `paint_image`, `paint_quad` |

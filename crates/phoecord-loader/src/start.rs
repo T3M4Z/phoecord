@@ -156,8 +156,23 @@ pub fn engine_from(
     shared.message_commands = Arc::new(crate::hooks::message_command::SharedSink);
     // A plugin's channel or message link goes to the client this runs in.
     shared.client_links = Arc::new(crate::client_link::Here);
+    // A notification with a link: the overlay's toast as for any, and a desktop one whose click
+    // opens the place through `client_links`.
+    let overlay = crate::hooks::overlay::shared();
+    shared.click_notifier = Some(Box::new(move |title, body, click| {
+        overlay
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .toast(title, body);
+        phoecord_transport::host::desktop_notify_clickable(title, body, click);
+    }));
     // The client's own streamer mode switch, for StreamerModeOnStream (P.73).
     shared.streamer_mode = Arc::new(crate::hooks::streamer_mode::SharedSink);
+    // The mouse over this client's window and the package plugins' sprites on it.
+    #[cfg(windows)]
+    {
+        shared.overlay = Arc::new(crate::sprites::Here);
+    }
     #[cfg(native_hooks)]
     {
         shared.fonts = Arc::new(crate::hooks::element_rules::fonts::LoaderFontSink::new(
@@ -165,14 +180,15 @@ pub fn engine_from(
         ));
     }
     let soundboard = cfg.is_enabled(phoecord_plugins::soundboard_to_voice::PLUGIN_ID);
-    let engine = Arc::new(Engine::new(
-        Chain::new(phoecord_plugins::builtin()),
-        shared,
-        cfg,
-    ));
+    // The signed plugin data bundle and its hotfixes (docs/plugin-updates.md).
+    let mut data = activate_data(paths, &cfg, log);
+    let builtins = data.replace_builtins(&paths.data, phoecord_plugins::builtin());
+    data.log.drain(..).for_each(|line| log(&line));
+    let engine = Arc::new(Engine::new(Chain::new(builtins), shared, cfg));
     let reload_log: LogFn = Arc::new(|line: &str| crate::log::Logger::from_env().log(line));
     spawn_config_reloader(Arc::downgrade(&engine), paths.config.clone(), reload_log);
     phoecord_plugins::register_strings(&engine.shared.strings);
+    data.patch_strings(&engine.shared.strings);
     // VoiceMessages records from an input device (P.14), only while it runs; its chat bar button
     // is for the channel on screen. (On a proxy launch `phoecord.exe` lends its own.)
     #[cfg(windows)]
@@ -187,6 +203,19 @@ pub fn engine_from(
         let microphone = crate::microphone::WaveIn::new(wanted);
         phoecord_plugins::voice_messages::set_microphone(Arc::new(microphone));
         phoecord_plugins::voice_messages::set_shown_channel(crate::hooks::typing::shown_channel);
+    }
+    // RichPresenceBridge: apps and games reach PhoeCord at `discord-ipc-0` and are relayed to
+    // the client's own endpoint; the plugin shows their activities.
+    #[cfg(any(windows, unix))]
+    {
+        let running = Arc::downgrade(&engine);
+        let wanted = move || {
+            let id = phoecord_plugins::rich_presence_bridge::PLUGIN_ID;
+            running
+                .upgrade()
+                .is_some_and(|e| e.chain.enabled_ids().iter().any(|on| on == id))
+        };
+        crate::rpc_endpoint::lend(wanted, |line| crate::log::Logger::from_env().log(line));
     }
     // SoundboardToVoice adds sounds to the microphone inside the voice engine (P.72).
     if soundboard {
@@ -230,6 +259,8 @@ pub fn observer_engine_from(paths: &Paths, log: &dyn Fn(&str)) -> Arc<Engine> {
         }
         off
     });
+    // Lists and strings of a signed data bundle; no hotfix package, as no package runs here.
+    let data = activate_data(paths, &cfg, log);
     let mut shared = Shared::read_only(paths.data.join("plugins"));
     // Streamer mode is the client's own state, not the wire's: the observer switches it too
     // (P.73); the proxy's copy of the plugin is refused and says so once.
@@ -241,8 +272,58 @@ pub fn observer_engine_from(paths: &Paths, log: &dyn Fn(&str)) -> Arc<Engine> {
         phoecord_plugins::OBSERVER_PLUGINS,
     ));
     phoecord_plugins::register_strings(&engine.shared.strings);
+    data.patch_strings(&engine.shared.strings);
     log_enabled(&engine, paths, log);
     engine
+}
+
+/// Where the loader reads signature tables, for the data bundle to write into. A test never
+/// touches the real folder.
+fn signature_dir() -> Option<std::path::PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    crate::signatures::default_dir(phoecord_core::portable::local_app_data())
+}
+
+/// Checks the stored data bundle and puts it into effect.
+fn activate_data(
+    paths: &Paths,
+    cfg: &Config,
+    log: &dyn Fn(&str),
+) -> phoecord_catalog::data::Active {
+    let on = cfg.catalog.auto_updates() && !cfg.held;
+    let mut active =
+        phoecord_catalog::data::Bundles::new(&paths.data).activate(signature_dir().as_deref(), on);
+    active.log.drain(..).for_each(|line| log(&line));
+    active
+}
+
+/// Looks for plugin updates at start and every few hours, with a notice for each.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn spawn_plugin_updates(paths: &Paths) {
+    let config = paths.config.clone();
+    let notify = move |notice: phoecord_catalog::auto::Notice| {
+        let language = Config::load(&config).ok().and_then(|c| c.language);
+        let lang = phoecord_i18n::resolve_language(
+            None,
+            language.as_deref(),
+            phoecord_i18n::detect_os_language().as_deref(),
+        )
+        .lang;
+        let (title, body) = notice.words(&lang);
+        crate::hooks::overlay::shared()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .toast(&title, &body);
+    };
+    let paths = Paths {
+        config: paths.config.clone(),
+        data: paths.data.clone(),
+    };
+    phoecord_catalog::auto::Updater::new(paths, signature_dir()).spawn(notify, |line| {
+        crate::log::Logger::from_env().log(line);
+    });
 }
 
 static OBSERVER: OnceLock<Arc<Engine>> = OnceLock::new();
@@ -276,7 +357,7 @@ pub use windows::{nothing_hooked, running, start};
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod windows {
-    use super::engine_from;
+    use super::{engine_from, spawn_plugin_updates};
     use crate::{
         choice::Launched,
         found::HookPlan,
@@ -331,6 +412,9 @@ mod windows {
                 return mark_failed(launched, text_hash, &log);
             }
         };
+        if !engine.cfg().held {
+            spawn_plugin_updates(&Paths::resolve());
+        }
         let base = image.start;
         let abs = |rva: u32| base + rva as usize;
         let send = found.send.as_ref().ok().map(|f| abs(f.rva));
@@ -662,6 +746,7 @@ mod tests {
             let rows = Plugins {
                 voice: false,
                 latency: true,
+                platforms: false,
                 role_colors: false,
                 irc_colors: false,
                 edit_users: false,

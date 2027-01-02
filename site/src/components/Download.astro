@@ -2,7 +2,8 @@
 import { t, type Lang } from "../i18n";
 import { page } from "../lib/links";
 import Phoenix from "./Phoenix.astro";
-import { getRelease, getPortableRelease, PORTABLE_REPO, REPO } from "../lib/release";
+import { mirrored } from "../lib/mirror";
+import { getRelease, getPortableRelease, LATEST, PORTABLE_REPO, REPO } from "../lib/release";
 
 interface Props { lang: Lang }
 const { lang } = Astro.props;
@@ -10,6 +11,8 @@ const s = t(lang).downloadPage;
 const prefix = t(lang).prefix;
 const r = await getRelease();
 const pr = await getPortableRelease();
+const own = ([["Windows", "windows"], ["macOS", "macosArm"], [".deb", "deb"], [".rpm", "rpm"], [".AppImage", "appimage"], [".tar.gz", "archive"]] as const)
+  .flatMap(([name, target]) => { const href = mirrored(r.assets[target]); return href ? [{ name, href }] : []; });
 ---
 <Phoenix stage="download" lang={lang} />
 
@@ -38,12 +41,21 @@ const pr = await getPortableRelease();
       <p class="note">{s.os.linux.note}</p>
       <a class="btn btn-primary" data-burn href={r.assets.deb}>{s.os.linux.deb}</a>
       <a class="btn btn-ghost" href={r.assets.rpm}>{s.os.linux.rpm}</a>
+      {r.assets.appimage !== LATEST && <a class="btn btn-ghost" href={r.assets.appimage}>{s.os.linux.appimage}</a>}
+      {r.assets.flatpak !== LATEST && <a class="btn btn-ghost" href={r.assets.flatpak}>{s.os.linux.flatpak}</a>}
+      {r.assets.flatpak !== LATEST && <p class="note">{s.os.linux.flatpakNote}</p>}
+      <p class="note">{s.os.linux.arm} <a href={r.assets.debArm}>.deb</a> · <a href={r.assets.rpmArm}>.rpm</a>{r.assets.appimageArm !== LATEST && <> · <a href={r.assets.appimageArm}>.AppImage</a></>}{r.assets.flatpakArm !== LATEST && <> · <a href={r.assets.flatpakArm}>.flatpak</a></>}</p>
     </div>
   </div>
   <p class="dl-meta">
     {r.tag && <>{s.release} <a href={r.url}>{r.tag}</a> · </>}
     <a href={r.url}>{s.allFiles}</a> · {s.verify}
   </p>
+  {own.length > 0 && (
+    <p class="dl-meta" id="mirror">
+      {s.mirror} {own.map(({ name, href }, i) => <>{i > 0 && " · "}<a href={href} download>{name}</a></>)}
+    </p>
+  )}
 
   <section class="section portable" id="android">
     <h2>{s.android.title}</h2>

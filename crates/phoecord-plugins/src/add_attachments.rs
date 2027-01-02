@@ -16,8 +16,12 @@
 //! and the attachments it has then. Files over [`MAX_BYTES`] together are refused (what PhoeCord's
 //! upload sends), and so are more than the message has room for.
 //! The box a message is edited in has a button for the same entry (the loader's
-//! `hooks::edit_box`). Difference from Vencord: no paste of files while editing (Phoenix's message
-//! box is native and its paste is not hooked); where no dialog can be shown a toast says so.
+//! `hooks::edit_box`). Files and pictures pasted into that box (Ctrl+V or Shift+Insert, Windows
+//! only) go the same way without a dialog: the loader takes the paste key when the clipboard
+//! holds files or a picture and no text, keeps them with `outside::put_pasted` and clicks the
+//! entry on that message, which takes them with `outside::take_pasted`. Text, and a picture that
+//! comes with text (as a spreadsheet copies it), stays the client's paste. Where no dialog can be
+//! shown a toast says so.
 //! What it says is Discord's toast at the top of the window, as in Vencord
 //! (`outside::toast_or_notify`).
 
@@ -164,6 +168,12 @@ impl AddAttachments {
     }
 
     fn menu(&self, host: &mut dyn Host, channel: u64, message: u64) {
+        // Files pasted into the message's edit box: no dialog. `upload` reads the message and
+        // checks it.
+        if let Some(pick) = outside::take_pasted(message) {
+            self.picked(host, channel, message, pick);
+            return;
+        }
         if self.waiting().as_ref().is_some_and(|w| w.timer.is_set()) {
             Self::tell(host, "add-attachments-busy", &[]);
             return;
@@ -219,21 +229,28 @@ impl AddAttachments {
                     *self.waiting() = Some(waiting);
                 }
             }
-            Some(Pick::Cancelled) => {}
-            Some(Pick::TooLarge { name }) => Self::tell(
+            Some(pick) => self.picked(host, waiting.channel, waiting.message, pick),
+        }
+    }
+
+    /// What the dialog or a paste gave for `message`.
+    fn picked(&self, host: &mut dyn Host, channel: u64, message: u64, pick: Pick) {
+        match pick {
+            Pick::Cancelled => {}
+            Pick::TooLarge { name } => Self::tell(
                 host,
                 "add-attachments-too-large",
                 &[("name", &name), ("mib", &(MAX_BYTES >> 20).to_string())],
             ),
-            Some(Pick::TooLargeTogether) => Self::tell(
+            Pick::TooLargeTogether => Self::tell(
                 host,
                 "add-attachments-too-large-together",
                 &[("mib", &(MAX_BYTES >> 20).to_string())],
             ),
-            Some(Pick::Unreadable { name }) => {
+            Pick::Unreadable { name } => {
                 Self::tell(host, "add-attachments-unreadable", &[("name", &name)])
             }
-            Some(Pick::Files(files)) => self.upload(host, waiting.channel, waiting.message, files),
+            Pick::Files(files) => self.upload(host, channel, message, files),
         }
     }
 
@@ -368,12 +385,16 @@ mod tests {
     }
 
     fn click(p: &AddAttachments, h: &mut Rec) {
+        click_on(p, h, MSG);
+    }
+
+    fn click_on(p: &AddAttachments, h: &mut Rec, message_id: u64) {
         p.on_event(
             h,
             Event::Ui(UiEvent::MenuAction {
                 entry: MENU_ADD,
                 channel_id: CH,
-                message_id: MSG,
+                message_id,
             }),
         );
     }
@@ -388,6 +409,47 @@ mod tests {
                 extra: &mut Vec::new(),
             },
         );
+    }
+
+    #[test]
+    fn pasted_files_go_up_without_a_dialog() {
+        // Pasted files are kept for the whole process, and every click in these tests looks for
+        // those of its message: an id of its own, or a test beside this one takes them.
+        const PASTED_MSG: u64 = MSG + 1;
+        let p = AddAttachments::new();
+        let mut h = host_with(message(ME, ""));
+        let mut page = HostResponse::new(200);
+        let mut mine = message(ME, "");
+        mine.set(
+            "id",
+            Val::from_json(serde_json::json!(PASTED_MSG.to_string())),
+        );
+        page.body = Some(Val::List(vec![mine]));
+        h.rest_answers.clear();
+        h.rest_answers.insert(
+            format!("GET /channels/{CH}/messages?limit=1&around={PASTED_MSG}"),
+            page,
+        );
+        let mut done = HostResponse::new(200);
+        done.body = Some(j("{}"));
+        h.rest_answers
+            .insert(format!("PATCH /channels/{CH}/messages/{PASTED_MSG}"), done);
+        outside::put_pasted(
+            PASTED_MSG,
+            Pick::Files(vec![("image.png".into(), vec![1, 2])]),
+        );
+        click_on(&p, &mut h, PASTED_MSG);
+        assert_eq!(h.uploads.len(), 1, "no dialog, no timer");
+        assert!(h.scheduled.is_empty());
+        let (route, payload, files) = &h.uploads[0];
+        assert_eq!(
+            route,
+            &format!("PATCH /channels/{CH}/messages/{PASTED_MSG}")
+        );
+        assert_eq!(files[0].filename, "image.png");
+        assert_eq!(files[0].content_type, "image/png");
+        let kept = payload.as_ref().unwrap().to_json().to_string();
+        assert!(kept.contains("901"), "the old attachment stays: {kept}");
     }
 
     #[test]

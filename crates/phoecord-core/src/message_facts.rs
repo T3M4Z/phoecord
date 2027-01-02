@@ -344,6 +344,39 @@ impl MessageFacts {
         (told(seen.channel), told(seen.author))
     }
 
+    /// The message `offset` places after `anchor` (before it when negative) among those seen in
+    /// its channel, in the order of their ids. Only when that is certain enough to act on: the
+    /// messages from `anchor` to it are all by `anchor`'s author, and every one but `anchor` has
+    /// media. Those are the rows of a group without text, which carry no id of their own.
+    pub fn near(&self, anchor: u64, offset: i64) -> Option<u64> {
+        let g = self.lock();
+        let first = g.seen.get(&anchor).copied()?;
+        if first.channel == 0 || first.author == 0 || offset == 0 {
+            return None;
+        }
+        let mut ids: Vec<u64> = (g.seen.iter())
+            .filter(|(_, s)| s.channel == first.channel)
+            .map(|(id, _)| *id)
+            .collect();
+        ids.sort_unstable();
+        let at = ids.binary_search(&anchor).ok()?;
+        let to = at.checked_add_signed(isize::try_from(offset).ok()?)?;
+        let target = *ids.get(to)?;
+        let between = if to > at {
+            &ids[at + 1..=to]
+        } else {
+            &ids[to..at]
+        };
+        between
+            .iter()
+            .all(|id| {
+                g.seen
+                    .get(id)
+                    .is_some_and(|s| s.author == first.author && s.flags & bit::MEDIA != 0)
+            })
+            .then_some(target)
+    }
+
     /// The ids of the messages with flag `mask`, oldest first.
     pub fn ids(&self, mask: u16) -> Vec<u64> {
         let g = self.lock();
@@ -493,6 +526,46 @@ mod tests {
 
     fn j(s: &str) -> Val {
         Val::from_json(serde_json::from_str(s).unwrap())
+    }
+
+    #[test]
+    fn a_message_near_another_is_found_only_in_its_authors_group_of_media() {
+        let f = MessageFacts::default();
+        let m = |id: u64, author: u64, media: bool| {
+            let files = if media {
+                r#","attachments":[{"id":"1","filename":"a.png"}]"#
+            } else {
+                ""
+            };
+            j(&format!(
+                r#"{{"id":"{id}","channel_id":"5","author":{{"id":"{author}"}},"content":""{files}}}"#
+            ))
+        };
+        for message in [
+            m(10, 7, false),
+            m(11, 7, true),
+            m(12, 7, true),
+            m(13, 8, true),
+            m(14, 7, true),
+        ] {
+            f.see(&message, Some(7));
+        }
+        f.see(
+            &j(r#"{"id":"20","channel_id":"6","author":{"id":"7"},"content":"x"}"#),
+            Some(7),
+        );
+        assert_eq!(f.near(10, 1), Some(11));
+        assert_eq!(f.near(10, 2), Some(12));
+        // Another author in between, or the anchor not known.
+        assert_eq!(f.near(10, 3), None);
+        assert_eq!(f.near(10, 4), None);
+        assert_eq!(f.near(99, 1), None);
+        // Back from a later anchor: 11 and 12 are pictures by the same author, 10 is not.
+        assert_eq!(f.near(12, -1), Some(11));
+        assert_eq!(f.near(12, -2), None);
+        // Past the end of the channel.
+        assert_eq!(f.near(14, 1), None);
+        assert_eq!(f.near(10, 0), None);
     }
 
     #[test]

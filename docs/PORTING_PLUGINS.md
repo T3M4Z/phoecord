@@ -148,7 +148,7 @@ What Vencord does by patching the client (a different badge, no animation, anoth
 1. The plugin itself (manifest, settings, strings) stays in `crates/phoecord-plugins`, so it is listed and switched like any other.
 2. Find the client's function with a structural locator in `crates/phoecord-sigs` (by strings and shape, not by bytes); `phoecord sigs <exe>` must list it, so a new Discord build shows a miss.
 3. The hook goes in `crates/phoecord-loader/src/hooks/`: `tweaks.rs` for a small patch of the client's code, a module of its own for anything that draws. A miss turns off only this feature.
-4. Read at client start? Add the id to `AT_START` in `crates/phoecord-loader/src/ui/restart.rs`, so the Plugins page asks for a restart.
+4. Read at client start? Add the id to `AT_START` in `crates/phoecord-loader/src/ui/restart.rs`, so PhoeCord's pages ask for a restart.
 
 How the hooks and locators work: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 

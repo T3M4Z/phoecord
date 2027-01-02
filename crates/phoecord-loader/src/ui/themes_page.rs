@@ -52,6 +52,16 @@ pub const KEYS: &[&str] = &[
     "phoenix-themes-backdrop-pause",
     "phoenix-themes-backdrop-stops",
     "phoenix-themes-backdrop-failed",
+    "phoenix-themes-backdrop-video",
+    "phoenix-themes-backdrop-video-hint",
+    "phoenix-themes-backdrop-video-title",
+    "phoenix-themes-backdrop-video-now",
+    "phoenix-themes-backdrop-wallpapers",
+    "phoenix-themes-backdrop-wallpapers-looking",
+    "phoenix-themes-backdrop-wallpapers-nosteam",
+    "phoenix-themes-backdrop-wallpapers-none",
+    "phoenix-themes-backdrop-wallpapers-only",
+    "phoenix-themes-backdrop-wallpapers-page",
     "phoenix-themes-link-title",
     "phoenix-themes-link-hint",
     "phoenix-themes-link-empty",
@@ -465,7 +475,7 @@ mod tests {
 
     #[test]
     fn every_string_of_the_page_is_in_every_language() {
-        for lang in ["en", "ru", "pl", "es", "tr", "id"] {
+        for lang in ["en", "ru", "pl", "es", "tr", "id", "ar"] {
             let tr = phoecord_i18n::Localizer::new(lang);
             for key in KEYS.iter().chain(link::KEYS).chain(icon_packs::KEYS) {
                 assert!(tr.try_t(key).is_some(), "{lang}: {key} missing");

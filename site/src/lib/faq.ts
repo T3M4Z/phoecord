@@ -66,7 +66,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "data",
           q: "Does PhoeCord collect my data? Is there telemetry?",
-          a: "No telemetry, no analytics, no accounts, and nothing is sent to the developers. PhoeCord itself connects to the internet for these things: its update check on GitHub (at most once an hour, you can turn it off), a newer Discord Phoenix build on Discord's servers when you start a Phoenix that PhoeCord installed (Windows), and the community plugin catalog on GitHub (and lists you added yourself, from their sites) when you open it. It also reads the list of PhoeCord's badges from GitHub once an hour while GlobalBadges is on (it is on by default), fetches a theme or an icon pack (and a theme's picture that is a link) from its site, and, only with the bypass on and when your network gives false addresses for Discord, asks Cloudflare, Google or AdGuard DNS. Some plugins use a service of their own while they are on (for example Translate or USRBG); the plugin's page names it. TimezoneDB, while on with `lookUp` (the default), sends the Discord user ids of message authors, and of people whose local time you ask for, to `timezonedb.catvibers.me`; turn `lookUp` off to keep to your own list. The whole list: [what goes over the network](/wiki/privacy#network).",
+          a: "No telemetry, no analytics, no accounts, and nothing is sent to the developers. PhoeCord itself connects to the internet for these things: its update check on GitHub, or on phoecord.dev where GitHub doesn't open (at most once an hour, you can turn it off), a newer Discord Phoenix build on Discord's servers when you start a Phoenix that PhoeCord installed (Windows), and the community plugin catalog on GitHub (and lists you added yourself, from their sites) when you open it. While automatic plugin updates are on, it also asks GitHub every few hours for signed plugin data and updates of catalog plugins (switch off **Update plugins automatically** on the Plugins page). It also reads the list of PhoeCord's badges from GitHub once an hour and that of its banners every 5 minutes while GlobalBadges and USRBG are on (they are on by default), fetches a theme or an icon pack (and a theme's picture that is a link) from its site, and, only with the bypass on and when your network gives false addresses for Discord, asks Cloudflare, Google or AdGuard DNS. Some plugins use a service of their own while they are on (for example Translate or USRBG); the plugin's page names it. TimezoneDB, while on with `lookUp` (the default), sends the Discord user ids of message authors, and of people whose local time you ask for, to `timezonedb.catvibers.me`; turn `lookUp` off to keep to your own list. The whole list: [what goes over the network](/wiki/privacy#network).",
         },
         {
           id: "certificate",
@@ -102,7 +102,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "systems",
           q: "Which systems are supported?",
-          a: "Windows 10 and 11 (x64), macOS 13 Ventura or later (Apple Silicon only; Intel Macs build from source since 0.10.1) and Linux x86_64 (`.deb` for Debian, Ubuntu, Mint; `.rpm` for Fedora, openSUSE). Other Linux distributions can use the command-line archive. PhoeCord's on-screen part in Discord Phoenix runs on Windows, on Linux (since 1.0.0, Phoenix Stable) and on macOS with Apple Silicon (since 1.2.0, with fewer on-screen plugins). Android phones have [a PhoeCord of their own](/guides/phoecord-android), installed [on the phone itself](/android) or from a computer. Android support is in beta.",
+          a: "Windows 10 and 11 (x64), macOS 13 Ventura or later (Apple Silicon only; Intel Macs build from source since 0.10.1) and Linux x86_64 (`.deb` for Debian, Ubuntu, Mint; `.rpm` for Fedora, openSUSE; `.AppImage` or `.flatpak` for other distributions). There is a command-line archive too. Linux ARM64 has a `.deb`, an `.rpm` and an archive, but Discord ships no Phoenix for it yet. PhoeCord's on-screen part in Discord Phoenix runs on Windows, on Linux (since 1.0.0, Phoenix Stable) and on macOS with Apple Silicon (since 1.2.0, with fewer on-screen plugins). Android phones have [a PhoeCord of their own](/guides/phoecord-android), installed [on the phone itself](/android) or from a computer. Android support is in beta.",
         },
         {
           id: "which-file",
@@ -122,12 +122,12 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "antivirus",
           q: "My antivirus flags `version.dll` (Windows Defender: `Trojan:Win32/Posilod`).",
-          a: "`version.dll` (in PhoeCord's `loader` folder) is PhoeCord's loader, the part that runs inside Discord Phoenix. Discord loads it instead of Windows' own `version.dll` and it then works inside Discord's process; real malware uses the same trick, so Microsoft's cloud heuristic (the `!cl` in the name) flags any unsigned file that does it. If the file's hash matches `SHA256SUMS`, it is a false positive. Until the vendor clears it: Windows Security → Virus & threat protection → **Protection history**, restore the file, then add `%LOCALAPPDATA%\\PhoeCord` under **Exclusions**. Tell us the release and the detection name in [Discord](" + DC + ") so it can be submitted to the vendor. If the hash does not match, do not run it and report it privately.",
+          a: "`version.dll` (in PhoeCord's `loader` folder) is PhoeCord's loader, the part that runs inside Discord Phoenix. Discord loads it instead of Windows' own `version.dll` and it then works inside Discord's process; real malware uses the same trick, so Microsoft's cloud heuristic (the `!cl` in the name) flags any unsigned file that does it. If you got PhoeCord from phoecord.dev or the GitHub releases and the hash of the file you downloaded matches `SHA256SUMS`, it is a false positive. Until the vendor clears it: Windows Security → Virus & threat protection → **Protection history**, restore the file, then add `%LOCALAPPDATA%\\PhoeCord` under **Exclusions**. Tell us the release and the detection name in [Discord](" + DC + ") so it can be submitted to the vendor. If the hash does not match, do not run it and report it privately.",
         },
         {
           id: "self-update",
           q: "Does it update itself?",
-          a: "Yes. It looks for a new version at most once an hour, checks its signature and installs it while Discord is closed, never while you use it. A note in Discord says when one is ready. More: [updates](/wiki/updates#auto-updates).",
+          a: "Yes. It looks for a new version at most once an hour, checks its signature and installs it while Discord is closed, never while you use it. A note in Discord says when one is ready. Some things update without a new PhoeCord: plugins from the official catalog (when the new version asks for nothing new) and signed data for built-in plugins. More: [updates](/wiki/updates#auto-updates).",
         },
         {
           id: "stop-updates",
@@ -137,7 +137,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "update-by-hand",
           q: "How do I update by hand?",
-          a: "Install the new file over the old one; your settings, plugins and themes stay. Step by step: [updating PhoeCord](/guides/update-phoecord).",
+          a: "Install the new file over the old one; your settings, plugins and themes stay. Step by step: [updating PhoeCord](/guides/update-phoecord). If GitHub doesn't open for you, the [download page](/download#mirror) has the same files from this site.",
         },
         {
           id: "uninstall",
@@ -166,24 +166,29 @@ export const FAQ: Record<Lang, Category[]> = {
           a: "With the **Discord Phoenix (PhoeCord)** shortcut (PhoeCord makes it again if it is gone; to keep the desktop one gone, turn off **Keep a shortcut on the desktop** in the PhoeCord window's Settings, which updates and Phoenix installs honour since 1.4.0), or with **Open Discord** in the PhoeCord window. From a terminal: `phoecord launch --channel phoenix` (`--release stable|canary`, Stable is the default; `--build latest` downloads the newest build first). The ordinary Discord starts with `phoecord launch --channel stable` (also `ptb`, `canary`). With several clients installed and no `--channel`, `launch` lists them and stops instead of guessing.",
         },
         {
+          id: "two-accounts",
+          q: "Can I use two accounts at once?",
+          a: "Yes. A **profile** is a second Discord with its own account, plugins and data, open beside the first: add it in the PhoeCord window under **Settings** > **Profiles** (or `phoecord profiles add <name>`), open its shortcut **Discord (PhoeCord, <name>)** and sign in there yourself (not in PhoeCord Portable). To only switch between more accounts in one Discord, turn on **MoreAccounts**: the account switcher then keeps up to 10 instead of five (it can be set from 5 to 20; turn it on, then restart Discord). Both since 1.6.25. More: [profiles](/wiki/launch#profiles).",
+        },
+        {
           id: "what-works",
           q: "What works on Phoenix?",
-          a: "PhoeCord's own section in Discord's settings (**Plugins** with Vencord's filters, **Themes**, **Backup & Restore** and pages of plugins such as Experiments, BetterSessions, ImplicitRelationships and QuestMaster), themes, PhoeCord's entries with their own icons in the message, user and channel menus, buttons in the chat bar, toasts, plugin windows, and many on-screen plugins such as MessageLogger, PinDMs, PermissionsViewer, CallTimer, ShowConnections and ViewIcons, besides every network plugin. The [plugin list](/plugins) shows each plugin's status.",
+          a: "PhoeCord's own section in Discord's settings (**Plugins** with filters, **Themes**, **Backup & Restore** and pages of plugins such as Experiments, BetterSessions, ImplicitRelationships and QuestMaster), themes, PhoeCord's entries with their own icons in the message, user and channel menus, buttons in the chat bar, toasts, plugin windows, and many on-screen plugins such as MessageLogger, PinDMs, PermissionsViewer, CallTimer, ShowConnections and ViewIcons, besides every network plugin. The [plugin list](/plugins) shows each plugin's status.",
         },
         {
           id: "not-yet",
           q: "What does not work yet?",
-          a: "Some plugins work only on Windows so far, and some have parts that are not ported: the plugin's page says so, and the Plugins page marks a part that is off on your Discord build. In a server's menu PhoeCord's entries sit in one \"PhoeCord\" submenu. A click on a member-list row opens no profile and no menu: that is Phoenix's own issue (it happens without PhoeCord's plugins too), so click the author of a message or open the DM instead. A newer Canary may start gate-only until it is supported.",
+          a: "Some plugins work only on Windows so far, and some have parts that are not ported: the plugin's page says so, and the plugin's card marks a part that is off on your Discord build. In a server's menu PhoeCord's entries sit in one \"PhoeCord\" submenu. A click on a member-list row opens no profile and no menu: that is Phoenix's own issue (it happens without PhoeCord's plugins too), so click the author of a message or open the DM instead. A newer Canary may start gate-only until it is supported.",
         },
         {
           id: "linux",
           q: "Does PhoeCord run in Discord Phoenix on Linux?",
-          a: "Yes, since 1.0.0, on Discord Phoenix **Stable** (x86_64): " + list([STABLE, ...STABLE_OLDER], "en") + ". Install the `.deb` or `.rpm` (for the `.rpm`, signed since 1.6.12, import the key first: `sudo rpm --import https://phoecord.dev/phoecord-rpm.asc`), open **PhoeCord** from the app menu, press **Install PhoeCord**, and start Discord with the **Discord Phoenix (PhoeCord)** entry. PhoeCord's settings pages, plugin entries in the right-click menus, profile sections, plugin windows, themes and most of the plugins' parts in the chat work there (thanks to mKonic and VitzS7 for the port work); it runs through the proxy, so the certificate must be trusted (NSS `certutil`). Not on Linux: the in-process transport, the owner crown, streamer mode's automatic switch, CharacterCounter and what a plugin's page calls Windows only. Phoenix itself needs `libxkbcommon-x11`.",
+          a: "Yes, since 1.0.0, on Discord Phoenix **Stable** (x86_64): " + list([STABLE, ...STABLE_OLDER], "en") + ". Install the `.deb` or `.rpm` (for the `.rpm`, signed since 1.6.12, import the key first: `sudo rpm --import https://phoecord.dev/phoecord-rpm.asc`), or on another distribution the `.AppImage` or the `.flatpak` (the Flatpak copies PhoeCord to your user folder and runs it outside its sandbox), open **PhoeCord** from the app menu, press **Install PhoeCord**, and start Discord with the **Discord Phoenix (PhoeCord)** entry. PhoeCord's settings pages, plugin entries in the right-click menus, profile sections, plugin windows, themes and most of the plugins' parts in the chat work there (thanks to mKonic and VitzS7 for the port work); it runs through the proxy, so the certificate must be trusted (NSS `certutil`). Not on Linux: the in-process transport, the owner crown, streamer mode's automatic switch, CharacterCounter and what a plugin's page calls Windows only. Phoenix itself needs `libxkbcommon-x11`.",
         },
         {
           id: "switch-plugins",
           q: "How do I turn plugins on and off?",
-          a: "On Phoenix: in Discord's own settings, PhoeCord's section at the end of the sidebar, page **Plugins**. Anywhere: on the **Plugins** tab of the PhoeCord window, or with `phoecord enable <id>`, `phoecord disable <id>` and `phoecord toggle <id>`. On by default are `no_track`, `global_badges` and, since 1.6.13, three that repair mistakes of Discord's own: `sticker_server_icons`, `fix_codeblock_gap` and `valid_reply`; everything else is off until you turn it on. `phoecord plugins` lists them.",
+          a: "On the **Plugins** page: in Discord's own settings (PhoeCord's section at the end of the sidebar) or on the **Plugins** tab of the PhoeCord window. It is one list of built-in plugins, installed packages and community plugins, with filters for what to show, the source and tags. From a terminal: `phoecord enable <id>`, `phoecord disable <id>`, `phoecord toggle <id>`, and `phoecord plugins` lists them. On by default are `no_track`, `global_badges`, since 1.6.19 `usrbg` and, since 1.6.13, three that repair mistakes of Discord's own: `sticker_server_icons`, `fix_codeblock_gap` and `valid_reply`; everything else is off until you turn it on.",
         },
         {
           id: "slash-commands",
@@ -198,17 +203,17 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "from-vencord",
           q: "Can I move my Vencord settings over?",
-          a: "Yes. PhoeCord reads Vencord's settings, switches on the plugins of the same name and copies their settings. From a CSS theme the colours come over. Step by step: [Vencord for Discord Phoenix](/guides/vencord-for-discord-phoenix).",
+          a: "Yes. PhoeCord reads Vencord's settings, switches on the plugins of the same name and copies their settings. From a CSS theme the colours come over, with its rules on Discord's main parts. Step by step: [Vencord for Discord Phoenix](/guides/vencord-for-discord-phoenix).",
         },
         {
           id: "sign-in",
-          q: "Discord opens without PhoeCord after I sign in to Windows.",
-          a: "Since 1.0 PhoeCord replaces Discord's own autostart with \"Open Discord with PhoeCord at sign-in\" (on by default; a switch in the PhoeCord app's Settings, or `phoecord autostart discord on|off`). If Discord's own \"Open Discord\" setting puts its entry back, PhoeCord removes it again the next time it starts.",
+          q: "Discord opens without PhoeCord after Windows starts.",
+          a: "Since 1.0 PhoeCord replaces Discord's own autostart with \"Open Discord with PhoeCord at startup\" (on by default; a switch in the PhoeCord app's Settings, or `phoecord autostart discord on|off`). If Discord's own \"Open Discord\" setting puts its entry back, PhoeCord removes it again the next time it starts. Keep \"Open Discord\" turned off in Discord's own settings, so the two do not race.",
         },
         {
           id: "which-plugins",
           q: "Which plugins are available?",
-          a: "Every Vencord plugin that makes sense on a native client, plus extra ones, mapped one by one with its status. See the [plugin list](/plugins) (searchable, always built from the repository).",
+          a: "Every Vencord plugin that makes sense on a native client, plus extra ones, mapped one by one with its status. See the [plugin list](/plugins) (searchable, always built from the repository). Plugins made by others are in the community catalog, on the **Plugins** page inside PhoeCord.",
         },
         {
           id: "planned",
@@ -243,7 +248,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "plugin-gone",
           q: "Why is a plugin or a section gone?",
-          a: "Some were removed because Phoenix does the job itself or they no longer did anything: the QuickDelete plugin in 0.10.3 (deleting your own message by click is MessageClickActions' job), in 0.10.4 BetterActivities' \"Activities\" section in profiles (Phoenix's profile card shows the activity) and MutualGroupDMs' section in the profile popout (Phoenix's full profile has its own \"Mutual Groups\" tab), and in 1.0.3 fifteen plugins the owner chose not to keep: ServerInfo, FavoriteAnything (Discord has favorites itself), localDevBadges, NotificationVolume, VcNarrator, Questify, OpenInApp, BetterRoleContext, BetterFolders, CollapseChannels, BlurNSFW, FontChanger, IgnoreActivities, AutoDNDWhilePlaying and CustomIdle, with their `/phoecord` commands. NotificationVolume is back since 1.4.4, BetterRoleContext since 1.5.6 and BetterFolders since 1.6.5. CustomRPC is archived: not listed and impossible to switch on, its code is kept. Translate's button in the chat bar went too and is back since 1.5.8 as a setting, off by default (**Show a button in the chat bar**). Its entry in a message's menu stays, and it has a button in Discord's own message toolbar (on Windows since 1.4.4, on Linux since 1.5.8). Settings left for them in `config.toml` are ignored.",
+          a: "Since 1.6.25, after a Discord update a card names the plugins that lost their place in the new build: they come back with a PhoeCord update. Some plugins were also removed for good between 0.10.3 and 1.0.3, because Phoenix does the job itself or the owner chose not to keep them (NotificationVolume, BetterRoleContext and BetterFolders came back later). CustomRPC is archived and cannot be switched on. Settings left for removed plugins in `config.toml` are ignored.",
         },
         {
           id: "experiments",
@@ -258,7 +263,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "message-logger",
           q: "MessageLogger: how do I get red text, and where is the edit history?",
-          a: "Open PhoeCord's **Plugins** page, MessageLogger's settings. **Deleted messages** is **Red background** by default (the message stays in place under a dim red tint, as in Vencord); choose **Red text** for red text, or **Off** to keep none. **Edit history** is **Behind a \"History\" link** by default; **Below the message** shows the earlier versions without a click, and **Off** keeps none. (Vencord's look, above the text, is only in `config.toml`: `editHistory = \"above\"` under `[plugins.message_logger]`; on current Discord builds many messages still show it below.) **Collapse deleted messages** folds deleted ones. These are read when the client starts, so restart Discord after changing them. Your own deleted messages stay too, and a kept message never pings you.",
+          a: "Open PhoeCord's **Plugins** page, MessageLogger's settings. **Deleted messages** is **Red background** by default (the message stays in place under a dim red tint, as in Vencord); choose **Red text** for red text, or **Off** to keep none. **Edit history** is **Behind a \"History\" link** by default; **Below the message** shows the earlier versions without a click, and **Off** keeps none. **Edit History** in an edited message's menu (or a click on its earlier versions) opens a window with every version, its time and copy lines; Discord's own \"(edited)\" mark does not open it. (Vencord's look, above the text, is only in `config.toml`: `editHistory = \"above\"` under `[plugins.message_logger]`; on current Discord builds many messages still show it below.) **Collapse deleted messages** folds deleted ones. These are read when the client starts, so restart Discord after changing them. Your own deleted messages stay too, and a kept message never pings you.",
         },
         {
           id: "pin-dms",
@@ -274,6 +279,16 @@ export const FAQ: Record<Lang, Category[]> = {
           id: "mac",
           q: "Does PhoeCord work in Discord Phoenix on macOS?",
           a: "Yes, on Apple Silicon. The on-screen part runs there since 1.2.0 (Discord Phoenix Stable " + list(MACOS, "en") + "): `phoecord launch --channel phoenix`, or the `Discord <channel> (PhoeCord)` app in `~/Applications` that the setup makes, starts a re-signed copy of Phoenix with PhoeCord's settings page, themes (with a background picture), plugin entries in the right-click menus since 1.3.0 and the plugins that were found on arm64; plugins not ported to Apple Silicon yet stay off there. If Discord says \"Build expired\", turn on **Keep using a Discord build that has expired** on PhoeCord's page in Discord's settings (off by default).",
+        },
+        {
+          id: "mac-screen-recording",
+          q: "On a Mac, screen sharing shows nothing although Screen Recording is on.",
+          a: "macOS ties Screen Recording and Input Monitoring to the signature of the app that asked. PhoeCord starts a copy of Discord Phoenix, and until 1.6.25 the copy got a new signature with every Discord update, so the switch in **System Settings → Privacy & Security** stayed on but belonged to the old copy. Now the copy is signed with a key made on your Mac and has its own name for macOS (`dev.phoecord.phoenix.` and twelve characters), so a permission given once stays across updates. After the update macOS asks for it once more, and Discord may ask you to sign in again. If the switch is on and sharing still shows nothing: quit Discord, run `tccutil reset ScreenCapture com.hnc.Discord` in Terminal (with a PhoeCord that already signs the copy, put in the name that `defaults read \"$HOME/Library/Application Support/phoecord/phoenix-macos/Discord.app/Contents/Info\" CFBundleIdentifier` prints), start Discord with PhoeCord, share your screen and allow it again.",
+        },
+        {
+          id: "mac-left-speaker",
+          q: "On a MacBook, calls play at full volume in the left speaker and the others hear echo.",
+          a: "Discord's own app plays the left speaker of a MacBook quieter during a call, because the microphone sits next to it. In the copy of Discord Phoenix that PhoeCord starts, this may not happen. The copy is signed on your Mac and is not Discord's signed app; which part of that makes the difference is not known yet. Until then use headphones or an external microphone, or start Discord without PhoeCord for the call. Keep **Echo Cancellation** on in **User Settings → Voice & Video**.",
         },
         {
           id: "menu-entries",
@@ -296,6 +311,11 @@ export const FAQ: Record<Lang, Category[]> = {
           a: "Yes, both since 1.6.0, on PhoeCord's Themes page. Quick CSS holds your own rules for Phoenix; it is not the CSS of Vencord. Step by step: [themes and your own CSS](/guides/themes-and-quick-css).",
         },
         {
+          id: "video-background",
+          q: "Can I have a video as the background?",
+          a: "Yes, on Windows since 1.6.25. On PhoeCord's **Themes** page pick an MP4, WebM or MOV file of your own, up to 500 MB: it loops without sound behind Discord. On Linux the background stays still. More: [themes](/wiki/themes).",
+        },
+        {
           id: "game-mode",
           q: "Emojis and GIFs say they are off while Game Mode is active.",
           a: "Turn on AlwaysAnimate and restart Discord. Animated emojis, GIFs, stickers, server icons and banners then move whatever your settings say, also when Discord is not the focused window, and PhoeCord switches Game Mode off inside the client. Your account's own settings are not changed: turn the plugin off and restart to get them back.",
@@ -306,9 +326,14 @@ export const FAQ: Record<Lang, Category[]> = {
           a: "Yes: CharacterCounter (off by default) shows a muted \"152/2000\" in the chat bar's button row (4000 with Nitro), turning yellow, orange and red as you near the limit. It works on Windows in Discord Phoenix Stable; it is not on Linux or macOS. If it ever misbehaves, start Discord with the environment variable `PHOECORD_DRAFT_READER=off`.",
         },
         {
+          id: "own-banner",
+          q: "How do I get a profile banner without Nitro?",
+          a: "Since 1.6.19 PhoeCord has its own. The easiest way is the page **PhoeCord banner** in PhoeCord's section of Discord's settings (USRBG must be on): **Set my banner** or **Set my profile background** send the picture you pick from your account in a direct message to our bot; be on our Discord server and allow its direct messages. Or on our Discord server open **#banners**, press **Set my banner** and send a PNG, JPG or GIF up to 10 MB, or press **Take it from USRBG** if you have one there. Somebody of the team looks at it and the bot writes you the answer; after a yes it shows within a few minutes. People with PhoeCord 1.6.19 or newer on Discord Phoenix see it, others see your usual profile. You can also take one from **#banner-gallery**: press **Use this banner** under it, or write its number in **Set my banner**. **Remove it** takes yours off. Seen working on Windows, not tried on Linux and macOS yet. The bot takes a picture for the background of your whole profile card the same way: PhoeCord draws it behind the card's content, darkened so the text stays readable (Windows for now). Since 1.6.26 it also shows in the full profile window (**View Full Profile**).",
+        },
+        {
           id: "usrbg",
           q: "USRBG banners are missing, or a banner does not move.",
-          a: "Update PhoeCord, check that USRBG is on, and restart Discord after switching it. Animated (GIF) banners play too.",
+          a: "Update PhoeCord, check that USRBG is on and, since 1.6.19, that the USRBG banners are on in its settings, and restart Discord after switching it. Animated (GIF) banners play too.",
         },
         {
           id: "portable",
@@ -334,17 +359,12 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "connecting",
           q: "Discord says \"connecting\" forever.",
-          a: "Is the proxy running (`phoecord run`)? Is the port free (`listen` in `config.toml`)? If the message is \"address used by another program\", something else holds the port: change `listen`. Start Discord with `phoecord launch` rather than directly.",
+          a: "Is the proxy running (`phoecord run`)? Is the port free (`listen` in `config.toml`)? If the message is \"address used by another program\", something else holds the port: change `listen`. Start Discord with `phoecord launch` rather than directly. The same goes for a Discord that works in the browser but not in the app: it was started without the proxy, so quit it completely first.",
         },
         {
           id: "tls",
           q: "Certificate or TLS errors in the client.",
           a: "The local CA is not trusted. Run `phoecord trust` and restart Discord. On Linux the NSS `certutil` tool must be installed; Flatpak and Snap have their own NSS databases. If Discord restarts in a loop or never finishes \"Starting\", this is the usual cause.",
-        },
-        {
-          id: "browser-works",
-          q: "It works in the browser but not in the app.",
-          a: "The app was started without the proxy. Quit Discord completely and start it through PhoeCord (`phoecord launch` or the shortcut).",
         },
         {
           id: "plugin-nothing",
@@ -354,7 +374,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "broke-after-update",
           q: "Plugins broke after a Discord update.",
-          a: "Start Discord with the **Discord Phoenix (PhoeCord)** shortcut first. If Discord opens without plugins, the new build is not supported yet and started gate-only: it is expected, and a PhoeCord update brings support. Network plugins rarely break; `phoecord selftest` checks REST and Gateway against the real Discord with no login.",
+          a: "Start Discord with the **Discord Phoenix (PhoeCord)** shortcut first. If Discord opens without plugins, the new build is not supported yet and started gate-only: it is expected, and a PhoeCord update brings support. If Discord opens and a card says that some plugins are off, only those lost their place in the new build: the rest work, your settings are kept, and a PhoeCord update brings them back. Network plugins rarely break; `phoecord selftest` checks REST and Gateway against the real Discord with no login.",
         },
         {
           id: "no-access",
@@ -387,9 +407,44 @@ export const FAQ: Record<Lang, Category[]> = {
           a: "Nothing was installed, and that is by design: the download did not match `SHA256SUMS`, or `SHA256SUMS` was not signed with one of PhoeCord's release keys. **PhoeCord 0.10.3 and older** know only the first key and cannot verify releases since 1.0.0 (\"SHA256SUMS.minisig does not verify with PhoeCord's key\"): install the latest version once by hand from [phoecord.dev](/download), after that updates install by themselves. Otherwise run `phoecord upgrade` again; if it keeps failing, report it privately, with the release and file name.",
         },
         {
+          id: "green-stream",
+          q: "Streams I watch are green or striped.",
+          a: "**Linux:** with new Intel graphics (Xe2 and later) the driver keeps the frames of a stream compressed, and Discord reads them as plain ones: the picture turns green. It is Discord's own bug and happens without PhoeCord too. Quit Discord fully and start it with compression off for it: `INTEL_DEBUG=noccs phoecord launch`. **Windows:** people with AMD and Intel cards have reported it too. Update the graphics driver from the maker's site and restart Discord. If it stays, turn on **SoftwareVideoDecode** in PhoeCord's plugins and restart Discord: streams and cameras are then decoded by the processor, not by the card's video decoder, which loads the processor more. If the picture is still green, quit Discord fully, start it with Discord's own shortcut (that is without PhoeCord) and watch a stream again, then tell me what you saw, your card, its driver version and the stream's video codec (in the stream's info).",
+        },
+        {
+          id: "blank-emoji",
+          q: "Emoji are blank spaces on Windows.",
+          a: "Phoenix on Windows draws only colour emoji made of layered glyphs, as in Windows' own emoji font. If that font was replaced with another one, for example with Apple-style emoji, its emoji come out empty. A `seguiemj_0.ttf` beside `seguiemj.ttf` in `C:\\Windows\\Fonts` can be a sign of it. It is the client's own limit, and PhoeCord changes no fonts: remove the replacement font and restart Discord.",
+        },
+        {
+          id: "unknown-dock-icon",
+          q: "GNOME on Wayland shows an \"Unknown\" icon in the dock.",
+          a: "That is Discord's own window: on Wayland Discord hides it without closing it, and GNOME lists it without a name. It happens without PhoeCord too, so the fix has to come from Discord. Until then, quit Discord fully and start it without Wayland: `env -u WAYLAND_DISPLAY phoecord launch`.",
+        },
+        {
+          id: "rtl-names",
+          q: "An Arabic or Hebrew name runs over the server tag and the time.",
+          a: "That is Discord's own bug in how Phoenix draws right-to-left names in a message's header, and it happens without PhoeCord too, so the fix has to come from Discord. Until then, in servers you can give that person a name in Latin letters that only you see: turn on the EditUsers plugin, right-click them and choose **Edit User**. In direct messages, use Discord's own friend nickname.",
+        },
+        {
+          id: "ime-stream-preview",
+          q: "Korean or other IME typing breaks while a stream preview plays in a DM.",
+          a: "PhoeCord does not handle input method composition, so this looks like Discord's own. To check, quit Discord and start it once without plugins: `phoecord launch --channel phoenix --gate-only`. If typing still breaks there, write the text in another program and paste it, or type after the preview has stopped. If it breaks only with your plugins on, please report it with your logs.",
+        },
+        {
+          id: "amd-stream-flash",
+          q: "A stream I watch flashes on an AMD RX 560 or RX 580.",
+          a: "Drawing a stream is the work of Discord and the graphics driver, so this looks like a problem between those two. Install the latest driver for your card from amd.com and restart the PC. To check that your plugins and animated background are not involved, start Discord once without plugins: `phoecord launch --channel phoenix --gate-only`. If it flashes there too, report it to Discord, with your card and driver version.",
+        },
+        {
+          id: "second-account-online",
+          q: "My other account shows as online while I use this one.",
+          a: "That is how Discord Phoenix works: it keeps every account added to one Discord connected in the background, online and away. That is also why a call goes on when you switch accounts. To keep accounts apart, log the second one out here and give it a profile of its own (see \"Can I use two accounts at once?\"). To only hide the account, set its status to Invisible while you are on it.",
+        },
+        {
           id: "logs",
           q: "Where do I find the logs?",
-          a: "Press **Collect logs** on the first tab of the PhoeCord window (Windows and Mac): a zip appears in Downloads, with tokens, cookies, e-mails and IDs hidden. On Linux you take the files by hand. Step by step: [collecting logs](/guides/collect-logs). What each log is: [files and logs](/wiki/files#logs).",
+          a: "Press **Collect logs** on the first tab of the PhoeCord window (Windows and Mac): a zip appears in Downloads, with tokens, cookies, e-mails and IDs hidden. On Linux you take the files by hand. Step by step: [collecting logs](/guides/collect-logs). What each log is: [files and logs](/wiki/files#logs). The two main ones: `loader.log` (the part inside Discord) in `%LOCALAPPDATA%\\PhoeCord` on Windows, and `phoecord.log` (the proxy) in `%APPDATA%\\phoecord`. On Linux both are in `~/.local/share/phoecord`, on a Mac in `~/Library/Application Support/phoecord`. `phoecord paths` prints the folders of your computer.",
         },
         {
           id: "report-bug",
@@ -476,12 +531,12 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "phone-root",
           q: "Does the phone need root?",
-          a: "No. The phone alone is enough, or a computer and a USB cable.",
+          a: "No. The phone alone is enough, or a computer and a USB cable. For a rooted phone there is also, since 1.6.25, a module (Magisk, KernelSU) that leaves Discord as the store installed it; it has not been tried on a phone yet.",
         },
         {
           id: "iphone",
           q: "Is there PhoeCord for iPhone?",
-          a: "Only as an experiment, since 1.6.7. The app on the iPhone is not changed: its traffic goes through PhoeCord on your computer in the same Wi-Fi. You start it with `phoecord dev phone` in a terminal and follow its steps, which include installing PhoeCord's certificate on the phone. The computer has to stay on. Only plugins that work over the network run, 23 were seen working in Discord's old client. Phoenix on an iPhone was not tried.",
+          a: "Only as an experiment, since 1.6.7. The app on the iPhone is not changed: its traffic goes through PhoeCord on your computer in the same Wi-Fi. You start it with `phoecord dev phone` in a terminal and follow its steps, which include installing PhoeCord's certificate on the phone. The computer has to stay on. Only plugins that work over the network run, 37 were seen working in Discord's old client. Phoenix on an iPhone was not tried.",
         },
         {
           id: "phone-apk",
@@ -545,7 +600,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "data",
           q: "PhoeCord собирает мои данные? Есть ли телеметрия?",
-          a: "Нет телеметрии, нет аналитики, нет аккаунтов, разработчикам ничего не отправляется. Сам PhoeCord выходит в сеть в таких случаях: проверяет свои обновления на GitHub (не чаще раза в час, можно отключить), ищет более новую сборку Discord Phoenix на серверах Discord, когда вы запускаете Phoenix, который поставил PhoeCord (Windows), и загружает каталог плагинов сообщества с GitHub (и списки, которые вы добавили сами, с их сайтов), когда вы его открываете. Ещё он раз в час читает с GitHub список значков PhoeCord, пока включён GlobalBadges (по умолчанию он включён), скачивает тему или набор иконок (и картинку темы, если она задана ссылкой) с их сайта, а при включённом обходе, когда ваша сеть выдаёт для Discord ложные адреса, спрашивает DNS от Cloudflare, Google или AdGuard. Некоторые плагины, пока включены, обращаются к своему сервису (например, Translate или USRBG); он назван на странице плагина. TimezoneDB, пока включён с `lookUp` (по умолчанию), отправляет на `timezonedb.catvibers.me` Discord ID авторов сообщений и людей, чьё местное время вы спрашиваете; выключите `lookUp`, чтобы пользоваться только своим списком. Полный список: [что уходит в сеть](/ru/wiki/privacy#network).",
+          a: "Нет телеметрии, нет аналитики, нет аккаунтов, разработчикам ничего не отправляется. Сам PhoeCord выходит в сеть в таких случаях: проверяет свои обновления на GitHub, а если он не открывается, на phoecord.dev (не чаще раза в час, можно отключить), ищет более новую сборку Discord Phoenix на серверах Discord, когда вы запускаете Phoenix, который поставил PhoeCord (Windows), и загружает каталог плагинов сообщества с GitHub (и списки, которые вы добавили сами, с их сайтов), когда вы его открываете. Пока включено автообновление плагинов, он также раз в несколько часов спрашивает у GitHub подписанные данные плагинов и обновления плагинов из каталога (выключается переключателем **Обновлять плагины автоматически** на странице плагинов). Ещё он читает с GitHub список значков PhoeCord раз в час, а список баннеров раз в 5 минут, пока включены GlobalBadges и USRBG (по умолчанию они включены), скачивает тему или набор иконок (и картинку темы, если она задана ссылкой) с их сайта, а при включённом обходе, когда ваша сеть выдаёт для Discord ложные адреса, спрашивает DNS от Cloudflare, Google или AdGuard. Некоторые плагины, пока включены, обращаются к своему сервису (например, Translate или USRBG); он назван на странице плагина. TimezoneDB, пока включён с `lookUp` (по умолчанию), отправляет на `timezonedb.catvibers.me` Discord ID авторов сообщений и людей, чьё местное время вы спрашиваете; выключите `lookUp`, чтобы пользоваться только своим списком. Полный список: [что уходит в сеть](/ru/wiki/privacy#network).",
         },
         {
           id: "certificate",
@@ -581,7 +636,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "systems",
           q: "Какие системы поддерживаются?",
-          a: "Windows 10 и 11 (x64), macOS 13 Ventura и новее (только Apple Silicon; на Intel Mac с 0.10.1 сборка из исходников) и Linux x86_64 (`.deb` для Debian, Ubuntu, Mint; `.rpm` для Fedora, openSUSE). Для других дистрибутивов Linux есть архив с консольной утилитой. Экранная часть PhoeCord в Discord Phoenix работает на Windows, на Linux (с 1.0.0, Phoenix Stable) и на macOS с Apple Silicon (с 1.2.0, экранных плагинов там меньше). Для Android-телефонов есть [свой PhoeCord](/ru/guides/phoecord-android), он ставится [прямо на телефоне](/ru/android) или с компьютера. Поддержка Android в бете.",
+          a: "Windows 10 и 11 (x64), macOS 13 Ventura и новее (только Apple Silicon; на Intel Mac с 0.10.1 сборка из исходников) и Linux x86_64 (`.deb` для Debian, Ubuntu, Mint; `.rpm` для Fedora, openSUSE; `.AppImage` или `.flatpak` для других дистрибутивов). Есть и архив с консольной утилитой. Для Linux ARM64 есть `.deb`, `.rpm` и архив, но Phoenix для него Discord пока не выпускает. Экранная часть PhoeCord в Discord Phoenix работает на Windows, на Linux (с 1.0.0, Phoenix Stable) и на macOS с Apple Silicon (с 1.2.0, экранных плагинов там меньше). Для Android-телефонов есть [свой PhoeCord](/ru/guides/phoecord-android), он ставится [прямо на телефоне](/ru/android) или с компьютера. Поддержка Android в бете.",
         },
         {
           id: "which-file",
@@ -601,12 +656,12 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "antivirus",
           q: "Антивирус ругается на `version.dll` (Защитник Windows: `Trojan:Win32/Posilod`).",
-          a: "`version.dll` (в папке `loader` PhoeCord) это загрузчик PhoeCord, часть, которая работает внутри Discord Phoenix. Discord подгружает его вместо системного `version.dll`, и дальше он работает внутри процесса Discord; так же делают настоящие вирусы, поэтому облачная эвристика Microsoft (`!cl` в названии) помечает любой неподписанный файл с таким поведением. Если хэш файла совпадает с `SHA256SUMS`, это ложное срабатывание. Пока вендор его не снял: Безопасность Windows → Защита от вирусов и угроз → **Журнал защиты**, восстановите файл и добавьте `%LOCALAPPDATA%\\PhoeCord` в **Исключения**. Сообщите нам релиз и название детекта в [Discord](" + DC + "), чтобы файл отправили вендору. Если хэш не совпадает, не запускайте файл и сообщите приватно.",
+          a: "`version.dll` (в папке `loader` PhoeCord) это загрузчик PhoeCord, часть, которая работает внутри Discord Phoenix. Discord подгружает его вместо системного `version.dll`, и дальше он работает внутри процесса Discord; так же делают настоящие вирусы, поэтому облачная эвристика Microsoft (`!cl` в названии) помечает любой неподписанный файл с таким поведением. Если вы взяли PhoeCord с phoecord.dev или из релизов на GitHub и хэш скачанного файла совпадает с `SHA256SUMS`, это ложное срабатывание. Пока вендор его не снял: Безопасность Windows → Защита от вирусов и угроз → **Журнал защиты**, восстановите файл и добавьте `%LOCALAPPDATA%\\PhoeCord` в **Исключения**. Сообщите нам релиз и название детекта в [Discord](" + DC + "), чтобы файл отправили вендору. Если хэш не совпадает, не запускайте файл и сообщите приватно.",
         },
         {
           id: "self-update",
           q: "Он обновляется сам?",
-          a: "Да. Не чаще раза в час он ищет новую версию, проверяет подпись и ставит её, пока Discord закрыт, и никогда во время работы. Когда обновление готово, в Discord появляется уведомление. Подробнее: [обновления](/ru/wiki/updates#auto-updates).",
+          a: "Да. Не чаще раза в час он ищет новую версию, проверяет подпись и ставит её, пока Discord закрыт, и никогда во время работы. Когда обновление готово, в Discord появляется уведомление. Кое-что обновляется и без новой версии PhoeCord: плагины из официального каталога (если новая версия не просит новых прав) и подписанные данные встроенных плагинов. Подробнее: [обновления](/ru/wiki/updates#auto-updates).",
         },
         {
           id: "stop-updates",
@@ -616,7 +671,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "update-by-hand",
           q: "Как обновить вручную?",
-          a: "Установите новый файл поверх старого; настройки, плагины и темы останутся. По шагам: [обновление PhoeCord](/ru/guides/update-phoecord).",
+          a: "Установите новый файл поверх старого; настройки, плагины и темы останутся. По шагам: [обновление PhoeCord](/ru/guides/update-phoecord). Если GitHub у вас не открывается, те же файлы есть на [странице загрузки](/ru/download#mirror) с этого сайта.",
         },
         {
           id: "uninstall",
@@ -645,24 +700,29 @@ export const FAQ: Record<Lang, Category[]> = {
           a: "Ярлыком **Discord Phoenix (PhoeCord)** (PhoeCord создаст его заново, если он пропал; чтобы ярлык на рабочем столе не возвращался, выключите **Держать ярлык на рабочем столе** в настройках окна PhoeCord: с 1.4.0 это учитывают обновления и установка Phoenix) или кнопкой **Открыть Discord** в окне PhoeCord. Из терминала: `phoecord launch --channel phoenix` (`--release stable|canary`, по умолчанию Stable; `--build latest` сначала скачает новейшую сборку). Обычный Discord запускается командой `phoecord launch --channel stable` (также `ptb`, `canary`). Если установлено несколько клиентов и `--channel` не указан, `launch` покажет список и остановится, а не будет угадывать.",
         },
         {
+          id: "two-accounts",
+          q: "Можно ли сидеть с двух аккаунтов сразу?",
+          a: "Да. **Профиль** это второй Discord со своим аккаунтом, плагинами и данными, открытый рядом с первым: добавьте его в окне PhoeCord: **Настройки** > **Профили** (или `phoecord profiles add <name>`), откройте ярлык **Discord (PhoeCord, <имя>)** и войдите там сами (в PhoeCord Portable профилей нет). Если нужно только переключаться между большим числом аккаунтов в одном Discord, включите **MoreAccounts**: переключатель аккаунтов будет держать до 10 вместо пяти (можно от 5 до 20; включите и перезапустите Discord). И то и другое с 1.6.25. Подробнее: [профили](/ru/wiki/launch#profiles).",
+        },
+        {
           id: "what-works",
           q: "Что работает в Phoenix?",
-          a: "Свой раздел PhoeCord в настройках Discord (**Плагины** с фильтрами как в Vencord, **Темы**, **Резервное копирование** и страницы плагинов, например Experiments, BetterSessions, ImplicitRelationships и QuestMaster), темы, пункты PhoeCord со своими иконками в меню сообщения, пользователя и канала, кнопки в поле ввода, уведомления, окна плагинов и много экранных плагинов: MessageLogger, PinDMs, PermissionsViewer, CallTimer, ShowConnections, ViewIcons и другие. Плюс все сетевые плагины. Статус каждого плагина есть в [списке плагинов](/ru/plugins).",
+          a: "Свой раздел PhoeCord в настройках Discord (**Плагины** с фильтрами, **Темы**, **Резервное копирование** и страницы плагинов, например Experiments, BetterSessions, ImplicitRelationships и QuestMaster), темы, пункты PhoeCord со своими иконками в меню сообщения, пользователя и канала, кнопки в поле ввода, уведомления, окна плагинов и много экранных плагинов: MessageLogger, PinDMs, PermissionsViewer, CallTimer, ShowConnections, ViewIcons и другие. Плюс все сетевые плагины. Статус каждого плагина есть в [списке плагинов](/ru/plugins).",
         },
         {
           id: "not-yet",
           q: "Что пока не работает?",
-          a: "Некоторые плагины пока работают только на Windows, а у некоторых перенесены не все части: это сказано на странице плагина, а страница «Плагины» помечает часть, которая не работает на вашей сборке Discord. В меню сервера пункты PhoeCord собраны в одно подменю «PhoeCord». Клик по участнику в списке участников не открывает ни профиль, ни меню: это ошибка самого Phoenix (бывает и без плагинов PhoeCord), так что кликайте по автору сообщения или откройте ЛС. Более новый Canary может запускаться только с обходом, пока его не поддержат.",
+          a: "Некоторые плагины пока работают только на Windows, а у некоторых перенесены не все части: это сказано на странице плагина, а карточка плагина помечает часть, которая не работает на вашей сборке Discord. В меню сервера пункты PhoeCord собраны в одно подменю «PhoeCord». Клик по участнику в списке участников не открывает ни профиль, ни меню: это ошибка самого Phoenix (бывает и без плагинов PhoeCord), так что кликайте по автору сообщения или откройте ЛС. Более новый Canary может запускаться только с обходом, пока его не поддержат.",
         },
         {
           id: "linux",
           q: "Работает ли PhoeCord в Discord Phoenix на Linux?",
-          a: "Да, с 1.0.0, в Discord Phoenix **Stable** (x86_64): " + list([STABLE, ...STABLE_OLDER], "ru") + ". Поставьте `.deb` или `.rpm` (`.rpm` с 1.6.12 подписан, сначала добавьте ключ: `sudo rpm --import https://phoecord.dev/phoecord-rpm.asc`), откройте **PhoeCord** из меню приложений, нажмите **Установить PhoeCord** и запускайте Discord через пункт **Discord Phoenix (PhoeCord)**. Страницы настроек PhoeCord, пункты плагинов в контекстных меню, разделы профиля, окна плагинов, темы и большая часть плагинов в чате там работают (спасибо mKonic и VitzS7 за порт); всё идёт через прокси, так что сертификат должен быть доверенным (NSS `certutil`). В Linux нет работы внутри процесса, короны владельца, автоматического переключения режима стримера, CharacterCounter и того, что на странице плагина названо «только Windows». Самому Phoenix нужна `libxkbcommon-x11`.",
+          a: "Да, с 1.0.0, в Discord Phoenix **Stable** (x86_64): " + list([STABLE, ...STABLE_OLDER], "ru") + ". Поставьте `.deb` или `.rpm` (`.rpm` с 1.6.12 подписан, сначала добавьте ключ: `sudo rpm --import https://phoecord.dev/phoecord-rpm.asc`), а в другом дистрибутиве `.AppImage` или `.flatpak` (Flatpak копирует PhoeCord в вашу папку и запускает его вне песочницы), откройте **PhoeCord** из меню приложений, нажмите **Установить PhoeCord** и запускайте Discord через пункт **Discord Phoenix (PhoeCord)**. Страницы настроек PhoeCord, пункты плагинов в контекстных меню, разделы профиля, окна плагинов, темы и большая часть плагинов в чате там работают (спасибо mKonic и VitzS7 за порт); всё идёт через прокси, так что сертификат должен быть доверенным (NSS `certutil`). В Linux нет работы внутри процесса, короны владельца, автоматического переключения режима стримера, CharacterCounter и того, что на странице плагина названо «только Windows». Самому Phoenix нужна `libxkbcommon-x11`.",
         },
         {
           id: "switch-plugins",
           q: "Как включать и выключать плагины?",
-          a: "В Phoenix: в настройках самого Discord, раздел PhoeCord в конце боковой панели, страница **Плагины**. Везде: на вкладке **Плагины** окна PhoeCord или командами `phoecord enable <id>`, `phoecord disable <id>`, `phoecord toggle <id>`. По умолчанию включены `no_track`, `global_badges` и, с версии 1.6.13, три плагина, которые исправляют ошибки самого Discord: `sticker_server_icons`, `fix_codeblock_gap` и `valid_reply`, остальное выключено, пока вы не включите. Список: `phoecord plugins`.",
+          a: "На странице **Плагины**: в настройках самого Discord (раздел PhoeCord в конце боковой панели) или на вкладке **Плагины** окна PhoeCord. Это один список: встроенные плагины, установленные пакеты и плагины сообщества, с фильтрами по тому, что показывать, по источнику и тегам. Из терминала: `phoecord enable <id>`, `phoecord disable <id>`, `phoecord toggle <id>`, а `phoecord plugins` выводит список. По умолчанию включены `no_track`, `global_badges`, с версии 1.6.19 `usrbg` и, с версии 1.6.13, три плагина, которые исправляют ошибки самого Discord: `sticker_server_icons`, `fix_codeblock_gap` и `valid_reply`, остальное выключено, пока вы не включите.",
         },
         {
           id: "slash-commands",
@@ -681,13 +741,13 @@ export const FAQ: Record<Lang, Category[]> = {
         },
         {
           id: "sign-in",
-          q: "После входа в Windows Discord открывается без PhoeCord.",
-          a: "С версии 1.0 PhoeCord заменяет автозапуск Discord своим «Открывать Discord с PhoeCord при входе» (включено по умолчанию; переключатель в настройках приложения PhoeCord или `phoecord autostart discord on|off`). Если собственная настройка Discord «Open Discord» вернёт его запись, PhoeCord уберёт её при следующем запуске.",
+          q: "После запуска Windows Discord открывается без PhoeCord.",
+          a: "С версии 1.0 PhoeCord заменяет автозапуск Discord своим «Открывать Discord с PhoeCord при запуске Windows» (включено по умолчанию; переключатель в настройках приложения PhoeCord или `phoecord autostart discord on|off`). Если собственная настройка Discord «Open Discord» вернёт его запись, PhoeCord уберёт её при следующем запуске. Держите «Open Discord» в настройках самого Discord выключенной, чтобы они не запускались наперегонки.",
         },
         {
           id: "which-plugins",
           q: "Какие плагины есть?",
-          a: "Каждый плагин Vencord, который имеет смысл в нативном клиенте, и дополнительные: сопоставлены по одному, со статусом. Смотрите [список плагинов](/ru/plugins) (с поиском, всегда собирается из репозитория).",
+          a: "Каждый плагин Vencord, который имеет смысл в нативном клиенте, и дополнительные: сопоставлены по одному, со статусом. Смотрите [список плагинов](/ru/plugins) (с поиском, всегда собирается из репозитория). Плагины других авторов лежат в каталоге сообщества, на странице **Плагины** внутри PhoeCord.",
         },
         {
           id: "planned",
@@ -722,7 +782,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "plugin-gone",
           q: "Куда пропал плагин или раздел?",
-          a: "Некоторые убраны, потому что Phoenix делает это сам или они больше ничего не делали: плагин QuickDelete в 0.10.3 (удалять своё сообщение кликом умеет MessageClickActions), в 0.10.4 раздел «Activities» плагина BetterActivities в профиле (карточка профиля Phoenix сама показывает активность) и раздел MutualGroupDMs во всплывающем профиле (в полном профиле Phoenix есть своя вкладка «Mutual Groups»), а в 1.0.3 пятнадцать плагинов, которые владелец решил не держать: ServerInfo, FavoriteAnything (избранное есть в самом Discord), localDevBadges, NotificationVolume, VcNarrator, Questify, OpenInApp, BetterRoleContext, BetterFolders, CollapseChannels, BlurNSFW, FontChanger, IgnoreActivities, AutoDNDWhilePlaying и CustomIdle, вместе с их командами `/phoecord`. NotificationVolume вернулся в 1.4.4, BetterRoleContext в 1.5.6, BetterFolders в 1.6.5. CustomRPC в архиве: его нет в списке и включить нельзя, код сохранён. Кнопку Translate в поле ввода тоже убирали, с 1.5.8 она снова есть как настройка, по умолчанию выключенная (**Показывать кнопку в панели чата**). Пункт в меню сообщения остался, и есть кнопка на панели сообщения самого Discord (в Windows с 1.4.4, на Linux с 1.5.8). Оставшиеся для них настройки в `config.toml` игнорируются.",
+          a: "С 1.6.25 после обновления Discord карточка называет плагины, которые потеряли своё место в новой сборке: они вернутся с обновлением PhoeCord. Ещё часть плагинов убрана насовсем между 0.10.3 и 1.0.3: Phoenix делает это сам или владелец решил их не держать (NotificationVolume, BetterRoleContext и BetterFolders потом вернулись). CustomRPC в архиве, включить его нельзя. Настройки убранных плагинов в `config.toml` игнорируются.",
         },
         {
           id: "experiments",
@@ -737,7 +797,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "message-logger",
           q: "MessageLogger: как получить красный текст и где история правок?",
-          a: "Откройте страницу **Плагины** в настройках PhoeCord, настройки MessageLogger. **Удалённые сообщения** по умолчанию **Красный фон** (сообщение остаётся на месте под тусклой красной заливкой, как у Vencord); выберите **Красный текст**, чтобы красным был текст, или **Выкл.**, чтобы ничего не сохранять. **История правок** по умолчанию **За ссылкой «History»**; **Под сообщением** показывает прежние версии без клика, **Выкл.** их не хранит. (Вид как в Vencord, над текстом, есть только в `config.toml`: `editHistory = \"above\"` в `[plugins.message_logger]`; на нынешних сборках Discord у многих сообщений история всё равно будет снизу.) **Сворачивать удалённые** сворачивает удалённые. Эти настройки читаются при старте клиента, так что после изменения перезапустите Discord. Ваши удалённые сообщения тоже остаются, а сохранённое сообщение никогда не пингует.",
+          a: "Откройте страницу **Плагины** в настройках PhoeCord, настройки MessageLogger. **Удалённые сообщения** по умолчанию **Красный фон** (сообщение остаётся на месте под тусклой красной заливкой, как у Vencord); выберите **Красный текст**, чтобы красным был текст, или **Выкл.**, чтобы ничего не сохранять. **История правок** по умолчанию **За ссылкой «History»**; **Под сообщением** показывает прежние версии без клика, **Выкл.** их не хранит. **История правок** в меню изменённого сообщения (или щелчок по прежним версиям) открывает окно со всеми версиями, их временем и копированием; собственная пометка Discord «(edited)» его не открывает. (Вид как в Vencord, над текстом, есть только в `config.toml`: `editHistory = \"above\"` в `[plugins.message_logger]`; на нынешних сборках Discord у многих сообщений история всё равно будет снизу.) **Сворачивать удалённые** сворачивает удалённые. Эти настройки читаются при старте клиента, так что после изменения перезапустите Discord. Ваши удалённые сообщения тоже остаются, а сохранённое сообщение никогда не пингует.",
         },
         {
           id: "pin-dms",
@@ -753,6 +813,16 @@ export const FAQ: Record<Lang, Category[]> = {
           id: "mac",
           q: "Работает ли PhoeCord в Discord Phoenix на macOS?",
           a: "Да, на Apple Silicon. Экранная часть работает там с 1.2.0 (Discord Phoenix Stable " + list(MACOS, "ru") + "): `phoecord launch --channel phoenix` или приложение `Discord <канал> (PhoeCord)` в `~/Applications`, которое создаёт установщик, запускает переподписанную копию Phoenix со страницей настроек PhoeCord, темами (с фоновой картинкой), пунктами плагинов в контекстных меню (с 1.3.0) и плагинами, найденными на arm64; плагины, ещё не перенесённые на Apple Silicon, там остаются выключены. Если Discord пишет «Build expired», включите **Не обращать внимания на срок годности сборки Discord** на странице PhoeCord в настройках Discord (по умолчанию выключено).",
+        },
+        {
+          id: "mac-screen-recording",
+          q: "На Mac демонстрация экрана пустая, хотя «Запись экрана» включена.",
+          a: "macOS привязывает «Запись экрана» и «Мониторинг ввода» к подписи приложения, которое попросило доступ. PhoeCord запускает копию Discord Phoenix, и до 1.6.25 копия получала новую подпись с каждым обновлением Discord, поэтому переключатель в **Системных настройках → Конфиденциальность и безопасность** оставался включённым, но относился к старой копии. Теперь копия подписана ключом, созданным на вашем Mac, и у неё своё имя для macOS (`dev.phoecord.phoenix.` и двенадцать символов), так что разрешение, выданное один раз, переживает обновления. После обновления macOS спросит его ещё раз, а Discord может попросить войти заново. Если переключатель включён, а демонстрация всё равно пустая: закройте Discord, выполните в Терминале `tccutil reset ScreenCapture com.hnc.Discord` (если PhoeCord уже подписывает копию, подставьте имя, которое выводит `defaults read \"$HOME/Library/Application Support/phoecord/phoenix-macos/Discord.app/Contents/Info\" CFBundleIdentifier`), запустите Discord через PhoeCord, начните демонстрацию и разрешите доступ снова.",
+        },
+        {
+          id: "mac-left-speaker",
+          q: "На MacBook в звонке левый динамик играет в полную громкость, и собеседники слышат эхо.",
+          a: "Приложение самого Discord во время звонка играет левый динамик MacBook тише, потому что рядом с ним микрофон. В копии Discord Phoenix, которую запускает PhoeCord, этого может не происходить. Копия подписана на вашем Mac, это не подписанное приложение Discord; какое именно отличие на это влияет, пока неизвестно. Пока используйте наушники или внешний микрофон либо запускайте Discord для звонка без PhoeCord. Оставьте **Эхоподавление** включённым в **Настройки пользователя → Голос и видео**.",
         },
         {
           id: "menu-entries",
@@ -775,6 +845,11 @@ export const FAQ: Record<Lang, Category[]> = {
           a: "Да, и то и другое с 1.6.0, на странице тем PhoeCord. В быстром CSS пишут свои правила для Phoenix, это не CSS из Vencord. По шагам: [темы и свой CSS](/ru/guides/themes-and-quick-css).",
         },
         {
+          id: "video-background",
+          q: "Можно ли поставить видео на фон?",
+          a: "Да, на Windows с 1.6.25. На странице **Темы** PhoeCord выберите свой файл MP4, WebM или MOV до 500 МБ: он идёт за Discord по кругу без звука. В Linux фон остаётся неподвижным. Подробнее: [темы](/ru/wiki/themes).",
+        },
+        {
           id: "game-mode",
           q: "Эмодзи и GIF пишут, что выключены, пока включён Game Mode.",
           a: "Включите AlwaysAnimate и перезапустите Discord. Анимированные эмодзи, GIF, стикеры, иконки и баннеры серверов тогда двигаются независимо от ваших настроек, в том числе когда окно Discord не в фокусе, а Game Mode PhoeCord выключает внутри клиента. Настройки самого аккаунта не меняются: выключите плагин и перезапустите, и всё вернётся.",
@@ -785,9 +860,14 @@ export const FAQ: Record<Lang, Category[]> = {
           a: "Да: CharacterCounter (по умолчанию выключен) показывает тусклое «152/2000» в ряду кнопок над полем ввода (4000 с Nitro), жёлтое, оранжевое и красное по мере приближения к лимиту. Работает на Windows в Discord Phoenix Stable, в Linux и macOS его нет. Если он когда-нибудь глючит, запустите Discord с переменной окружения `PHOECORD_DRAFT_READER=off`.",
         },
         {
+          id: "own-banner",
+          q: "Как получить баннер в профиль без Nitro?",
+          a: "С версии 1.6.19 у PhoeCord есть свои баннеры. Проще всего через страницу **Баннер PhoeCord** в разделе PhoeCord настроек Discord (USRBG должен быть включён): кнопки **Поставить баннер** и **Поставить фон профиля** отправляют выбранную картинку с вашего аккаунта личным сообщением нашему боту; нужно быть на нашем сервере Discord и разрешить личные сообщения от него. Или на сервере откройте **#banners**, нажмите **Set my banner** и отправьте PNG, JPG или GIF до 10 МБ, или **Take it from USRBG**, если у вас уже есть баннер там. Кто-то из команды посмотрит картинку, и бот напишет вам ответ; после одобрения баннер появится через несколько минут. Его видят те, у кого PhoeCord 1.6.19 или новее в Discord Phoenix, остальные видят обычный профиль. Можно взять и готовый из **#banner-gallery**: нажмите под ним **Use this banner** или впишите его номер в **Set my banner**. Кнопка **Remove it** убирает баннер. На Windows проверено, на Linux и macOS ещё не пробовали. Так же бот принимает картинку на фон всей карточки профиля: PhoeCord рисует её под содержимым карточки и затемняет, чтобы текст читался (пока Windows). С 1.6.26 он виден и в полном окне профиля (**View Full Profile**).",
+        },
+        {
           id: "usrbg",
           q: "Баннеры USRBG не видны, или баннер не двигается.",
-          a: "Обновите PhoeCord, проверьте, что USRBG включён, и после переключения перезапустите Discord. Анимированные (GIF) баннеры тоже двигаются.",
+          a: "Обновите PhoeCord, проверьте, что USRBG включён, а с версии 1.6.19 ещё и баннеры USRBG в его настройках, и после переключения перезапустите Discord. Анимированные (GIF) баннеры тоже двигаются.",
         },
         {
           id: "portable",
@@ -813,17 +893,12 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "connecting",
           q: "Discord вечно «подключается».",
-          a: "Запущен ли прокси (`phoecord run`)? Свободен ли порт (`listen` в `config.toml`)? Если сообщение «address used by another program», порт занят другой программой: поменяйте `listen`. Запускайте Discord через `phoecord launch`, а не напрямую.",
+          a: "Запущен ли прокси (`phoecord run`)? Свободен ли порт (`listen` в `config.toml`)? Если сообщение «address used by another program», порт занят другой программой: поменяйте `listen`. Запускайте Discord через `phoecord launch`, а не напрямую. То же, если в браузере Discord работает, а в приложении нет: оно запущено без прокси, сначала закройте его полностью.",
         },
         {
           id: "tls",
           q: "Ошибки сертификата или TLS в клиенте.",
           a: "Локальному CA не доверяют. Выполните `phoecord trust` и перезапустите Discord. В Linux должна быть установлена утилита NSS `certutil`; у Flatpak и Snap свои базы NSS. Если Discord перезапускается по кругу или не заканчивает «Starting», обычно причина в этом.",
-        },
-        {
-          id: "browser-works",
-          q: "В браузере работает, в приложении нет.",
-          a: "Приложение запущено без прокси. Полностью закройте Discord и запустите его через PhoeCord (`phoecord launch` или ярлык).",
         },
         {
           id: "plugin-nothing",
@@ -833,7 +908,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "broke-after-update",
           q: "Плагины сломались после обновления Discord.",
-          a: "Сначала запустите Discord ярлыком **Discord Phoenix (PhoeCord)**. Если Discord открылся без плагинов, новая сборка пока не поддерживается и запущена только с обходом: так и задумано, поддержку принесёт обновление PhoeCord. Сетевые плагины ломаются редко; `phoecord selftest` проверит REST и Gateway на настоящем Discord без входа в аккаунт.",
+          a: "Сначала запустите Discord ярлыком **Discord Phoenix (PhoeCord)**. Если Discord открылся без плагинов, новая сборка пока не поддерживается и запущена только с обходом: так и задумано, поддержку принесёт обновление PhoeCord. Если Discord открылся и карточка говорит, что часть плагинов выключена, не нашлись только их места в новой сборке: остальные работают, настройки сохранены, а обновление PhoeCord вернёт и эти. Сетевые плагины ломаются редко; `phoecord selftest` проверит REST и Gateway на настоящем Discord без входа в аккаунт.",
         },
         {
           id: "no-access",
@@ -866,9 +941,44 @@ export const FAQ: Record<Lang, Category[]> = {
           a: "Ничего не установлено, и так задумано: загрузка не совпала с `SHA256SUMS`, либо `SHA256SUMS` не подписан ни одним из ключей релизов PhoeCord. **PhoeCord 0.10.3 и старше** знают только первый ключ и не могут проверить релизы начиная с 1.0.0 (\"SHA256SUMS.minisig does not verify with PhoeCord's key\"): один раз поставьте последнюю версию вручную с [phoecord.dev](/ru/download), дальше обновления снова ставятся сами. Иначе выполните `phoecord upgrade` ещё раз; если снова отказ, сообщите приватно, указав релиз и имя файла.",
         },
         {
+          id: "green-stream",
+          q: "Чужие трансляции зелёные или в полосах.",
+          a: "**Linux:** с новой графикой Intel (Xe2 и новее) драйвер хранит кадры трансляции сжатыми, а Discord читает их как обычные: картинка становится зелёной. Это ошибка самого Discord, без PhoeCord она тоже есть. Полностью закройте Discord и запустите его с выключенным для него сжатием: `INTEL_DEBUG=noccs phoecord launch`. **Windows:** такое писали и про карты AMD и Intel. Обновите драйвер видеокарты с сайта производителя и перезапустите Discord. Если не помогло, включите **SoftwareVideoDecode** в плагинах PhoeCord и перезапустите Discord: трансляции и камеры тогда декодирует процессор, а не видеодекодер карты, и процессор нагружается сильнее. Если картинка всё равно зелёная, полностью закройте Discord, запустите его родным ярлыком Discord (то есть без PhoeCord), откройте трансляцию снова и напишите мне, что увидели, какая у вас карта, версия драйвера и видеокодек трансляции (есть в сведениях о трансляции).",
+        },
+        {
+          id: "blank-emoji",
+          q: "На Windows вместо эмодзи пустые места.",
+          a: "Phoenix на Windows рисует только цветные эмодзи из наложенных слоёв, как в родном шрифте эмодзи Windows. Если этот шрифт заменили другим, например эмодзи в стиле Apple, его эмодзи выходят пустыми. Признаком может быть `seguiemj_0.ttf` рядом с `seguiemj.ttf` в `C:\\Windows\\Fonts`. Это ограничение самого клиента, а PhoeCord шрифты не меняет: удалите шрифт-замену и перезапустите Discord.",
+        },
+        {
+          id: "unknown-dock-icon",
+          q: "GNOME на Wayland показывает в доке значок «Unknown».",
+          a: "Это собственное окно Discord: на Wayland Discord прячет его, не закрывая, и GNOME показывает его без имени. Без PhoeCord это тоже бывает, так что исправлять должен Discord. А пока полностью закройте Discord и запустите его без Wayland: `env -u WAYLAND_DISPLAY phoecord launch`.",
+        },
+        {
+          id: "rtl-names",
+          q: "Имя на арабском или иврите наезжает на тег сервера и время.",
+          a: "Это собственный баг Discord в том, как Phoenix рисует имена справа налево в заголовке сообщения. Без PhoeCord он тоже есть, так что исправлять должен Discord. А пока на серверах можно дать этому человеку имя латиницей, которое видите только вы: включите плагин EditUsers, нажмите на человека правой кнопкой и выберите **Изменить пользователя**. В личных сообщениях используйте ник для друга из самого Discord.",
+        },
+        {
+          id: "ime-stream-preview",
+          q: "Корейский или другой IME-ввод ломается, пока в ЛС играет превью стрима.",
+          a: "PhoeCord не трогает набор через метод ввода (IME), так что похоже на баг самого Discord. Проверить: закройте Discord и запустите его один раз без плагинов: `phoecord launch --channel phoenix --gate-only`. Если ввод ломается и так, напишите текст в другой программе и вставьте его или печатайте после того, как превью остановится. Если ломается только с вашими плагинами, сообщите нам и приложите логи.",
+        },
+        {
+          id: "amd-stream-flash",
+          q: "Чужой стрим мигает на AMD RX 560 или RX 580.",
+          a: "Рисуют стрим Discord и драйвер видеокарты, так что похоже на проблему между ними. Поставьте свежий драйвер для своей карты с amd.com и перезагрузите ПК. Чтобы проверить, что дело не в плагинах и анимированном фоне, запустите Discord один раз без плагинов: `phoecord launch --channel phoenix --gate-only`. Если мигает и так, сообщите в Discord и укажите карту и версию драйвера.",
+        },
+        {
+          id: "second-account-online",
+          q: "Второй аккаунт виден в сети, пока я сижу в этом.",
+          a: "Так устроен сам Discord Phoenix: он держит все аккаунты, добавленные в один Discord, подключёнными в фоне, в сети и «отошёл». Поэтому и звонок не прерывается, когда вы переключаете аккаунт. Чтобы развести аккаунты, выйдите из второго здесь и заведите ему свой профиль (см. «Можно ли сидеть с двух аккаунтов сразу?»). Чтобы только скрыть аккаунт, поставьте ему статус «Невидимка», пока вы в нём.",
+        },
+        {
           id: "logs",
           q: "Где логи?",
-          a: "Нажмите **Собрать логи** на первой вкладке окна PhoeCord (Windows и Mac): в загрузках появится zip, где скрыты токены, cookie, почта и ID. На Linux файлы берут вручную. По шагам: [как собрать логи](/ru/guides/collect-logs). Какой лог за что отвечает: [файлы и логи](/ru/wiki/files#logs).",
+          a: "Нажмите **Собрать логи** на первой вкладке окна PhoeCord (Windows и Mac): в загрузках появится zip, где скрыты токены, cookie, почта и ID. На Linux файлы берут вручную. По шагам: [как собрать логи](/ru/guides/collect-logs). Какой лог за что отвечает: [файлы и логи](/ru/wiki/files#logs). Два главных: `loader.log` (часть внутри Discord) в `%LOCALAPPDATA%\\PhoeCord` на Windows и `phoecord.log` (прокси) в `%APPDATA%\\phoecord`. На Linux оба лежат в `~/.local/share/phoecord`, на Mac в `~/Library/Application Support/phoecord`. `phoecord paths` печатает папки вашего компьютера.",
         },
         {
           id: "report-bug",
@@ -955,12 +1065,12 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "phone-root",
           q: "Нужен ли root?",
-          a: "Нет. Достаточно самого телефона или компьютера и USB-кабеля.",
+          a: "Нет. Достаточно самого телефона или компьютера и USB-кабеля. Для телефона с root с 1.6.25 есть ещё модуль (Magisk, KernelSU): Discord остаётся таким, каким его поставил магазин; на телефоне он пока не проверялся.",
         },
         {
           id: "iphone",
           q: "Есть ли PhoeCord для iPhone?",
-          a: "Только как эксперимент, с версии 1.6.7. Приложение на iPhone не меняется: его трафик идёт через PhoeCord на вашем компьютере в той же сети Wi-Fi. Запустите в терминале `phoecord dev phone` и пройдите шаги, которые он покажет, среди них установка сертификата PhoeCord на телефон. Компьютер должен быть включён. Работают только сетевые плагины, 23 проверены в старом клиенте Discord. Phoenix на iPhone не пробовали.",
+          a: "Только как эксперимент, с версии 1.6.7. Приложение на iPhone не меняется: его трафик идёт через PhoeCord на вашем компьютере в той же сети Wi-Fi. Запустите в терминале `phoecord dev phone` и пройдите шаги, которые он покажет, среди них установка сертификата PhoeCord на телефон. Компьютер должен быть включён. Работают только сетевые плагины, 37 проверены в старом клиенте Discord. Phoenix на iPhone не пробовали.",
         },
         {
           id: "phone-apk",
@@ -1024,7 +1134,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "data",
           q: "PhoeCord verilerimi topluyor mu? Telemetri var mı?",
-          a: "Telemetri, analiz, hesap yok ve geliştiricilere hiçbir şey gönderilmez. PhoeCord'un kendisi internete şunlar için bağlanır: GitHub'daki güncelleme kontrolü (en fazla saatte bir, kapatabilirsin), PhoeCord'un kurduğu bir Phoenix'i başlattığında Discord sunucularındaki daha yeni bir Discord Phoenix sürümü (Windows) ve açtığında GitHub'daki topluluk eklentileri kataloğu (ve kendin eklediğin listeler, kendi sitelerinden). Ayrıca GlobalBadges açıkken (varsayılan olarak açık) PhoeCord rozetlerinin listesini saatte bir GitHub'dan okur, bir temayı veya simge paketini (ve temanın bağlantıyla verilen resmini) kendi sitesinden indirir; yalnızca engel aşma açıkken ve ağın Discord için yanlış adres verdiğinde de Cloudflare, Google veya AdGuard DNS'e sorar. Bazı eklentiler açıkken kendi hizmetlerini kullanır (örneğin Translate veya USRBG); hangisi olduğu eklentinin sayfasında yazar. TimezoneDB, `lookUp` ayarı açıkken (varsayılan böyle), mesaj yazanların ve yerel saatini sorduğun kişilerin Discord kullanıcı ID'lerini `timezonedb.catvibers.me` adresine gönderir. Yalnızca kendi listeni kullanmak için `lookUp` ayarını kapat. Tam liste: [ağa ne çıkar](/tr/wiki/privacy#network).",
+          a: "Telemetri, analiz, hesap yok ve geliştiricilere hiçbir şey gönderilmez. PhoeCord'un kendisi internete şunlar için bağlanır: GitHub'daki, GitHub açılmıyorsa phoecord.dev'deki güncelleme kontrolü (en fazla saatte bir, kapatabilirsin), PhoeCord'un kurduğu bir Phoenix'i başlattığında Discord sunucularındaki daha yeni bir Discord Phoenix sürümü (Windows) ve açtığında GitHub'daki topluluk eklentileri kataloğu (ve kendin eklediğin listeler, kendi sitelerinden). Eklentilerin otomatik güncellenmesi açıkken birkaç saatte bir GitHub'dan imzalı eklenti verilerini ve katalog eklentilerinin güncellemelerini de ister (Eklentiler sayfasındaki **Eklentileri otomatik güncelle** anahtarıyla kapatılır). Ayrıca GlobalBadges ve USRBG açıkken (varsayılan olarak açıklar) PhoeCord rozetlerinin listesini saatte bir, afişlerinin listesini 5 dakikada bir GitHub'dan okur, bir temayı veya simge paketini (ve temanın bağlantıyla verilen resmini) kendi sitesinden indirir; yalnızca engel aşma açıkken ve ağın Discord için yanlış adres verdiğinde de Cloudflare, Google veya AdGuard DNS'e sorar. Bazı eklentiler açıkken kendi hizmetlerini kullanır (örneğin Translate veya USRBG); hangisi olduğu eklentinin sayfasında yazar. TimezoneDB, `lookUp` ayarı açıkken (varsayılan böyle), mesaj yazanların ve yerel saatini sorduğun kişilerin Discord kullanıcı ID'lerini `timezonedb.catvibers.me` adresine gönderir. Yalnızca kendi listeni kullanmak için `lookUp` ayarını kapat. Tam liste: [ağa ne çıkar](/tr/wiki/privacy#network).",
         },
         {
           id: "certificate",
@@ -1060,7 +1170,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "systems",
           q: "Hangi sistemler destekleniyor?",
-          a: "Windows 10 ve 11 (x64), macOS 13 Ventura veya daha yenisi (yalnızca Apple Silicon; Intel işlemcili Mac'lerde 0.10.1'den beri kaynak koddan derlemek gerekiyor) ve Linux x86_64 (Debian, Ubuntu, Mint için `.deb`; Fedora, openSUSE için `.rpm`). Diğer Linux dağıtımlarında komut satırı arşivi kullanılabilir. PhoeCord'un Discord Phoenix'te ekranda görünen kısmı Windows'ta, Linux'ta (1.0.0'dan beri, Phoenix Stable) ve Apple Silicon işlemcili macOS'ta (1.2.0'dan beri, ekranda görünen daha az eklentiyle) çalışır. Android telefonlar için [ayrı bir PhoeCord](/tr/guides/phoecord-android) var, [telefonun kendisinde](/tr/android) ya da bilgisayardan kurulur. Android desteği beta aşamasında.",
+          a: "Windows 10 ve 11 (x64), macOS 13 Ventura veya daha yenisi (yalnızca Apple Silicon; Intel işlemcili Mac'lerde 0.10.1'den beri kaynak koddan derlemek gerekiyor) ve Linux x86_64 (Debian, Ubuntu, Mint için `.deb`; Fedora, openSUSE için `.rpm`; diğer dağıtımlar için `.AppImage` ya da `.flatpak`). Komut satırı arşivi de var. Linux ARM64 için de `.deb`, `.rpm` ve arşiv var, ama Discord bunun için henüz Phoenix yayımlamıyor. PhoeCord'un Discord Phoenix'te ekranda görünen kısmı Windows'ta, Linux'ta (1.0.0'dan beri, Phoenix Stable) ve Apple Silicon işlemcili macOS'ta (1.2.0'dan beri, ekranda görünen daha az eklentiyle) çalışır. Android telefonlar için [ayrı bir PhoeCord](/tr/guides/phoecord-android) var, [telefonun kendisinde](/tr/android) ya da bilgisayardan kurulur. Android desteği beta aşamasında.",
         },
         {
           id: "which-file",
@@ -1080,12 +1190,12 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "antivirus",
           q: "Antivirüsüm `version.dll` dosyasını zararlı sayıyor (Windows Defender: `Trojan:Win32/Posilod`).",
-          a: "`version.dll` (PhoeCord'un `loader` klasöründe) PhoeCord'un yükleyicisi, yani Discord Phoenix'in içinde çalışan parçası. Discord, Windows'un kendi `version.dll` dosyası yerine onu yükler, o da Discord'un süreci içinde çalışır. Gerçek zararlı yazılımlar da aynı yöntemi kullandığı için Microsoft'un bulut tabanlı tahmini (addaki `!cl`) bunu yapan her imzasız dosyayı işaretler. Dosyanın özeti (hash) `SHA256SUMS` ile aynıysa bu yanlış bir alarmdır. Üretici düzeltene kadar: Windows Güvenliği → Virüs ve tehdit koruması → **Koruma geçmişi** (Protection history) bölümünden dosyayı geri yükle, sonra `%LOCALAPPDATA%\\PhoeCord` klasörünü **Dışlamalar** (Exclusions) listesine ekle. Üreticiye bildirebilmemiz için sürümü ve algılanan adı [Discord](" + DC + ") üzerinden bize yaz. Özet aynı değilse dosyayı çalıştırma ve bunu özel olarak bildir.",
+          a: "`version.dll` (PhoeCord'un `loader` klasöründe) PhoeCord'un yükleyicisi, yani Discord Phoenix'in içinde çalışan parçası. Discord, Windows'un kendi `version.dll` dosyası yerine onu yükler, o da Discord'un süreci içinde çalışır. Gerçek zararlı yazılımlar da aynı yöntemi kullandığı için Microsoft'un bulut tabanlı tahmini (addaki `!cl`) bunu yapan her imzasız dosyayı işaretler. PhoeCord'u phoecord.dev'den veya GitHub sürümlerinden aldıysan ve indirdiğin dosyanın özeti (hash) `SHA256SUMS` ile aynıysa bu yanlış bir alarmdır. Üretici düzeltene kadar: Windows Güvenliği → Virüs ve tehdit koruması → **Koruma geçmişi** (Protection history) bölümünden dosyayı geri yükle, sonra `%LOCALAPPDATA%\\PhoeCord` klasörünü **Dışlamalar** (Exclusions) listesine ekle. Üreticiye bildirebilmemiz için sürümü ve algılanan adı [Discord](" + DC + ") üzerinden bize yaz. Özet aynı değilse dosyayı çalıştırma ve bunu özel olarak bildir.",
         },
         {
           id: "self-update",
           q: "Kendini günceller mi?",
-          a: "Evet. En çok saatte bir yeni sürüm arar, imzasını denetler ve Discord kapalıyken kurar, sen kullanırken asla. Biri hazır olunca Discord'da bir not çıkar. Daha fazlası: [güncellemeler](/tr/wiki/updates#auto-updates).",
+          a: "Evet. En çok saatte bir yeni sürüm arar, imzasını denetler ve Discord kapalıyken kurar, sen kullanırken asla. Biri hazır olunca Discord'da bir not çıkar. Bazı şeyler yeni bir PhoeCord olmadan da güncellenir: resmi katalogdaki eklentiler (yeni sürüm yeni bir izin istemiyorsa) ve yerleşik eklentilerin imzalı verileri. Daha fazlası: [güncellemeler](/tr/wiki/updates#auto-updates).",
         },
         {
           id: "stop-updates",
@@ -1095,7 +1205,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "update-by-hand",
           q: "Elle nasıl güncellerim?",
-          a: "Yeni dosyayı eskisinin üstüne kur; ayarların, eklentilerin ve temaların kalır. Adım adım: [PhoeCord'u güncellemek](/tr/guides/update-phoecord).",
+          a: "Yeni dosyayı eskisinin üstüne kur; ayarların, eklentilerin ve temaların kalır. Adım adım: [PhoeCord'u güncellemek](/tr/guides/update-phoecord). GitHub sende açılmıyorsa aynı dosyalar bu siteden [indirme sayfasında](/tr/download#mirror) var.",
         },
         {
           id: "uninstall",
@@ -1124,24 +1234,29 @@ export const FAQ: Record<Lang, Category[]> = {
           a: "**Discord Phoenix (PhoeCord)** kısayoluyla ya da PhoeCord penceresindeki **Discord uygulamasını aç** düğmesiyle. Kısayol silinirse PhoeCord onu yeniden oluşturur. Masaüstündeki geri gelmesin istiyorsan PhoeCord penceresindeki Ayarlar'da **Masaüstünde kısayol tut** seçeneğini kapat; 1.4.0'dan beri güncellemeler ve Phoenix kurulumları da buna uyar. Terminalde: `phoecord launch --channel phoenix` (`--release stable|canary`, varsayılan Stable; `--build latest` önce en yeni sürümü indirir). Normal Discord `phoecord launch --channel stable` ile başlar (`ptb` ve `canary` da olur). Birden fazla istemci kuruluysa ve `--channel` verilmemişse `launch` tahmin yürütmez, onları listeler ve durur.",
         },
         {
+          id: "two-accounts",
+          q: "İki hesabı aynı anda kullanabilir miyim?",
+          a: "Evet. **Profil**, kendi hesabı, eklentileri ve verisi olan, ilkinin yanında açık duran ikinci bir Discord'dur: PhoeCord penceresinde **Ayarlar** > **Profiller** altından (veya `phoecord profiles add <name>` ile) ekle, **Discord (PhoeCord, <ad>)** kısayolunu aç ve orada oturumu kendin aç (PhoeCord Portable'da profil yok). Yalnızca tek Discord'da daha fazla hesap arasında geçiş yapmak istiyorsan **MoreAccounts** eklentisini aç: hesap değiştirici beş yerine 10 hesaba kadar tutar (5 ile 20 arasında ayarlanabilir; açtıktan sonra Discord'u yeniden başlat). İkisi de 1.6.25'ten beri. Ayrıntı: [profiller](/tr/wiki/launch#profiles).",
+        },
+        {
           id: "what-works",
           q: "Phoenix'te neler çalışıyor?",
-          a: "Bütün ağ eklentilerinin yanında: Discord ayarlarındaki PhoeCord bölümü (Vencord'un filtreleriyle **Eklentiler**, **Temalar**, **Yedekle ve geri yükle** ve Experiments, BetterSessions, ImplicitRelationships, QuestMaster gibi eklentilerin sayfaları), temalar, mesaj, kullanıcı ve kanal menülerinde PhoeCord'un kendi simgeli girdileri, mesaj kutusundaki düğmeler, bildirim balonları, eklenti pencereleri ve MessageLogger, PinDMs, PermissionsViewer, CallTimer, ShowConnections ve ViewIcons gibi ekranda görünen birçok eklenti. Her eklentinin durumu [eklenti listesinde](/tr/plugins).",
+          a: "Bütün ağ eklentilerinin yanında: Discord ayarlarındaki PhoeCord bölümü (filtreli **Eklentiler**, **Temalar**, **Yedekle ve geri yükle** ve Experiments, BetterSessions, ImplicitRelationships, QuestMaster gibi eklentilerin sayfaları), temalar, mesaj, kullanıcı ve kanal menülerinde PhoeCord'un kendi simgeli girdileri, mesaj kutusundaki düğmeler, bildirim balonları, eklenti pencereleri ve MessageLogger, PinDMs, PermissionsViewer, CallTimer, ShowConnections ve ViewIcons gibi ekranda görünen birçok eklenti. Her eklentinin durumu [eklenti listesinde](/tr/plugins).",
         },
         {
           id: "not-yet",
           q: "Henüz ne çalışmıyor?",
-          a: "Bazı eklentiler şimdilik yalnızca Windows'ta çalışıyor, bazılarının da henüz taşınmamış kısımları var. Bu, eklentinin sayfasında yazar; Eklentiler sayfası da senin Discord sürümünde kapalı olan kısmı işaretler. Sunucu menüsünde PhoeCord'un girdileri tek bir \"PhoeCord\" alt menüsünde durur. Üye listesindeki bir satıra tıklamak ne profil ne de menü açar: bu Phoenix'in kendi sorunu (PhoeCord eklentileri olmadan da oluyor), onun yerine bir mesajın yazarına tıkla veya DM'yi aç. Daha yeni bir Canary, desteklenene kadar gate-only başlayabilir.",
+          a: "Bazı eklentiler şimdilik yalnızca Windows'ta çalışıyor, bazılarının da henüz taşınmamış kısımları var. Bu, eklentinin sayfasında yazar; eklentinin kartı da senin Discord sürümünde kapalı olan kısmı işaretler. Sunucu menüsünde PhoeCord'un girdileri tek bir \"PhoeCord\" alt menüsünde durur. Üye listesindeki bir satıra tıklamak ne profil ne de menü açar: bu Phoenix'in kendi sorunu (PhoeCord eklentileri olmadan da oluyor), onun yerine bir mesajın yazarına tıkla veya DM'yi aç. Daha yeni bir Canary, desteklenene kadar gate-only başlayabilir.",
         },
         {
           id: "linux",
           q: "PhoeCord, Linux'taki Discord Phoenix'te çalışır mı?",
-          a: "Evet, 1.0.0'dan beri, Discord Phoenix **Stable** sürümünde (x86_64): " + list([STABLE, ...STABLE_OLDER], "tr") + ". `.deb` veya `.rpm` paketini kur (`.rpm` 1.6.12'den beri imzalı, önce anahtarı ekle: `sudo rpm --import https://phoecord.dev/phoecord-rpm.asc`), uygulama menüsünden **PhoeCord**'u aç, **PhoeCord'u kur** düğmesine bas ve Discord'u **Discord Phoenix (PhoeCord)** girdisiyle başlat. PhoeCord'un ayar sayfaları, sağ tık menülerindeki eklenti girdileri, profil bölümleri, eklenti pencereleri, temalar ve eklentilerin sohbetteki kısımlarının çoğu orada çalışır (taşıma işi için mKonic ve VitzS7'ye teşekkürler). Proxy üzerinden çalıştığı için sertifikaya güvenilmesi gerekir (NSS `certutil`). Linux'ta olmayanlar: süreç içi taşıma, sunucu sahibi tacı, yayıncı modunun kendiliğinden açılması, CharacterCounter ve eklentinin sayfasında yalnızca Windows (\"Windows only\") denenler. Phoenix'in kendisi için `libxkbcommon-x11` gerekir.",
+          a: "Evet, 1.0.0'dan beri, Discord Phoenix **Stable** sürümünde (x86_64): " + list([STABLE, ...STABLE_OLDER], "tr") + ". `.deb` veya `.rpm` paketini kur (`.rpm` 1.6.12'den beri imzalı, önce anahtarı ekle: `sudo rpm --import https://phoecord.dev/phoecord-rpm.asc`), başka bir dağıtımda `.AppImage` ya da `.flatpak` kullan (Flatpak, PhoeCord'u kullanıcı klasörüne kopyalar ve korumalı alanın dışında çalıştırır), uygulama menüsünden **PhoeCord**'u aç, **PhoeCord'u kur** düğmesine bas ve Discord'u **Discord Phoenix (PhoeCord)** girdisiyle başlat. PhoeCord'un ayar sayfaları, sağ tık menülerindeki eklenti girdileri, profil bölümleri, eklenti pencereleri, temalar ve eklentilerin sohbetteki kısımlarının çoğu orada çalışır (taşıma işi için mKonic ve VitzS7'ye teşekkürler). Proxy üzerinden çalıştığı için sertifikaya güvenilmesi gerekir (NSS `certutil`). Linux'ta olmayanlar: süreç içi taşıma, sunucu sahibi tacı, yayıncı modunun kendiliğinden açılması, CharacterCounter ve eklentinin sayfasında yalnızca Windows (\"Windows only\") denenler. Phoenix'in kendisi için `libxkbcommon-x11` gerekir.",
         },
         {
           id: "switch-plugins",
           q: "Eklentileri nasıl açıp kapatırım?",
-          a: "Phoenix'te: Discord'un kendi ayarlarında, kenar çubuğunun sonundaki PhoeCord bölümünde, **Eklentiler** sayfasında. Her yerde: PhoeCord penceresinin **Eklentiler** sekmesinde ya da `phoecord enable <id>`, `phoecord disable <id>` ve `phoecord toggle <id>` komutlarıyla. Varsayılan olarak `no_track`, `global_badges` ve 1.6.13'ten beri Discord'un kendi hatalarını düzelten üç eklenti açıktır: `sticker_server_icons`, `fix_codeblock_gap` ve `valid_reply`; geri kalan her şey sen açana kadar kapalıdır. `phoecord plugins` hepsini listeler.",
+          a: "**Eklentiler** sayfasından: Discord'un kendi ayarlarında (kenar çubuğunun sonundaki PhoeCord bölümü) ya da PhoeCord penceresinin **Eklentiler** sekmesinde. Yerleşik eklentiler, kurulu paketler ve topluluk eklentileri tek bir listededir; neyin gösterileceğine, kaynağa ve etiketlere göre filtrelenir. Terminalden: `phoecord enable <id>`, `phoecord disable <id>`, `phoecord toggle <id>`; `phoecord plugins` hepsini listeler. Varsayılan olarak `no_track`, `global_badges`, 1.6.19'dan beri `usrbg` ve 1.6.13'ten beri Discord'un kendi hatalarını düzelten üç eklenti açıktır: `sticker_server_icons`, `fix_codeblock_gap` ve `valid_reply`; geri kalan her şey sen açana kadar kapalıdır.",
         },
         {
           id: "slash-commands",
@@ -1156,17 +1271,17 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "from-vencord",
           q: "Vencord ayarlarımı taşıyabilir miyim?",
-          a: "Evet. PhoeCord, Vencord'un ayarlarını okur, aynı adlı eklentileri açar ve ayarlarını kopyalar. Bir CSS temasından renkler gelir. Adım adım: [Discord Phoenix için Vencord](/tr/guides/vencord-for-discord-phoenix).",
+          a: "Evet. PhoeCord, Vencord'un ayarlarını okur, aynı adlı eklentileri açar ve ayarlarını kopyalar. Bir CSS temasından renkler ve Discord'un ana bölümlerine ait kurallar gelir. Adım adım: [Discord Phoenix için Vencord](/tr/guides/vencord-for-discord-phoenix).",
         },
         {
           id: "sign-in",
-          q: "Windows'ta oturum açınca Discord PhoeCord olmadan açılıyor.",
-          a: "PhoeCord, 1.0'dan beri Discord'un kendi otomatik başlatmasının yerine \"Oturum açınca Discord'u PhoeCord ile aç\" seçeneğini koyar (varsayılan olarak açık; PhoeCord uygulamasının Ayarlar'ında bir anahtar veya `phoecord autostart discord on|off`). Discord'un kendi \"Open Discord\" ayarı girdisini geri koyarsa PhoeCord bir sonraki başlayışında onu yine kaldırır.",
+          q: "Windows açılışında Discord PhoeCord olmadan açılıyor.",
+          a: "PhoeCord, 1.0'dan beri Discord'un kendi otomatik başlatmasının yerine \"Windows açılışında Discord'u PhoeCord ile aç\" seçeneğini koyar (varsayılan olarak açık; PhoeCord uygulamasının Ayarlar'ında bir anahtar veya `phoecord autostart discord on|off`). Discord'un kendi \"Open Discord\" ayarı girdisini geri koyarsa PhoeCord bir sonraki başlayışında onu yine kaldırır. İkisi yarışmasın diye Discord'un kendi ayarlarında \"Open Discord\" kapalı kalsın.",
         },
         {
           id: "which-plugins",
           q: "Hangi eklentiler var?",
-          a: "Yerel bir istemcide anlamı olan bütün Vencord eklentileri ve birkaç fazlası, tek tek, durumlarıyla birlikte. [Eklenti listesine](/tr/plugins) bak (arama yapılabilir, her zaman depodan oluşturulur).",
+          a: "Yerel bir istemcide anlamı olan bütün Vencord eklentileri ve birkaç fazlası, tek tek, durumlarıyla birlikte. [Eklenti listesine](/tr/plugins) bak (arama yapılabilir, her zaman depodan oluşturulur). Başkalarının yazdığı eklentiler topluluk kataloğunda, PhoeCord içindeki **Eklentiler** sayfasındadır.",
         },
         {
           id: "planned",
@@ -1201,7 +1316,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "plugin-gone",
           q: "Bir eklenti veya bölüm neden kayboldu?",
-          a: "Bazıları, Phoenix o işi kendisi yaptığı veya artık bir işe yaramadıkları için kaldırıldı: 0.10.3'te QuickDelete eklentisi (kendi mesajını tıklayarak silmek MessageClickActions'ın işi), 0.10.4'te BetterActivities'in profillerdeki \"Activities\" bölümü (etkinliği Phoenix'in profil kartı gösteriyor) ve MutualGroupDMs'in küçük profildeki bölümü (Phoenix'in tam profilinde kendi \"Mutual Groups\" sekmesi var), 1.0.3'te de proje sahibinin tutmak istemediği on beş eklenti: ServerInfo, FavoriteAnything (favoriler Discord'da zaten var), localDevBadges, NotificationVolume, VcNarrator, Questify, OpenInApp, BetterRoleContext, BetterFolders, CollapseChannels, BlurNSFW, FontChanger, IgnoreActivities, AutoDNDWhilePlaying ve CustomIdle, `/phoecord` komutlarıyla birlikte. NotificationVolume 1.4.4'te, BetterRoleContext 1.5.6'da, BetterFolders 1.6.5'te geri geldi. CustomRPC arşivde: listelenmez ve açılamaz, kodu saklanıyor. Translate'in mesaj kutusundaki düğmesi de kaldırılmıştı; 1.5.8'den beri varsayılan olarak kapalı bir ayar olarak geri döndü (**Mesaj kutusunda düğme göster**). Mesaj menüsündeki girdisi duruyor, Discord'un kendi mesaj araç çubuğunda da bir düğmesi var (Windows'ta 1.4.4'ten, Linux'ta 1.5.8'den beri). Bu eklentilerden `config.toml` dosyasında kalan ayarlar yok sayılır.",
+          a: "1.6.25'ten beri, Discord güncellemesinden sonra bir kart yeni sürümde yerini kaybeden eklentileri adlarıyla söyler: bir PhoeCord güncellemesiyle geri gelirler. Bazı eklentiler ise 0.10.3 ile 1.0.3 arasında tamamen kaldırıldı: Phoenix o işi kendisi yapıyor veya proje sahibi tutmak istemedi (NotificationVolume, BetterRoleContext ve BetterFolders sonradan geri geldi). CustomRPC arşivde, açılamaz. Kaldırılan eklentilerden `config.toml` dosyasında kalan ayarlar yok sayılır.",
         },
         {
           id: "experiments",
@@ -1216,7 +1331,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "message-logger",
           q: "MessageLogger: kırmızı metni nasıl açarım, düzenleme geçmişi nerede?",
-          a: "PhoeCord'un **Eklentiler** sayfasında MessageLogger'ın ayarlarını aç. **Silinen mesajlar** varsayılan olarak **Kırmızı arka plan** değerindedir (mesaj, Vencord'daki gibi soluk kırmızı bir zeminle yerinde kalır); kırmızı yazı için **Kırmızı metin**, hiç saklamamak için **Kapalı** seç. **Düzenleme geçmişi** varsayılan olarak **\"Geçmiş\" bağlantısının arkasında** durur; **Mesajın altında** önceki hâllerini tıklamadan gösterir, **Kapalı** ise hiç saklamaz. (Vencord'un metnin üstündeki görünümü yalnızca `config.toml` ile seçilir: `[plugins.message_logger]` altında `editHistory = \"above\"`; güncel Discord sürümlerinde birçok mesaj geçmişi yine altta gösterir.) **Silinen mesajları daralt** silinenleri katlar. Bunlar istemci başlarken okunur, yani değiştirdikten sonra Discord'u yeniden başlat. Kendi sildiğin mesajlar da kalır ve saklanan bir mesaj sana asla bildirim göndermez.",
+          a: "PhoeCord'un **Eklentiler** sayfasında MessageLogger'ın ayarlarını aç. **Silinen mesajlar** varsayılan olarak **Kırmızı arka plan** değerindedir (mesaj, Vencord'daki gibi soluk kırmızı bir zeminle yerinde kalır); kırmızı yazı için **Kırmızı metin**, hiç saklamamak için **Kapalı** seç. **Düzenleme geçmişi** varsayılan olarak **\"Geçmiş\" bağlantısının arkasında** durur; **Mesajın altında** önceki hâllerini tıklamadan gösterir, **Kapalı** ise hiç saklamaz. Düzenlenmiş bir mesajın menüsündeki **Düzenleme geçmişi** (veya eski hâllerine tıklamak) her sürümü, saatini ve kopyalamayı gösteren bir pencere açar; Discord'un kendi \"(edited)\" işareti bunu açmaz. (Vencord'un metnin üstündeki görünümü yalnızca `config.toml` ile seçilir: `[plugins.message_logger]` altında `editHistory = \"above\"`; güncel Discord sürümlerinde birçok mesaj geçmişi yine altta gösterir.) **Silinen mesajları daralt** silinenleri katlar. Bunlar istemci başlarken okunur, yani değiştirdikten sonra Discord'u yeniden başlat. Kendi sildiğin mesajlar da kalır ve saklanan bir mesaj sana asla bildirim göndermez.",
         },
         {
           id: "pin-dms",
@@ -1232,6 +1347,16 @@ export const FAQ: Record<Lang, Category[]> = {
           id: "mac",
           q: "PhoeCord, macOS'taki Discord Phoenix'te çalışır mı?",
           a: "Evet, Apple Silicon'da. Ekranda görünen kısım 1.2.0'dan beri orada çalışıyor (Discord Phoenix Stable " + list(MACOS, "tr") + "): `phoecord launch --channel phoenix` komutu veya kurulumun `~/Applications` klasörüne koyduğu `Discord <channel> (PhoeCord)` uygulaması, Phoenix'in yeniden imzalanmış bir kopyasını başlatır. İçinde PhoeCord'un ayar sayfası, temalar (arka plan resmiyle), 1.3.0'dan beri sağ tık menülerindeki eklenti girdileri ve arm64'te bulunan eklentiler var; Apple Silicon'a henüz taşınmayan eklentiler orada kapalı kalır. Discord \"Build expired\" diyorsa Discord ayarlarındaki PhoeCord sayfasında **Süresi dolmuş Discord sürümünü kullanmaya devam et** seçeneğini aç (varsayılan olarak kapalı).",
+        },
+        {
+          id: "mac-screen-recording",
+          q: "Mac'te Ekran Kaydı açık olduğu hâlde ekran paylaşımı boş görünüyor.",
+          a: "macOS, Ekran Kaydı ve Girdi İzleme iznini izni isteyen uygulamanın imzasına bağlar. PhoeCord, Discord Phoenix'in bir kopyasını başlatır ve 1.6.25 sürümüne kadar kopya her Discord güncellemesinde yeni bir imza alıyordu; bu yüzden **Sistem Ayarları → Gizlilik ve Güvenlik** içindeki anahtar açık kalsa da eski kopyaya aitti. Artık kopya Mac'inizde oluşturulan bir anahtarla imzalanır ve macOS için kendi adı vardır (`dev.phoecord.phoenix.` ve on iki karakter), böylece bir kez verilen izin güncellemelerden sonra da kalır. Güncellemeden sonra macOS izni bir kez daha ister ve Discord yeniden giriş yapmanızı isteyebilir. Anahtar açıkken paylaşım hâlâ boşsa: Discord'u kapatın, Terminal'de `tccutil reset ScreenCapture com.hnc.Discord` komutunu çalıştırın (kopyayı zaten imzalayan bir PhoeCord'da `defaults read \"$HOME/Library/Application Support/phoecord/phoenix-macos/Discord.app/Contents/Info\" CFBundleIdentifier` komutunun yazdığı adı kullanın), Discord'u PhoeCord ile başlatın, ekranınızı paylaşın ve izni yeniden verin.",
+        },
+        {
+          id: "mac-left-speaker",
+          q: "MacBook'ta aramada sol hoparlör tam seste çalıyor ve karşıdakiler yankı duyuyor.",
+          a: "Discord'un kendi uygulaması arama sırasında MacBook'un sol hoparlörünü daha kısık çalar, çünkü mikrofon onun yanındadır. PhoeCord'un başlattığı Discord Phoenix kopyasında bu olmayabilir. Kopya senin Mac'inde imzalanır, Discord'un imzalı uygulaması değildir; farkı bunun hangi kısmının yarattığı henüz bilinmiyor. O zamana kadar kulaklık ya da harici mikrofon kullan veya arama için Discord'u PhoeCord olmadan başlat. **Kullanıcı Ayarları → Ses ve Görüntü** içindeki **Yankı Engelleme** açık kalsın.",
         },
         {
           id: "menu-entries",
@@ -1254,6 +1379,11 @@ export const FAQ: Record<Lang, Category[]> = {
           a: "Evet, ikisi de 1.6.0'dan beri PhoeCord'un tema sayfasında. Hızlı CSS'e Phoenix için kendi kurallarını yazarsın, Vencord'un CSS'i değildir. Adım adım: [temalar ve kendi CSS'in](/tr/guides/themes-and-quick-css).",
         },
         {
+          id: "video-background",
+          q: "Arka plana video koyabilir miyim?",
+          a: "Evet, Windows'ta 1.6.25'ten beri. PhoeCord'un **Temalar** sayfasında en fazla 500 MB'lık kendi MP4, WebM veya MOV dosyanı seç: Discord'un arkasında sessizce döngüde oynar. Linux'ta arka plan hareketsiz kalır. Ayrıntı: [temalar](/tr/wiki/themes).",
+        },
+        {
           id: "game-mode",
           q: "Emojilerde ve GIF'lerde, Game Mode açıkken kapalı oldukları yazıyor.",
           a: "AlwaysAnimate eklentisini aç ve Discord'u yeniden başlat. O zaman hareketli emojiler, GIF'ler, çıkartmalar, sunucu simgeleri ve bannerlar, ayarların ne derse desin, Discord öndeki pencere değilken bile hareket eder ve PhoeCord istemcinin içinde Game Mode'u kapatır. Hesabının kendi ayarları değişmez: geri dönmek için eklentiyi kapat ve Discord'u yeniden başlat.",
@@ -1264,9 +1394,14 @@ export const FAQ: Record<Lang, Category[]> = {
           a: "Evet: CharacterCounter (varsayılan olarak kapalı) mesaj kutusunun düğme sırasında soluk bir \"152/2000\" gösterir (Nitro ile 4000); sınıra yaklaştıkça sarı, turuncu ve kırmızı olur. Windows'ta Discord Phoenix Stable'da çalışır, Linux ve macOS'ta yok. Bir sorun çıkarırsa Discord'u `PHOECORD_DRAFT_READER=off` ortam değişkeniyle başlat.",
         },
         {
+          id: "own-banner",
+          q: "Nitro olmadan profil afişini nasıl alırım?",
+          a: "1.6.19'dan beri PhoeCord'un kendi afişleri var. En kolayı Discord ayarlarındaki PhoeCord bölümünde **PhoeCord afişi** sayfası (USRBG açık olmalı): **Afişimi koy** ve **Profil arka planımı koy**, seçtiğin resmi hesabından botumuza direkt mesajla gönderir; sunucumuzda olman ve oradan gelen direkt mesajlara izin vermen gerekir. Ya da sunucumuzda **#banners** kanalını aç, **Set my banner** düğmesine bas ve en fazla 10 MB'lık bir PNG, JPG veya GIF gönder; USRBG'de zaten varsa **Take it from USRBG** düğmesine bas. Ekipten biri resme bakar ve bot sana yanıtı yazar; onaydan sonra birkaç dakika içinde görünür. Onu Discord Phoenix'te PhoeCord 1.6.19 veya daha yenisi olanlar görür, diğerleri normal profilini görür. **#banner-gallery** kanalından hazır bir afiş de alabilirsin: altındaki **Use this banner** düğmesine bas ya da numarasını **Set my banner** formuna yaz. **Remove it** afişi kaldırır. Windows'ta çalıştığı görüldü, Linux ve macOS'ta henüz denenmedi. Bot, tüm profil kartının arka planı için bir resmi de aynı şekilde alır: PhoeCord onu kartın içeriğinin arkasına çizer ve yazılar okunsun diye karartır (şimdilik Windows). 1.6.26'dan beri tam profil penceresinde (**View Full Profile**) de görünüyor.",
+        },
+        {
           id: "usrbg",
           q: "USRBG bannerları yok veya bir banner hareket etmiyor.",
-          a: "PhoeCord'u güncelle, USRBG eklentisinin açık olduğuna bak ve açtıktan sonra Discord'u yeniden başlat. Hareketli (GIF) bannerlar da oynar.",
+          a: "PhoeCord'u güncelle, USRBG eklentisinin, 1.6.19'dan beri ayarlarındaki USRBG afişlerinin de açık olduğuna bak ve açtıktan sonra Discord'u yeniden başlat. Hareketli (GIF) bannerlar da oynar.",
         },
         {
           id: "portable",
@@ -1292,17 +1427,12 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "connecting",
           q: "Discord durmadan \"bağlanıyor\" diyor.",
-          a: "Proxy çalışıyor mu (`phoecord run`)? Port boş mu (`config.toml` içindeki `listen`)? Mesaj adresi başka bir programın kullandığını söylüyorsa portu başka bir şey tutuyor: `listen` değerini değiştir. Discord'u doğrudan değil, `phoecord launch` ile başlat.",
+          a: "Proxy çalışıyor mu (`phoecord run`)? Port boş mu (`config.toml` içindeki `listen`)? Mesaj adresi başka bir programın kullandığını söylüyorsa portu başka bir şey tutuyor: `listen` değerini değiştir. Discord'u doğrudan değil, `phoecord launch` ile başlat. Discord tarayıcıda çalışıp uygulamada çalışmıyorsa da aynısı geçerli: uygulama proxy olmadan başlatılmıştır, önce tamamen kapat.",
         },
         {
           id: "tls",
           q: "İstemcide sertifika veya TLS hataları var.",
           a: "Yerel CA'ya güvenilmiyor. `phoecord trust` komutunu çalıştır ve Discord'u yeniden başlat. Linux'ta NSS `certutil` aracı kurulu olmalı; Flatpak ve Snap'in kendi NSS veritabanları var. Discord sürekli yeniden başlıyorsa veya \"Starting\" ekranından çıkamıyorsa neden genellikle budur.",
-        },
-        {
-          id: "browser-works",
-          q: "Tarayıcıda çalışıyor ama uygulamada çalışmıyor.",
-          a: "Uygulama proxy olmadan başlatılmış. Discord'dan tamamen çık ve onu PhoeCord üzerinden başlat (`phoecord launch` veya kısayol).",
         },
         {
           id: "plugin-nothing",
@@ -1312,7 +1442,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "broke-after-update",
           q: "Discord güncellemesinden sonra eklentiler bozuldu.",
-          a: "Önce Discord'u **Discord Phoenix (PhoeCord)** kısayoluyla başlat. Discord eklentisiz açılıyorsa yeni sürüm henüz desteklenmiyor ve gate-only başlamış demektir: bu beklenen bir durum, desteği bir PhoeCord güncellemesi getirir. Ağ eklentileri nadiren bozulur; `phoecord selftest`, REST ve Gateway'i giriş yapmadan gerçek Discord'a karşı dener.",
+          a: "Önce Discord'u **Discord Phoenix (PhoeCord)** kısayoluyla başlat. Discord eklentisiz açılıyorsa yeni sürüm henüz desteklenmiyor ve gate-only başlamış demektir: bu beklenen bir durum, desteği bir PhoeCord güncellemesi getirir. Discord açılıyor ve bir kart bazı eklentilerin kapalı olduğunu söylüyorsa, yeni sürümde yalnızca onların yeri bulunamamıştır: kalanlar çalışır, ayarların korunur, bir PhoeCord güncellemesi onları da geri getirir. Ağ eklentileri nadiren bozulur; `phoecord selftest`, REST ve Gateway'i giriş yapmadan gerçek Discord'a karşı dener.",
         },
         {
           id: "no-access",
@@ -1345,9 +1475,44 @@ export const FAQ: Record<Lang, Category[]> = {
           a: "Hiçbir şey kurulmadı ve böyle olması gerekiyor: indirilen dosya `SHA256SUMS` ile eşleşmedi ya da `SHA256SUMS` PhoeCord'un sürüm anahtarlarından biriyle imzalanmamıştı. **PhoeCord 0.10.3 ve öncesi** yalnızca ilk anahtarı tanır ve 1.0.0'dan sonraki sürümleri doğrulayamaz (\"SHA256SUMS.minisig does not verify with PhoeCord's key\"): en son sürümü bir kez [phoecord.dev](/tr/download) üzerinden elle kur, ondan sonra güncellemeler kendiliğinden kurulur. Başka durumlarda `phoecord upgrade` komutunu yeniden çalıştır; yine olmazsa sürümü ve dosya adını yazarak özel olarak bildir.",
         },
         {
+          id: "green-stream",
+          q: "İzlediğim yayınlar yeşil veya çizgili.",
+          a: "**Linux:** yeni Intel grafiklerde (Xe2 ve sonrası) sürücü yayının karelerini sıkıştırılmış tutar, Discord ise onları düz kare gibi okur: görüntü yeşile döner. Bu Discord'un kendi hatasıdır, PhoeCord olmadan da olur. Discord'u tamamen kapat ve onun için sıkıştırmayı kapatarak başlat: `INTEL_DEBUG=noccs phoecord launch`. **Windows:** AMD ve Intel kartlarda da bildirildi. Üreticinin sitesinden ekran kartı sürücünü güncelle ve Discord'u yeniden başlat. Düzelmezse PhoeCord eklentilerinden **SoftwareVideoDecode**'u aç ve Discord'u yeniden başlat: yayınları ve kameraları o zaman kartın video çözücüsü değil işlemci çözer, işlemci daha çok yorulur. Görüntü yine yeşilse Discord'u tamamen kapat, Discord'un kendi kısayoluyla (yani PhoeCord olmadan) başlat, yayını tekrar izle ve ne gördüğünü, kartını, sürücü sürümünü ve yayının video codec'ini (yayın bilgisinde yazar) bana yaz.",
+        },
+        {
+          id: "blank-emoji",
+          q: "Windows'ta emojilerin yerinde boşluk var.",
+          a: "Windows'ta Phoenix yalnızca katmanlı şekillerden oluşan renkli emojileri çizer, Windows'un kendi emoji yazı tipindeki gibi. O yazı tipi başka biriyle değiştirildiyse, örneğin Apple tarzı emojilerle, onun emojileri boş çıkar. `C:\\Windows\\Fonts` içinde `seguiemj.ttf` yanında bir `seguiemj_0.ttf` bunun işareti olabilir. Bu istemcinin kendi sınırıdır ve PhoeCord yazı tiplerini değiştirmez: yerine konan yazı tipini kaldır ve Discord'u yeniden başlat.",
+        },
+        {
+          id: "unknown-dock-icon",
+          q: "Wayland'daki GNOME, dock'ta \"Unknown\" bir simge gösteriyor.",
+          a: "O, Discord'un kendi penceresidir: Wayland'da Discord onu kapatmadan gizler ve GNOME onu adsız gösterir. PhoeCord olmadan da olur, yani düzeltme Discord'dan gelmeli. O zamana kadar Discord'u tamamen kapat ve Wayland olmadan başlat: `env -u WAYLAND_DISPLAY phoecord launch`.",
+        },
+        {
+          id: "rtl-names",
+          q: "Arapça veya İbranice bir ad, sunucu etiketinin ve saatin üstüne biniyor.",
+          a: "Bu, Phoenix'in mesaj başlığındaki sağdan sola adları çizme biçiminde Discord'un kendi hatasıdır ve PhoeCord olmadan da olur, yani düzeltme Discord'dan gelmeli. O zamana kadar sunucularda o kişiye yalnızca senin gördüğün Latin harfli bir ad verebilirsin: EditUsers eklentisini aç, kişiye sağ tıkla ve **Kullanıcıyı düzenle**'yi seç. Direkt mesajlarda Discord'un kendi arkadaş takma adını kullan.",
+        },
+        {
+          id: "ime-stream-preview",
+          q: "Bir DM'de yayın önizlemesi oynarken Korece veya başka bir IME yazımı bozuluyor.",
+          a: "PhoeCord giriş yöntemi (IME) yazımına dokunmaz, bu yüzden Discord'un kendi sorunu gibi görünüyor. Denemek için Discord'u kapat ve bir kez eklentisiz başlat: `phoecord launch --channel phoenix --gate-only`. Yazım orada da bozuluyorsa metni başka bir programda yazıp yapıştır ya da önizleme durduktan sonra yaz. Yalnızca eklentilerin açıkken bozuluyorsa lütfen günlüklerinle birlikte bildir.",
+        },
+        {
+          id: "amd-stream-flash",
+          q: "İzlediğim yayın AMD RX 560 veya RX 580'de yanıp sönüyor.",
+          a: "Yayını çizmek Discord'un ve ekran kartı sürücüsünün işidir, yani sorun ikisinin arasında gibi görünüyor. Kartın için en yeni sürücüyü amd.com'dan kur ve bilgisayarı yeniden başlat. Eklentilerin ve hareketli arka planın karışmadığını görmek için Discord'u bir kez eklentisiz başlat: `phoecord launch --channel phoenix --gate-only`. Orada da yanıp sönüyorsa kartını ve sürücü sürümünü yazarak Discord'a bildir.",
+        },
+        {
+          id: "second-account-online",
+          q: "Bu hesaptayken diğer hesabım çevrimiçi görünüyor.",
+          a: "Discord Phoenix böyle çalışır: tek bir Discord'a eklenmiş her hesabı arka planda bağlı, çevrimiçi ve uzakta tutar. Hesap değiştirince aramanın sürmesi de bundandır. Hesapları ayırmak için ikinci hesaptan burada çıkış yap ve ona kendi profilini ver (bkz. \"İki hesabı aynı anda kullanabilir miyim?\"). Hesabı yalnızca gizlemek istiyorsan, o hesaptayken durumunu Görünmez yap.",
+        },
+        {
           id: "logs",
           q: "Günlükleri nerede bulurum?",
-          a: "PhoeCord penceresinin ilk sekmesinde **Günlükleri topla** düğmesine bas (Windows ve Mac): İndirilenler'de token'ların, çerezlerin, e-postaların ve kimliklerin gizlendiği bir zip oluşur. Linux'ta dosyaları elle alırsın. Adım adım: [günlükleri toplamak](/tr/guides/collect-logs). Hangi günlük ne: [dosyalar ve günlükler](/tr/wiki/files#logs).",
+          a: "PhoeCord penceresinin ilk sekmesinde **Günlükleri topla** düğmesine bas (Windows ve Mac): İndirilenler'de token'ların, çerezlerin, e-postaların ve kimliklerin gizlendiği bir zip oluşur. Linux'ta dosyaları elle alırsın. Adım adım: [günlükleri toplamak](/tr/guides/collect-logs). Hangi günlük ne: [dosyalar ve günlükler](/tr/wiki/files#logs). İki ana günlük: Windows'ta `%LOCALAPPDATA%\\PhoeCord` içindeki `loader.log` (Discord'un içindeki bölüm) ve `%APPDATA%\\phoecord` içindeki `phoecord.log` (proxy). Linux'ta ikisi de `~/.local/share/phoecord`, Mac'te `~/Library/Application Support/phoecord` klasöründedir. `phoecord paths` bilgisayarındaki klasörleri yazar.",
         },
         {
           id: "report-bug",
@@ -1434,12 +1599,12 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "phone-root",
           q: "Telefonda root gerekli mi?",
-          a: "Hayır. Telefonun kendisi ya da bir bilgisayar ile USB kablosu yeter.",
+          a: "Hayır. Telefonun kendisi ya da bir bilgisayar ile USB kablosu yeter. Root'lu telefon için 1.6.25'ten beri bir de modül var (Magisk, KernelSU): Discord mağazanın kurduğu gibi kalır; henüz bir telefonda denenmedi.",
         },
         {
           id: "iphone",
           q: "iPhone için PhoeCord var mı?",
-          a: "Yalnızca deney olarak, 1.6.7'den beri. iPhone'daki uygulama değiştirilmez: trafiği aynı Wi-Fi ağındaki bilgisayarında çalışan PhoeCord'dan geçer. Terminalde `phoecord dev phone` komutunu çalıştır ve gösterdiği adımları izle; bunlardan biri PhoeCord sertifikasını telefona kurmaktır. Bilgisayar açık kalmalıdır. Yalnızca ağ üzerinden çalışan eklentiler çalışır, 23 tanesi Discord'un eski istemcisinde denendi. iPhone'da Phoenix denenmedi.",
+          a: "Yalnızca deney olarak, 1.6.7'den beri. iPhone'daki uygulama değiştirilmez: trafiği aynı Wi-Fi ağındaki bilgisayarında çalışan PhoeCord'dan geçer. Terminalde `phoecord dev phone` komutunu çalıştır ve gösterdiği adımları izle; bunlardan biri PhoeCord sertifikasını telefona kurmaktır. Bilgisayar açık kalmalıdır. Yalnızca ağ üzerinden çalışan eklentiler çalışır, 37 tanesi Discord'un eski istemcisinde denendi. iPhone'da Phoenix denenmedi.",
         },
         {
           id: "phone-apk",

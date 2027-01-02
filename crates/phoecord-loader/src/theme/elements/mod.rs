@@ -364,6 +364,24 @@ impl Reader<'_> {
                 Err(why) => self.problem(at, why),
             }
         }
+        // A blur is matched while painting, where only the IDs are on the stack.
+        let unnamed = written.iter().find(|(_, _, selector)| !selector.by_names());
+        for (at, (_, said)) in &mut read {
+            if let Some((text, _, _)) = unnamed
+                && said
+                    .iter()
+                    .any(|prop| matches!(prop, Prop::BackdropFilter(_)))
+            {
+                self.problem(
+                    *at,
+                    format!(
+                        "{text}: backdrop-filter needs a selector of IDs alone, without `div`, \
+                         `[id]`, positions or `:hover`"
+                    ),
+                );
+                said.retain(|prop| !matches!(prop, Prop::BackdropFilter(_)));
+            }
+        }
         let mut kinds = Vec::new();
         for (text, block, selector) in &written {
             let kind = (selector.target(), *block);
@@ -792,6 +810,41 @@ pub(crate) mod tests {
             derived.problems
         );
         assert_eq!(derived.dark.rules.len(), Sheet::MOST);
+    }
+
+    #[test]
+    fn a_backdrop_blur_needs_a_selector_of_ids_alone_and_no_hover() {
+        use super::props::Len;
+        let found = read(
+            "#a { backdrop-filter: blur(4px); }\ndiv #a { backdrop-filter: blur(4px); }\n\
+             #a:hover { backdrop-filter: blur(4px); }\n#b, div #b { backdrop-filter: blur(4px); \
+             gap: 1px; }",
+        );
+        let why = found
+            .problems
+            .iter()
+            .map(|problem| (problem.line, problem.why.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            why,
+            [
+                (
+                    3,
+                    "div #a: backdrop-filter needs a selector of IDs alone, without `div`, \
+                     `[id]`, positions or `:hover`"
+                ),
+                (4, "#a:hover: backdrop-filter does nothing on div:hover"),
+                (
+                    5,
+                    "div #b: backdrop-filter needs a selector of IDs alone, without `div`, \
+                     `[id]`, positions or `:hover`"
+                ),
+            ]
+        );
+        let rules = &found.dark.rules;
+        assert_eq!(*rules[0].props, [Prop::BackdropFilter(Len::Px(4.0))]);
+        assert!(rules[1].props.is_empty() && rules[2].props.is_empty());
+        assert_eq!(*rules[3].props, [Prop::Gap(Len::Px(1.0))]);
     }
 
     /// A list's selectors share its properties, and a declaration one of them refuses is reported

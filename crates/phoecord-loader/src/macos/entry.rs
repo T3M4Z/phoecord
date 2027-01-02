@@ -154,6 +154,8 @@ fn patch_access(log: &Logger, base: usize, targets: &phoecord_sigs::targets::Tar
     if !access_gate_enabled() {
         return log.log("access_gate: left as it is ([phoenix] access_gate = false)");
     }
+    // Before the return below: a build with no read to answer still holds alerts back.
+    message_alerts(log, base, targets);
     // Stable 2.0.101652 and later have no read to stand in for; the locator gives a `cmp w, #2` of
     // the view instead. Making it always equal brings up "Build expired" on an account that has
     // Phoenix (a user's Mac, 2.0.101989 and 2.0.102170; gone with `access_gate = false`), so
@@ -207,6 +209,28 @@ fn patch_access(log: &Logger, base: usize, targets: &phoecord_sigs::targets::Tar
         base,
         &targets.access_enforced,
         &RETURN_FALSE,
+    );
+}
+
+/// Lets message alerts through on an account the client holds them back for (#1096), as Windows
+/// and Linux do: the access module's "are alerts held?" (`Targets::alert_hold`) is overwritten with
+/// [`RETURN_FALSE`], its answer 0, "not held". It is asked before the user's settings, mutes and Do
+/// Not Disturb, which stay as they are. A build where not exactly one function is the hold is left
+/// alone, and the log says why. `PHOECORD_SKIP=message_alerts` leaves it too.
+fn message_alerts(log: &Logger, base: usize, targets: &phoecord_sigs::targets::Targets) {
+    if crate::hooks::skip::skipped("message_alerts") {
+        return log.log("message_alerts: left as they are (PHOECORD_SKIP)");
+    }
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("message_alerts") {
+        return log.log(&format!("message_alerts: left as they are ({why})"));
+    }
+    patch_const(
+        log,
+        "message_alerts",
+        "no alert held",
+        base,
+        &targets.alert_hold,
+        &phoecord_sigs::locate::RETURN_FALSE,
     );
 }
 
@@ -293,9 +317,12 @@ fn patch_const(
 /// their sites on this build, the function's entry is overwritten with a self-contained stand-in
 /// (as `patch_access` does the gate), checked against the shipped bytes first and read back after.
 ///
-/// AlwaysAnimate's three getters, NoAnimations' two message-fade call sites (a `bl` that becomes
-/// `mov w0, #1`) and ShowAllRoles' read and `csel` are located on arm64 so far; any other
-/// switch's patches are `Err` on this build and it is logged off and skipped, so porting a
+/// AlwaysAnimate's three getters and hover gate, NoAnimations' two message-fade call sites (a `bl` that becomes
+/// `mov w0, #1`), ShowAllRoles' read and `csel`, NoOnboardingDelay's two durations,
+/// ShowAllMessageButtons' `bic`, MutedServersActivityBadge's branch, MediaPlaybackSpeed's two
+/// controls and PermissionFreeWill's two branches in Discord's permission editor are located on
+/// arm64 so far;
+/// any other switch's patches are `Err` on this build and it is logged off and skipped, so porting a
 /// locator later turns its switch on here with no change. Every site of a switch is checked for
 /// its shipped bytes before any is written, so a switch whose sites have moved is left whole.
 fn patch_tweaks(log: &Logger, base: usize, targets: &phoecord_sigs::targets::Targets) {
@@ -315,6 +342,26 @@ fn patch_tweaks(log: &Logger, base: usize, targets: &phoecord_sigs::targets::Tar
         }
     };
     for switch in wanted {
+        let part = match switch {
+            tweaks::Switch::ExpandRoles => "expand_roles",
+            tweaks::Switch::NoOnboardingDelay => "onboarding_delay",
+            tweaks::Switch::MessageButtons => "message_buttons",
+            tweaks::Switch::MutedBadge => "muted_badge",
+            tweaks::Switch::AnimateHover => "animate_hover",
+            tweaks::Switch::VideoSpeed => "video_speed",
+            tweaks::Switch::VoiceSpeed => "voice_speed",
+            tweaks::Switch::MoreAccounts(_) => "more_accounts",
+            tweaks::Switch::PfwLockout | tweaks::Switch::PfwOnboarding => "permission_editor",
+            _ => "",
+        };
+        if let Some(why) = crate::hooks::skip::not_run_on_mac(part) {
+            log.log(&format!(
+                "{}: {} off ({why})",
+                switch.plugin(),
+                switch.label()
+            ));
+            continue;
+        }
         let patches = match switch.patches(&targets.tweaks) {
             Ok(patches) => patches,
             Err(e) => {
@@ -339,9 +386,18 @@ fn patch_tweaks(log: &Logger, base: usize, targets: &phoecord_sigs::targets::Tar
         }
         let mut sites = Vec::new();
         let mut failed = None;
-        for patch in &patches {
+        for (n, patch) in patches.iter().enumerate() {
             if let Err(e) = apply_tweak(base, patch) {
                 failed = Some(e);
+                // A switch is all or none: the patches written before this one go back.
+                for done in patches[..n].iter().rev() {
+                    let back = phoecord_sigs::targets::Patch {
+                        shipped: done.patched,
+                        patched: done.shipped,
+                        ..*done
+                    };
+                    let _ = apply_tweak(base, &back);
+                }
                 break;
             }
             sites.push(format!("{:#x}", patch.site));
@@ -395,6 +451,11 @@ fn apply_tweak(base: usize, patch: &phoecord_sigs::targets::Patch) -> Result<(),
     // length that reads no argument and returns a value the getter's callers already expect, so it
     // is a complete stand-in for the function. At a call site (the message fades) it is a `mov
     // w0, #1` over the `bl`, the answer its caller branches on, with the call's clobbers skipped.
+    // At an onboarding wait it is another constant in the same register, in the hover bar's flags
+    // a `mvn` of one of the two registers the `bic` read, and at a muted server's badge a `b` to
+    // where the `tbz` there went. MediaPlaybackSpeed's are a constant or a mask in the same
+    // register, words of two lists of floats, and the voice button's check, whole, as
+    // `playback_speed::voice` builds it.
     unsafe { crate::macos::detour::patch_code(at, want) }
         .map_err(|e| format!("rva {:#x}: {e:?}", patch.site))?;
     let mut back = [0u8; 8];
@@ -431,6 +492,7 @@ fn worker(gate_only: bool, launched: Option<Launched>) {
     if gate_only {
         log.log("gate-only asked, ignored: macOS Phoenix has no access screen; a full start");
     }
+    crate::chat_bar::apply(&log);
     crate::voice_flow::start(&log, false);
     let Some(header) = main_header() else {
         return log.log("cannot find the client's image in dyld's list");
@@ -460,6 +522,7 @@ fn worker(gate_only: bool, launched: Option<Launched>) {
     {
         log.log(&line);
     }
+    crate::lost_hooks::start(Some(&build), &log);
     let s = crate::structural::Structural { targets };
     for line in s.report() {
         log.log(&line);
@@ -507,6 +570,10 @@ fn worker(gate_only: bool, launched: Option<Launched>) {
         build: &build,
     };
     let ui = install_ui(&log, &scan, header, header + image_len);
+    crate::macos::volume::install(&log, &scan, header);
+    crate::macos::microphone::install(&log);
+    // In a window of its own: the pictures do not depend on any on-screen hook.
+    let ui = install_picture_urls(&log, &scan, header) || ui;
     report_to_proxy(
         &log,
         &Report {
@@ -583,13 +650,80 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
         crate::worker::prepare_unix_menus(log, &mut set, scan, base)
     };
     let calls = prepare_no_accidental_calls(log, &mut set, scan, base);
+    // Before the plugins that read the open server off the same function.
+    let folders = prepare_better_folders(log, &mut set, scan, base);
     let voice = prepare_voice_join(log, &mut set, scan, base);
+    let [enter, unmask] = prepare_message_keys(log, &mut set, scan, base);
+    let pins = prepare_pin_dms(log, &mut set, scan, base);
+    let crown = prepare_owner_crown(log, &mut set, scan, base);
+    let members = prepare_member_rows(log, &mut set, scan, base, crown.is_some());
+    let dms = prepare_dm_badge(log, &mut set, scan, base);
+    let rows = views.contains(&crate::hooks::found::View::MessageRow.signature());
+    let colours = prepare_name_colours(log, &mut set, scan, base, rows);
+    prepare_profile_server(log, &mut set, scan, base);
+    let gifs = prepare_gif_picker(log, &mut set, scan, base);
+    let quotes = prepare_loading_quotes(log, &mut set, base);
+    let split = prepare_split_messages(log, &mut set, base);
+    prepare_counter_limit(log, &mut set, base);
+    let search = prepare_search_menu(log, &mut set, scan, base);
+    let viewer = prepare_avatar_viewer(log, &mut set, base);
+    let reply_ping = prepare_reply_ping(log, &mut set, base);
+    let emojis = prepare_no_server_emojis(log, &mut set, base);
+    let codecs = prepare_stream_codecs(log, &mut set, base);
+    let gif_paste = prepare_gif_paste(log, &mut set, base);
+    let upload = prepare_upload_button(log, &mut set, base);
+    let column = prepare_no_mosaic(log, &mut set, base);
+    let headers = prepare_role_headers(log, &mut set, scan, base);
+    let voices = prepare_voice_colours(log, &mut set, scan, base);
+    let friends = prepare_friends_page(log, &mut set, base);
+    let edit_last = prepare_edit_last(log, &mut set, base);
+    let badges = prepare_badge_play(log, &mut set, base);
+    let trust = prepare_always_trust(log, &mut set, scan, base);
+    let jump = prepare_jump_to_blocked(log, &mut set, scan, base);
+    let burst = prepare_super_reaction(log, &mut set, base);
+    let format = prepare_format_bar(log, &mut set, scan, base);
+    let organized = prepare_settings_menu(log, &mut set, base);
+    let mentions = prepare_mention_avatars(log, &mut set, scan, base);
+    let widths = prepare_sidebar_widths(log, &mut set, base);
+    let roles = prepare_role_menus(log, &mut set, scan, base);
     if views.is_empty()
         && settings.is_none()
         && theme.is_none()
         && menus.is_none()
         && !calls
         && voice.is_none()
+        && !enter
+        && !unmask
+        && pins.is_none()
+        && crown.is_none()
+        && !members.any()
+        && dms.is_none()
+        && colours.is_none()
+        && !gifs
+        && quotes.is_none()
+        && split.is_none()
+        && search.is_none()
+        && viewer.is_none()
+        && !reply_ping
+        && emojis.is_none()
+        && gif_paste.is_none()
+        && upload.is_none()
+        && codecs.is_none()
+        && column.is_none()
+        && headers.is_none()
+        && voices.is_none()
+        && friends.is_none()
+        && edit_last.is_none()
+        && badges.is_none()
+        && trust.is_none()
+        && jump.is_none()
+        && burst.is_none()
+        && format.is_none()
+        && organized.is_none()
+        && mentions.is_none()
+        && widths.is_none()
+        && roles.is_none()
+        && folders.is_none()
     {
         log.log("UI hooks: none went in; the client runs untouched");
         return false;
@@ -604,10 +738,22 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             if !views.is_empty() {
                 log.log(&format!("view wrap: on ({})", views.join(", ")));
             }
+            if views.contains(&"hover_bar") {
+                crate::hooks::toolbar::activate();
+                log.log("translate: button in the message toolbar, not run on a Mac before");
+            }
             // A plugin may open a window (QuestMaster's title bar button) only once the root
             // view's render is wrapped, as on Linux.
             if views.contains(&crate::hooks::found::View::App.signature()) {
                 crate::ui::modal::set_available(true);
+            }
+            // As on Windows and Linux: the row hands MessageLogger's red text and earlier versions
+            // to the message's body only once a closure that draws it is wrapped.
+            if crate::hooks::message_body::VIEWS
+                .iter()
+                .any(|view| views.contains(&view.signature()))
+            {
+                crate::hooks::message_body::set_on();
             }
             if calls {
                 log.log("no_accidental_calls: the DM header's call buttons are left out");
@@ -616,6 +762,98 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
                 log.log(&format!(
                     "{}: hooked {joins} join(s)",
                     crate::hooks::voice_join::ID
+                ));
+            }
+            if enter {
+                log.log(&format!(
+                    "{}: Enter starts a new line and Ctrl+Enter sends in the message box",
+                    crate::hooks::ctrl_enter::ID
+                ));
+            }
+            if unmask {
+                log.log(&format!(
+                    "{}: a link pasted over selected text in the message box goes in plain",
+                    crate::hooks::no_masked_url_paste::ID
+                ));
+            }
+            if let Some(sync) = pins {
+                crate::hooks::lists::mac::enable(sync);
+                crate::worker::watch_pins();
+                log.log(&format!(
+                    "pin_dms: pinned DMs first in the DM list (forced sync: {sync}), not run on a Mac before"
+                ));
+            }
+            if let Some(rows) = crown {
+                log.log(&format!(
+                    "{CROWN}: the client's own crown in the member list ({rows} kinds of row), not run on a Mac before"
+                ));
+            }
+            if let Some(authors) = colours {
+                crate::hooks::header_nodes::set_on();
+                log.log(&format!(
+                    "{IRC}: names coloured in the message headers ({authors}), not run on a Mac before"
+                ));
+            }
+            if let Some(m) = mentions {
+                crate::hooks::mention_avatars::installed(log, m);
+                log.log(&format!(
+                    "{}: not run on a Mac before",
+                    crate::hooks::mention_avatars::ID
+                ));
+            }
+            if widths.is_some() {
+                crate::hooks::sidebar_widths::installed();
+            }
+            if roles.is_some() {
+                crate::hooks::role_menu::set_in_place();
+                crate::hooks::role_feed::start_menus();
+            }
+            if folders.is_some() {
+                crate::hooks::folder_column::installed();
+                crate::hooks::folder_column::report(log);
+            }
+            if headers.is_some() {
+                crate::hooks::role_feed::start();
+            }
+            if voices.is_some() {
+                crate::hooks::role_feed::start_voices();
+            }
+            if friends.is_some() {
+                crate::hooks::friends_page::feed();
+            }
+            for on in [
+                quotes, split, search, viewer, emojis, gif_paste, upload, codecs, column, headers,
+                voices, friends, edit_last, badges, trust, jump, burst, format, organized, widths,
+                roles, folders,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                log.log(&format!("{on}, not run on a Mac before"));
+            }
+            if gifs {
+                log.log(&format!(
+                    "{}: the GIF picker opens on the favourites, not run on a Mac before",
+                    crate::hooks::gif_picker_start::ID
+                ));
+            }
+            if members.voice || dms.is_some() {
+                crate::hooks::voice_feed::start();
+            }
+            if let Some(line) = dms {
+                log.log(&line);
+            }
+            if members.voice {
+                log.log(&format!(
+                    "{VOICE}: voice badges in the member list, not run on a Mac before"
+                ));
+            }
+            if members.marks != Default::default() {
+                let marks = members.marks;
+                log.log(&format!(
+                    "{MARKS}: marks in the member list (timeouts: {}, platforms: {}, staff tags: \
+                     {}), not run on a Mac before",
+                    marks.timeouts, marks.platforms, marks.staff
                 ));
             }
             // The plugins run in the proxy: the rows draw its MessageLogger's marks
@@ -645,6 +883,8 @@ fn install_ui(log: &Logger, scan: &crate::found::Scan<'_>, base: usize, image_en
             }
             if let Some((line, path, config, theme)) = theme {
                 log.log(&line);
+                // Nothing is on the screen of it yet: the live reload follows once something is.
+                crate::backdrop::start(&config, theme.background.as_ref(), log);
                 crate::worker::apply_background(&theme, false, log);
                 crate::worker::watch_theme(path, config, theme);
             }
@@ -711,6 +951,1669 @@ fn prepare_no_accidental_calls(
     }
 }
 
+/// The picture URL hook (USRBG, Decor, EditUsers' pictures, StickerServerIcons, AlwaysAnimate),
+/// if a plugin that needs it is on. Out until a live test (`skip::not_run_on_mac`). Whether it
+/// went in.
+fn install_picture_urls(log: &Logger, scan: &crate::found::Scan<'_>, base: usize) -> bool {
+    use crate::hooks::{cdn, skip};
+    use phoecord_transport::config::{Config, Paths};
+    if skip::skipped("patches")
+        || !Config::load(&Paths::resolve().config).is_ok_and(|cfg| cdn::wanted(&cfg))
+    {
+        return false;
+    }
+    if let Some(why) = skip::not_run_on_mac("picture_urls") {
+        log.log(&format!("{}: off ({why})", cdn::ID));
+        return false;
+    }
+    crate::worker::install_picture_hook(log, scan, base)
+}
+
+/// The message box's keys, from the structural `ctrl_enter` target (#1657): CtrlEnterSend and
+/// NoMaskedUrlPaste, those the user switched on. Which of the two are prepared, with the four
+/// detours they share. Each is out until a live test (`skip::not_run_on_mac`).
+fn prepare_message_keys(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> [bool; 2] {
+    use crate::hooks::{ctrl_enter, no_masked_url_paste, skip};
+    use phoecord_transport::config::{Config, Paths};
+    const OFF: [bool; 2] = [false; 2];
+    if skip::skipped("patches") {
+        return OFF;
+    }
+    let Ok(cfg) = Config::load(&Paths::resolve().config) else {
+        return OFF;
+    };
+    let wanted = |id: &str| {
+        cfg.is_enabled(id)
+            && skip::not_run_on_mac(id)
+                .map(|why| log.log(&format!("{id}: off ({why})")))
+                .is_none()
+    };
+    let enter = wanted(ctrl_enter::ID);
+    let unmask = wanted(no_masked_url_paste::ID);
+    if !enter && !unmask {
+        return OFF;
+    }
+    let ids = [(enter, ctrl_enter::ID), (unmask, no_masked_url_paste::ID)]
+        .into_iter()
+        .filter_map(|(on, id)| on.then_some(id))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let Some(targets) = scan.structural.map(|s| &s.targets) else {
+        log.log(&format!(
+            "{ids}: off (no structural locators on this build)"
+        ));
+        return OFF;
+    };
+    let found = match &targets.ctrl_enter {
+        Ok(found) => found,
+        Err(e) => {
+            log.log(&format!("{ids}: off ({e})"));
+            return OFF;
+        }
+    };
+    if found.bar {
+        // As on Windows: that render is the chat bar's to wrap.
+        log.log(&format!(
+            "{ids}: off (this build draws the message box in the button row's render)"
+        ));
+        return OFF;
+    }
+    let unmask = match (unmask, &targets.text_selection, &targets.composer_draft) {
+        (false, ..) => None,
+        (true, Ok(layout), Ok(draft)) => Some(no_masked_url_paste::Unmask::new(
+            *layout,
+            draft.text,
+            std::sync::Arc::new(|l: &str| Logger::from_env().log(l)),
+        )),
+        (true, Err(e), _) | (true, _, Err(e)) => {
+            log.log(&format!("{}: off ({e})", no_masked_url_paste::ID));
+            None
+        }
+    };
+    if !enter && unmask.is_none() {
+        return OFF;
+    }
+    let prepared = [enter, unmask.is_some()];
+    // SAFETY: each target is the unique match of its locator in this image, at `base`.
+    match unsafe { ctrl_enter::prepare(set, base, found, enter, unmask) } {
+        Ok(()) => prepared,
+        Err(e) => {
+            log.log(&format!("{ids}: not installed ({e})"));
+            OFF
+        }
+    }
+}
+
+/// PinDMs' order of the DM list, if the user switched it on (#1657): the detour on the list's ids
+/// and, where found, the one that makes the list take a new order at once. `Some(sync)` when
+/// prepared. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_pin_dms(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<bool> {
+    use crate::hooks::{lists::mac, skip};
+    if skip::skipped("patches") || !crate::worker::lists_on().pin_dms {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac("pin_dms") {
+        log.log(&format!("pin_dms: off ({why})"));
+        return None;
+    }
+    let before = set.len();
+    let order = scan.dm_list_ids().map_err(|e| e.to_string());
+    // SAFETY: the target is the unique match of its locator in this image, at `base`.
+    let order = order.and_then(|found| {
+        unsafe { mac::prepare_order(set, base + found.rva as usize) }.map_err(|e| e.to_string())
+    });
+    if let Err(e) = order {
+        let _ = set.roll_back(before);
+        log.log(&format!("pin_dms: DM order off ({e})"));
+        return None;
+    }
+    let before = set.len();
+    let sync = scan.dm_list_sync().map_err(|e| e.to_string());
+    // SAFETY: as above.
+    let sync = sync.and_then(|found| {
+        unsafe { mac::prepare_sync(set, base + found.rva as usize) }.map_err(|e| e.to_string())
+    });
+    if let Err(e) = &sync {
+        let _ = set.roll_back(before);
+        log.log(&format!("pin_dms: forced DM list sync off ({e})"));
+    }
+    crate::worker::seed_pins(log);
+    Some(sync.is_ok())
+}
+
+/// IrcColors' id, also its name in `skip::NOT_RUN_ON_MAC`.
+const IRC: &str = "irc_colors";
+
+/// Prepares the hooks that give the author's name in a message's header IrcColors' colour, when
+/// the plugin is on at start: the message body's builder says which message is built
+/// (`hooks::body_tint`), the name producers take the colour (`hooks::header_nodes`). `rows`: the
+/// message rows' render is wrapped, which reads the authors. Where those are read, when prepared.
+fn prepare_name_colours(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+    rows: bool,
+) -> Option<String> {
+    use crate::hooks::{body_tint, header_nodes, open_server, row_ui, skip};
+    use phoecord_plugins::irc_colors::{Options, shared_options};
+    use phoecord_transport::config::{Config, Paths};
+    if ["patches", "header_nodes", "body_tint"]
+        .iter()
+        .any(|part| skip::skipped(part))
+    {
+        return None;
+    }
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if !config.is_enabled(IRC) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{IRC}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(IRC) {
+        return off(&why);
+    }
+    if !rows || !crate::hooks::message_row::rows_known() {
+        return off("the message rows are not hooked");
+    }
+    let Some(targets) = scan.structural.map(|s| &s.targets) else {
+        return off("no structural locators on this build");
+    };
+    let layouts = &targets.layouts;
+    let (nodes, body) = match (&layouts.header_nodes, &layouts.body_colors) {
+        (Ok(nodes), Ok(body)) => (nodes, body),
+        (Err(e), _) | (_, Err(e)) => return off(e),
+    };
+    if nodes.name_color.is_empty() {
+        return off("no name producer takes a colour");
+    }
+    let authors = match crate::worker::header_authors(layouts) {
+        Ok(authors) => authors,
+        Err(e) => return off(&e),
+    };
+    // The plugin runs in the proxy: its settings are read here, once.
+    let table = config.plugins.get(IRC);
+    let options = Options::of(|key| {
+        let value = serde_json::to_value(table?.get(key)?).ok()?;
+        Some(phoecord_core::Val::from_json(value))
+    });
+    shared_options().start_with(options);
+    let plugins = row_ui::Plugins {
+        voice: false,
+        latency: false,
+        platforms: false,
+        role_colors: false,
+        irc_colors: true,
+        edit_users: false,
+        staff_tags: false,
+    };
+    let decorate: header_nodes::Decorate = Box::new(move |message| {
+        // A message of a server's history names no server, as a DM's does, and nobody tells this
+        // process whose channel it is: the server list says whether the DMs are open.
+        if options.only_in_dms && open_server::at_home() != Some(true) {
+            return header_nodes::Decor::default();
+        }
+        let color = row_ui::RowSource::header_color(&plugins, message);
+        header_nodes::Decor {
+            tint: color.tint,
+            keep_client_color: color.keep_client_color,
+            pieces: Vec::new(),
+            author: color.author,
+        }
+    });
+    let found = header_nodes::Found {
+        producers: nodes.name_color.iter().map(|at| base + at).collect(),
+        color_arg: nodes.name_color_arg,
+    };
+    let layout = body_tint::Layout {
+        message_id: body.message_id,
+        row_colors: body.row_colors,
+    };
+    let say: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let before = set.len();
+    let prepare = || -> Result<(), String> {
+        // ForceOwnerCrown may read the server list already.
+        if options.only_in_dms && !open_server::reading() {
+            let open = targets.open_server.as_ref().map_err(Clone::clone)?;
+            open_server::configure(open.field, say.clone());
+            // SAFETY: the structural locator's answer for this image, at `base`.
+            unsafe { open_server::prepare(set, base + open.item) }?;
+        }
+        // SAFETY: as above, with the layout decoded from that builder.
+        unsafe { body_tint::prepare(set, base + body.build, layout, None) }
+            .map_err(|e| e.to_string())?;
+        // SAFETY: as above, for the name producers.
+        unsafe { header_nodes::prepare(set, &found, decorate, say) }.map_err(|e| e.to_string())?;
+        Ok(())
+    };
+    match prepare() {
+        Ok(()) => Some(authors),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e)
+        }
+    }
+}
+
+/// Prepares UserVoiceShow's badge after the recipient's name in the DM list (#1657,
+/// `hooks::dm_name`), if the plugin draws in lists. What to log once the detours are installed; who
+/// is in voice then has to be asked for (`hooks::voice_feed`). Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_dm_badge(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{dm_name, name_marks::NameMark, voice_feed::IN_VOICE};
+    if crate::hooks::skip::skipped("patches") {
+        return None;
+    }
+    let (found, builders, icons) = crate::worker::dm_name_parts(scan, base, log)?;
+    let Some(entries) = found.entries else {
+        log.log("dm name: off (the DM row's functions are not known)");
+        return None;
+    };
+    let at = dm_name::Entries {
+        row: base + entries.row,
+        child: base + entries.child,
+        site: base + found.site,
+        some: found.some,
+        user: found.user,
+        props: entries.props,
+    };
+    let marks: dm_name::Marks = Box::new(|user| {
+        IN_VOICE
+            .badge_of(user)
+            .map(NameMark::from)
+            .into_iter()
+            .collect()
+    });
+    let hook_log = std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let before = set.len();
+    // A row of UI nodes (Canary 2.0.102295 on): the marks are nodes too, made with the member
+    // list's functions.
+    let prepared = if found.node.is_some() {
+        let fns = match scan.structural.map(|s| &s.targets.layouts.member_nodes) {
+            Some(Ok(nodes)) => dm_name::NodeFns {
+                node_new: base + nodes.node_new,
+                text_color: base + nodes.text_color,
+                push_text: base + nodes.push_text,
+                style: nodes.style.map(|at| base + at),
+                svg: nodes
+                    .svg
+                    .map(|svg| [base + svg.new, base + svg.push, svg.color, svg.size]),
+            },
+            Some(Err(e)) => {
+                log.log(&format!("dm name: off (no node functions: {e})"));
+                return None;
+            }
+            None => {
+                log.log("dm name: off (no node functions)");
+                return None;
+            }
+        };
+        // SAFETY: the addresses and offsets are the structural locator's answer for this image,
+        // at `base`, and the node functions the client's own (the member list's).
+        unsafe { dm_name::prepare_nodes(set, at, fns, marks, hook_log) }
+    } else {
+        // SAFETY: the addresses and offsets are the structural locator's answer for this image,
+        // at `base`, and the builders are the client's own.
+        unsafe { dm_name::prepare(set, at, builders, marks, hook_log) }
+    };
+    let nodes = if found.node.is_some() {
+        ", as nodes"
+    } else {
+        ""
+    };
+    match prepared {
+        Ok(()) => Some(format!(
+            "dm name: voice badges in the DM list (icons: {icons}{nodes}), not run on a Mac before"
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            log.log(&format!("dm name: off ({e})"));
+            None
+        }
+    }
+}
+
+/// UserVoiceShow's id, also its name in `skip::NOT_RUN_ON_MAC`.
+const VOICE: &str = "user_voice_show";
+/// The name in `skip::NOT_RUN_ON_MAC` of the marks after a name besides the voice badge:
+/// ShowHiddenThings' timeout mark, PlatformIndicators' platforms and StaffTags' tag.
+const MARKS: &str = "member_marks";
+
+/// What the member list's rows were prepared to draw.
+#[derive(Clone, Copy, Default)]
+struct MemberRows {
+    /// UserVoiceShow's badge; who is in voice then has to be asked for (`hooks::voice_feed`).
+    voice: bool,
+    /// The other marks, drawn from the proxy's answers (`hooks::member_facts`).
+    marks: crate::hooks::member_nodes::RowFlags,
+}
+
+impl MemberRows {
+    fn any(self) -> bool {
+        self.voice || self.marks != Default::default()
+    }
+}
+
+/// Prepares the hooks that put PhoeCord's marks after a name in the member list
+/// (`hooks::member_nodes`), for the plugins drawing there that are on at start: UserVoiceShow's
+/// badge and the [`MARKS`], one set of detours for all of them. The timeout mark and the staff tag
+/// also need the open server, so the server list is read for them if nothing reads it yet.
+/// `crowned`: ForceOwnerCrown's hooks are in, so the owner's row gets no tag.
+fn prepare_member_rows(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+    crowned: bool,
+) -> MemberRows {
+    use crate::hooks::member_nodes::{self, NodeFns, RowFlags, SvgFns};
+    use crate::hooks::{member_facts, open_server, skip, voice_feed::IN_VOICE};
+    use phoecord_plugins::staff_tags;
+    use phoecord_transport::config::{Config, Paths};
+    let none = MemberRows::default();
+    if skip::skipped("patches") {
+        return none;
+    }
+    let Ok(config) = Config::load(&Paths::resolve().config) else {
+        return none;
+    };
+    let flag = |plugin, key| {
+        config.is_enabled(plugin) && crate::worker::plugin_flag(&config, plugin, key, true)
+    };
+    let off = |part: &str, why: &str| {
+        log.log(&format!("{part}: nothing in the member list ({why})"));
+    };
+    let held = |part: &str| {
+        let why = skip::not_run_on_mac(part);
+        why.inspect(|why| off(part, why)).is_some()
+    };
+    let mut rows = MemberRows {
+        voice: flag(VOICE, "showInMemberList"),
+        marks: RowFlags {
+            timeouts: config.is_enabled("show_hidden_things"),
+            platforms: flag("platform_indicators", "list"),
+            staff: config.is_enabled(staff_tags::PLUGIN_ID),
+        },
+    };
+    rows.voice = rows.voice && !held(VOICE);
+    if rows.marks != RowFlags::default() && held(MARKS) {
+        rows.marks = RowFlags::default();
+    }
+    if !rows.any() {
+        return none;
+    }
+    let parts = match (rows.voice, rows.marks != RowFlags::default()) {
+        (true, true) => format!("{VOICE} and {MARKS}"),
+        (true, false) => VOICE.to_owned(),
+        _ => MARKS.to_owned(),
+    };
+    let fail = |why: &str| {
+        off(&parts, why);
+        none
+    };
+    let nodes = match scan.structural.map(|s| &s.targets.layouts.member_nodes) {
+        Some(Ok(nodes)) => nodes,
+        Some(Err(e)) => return fail(e),
+        None => return fail("no structural locators on this build"),
+    };
+    if nodes.stack_args > 0 {
+        return fail("the name builder takes stack arguments");
+    }
+    if nodes.add_funcs.is_empty() {
+        return fail("the functions adding a name to its row cannot be hooked");
+    }
+    let builders: Vec<usize> = std::iter::once(&nodes.builder)
+        .chain(&nodes.copies)
+        .map(|at| base + at)
+        .collect();
+    let adds: Vec<usize> = nodes.add_funcs.iter().map(|at| base + at).collect();
+    let fns = NodeFns {
+        child_node: base + nodes.child_node,
+        node_new: base + nodes.node_new,
+        text_color: base + nodes.text_color,
+        push_text: base + nodes.push_text,
+        style: nodes.style.map(|at| base + at),
+        svg: nodes.svg.map(|svg| SvgFns {
+            new: base + svg.new,
+            push: base + svg.push,
+            color: svg.color,
+            size: svg.size,
+        }),
+    };
+    let asked = if rows.marks == RowFlags::default() {
+        None
+    } else {
+        match member_facts::start() {
+            Ok(asked) => Some(asked),
+            Err(e) => return fail(&format!("no thread to ask the proxy: {e}")),
+        }
+    };
+    let MemberRows { voice, marks } = rows;
+    let badge = move |user| IN_VOICE.badge_of(user).filter(|_| voice);
+    let before = set.len();
+    // SAFETY: each address is the structural locators' answer for this image, at `base`.
+    let prepared = unsafe {
+        member_nodes::prepare_entries(
+            set,
+            &builders,
+            &adds,
+            fns,
+            Box::new(move |user| {
+                // Nothing but the badge until the proxy's first answer.
+                let guild = open_server::current().unwrap_or(0);
+                let row = asked
+                    .as_ref()
+                    .and_then(|asked| asked.get((guild, user), Instant::now()))
+                    .unwrap_or_default();
+                member_nodes::row_pieces(&row, marks, badge(user), crowned)
+            }),
+            Box::new(move |user| {
+                let voice = if badge(user).is_some() {
+                    "in voice"
+                } else {
+                    "no voice badge"
+                };
+                match open_server::current() {
+                    Some(guild) => format!("{voice}, server {guild}"),
+                    None => format!("{voice}, no open server known"),
+                }
+            }),
+            std::sync::Arc::new(|line: &str| Logger::from_env().log(line)),
+        )
+    };
+    if let Err(e) = prepared {
+        let _ = set.roll_back(before);
+        return fail(&e.to_string());
+    }
+    // ForceOwnerCrown may read the server list already.
+    if (marks.timeouts || marks.staff) && !skip::skipped("open_server") && !open_server::reading() {
+        let mut read = || -> Result<(), String> {
+            let targets = &scan.structural.ok_or("no structural locators")?.targets;
+            let open = targets.open_server.as_ref().map_err(Clone::clone)?;
+            open_server::configure(
+                open.field,
+                std::sync::Arc::new(|line: &str| Logger::from_env().log(line)),
+            );
+            // SAFETY: the structural locator's answer for this image, at `base`.
+            unsafe { open_server::prepare(set, base + open.item) }
+        };
+        if let Err(e) = read() {
+            log.log(&format!(
+                "{MARKS}: no timeout mark or staff tag, the open server is not read ({e})"
+            ));
+        }
+    }
+    rows
+}
+
+/// BetterGifPicker, if the user switched it on (#1657): the detour that opens the GIF picker on the
+/// favourites. Whether it is prepared. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_gif_picker(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> bool {
+    use crate::hooks::{gif_picker_start, skip};
+    use phoecord_transport::config::{Config, Paths};
+    /// Its name in `PHOECORD_SKIP` and `skip::NOT_RUN_ON_MAC`.
+    const PART: &str = "gif_picker_start";
+    let id = gif_picker_start::ID;
+    if ["patches", PART].iter().any(|part| skip::skipped(part))
+        || !Config::load(&Paths::resolve().config).is_ok_and(|cfg| cfg.is_enabled(id))
+    {
+        return false;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        false
+    };
+    if let Some(why) = skip::not_run_on_mac(PART) {
+        return off(&why);
+    }
+    let found = match scan.structural.map(|s| &s.targets.layouts.gif_picker_start) {
+        Some(Ok(found)) => found,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let before = set.len();
+    // SAFETY: the target is its structural locator's answer for this image, at `base`, and the
+    // mode byte comes from the picker's own render.
+    let prepared =
+        unsafe { gif_picker_start::prepare(set, base + found.new, found.mode, found.favorites) };
+    match prepared {
+        Ok(()) => true,
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// LoadingQuotes, if the user switched it on (#1657): the detour that gives the connecting screen a
+/// quote for its tip. What to log once it is installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_loading_quotes(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{loading_tip, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !config.is_enabled(loading_tip::ID) {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac("loading_tip") {
+        log.log(&format!("{}: off ({why})", loading_tip::ID));
+        return None;
+    }
+    // SAFETY: the structural locators ran on the client's image, which is at `base`.
+    unsafe { loading_tip::prepare_configured(log, set, base, &config) }
+}
+
+/// BetterFolders, if the user switched it on (#1657): the server list's own detours and the
+/// folders' (`worker::rail_surface`). The open server is read by them from then on, for the plugins
+/// that ask for it. What to log once they are installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_better_folders(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{folder_column, open_server, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = folder_column::PLUGIN;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || skip::skipped("server_list") || !config.is_enabled(id) {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac(id) {
+        log.log(&format!("{id}: off ({why})"));
+        return None;
+    }
+    let before = set.len();
+    if !crate::worker::rail_surface(set, scan, base, log) {
+        log.log(&format!("{id}: off (the server list is not hooked)"));
+        return None;
+    }
+    if !folder_column::prepared() {
+        // Why is in the log already; the list's detours are there for the folders alone.
+        let _ = set.roll_back(before);
+        return None;
+    }
+    if let Some(Ok(open)) = scan.structural.map(|s| &s.targets.open_server) {
+        open_server::configure(
+            open.field,
+            std::sync::Arc::new(|line: &str| Logger::from_env().log(line)),
+        );
+    }
+    // Also where it was not found: nothing else may detour the list's entries.
+    open_server::watched();
+    Some(format!("{id}: the server list and its folders are hooked"))
+}
+
+/// What sizes the server and channel lists, if CollapsibleUI or BetterFolders is on (#1657): the
+/// detours that let CollapsibleUI hide the two lists and give BetterFolders' columns their room.
+/// What to log once they are installed. Out until a live test (`skip::not_run_on_mac`), of their own
+/// or of BetterFolders, which needs them.
+fn prepare_sidebar_widths(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{sidebar_widths, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    let wanted = [
+        phoecord_plugins::collapsible_ui::PLUGIN_ID,
+        phoecord_plugins::better_folders::PLUGIN_ID,
+    ];
+    if !wanted.iter().any(|id| config.is_enabled(id)) {
+        return None;
+    }
+    let folders = phoecord_plugins::better_folders::PLUGIN_ID;
+    let for_folders = config.is_enabled(folders) && skip::not_run_on_mac(folders).is_none();
+    if let Some(why) = skip::not_run_on_mac("sidebar_widths").filter(|_| !for_folders) {
+        log.log(&format!("sidebar widths: off ({why})"));
+        return None;
+    }
+    // SAFETY: the structural locators ran on the client's image, which is at `base`.
+    unsafe { sidebar_widths::prepare_configured(log, set, base, &config) }
+}
+
+/// SplitLargeMessages, if the user switched it on (#1657): the detours that let a text over the
+/// limit through the message box's check; the proxy cuts it. What to log once they are installed.
+/// Out until a live test (`skip::not_run_on_mac`).
+fn prepare_split_messages(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{send_limit, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !config.is_enabled(send_limit::ID) {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac("send_limit") {
+        log.log(&format!("{}: off ({why})", send_limit::ID));
+        return None;
+    }
+    // SAFETY: the structural locators ran on the client's image, which is at `base`.
+    unsafe { send_limit::prepare_configured(log, set, base, &config) }
+}
+
+/// BetterSearch's filters in the search box's menu, if the user switched the plugin on (#1657).
+/// What to log once the detours are installed; the filters can be typed without them. Out until a
+/// live test (`skip::not_run_on_mac`).
+fn prepare_search_menu(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{search_menu, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = search_menu::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || skip::skipped("search_menu") || !config.is_enabled(id) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: its filters are not in the menu ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac("search_menu") {
+        return off(&why);
+    }
+    let found = match crate::structural::layouts().map(|l| &l.search_menu) {
+        Some(Ok(found)) => *found,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let allocator = match scan.allocator() {
+        Ok(a) => (base + a.rva as usize, base + a.target.dealloc_rva as usize),
+        Err(e) => return off(&e.to_string()),
+    };
+    let parts = search_menu::Parts {
+        rows: base + found.rows,
+        draw: base + found.draw,
+        choose: base + found.choose,
+        free: base + found.free,
+        allocator,
+    };
+    let say = std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let before = set.len();
+    // SAFETY: every function is the unique match of its locator in the image at `base`, and the
+    // allocator is that image's own.
+    match unsafe { search_menu::prepare(set, parts, say) } {
+        Ok(()) => Some(format!(
+            "{id}: its filters are in the search menu ({found:x?})"
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// NoReplyMention's detour on what starts a reply (`hooks::reply_ping`), if the plugin is on.
+/// Whether it is prepared. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_reply_ping(log: &Logger, set: &mut crate::hook::HookSet, base: usize) -> bool {
+    use crate::hooks::{reply_ping, skip};
+    let part = reply_ping::PART;
+    if skip::skipped("patches") {
+        return false;
+    }
+    let Some(rva) = reply_ping::wanted_at(|line| log.log(line)) else {
+        return false;
+    };
+    let off = |why: &str| {
+        log.log(&format!("{part}: off ({why})"));
+        false
+    };
+    if let Some(why) = skip::not_run_on_mac(part) {
+        return off(&why);
+    }
+    // SAFETY: the target is the client's function the locator found in this image.
+    match unsafe { reply_ping::prepare(set, base + rva) } {
+        Ok(()) => {
+            log.log(&format!("{part}: prepared, not run on a Mac before"));
+            true
+        }
+        Err(e) => off(&e.to_string()),
+    }
+}
+
+/// The entries of BetterRoleContext, BetterRoleDot and PermissionsViewer in the client's own role
+/// menus, if one of them is on (#1657). What to log once the detours are installed; the proxy is
+/// asked for the roles then. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_role_menus(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{role_menu, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = role_menu::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || skip::skipped("role_menu") || !role_menu::wanted(&config) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: the role menus stay the client's ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(role_menu::PART) {
+        return off(&why);
+    }
+    let Some(layouts) = crate::structural::layouts() else {
+        return off("no structural locators on this build");
+    };
+    let (found, size, icon) = match (
+        &layouts.role_menus,
+        &layouts.menu_item_size,
+        &layouts.menu_icon,
+    ) {
+        (Ok(found), Ok(size), Ok(icon)) => (*found, *size, icon.clone()),
+        (Err(e), ..) | (_, Err(e), _) | (.., Err(e)) => return off(e),
+    };
+    let allocator = match scan.allocator() {
+        Ok(a) => (base + a.rva as usize, base + a.target.dealloc_rva as usize),
+        Err(e) => return off(&e.to_string()),
+    };
+    let parts = role_menu::Parts {
+        copy_id: base + found.copy_id,
+        open: base + found.open,
+        mention: base + found.mention,
+        settings: base + found.settings,
+        workspace: found.workspace.map(|w| role_menu::Workspace {
+            update: base + w.update,
+            type_id: base + w.type_id,
+        }),
+        allocator,
+        size,
+        icons: crate::ui::context_menu::IconFields::of(&icon),
+        icon: Box::new(move |name| icon.id(name).unwrap_or(icon.none)),
+    };
+    let say = std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let before = set.len();
+    // SAFETY: every function is the unique match of its locator in the image at `base`, the
+    // record's size and icon field were read from its own menus, and the allocator is that image's.
+    match unsafe { role_menu::prepare(set, parts, say) } {
+        Ok(()) => Some(format!("{id}: on in the role menus ({found:x?})")),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// ViewIcons' copy and save of an avatar in the client's own viewer, if the user switched the
+/// plugin on (#1657). What to log once the detour is installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_avatar_viewer(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{avatar_viewer, skip};
+    use phoecord_transport::config::{Config, Paths};
+    const NAME: &str = "view_icons viewer";
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !avatar_viewer::wanted(&config) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{NAME}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac("avatar_viewer") {
+        return off(&why);
+    }
+    let v = match crate::structural::current().map(|s| &s.targets.avatar_viewer) {
+        Some(Ok(v)) => *v,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let layout = avatar_viewer::Layout {
+        items: v.items,
+        hide_options: v.hide_options,
+        copy: v.copy,
+        save: v.save,
+        size: v.size,
+    };
+    let before = set.len();
+    // SAFETY: the builder is the unique match of the structural locator in the image at `base`,
+    // and the layout is what it read for the `ViewerStart` it builds.
+    match unsafe { avatar_viewer::prepare(set, base + v.build, layout, true, None) } {
+        Ok(()) => Some(format!(
+            "{NAME}: patched (items +{:#x}, hide options +{:#x}, copy +{:#x}, save +{:#x})",
+            v.items, v.hide_options, v.copy, v.save
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// NoServerEmojis, if the user switched it on (#1657): server emoji are left out of the `:`
+/// autocomplete. What to log once the detours are installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_no_server_emojis(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::no_server_emojis::{self as hook, Keep, Shown};
+    use crate::hooks::{emoji_feed, open_server, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = hook::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") {
+        return None;
+    }
+    let shown = hook::wanted(&config)?;
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if shown == Shown::All {
+        return off("shownEmojis = all keeps every emoji");
+    }
+    if let Some(why) = skip::not_run_on_mac(id) {
+        return off(&why);
+    }
+    let Some(targets) = crate::structural::current().map(|s| &s.targets) else {
+        return off("no structural locators on this build");
+    };
+    let found = match &targets.autocomplete {
+        Ok(found) => found,
+        Err(e) => return off(e),
+    };
+    let before = set.len();
+    let mut prepare = || -> Result<(), String> {
+        let hide: Keep = if shown == Shown::CurrentServer {
+            // ForceOwnerCrown or IrcColors may read the server list already.
+            if !open_server::reading() {
+                if skip::skipped("open_server") {
+                    return Err("the open server is not read, open_server is skipped".into());
+                }
+                let open = targets.open_server.as_ref().map_err(Clone::clone)?;
+                open_server::configure(
+                    open.field,
+                    std::sync::Arc::new(|line: &str| Logger::from_env().log(line)),
+                );
+                // SAFETY: the structural locator's answer for this image, at `base`.
+                unsafe { open_server::prepare(set, base + open.item) }?;
+            }
+            emoji_feed::keep(
+                || open_server::at_home().map(|_| open_server::current()),
+                |ask| crate::pipe::request(&crate::pipe::current_pipe_name().ok()?, ask).ok(),
+            )
+            .map_err(|e| format!("no thread to ask the proxy: {e}"))?
+        } else {
+            Box::new(|_| false)
+        };
+        let wanted = hook::Wanted {
+            hide: Some(hide),
+            favorites: false,
+        };
+        // SAFETY: the target is the unique match of its locator in the image at `base`, the `:`
+        // collect step under the autocomplete builder, and the offsets come from its own loop and
+        // the emoji id helper its converter calls.
+        unsafe { hook::prepare(set, base + found.collect, found.into(), wanted) }
+            .map_err(|e| e.to_string())
+    };
+    match prepare() {
+        Ok(()) => {
+            let kept = match shown {
+                Shown::CurrentServer => " but the current server's",
+                _ => "",
+            };
+            Some(format!(
+                "{id}: server emoji{kept} are left out of the emoji autocomplete"
+            ))
+        }
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e)
+        }
+    }
+}
+
+/// StreamCodecSelector, if the user switched it on and its choices change something (#1657): the
+/// codec list a voice connection advertises. What to log once the detour is installed. Out until a
+/// live test (`skip::not_run_on_mac`).
+fn prepare_stream_codecs(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{codecs, skip};
+    use phoecord_sigs::locate::codecs::CodecList;
+    use phoecord_transport::config::{Config, Paths};
+    const PART: &str = "stream_codecs";
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    let table = config.plugins.get(codecs::ID);
+    let preferences =
+        codecs::Preferences::from_table(table.filter(|_| config.is_enabled(codecs::ID)))?;
+    if skip::skipped("patches") || skip::skipped(PART) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("stream codecs: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(PART) {
+        return off(&why);
+    }
+    let found = match crate::structural::layouts().map(|l| &l.codec_list) {
+        Some(Ok(found)) => *found,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural layouts"),
+    };
+    let at = CodecList {
+        serialize: base + found.serialize,
+        ..found
+    };
+    let before = set.len();
+    // SAFETY: the serializer is the unique match of its structural locator in the image at `base`,
+    // with the codec layout read from the client's own serializer.
+    match unsafe { codecs::prepare(set, at, preferences) } {
+        Ok(()) => Some(format!(
+            "stream codecs: the codec list hooked (rva {:#x}, codec size {:#x})",
+            found.serialize, found.size
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// GifPaste, if the user switched it on (#1657): a chosen GIF's link goes into the message box. What
+/// to log once the detour is installed. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_gif_paste(log: &Logger, set: &mut crate::hook::HookSet, base: usize) -> Option<String> {
+    use crate::hooks::{gif_paste, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = gif_paste::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !config.is_enabled(id) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(id) {
+        return off(&why);
+    }
+    let send = match crate::structural::current().map(|s| &s.targets.gif_send) {
+        Some(Ok(send)) => *send,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let before = set.len();
+    // SAFETY: the target is the unique match of its locator in the image at `base`: the picker's
+    // send, which takes its seven arguments in registers and returns nothing.
+    match unsafe { gif_paste::prepare(set, base + send) } {
+        Ok(()) => Some(format!(
+            "{id}: a chosen GIF's link goes into the message box (GIF send rva {send:#x})"
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// BetterUploadButton, if the user switched it on (#1657): a click on "+" opens the file dialog,
+/// Shift+click the menu. What to log once the detour is installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_upload_button(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{skip, upload_button};
+    use phoecord_transport::config::{Config, Paths};
+    let id = upload_button::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || skip::skipped("upload_button") || !config.is_enabled(id) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(id) {
+        return off(&why);
+    }
+    let click = match crate::structural::layouts().map(|l| &l.attach_button) {
+        Some(Ok(found)) => found.click,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let before = set.len();
+    // SAFETY: the target is the unique match of its locator in the image at `base`: the button's
+    // listener, which takes its four arguments in registers and returns nothing. The file dialog's
+    // opener is not located, so none is given.
+    match unsafe { upload_button::prepare(set, base + click, 0) } {
+        Ok(()) => Some(format!(
+            "{id}: a click on \"+\" picks \"Upload a File\" in its menu (click rva {click:#x})"
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// NoMosaic, if the user switched it on (#1657): a message's pictures one under another. What to
+/// log once the detour is installed. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_no_mosaic(log: &Logger, set: &mut crate::hook::HookSet, base: usize) -> Option<String> {
+    use crate::hooks::{no_mosaic, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = no_mosaic::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !no_mosaic::wanted(&config) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac("no_mosaic") {
+        return off(&why);
+    }
+    let m = match crate::structural::current().map(|s| &s.targets.mosaic) {
+        Some(Ok(m)) => *m,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let layout = no_mosaic::Layout {
+        items_ptr: m.items_ptr,
+        items_len: m.items_len,
+        stride: m.stride,
+        files_len: m.files_len,
+    };
+    let before = set.len();
+    // SAFETY: the mosaic function and its child function are the unique matches of the structural
+    // locator in the image at `base`, and the layout is what it read for them.
+    match unsafe { no_mosaic::prepare(set, base + m.func, base + m.child, layout) } {
+        Ok(()) => Some(format!(
+            "{id}: patched (items +{:#x}/+{:#x}, stride {:#x}, files {:x?})",
+            m.items_ptr, m.items_len, m.stride, m.files_len
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// MessageLogger's part of the Up arrow (#1657), if the plugin is on: messages it keeps after their
+/// deletion are skipped. What to log once the detour is installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_edit_last(log: &Logger, set: &mut crate::hook::HookSet, base: usize) -> Option<String> {
+    use crate::hooks::{deleted_messages, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = "message_logger";
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || skip::skipped("edit_last") || !config.is_enabled(id) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: edit-last patch off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac("edit_last") {
+        return off(&why);
+    }
+    let at = match crate::structural::current().map(|s| &s.targets.edit_last) {
+        Some(Ok(at)) => *at,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    // SAFETY: the unique match of its locator in the client's image, which is at `base`.
+    match unsafe { deleted_messages::prepare_edit_last(set, base, at) } {
+        Ok(()) => Some(format!("{id}: edit-last patched (rva {:#x})", at.check)),
+        Err(e) => off(&e.to_string()),
+    }
+}
+
+/// GlobalBadges' animated pictures, if the plugin and its `otherMods` are on. What to log once the
+/// detour is installed. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_badge_play(log: &Logger, set: &mut crate::hook::HookSet, base: usize) -> Option<String> {
+    use crate::hooks::{badge_play, skip};
+    use phoecord_plugins::global_badges::PLUGIN_ID as ID;
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || skip::skipped("badge_play") || !badge_play::wanted(&config) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{ID}: animated badges stand still ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac("badge_play") {
+        return off(&why);
+    }
+    let at = match crate::structural::layouts().map(|l| &l.media_picture) {
+        Some(Ok(at)) => *at,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let hook_log: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+    // SAFETY: the unique match of its locator in the client's image, which is at `base`.
+    match unsafe { badge_play::prepare(set, base, at, hook_log) } {
+        Ok(()) => Some(format!("{ID}: animated badges play")),
+        Err(e) => off(&e.to_string()),
+    }
+}
+
+/// SuperReactionTweaks, if the user switched it on (#1657): the reaction picker opens with Super
+/// Reaction on, with Nitro. What to log once the detours are installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_super_reaction(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{skip, super_reaction};
+    use phoecord_sigs::locate::reactions::BurstPicker;
+    use phoecord_transport::config::{Config, Paths};
+    let id = super_reaction::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !config.is_enabled(id) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac("super_reaction") {
+        return off(&why);
+    }
+    let toggle = match crate::structural::current().map(|s| &s.targets.burst_toggle) {
+        Some(Ok(toggle)) => *toggle,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let new_at = match toggle.picker {
+        BurstPicker::New(new) => Some(base + new),
+        BurstPicker::Id(_) => None,
+    };
+    let before = set.len();
+    // SAFETY: both functions are the unique matches of the structural locator in the image at
+    // `base`, and the offsets come from the same functions.
+    match unsafe { super_reaction::prepare(set, base + toggle.model, new_at, toggle.into()) } {
+        Ok(()) => Some(format!(
+            "{id}: the reaction picker opens with Super Reaction on"
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// BetterFriendList's detours on the Friends page (#1657), if the plugin is on. What to log once the
+/// detours are installed. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_friends_page(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{friends_page, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !config.is_enabled(friends_page::ID) {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac("friends_page") {
+        log.log(&format!("{}: off ({why})", friends_page::ID));
+        return None;
+    }
+    // SAFETY: the structural locators ran on the client's image, which is at `base`.
+    unsafe { friends_page::prepare_configured(log, set, base, &config) }
+}
+
+/// AlwaysTrust's checks the user switched on (#1657): no question before an app link or a
+/// suspicious download. Each is located on its own; the website check has no locator on 2.0.x
+/// builds. What to log once the detours are installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_always_trust(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{behaviour, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = behaviour::ID;
+    let wanted = behaviour::wanted(&Config::load(&Paths::resolve().config).ok()?);
+    if skip::skipped("patches") || wanted.is_empty() {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac(id) {
+        log.log(&format!("{id}: off ({why})"));
+        return None;
+    }
+    let mut on = Vec::new();
+    for patch in wanted {
+        let name = patch.setting();
+        let prepared = match patch.locate(scan) {
+            // SAFETY: the target is the unique match of this patch's locator in the image at
+            // `base`.
+            Ok(rva) => unsafe { behaviour::prepare(set, patch, base + rva as usize) }
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        match prepared {
+            Ok(()) => on.push(name),
+            Err(e) => log.log(&format!("{id}: {name} off ({e})")),
+        }
+    }
+    (!on.is_empty()).then(|| format!("{id}: patched ({})", on.join(", ")))
+}
+
+/// NoUnblockToJump, if the user switched it on (#1657): a jump to a message is never refused for
+/// its author. What to log once the detour is installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_jump_to_blocked(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{behaviour, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = behaviour::NO_UNBLOCK_ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !behaviour::jump_wanted(&config) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(id) {
+        return off(&why);
+    }
+    let rva = match scan.jump_rejection() {
+        Ok(found) => found.rva,
+        Err(e) => return off(&e.to_string()),
+    };
+    // SAFETY: the target is the unique match of its locator in the image at `base`.
+    match unsafe { behaviour::prepare_jump(set, base + rva as usize) } {
+        Ok(()) => Some(format!("{id}: a jump to a message is not refused")),
+        Err(e) => off(&e.to_string()),
+    }
+}
+
+/// FormattingBar, if the user switched it on (#1657): which buttons the bar over selected text
+/// has, and a code block's. What to log once the detours are installed. Out until a live test
+/// (`skip::not_run_on_mac`).
+fn prepare_format_bar(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{format_bar, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !config.is_enabled(format_bar::ID) {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac("format_bar") {
+        log.log(&format!("{}: off ({why})", format_bar::ID));
+        return None;
+    }
+    let alloc = scan.allocator().map(|a| base + a.rva as usize);
+    let alloc = alloc.map_err(|e| e.to_string());
+    // SAFETY: the structural locators ran on the client's image, which is at `base`, and the
+    // allocator is their answer for it.
+    unsafe { format_bar::prepare_configured(log, set, base, &config, alloc) }
+}
+
+/// BetterSettings' `organizeMenu`, if the user switched the plugin and the setting on (#1657): the
+/// settings cog's menu with a submenu per section. What to log once the detour is installed. Out
+/// until a live test (`skip::not_run_on_mac`).
+fn prepare_settings_menu(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{settings_menu, skip};
+    use phoecord_transport::config::{Config, Paths};
+    const WHAT: &str = "better_settings: organizeMenu";
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !settings_menu::wanted(&config) {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{WHAT} off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac("settings_menu") {
+        return off(&why);
+    }
+    let found = match crate::structural::current().map(|s| &s.targets.settings_menu) {
+        Some(Ok(found)) => found,
+        Some(Err(e)) => return off(&format!("locator missed: {e}")),
+        None => return off("no structural locators on this build"),
+    };
+    let lang = crate::ui::settings::language(&config);
+    let name = phoecord_i18n::Localizer::new(&lang).t("phoenix-settings-menu-user");
+    let name = crate::hooks::element::intern(&name).unwrap_or("User Settings");
+    let hook_log: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    // SAFETY: what the structural locator found in the client's image, which is at `base`.
+    match unsafe { settings_menu::prepare(set, base, found, name, hook_log) } {
+        Ok(()) => Some(format!("{WHAT} on (rva {:#x})", found.finish_call)),
+        Err(e) => off(&e),
+    }
+}
+
+/// MentionAvatars, if the user switched it on (#1657): a user's avatar before their mention in
+/// messages, square, from the proxy's avatars. What [`crate::hooks::mention_avatars::installed`]
+/// needs once the detours are installed. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_mention_avatars(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<phoecord_sigs::locate::mention_avatars::MentionAvatars> {
+    use crate::hooks::{mention_avatars, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches") || !mention_avatars::wanted(&config) {
+        return None;
+    }
+    if let Some(why) = skip::not_run_on_mac(mention_avatars::ID) {
+        log.log(&format!("{}: off ({why})", mention_avatars::ID));
+        return None;
+    }
+    // SAFETY: the structural locators ran on the client's image, which is at `base`.
+    unsafe { mention_avatars::prepare_configured(log, set, scan, base) }
+}
+
+/// CharacterCounter's limit (#1657), when its views were registered: the detour that notes the
+/// client's own answer, unless SplitLargeMessages' does. Without it no count is shown.
+fn prepare_counter_limit(log: &Logger, set: &mut crate::hook::HookSet, base: usize) {
+    use crate::hooks::{pane_draft, send_limit};
+    if !pane_draft::REGISTERED.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    // SAFETY: the structural locators ran on the client's image, which is at `base`.
+    if let Err(e) = unsafe { send_limit::prepare_seen(set, base) } {
+        log.log(&format!(
+            "character counter: nothing is shown, the limit is not known ({e})"
+        ));
+    }
+}
+
+/// RoleColorEverywhere's role headers in the member list, if the user switched the plugin on with
+/// `memberList` (#1657). What to log once the detour is installed; the proxy is asked for the
+/// roles' colours then. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_role_headers(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{member_header, skip};
+    use phoecord_transport::config::{Config, Paths};
+    const PLUGIN: &str = "role_color_everywhere";
+    const PART: &str = "member_header";
+    let id = member_header::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches")
+        || skip::skipped(PART)
+        || !config.is_enabled(PLUGIN)
+        || !crate::worker::plugin_flag(&config, PLUGIN, "memberList", true)
+    {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(PART) {
+        return off(&why);
+    }
+    let found = match scan.structural.map(|s| &s.targets.member_header) {
+        Some(Ok(found)) => *found,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let say = std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let before = set.len();
+    // SAFETY: the header builder and its theme lookup are the matches of their locator in the image
+    // at `base`, with the arguments it counted.
+    let prepared = unsafe {
+        member_header::prepare(
+            set,
+            base + found.builder,
+            base + found.theme,
+            found.args,
+            say,
+        )
+    };
+    match prepared {
+        Ok(()) => Some(format!(
+            "{id}: role headers take their role's colour (header builder rva {:#x})",
+            found.builder
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// RoleColorEverywhere's voice names in the new channel list, if the user switched the plugin on
+/// with `voiceUsers` (#1657). What to log once the detour is installed; the proxy is asked for the
+/// colours of who is in voice then. Out until a live test (`skip::not_run_on_mac`).
+///
+/// The classic list's rows (`voice_user_color`) stay as they are: the row builder takes other
+/// words on arm64, and where it holds the user is not read there.
+fn prepare_voice_colours(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<String> {
+    use crate::hooks::{skip, voice_name_view};
+    use phoecord_transport::config::{Config, Paths};
+    const PLUGIN: &str = "role_color_everywhere";
+    const PART: &str = "voice_colours";
+    let id = voice_name_view::ID;
+    let config = Config::load(&Paths::resolve().config).ok()?;
+    if skip::skipped("patches")
+        || skip::skipped(PART)
+        || !config.is_enabled(PLUGIN)
+        || !crate::worker::plugin_flag(&config, PLUGIN, "voiceUsers", true)
+    {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{id}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(PART) {
+        return off(&why);
+    }
+    let found = match scan.structural.map(|s| &s.targets.voice_name_view) {
+        Some(Ok(found)) => *found,
+        Some(Err(e)) => return off(e),
+        None => return off("no structural locators on this build"),
+    };
+    let say = std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let before = set.len();
+    // SAFETY: the render and its theme lookup are the matches of their locator in the image at
+    // `base`, which checked the arguments, the ids and the palette offset there.
+    let prepared = unsafe {
+        voice_name_view::prepare(
+            set,
+            base + found.render,
+            base + found.theme,
+            found.name_at,
+            say,
+        )
+    };
+    match prepared {
+        Ok(()) => Some(format!(
+            "{id}: names in voice channels take their role colour (voice name view rva {:#x})",
+            found.render
+        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e.to_string())
+        }
+    }
+}
+
+/// ForceOwnerCrown's id, also its name in `skip::NOT_RUN_ON_MAC`.
+const CROWN: &str = "force_owner_crown";
+
+/// ForceOwnerCrown, if the user switched it on (#1657): the detour that reads the open server off
+/// the server list and those that set the owner flag of the member list's row items, so the client
+/// draws its own crown. How many kinds of row they are prepared over; none of them without the
+/// others. Out until a live test (`skip::not_run_on_mac`).
+fn prepare_owner_crown(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) -> Option<usize> {
+    use crate::hooks::{open_server, row_phone, skip};
+    use phoecord_transport::config::{Config, Paths};
+    if ["patches", "owner_crown", "open_server"]
+        .iter()
+        .any(|part| skip::skipped(part))
+        || !Config::load(&Paths::resolve().config).is_ok_and(|cfg| cfg.is_enabled(CROWN))
+    {
+        return None;
+    }
+    let off = |why: &str| {
+        log.log(&format!("{CROWN}: off ({why})"));
+        None
+    };
+    if let Some(why) = skip::not_run_on_mac(CROWN) {
+        return off(&why);
+    }
+    let Some(targets) = scan.structural.map(|s| &s.targets) else {
+        return off("no structural locators on this build");
+    };
+    let (open, rows) = match (&targets.open_server, &targets.layouts.row_owners) {
+        (Ok(open), Ok(rows)) => (open, rows),
+        (Err(e), _) | (_, Err(e)) => return off(e),
+    };
+    if rows.len() > row_phone::MAX {
+        return off(&format!("{} kinds of member row", rows.len()));
+    }
+    let flags = row_phone::Flags {
+        phone: None,
+        owner: Some(Box::new(owns_open_server)),
+    };
+    open_server::configure(
+        open.field,
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line)),
+    );
+    let before = set.len();
+    // SAFETY: each target is its structural locator's answer for this image, at `base`.
+    let prepared = unsafe { open_server::prepare(set, base + open.item) }.and_then(|()| {
+        // SAFETY: as above.
+        unsafe { row_phone::prepare(set, base, rows, flags) }.map_err(|e| e.to_string())
+    });
+    match prepared {
+        Ok(()) => Some(rows.len()),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            off(&e)
+        }
+    }
+}
+
+/// The open server for AccountPanelServerProfile, if the user switched it on and no other part reads
+/// it already. Without it a press on the account panel opens the account profile. Out until a live
+/// test (`skip::not_run_on_mac`).
+fn prepare_profile_server(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::found::Scan<'_>,
+    base: usize,
+) {
+    use crate::hooks::{account_profile, open_server, skip};
+    use phoecord_transport::config::{Config, Paths};
+    let id = phoecord_plugins::account_panel_server_profile::ID;
+    if open_server::reading()
+        || ["patches", "open_server"]
+            .iter()
+            .any(|part| skip::skipped(part))
+        || skip::not_run_on_mac(account_profile::PART).is_some()
+        || !Config::load(&Paths::resolve().config).is_ok_and(|cfg| cfg.is_enabled(id))
+    {
+        return;
+    }
+    let found = match scan.structural.map(|s| &s.targets.open_server) {
+        Some(Ok(found)) => found,
+        Some(Err(e)) => return log.log(&format!("{id}: the open server is not known ({e})")),
+        None => return log.log(&format!("{id}: the open server is not known")),
+    };
+    open_server::configure(
+        found.field,
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line)),
+    );
+    let before = set.len();
+    // SAFETY: the target is its structural locator's answer for this image, at `base`.
+    if let Err(e) = unsafe { open_server::prepare(set, base + found.item) } {
+        let _ = set.roll_back(before);
+        log.log(&format!("{id}: the open server is not known ({e})"));
+    }
+}
+
+/// Whether `user` owns the server that is open. No gateway observer runs on macOS, so the proxy is
+/// asked for a server's owner the first time its members are drawn; the crown is there from the
+/// next draw.
+fn owns_open_server(user: u64) -> bool {
+    let Some(guild) = crate::hooks::open_server::current() else {
+        return false;
+    };
+    let owner = phoecord_plugins::names::shared_names().owner(guild);
+    if owner.is_none() {
+        crate::owner_fetch::want(guild);
+    }
+    owner == Some(user)
+}
+
 /// VoiceChatDoubleClick, if the user switched it on, from the structural `voice_join` target.
 /// How many joins its detours are prepared over.
 fn prepare_voice_join(
@@ -756,17 +2659,38 @@ fn prepare_voice_join(
         )
     });
     let targets: Vec<usize> = found.joins.iter().map(|rva| base + rva).collect();
+    // The one-press button joins and the skipped switch confirmation are new on a Mac: out until a
+    // live test, the double click stays as it was.
+    let (opens_arg, switch_at) = match crate::hooks::skip::not_run_on_mac("voice_switch") {
+        Some(why) => {
+            log.log(&format!(
+                "{id}: switch confirmation and button joins left as they are ({why})"
+            ));
+            (None, None)
+        }
+        None => (
+            found.opens_arg,
+            voice_join::switch_target(log, scan.structural.map(|s| &s.targets.voice_switch))
+                .map(|rva| base + rva),
+        ),
+    };
     let before = set.len();
     // SAFETY: the targets are the joins the locator found in this image, with the channel id at
-    // `channel_arg`; they return nothing, so no return slot moves on arm64.
+    // `channel_arg` and the opens bool at `opens_arg`; they return nothing, so no return slot
+    // moves on arm64. `switch_at` is the check its own locator found, which returns a bool in w0.
     let prepared = unsafe {
         voice_join::prepare(
             set,
             &targets,
             found.channel_arg,
+            opens_arg,
             voice_join::window(&cfg),
             hint,
         )
+        .and_then(|()| match switch_at {
+            Some(at) => voice_join::prepare_switch(set, at),
+            None => Ok(()),
+        })
     };
     match prepared {
         Ok(()) => Some(targets.len()),

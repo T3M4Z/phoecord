@@ -15,6 +15,10 @@
 //! - a 429 waits as long as Discord says. Any other refusal stops: a notification says how many
 //!   parts are missing, and their text is shown in the chat as a message only you see.
 //!
+//! A line that holds only `splitMarker` (`[split]` unless set otherwise) cuts the text there by
+//! hand, also a text within the limit: the line is dropped and each piece goes out as its own
+//! message, a piece over the limit cut again as above. Inside a code block such a line stays.
+//!
 //! In a channel with slow mode nothing is sent and a notification says why, unless your
 //! permissions there are known to skip it. The same for a text that needs more parts than
 //! allowed. The client then keeps the message as one that failed, with its text.
@@ -40,6 +44,9 @@ pub const PLUGIN_ID: &str = "split_large_messages";
 pub const SETTING_DELAY: &str = "delayMs";
 /// The setting: the most messages one text becomes.
 pub const SETTING_MAX: &str = "maxParts";
+/// The setting: a line holding only this cuts the text there by hand; empty turns that off.
+pub const SETTING_MARKER: &str = "splitMarker";
+pub const MARKER: &str = "[split]";
 pub const DELAY: i64 = 500;
 pub const MAX_PARTS: i64 = 5;
 /// `maxParts` goes no higher than this.
@@ -67,9 +74,15 @@ pub fn max_parts(setting: Option<i64>) -> usize {
     setting.unwrap_or(MAX_PARTS).clamp(1, MOST_PARTS) as usize
 }
 
-/// How many messages `text` becomes under `limit`; `None` when more than `max`.
-pub fn parts_of(text: &str, limit: usize, max: usize) -> Option<usize> {
-    text::split(text, limit, max).map(|p| p.len())
+/// How many messages `text` becomes under `limit`, cut by hand at lines of `marker` too; `None`
+/// when more than `max`.
+pub fn parts_of(text: &str, marker: &str, limit: usize, max: usize) -> Option<usize> {
+    text::split_marked(text, marker, limit, max).map(|p| p.len())
+}
+
+/// `splitMarker` as it is used, for the value in the config: the default when it is not set.
+pub fn marker_of(setting: Option<&str>) -> String {
+    setting.unwrap_or(MARKER).trim().to_owned()
 }
 
 /// The mentions of a text: users, roles, and whether it has `@everyone` or `@here`.
@@ -204,16 +217,25 @@ impl SplitLargeMessages {
             return Verdict::Pass;
         };
         let limit = self.limit(host);
-        if count(content) <= limit {
+        let marker = marker_of(host.setting(SETTING_MARKER).as_ref().and_then(Val::as_str));
+        let marked = text::has_marker(content, &marker);
+        if !marked && count(content) <= limit {
             return Verdict::Pass;
         }
         let max = max_parts(number(host, SETTING_MAX));
-        let Some(mut parts) = text::split(content, limit, max) else {
+        let Some(mut parts) = text::split_marked(content, &marker, limit, max) else {
             let args = [("max", &*max.to_string())];
             return refuse(host, "split-large-messages-too-many", &args);
         };
         if parts.len() < 2 {
-            return Verdict::Pass;
+            // Cut by hand into one piece: it goes out without the marker's line.
+            return match parts.pop() {
+                Some(only) if marked => {
+                    body.set("content", Val::Str(only));
+                    Verdict::Changed
+                }
+                _ => Verdict::Pass,
+            };
         }
         if slow_mode(host, channel) {
             return refuse(host, "split-large-messages-slow-mode", &[]);

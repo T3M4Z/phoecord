@@ -10,9 +10,9 @@ export const PAGE: TPage = {
     "PhoeCord Discord'u nasıl başlatır, hangi Phoenix'i başlatır ve bir sorun olduğunda hangi modlar vardır: güvenli mod ve gate-only.",
   ],
   description: [
-    "Starting Discord through PhoeCord: the shortcut, Phoenix Stable and Canary builds, opening at sign-in, safe mode and gate-only start.",
-    "Запуск Discord через PhoeCord: ярлык, сборки Phoenix Stable и Canary, открытие при входе в систему, безопасный режим и запуск только с обходом.",
-    "Discord'u PhoeCord üzerinden başlatmak: kısayol, Phoenix Stable ve Canary sürümleri, oturum açınca açılma, güvenli mod ve gate-only başlatma.",
+    "Starting Discord through PhoeCord: the shortcut, Phoenix Stable and Canary builds, opening at startup, safe mode and gate-only start.",
+    "Запуск Discord через PhoeCord: ярлык, сборки Phoenix Stable и Canary, открытие при запуске системы, безопасный режим и запуск только с обходом.",
+    "Discord'u PhoeCord üzerinden başlatmak: kısayol, Phoenix Stable ve Canary sürümleri, sistem açılışında açılma, güvenli mod ve gate-only başlatma.",
   ],
   sections: [
     {
@@ -80,9 +80,9 @@ export const PAGE: TPage = {
       title: ["When the computer starts", "При включении компьютера", "Bilgisayar açılınca"],
       blocks: [
         { p: [
-          "On Windows PhoeCord takes the place of Discord's own start-up entry, so Discord opens through PhoeCord when you sign in. Switch it on the window's **{gui-tab-settings}** tab or with `phoecord autostart discord on|off`. Switched off, or after uninstalling, Discord's own entry is put back as it was. On every system PhoeCord's small local proxy starts at sign-in.",
-          "На Windows PhoeCord встаёт на место записи автозапуска самого Discord, поэтому при входе в систему Discord открывается через PhoeCord. Переключается на вкладке **{gui-tab-settings}** в окне или командой `phoecord autostart discord on|off`. После выключения или удаления запись Discord возвращается такой, какой была. На любой системе при входе запускается маленький локальный прокси PhoeCord.",
-          "Windows'ta PhoeCord, Discord'un kendi başlangıç girdisinin yerine geçer; oturum açınca Discord PhoeCord üzerinden açılır. Penceredeki **{gui-tab-settings}** sekmesinden veya `phoecord autostart discord on|off` ile değiştir. Kapatınca veya PhoeCord'u kaldırınca Discord'un girdisi eski haline döner. Her sistemde PhoeCord'un küçük yerel proxy'si oturum açılınca başlar.",
+          "On Windows PhoeCord takes the place of Discord's own start-up entry, so Discord opens through PhoeCord at startup. Switch it on the window's **{gui-tab-settings}** tab or with `phoecord autostart discord on|off`. Switched off, or after uninstalling, Discord's own entry is put back as it was. On every system PhoeCord's small local proxy starts at startup.",
+          "На Windows PhoeCord встаёт на место записи автозапуска самого Discord, поэтому при запуске Windows Discord открывается через PhoeCord. Переключается на вкладке **{gui-tab-settings}** в окне или командой `phoecord autostart discord on|off`. После выключения или удаления запись Discord возвращается такой, какой была. На любой системе вместе с системой запускается маленький локальный прокси PhoeCord.",
+          "Windows'ta PhoeCord, Discord'un kendi başlangıç girdisinin yerine geçer; Windows açılışında Discord PhoeCord üzerinden açılır. Penceredeki **{gui-tab-settings}** sekmesinden veya `phoecord autostart discord on|off` ile değiştir. Kapatınca veya PhoeCord'u kaldırınca Discord'un girdisi eski haline döner. Her sistemde PhoeCord'un küçük yerel proxy'si sistem açılışında başlar.",
         ] },
       ],
     },
@@ -164,6 +164,44 @@ export const PAGE: TPage = {
           "Still crashing? [Discord does not start](/guides/discord-does-not-start).",
           "Всё равно падает? [Discord не запускается](/guides/discord-does-not-start).",
           "Hâlâ çöküyor mu? [Discord açılmıyor](/guides/discord-does-not-start).",
+        ] },
+      ],
+    },
+    {
+      id: "profiles",
+      title: ["Profiles: two accounts at once", "Профили: два аккаунта сразу", "Profiller: aynı anda iki hesap"],
+      blocks: [
+        { p: [
+          "A profile is a second Discord Phoenix with its own account, plugins and data, open at the same time as the first: a main and an alt account side by side. It is the same Discord, started by PhoeCord with folders of its own.",
+          "Профиль это второй Discord Phoenix со своим аккаунтом, плагинами и данными, открытый одновременно с первым: основной и запасной аккаунт рядом. Это тот же Discord, который PhoeCord запускает со своими папками.",
+          "Profil, kendi hesabı, eklentileri ve verisi olan ve ilkiyle aynı anda açık duran ikinci bir Discord Phoenix'tir: ana ve yedek hesap yan yana. Aynı Discord'dur, PhoeCord onu kendi klasörleriyle başlatır.",
+        ] },
+        { ul: [
+          [
+            "**Add one** in the window under **{gui-tab-settings}** > **{gui-profiles}**, or with `phoecord profiles add <name>`. It gets a shortcut **Discord (PhoeCord, <name>)** and a taskbar button of its own; `phoecord launch --profile <name>` starts it too.",
+            "**Добавить** можно в окне: **{gui-tab-settings}** > **{gui-profiles}**, или командой `phoecord profiles add <имя>`. Появится ярлык **Discord (PhoeCord, <имя>)** и своя кнопка на панели задач; запустить можно и командой `phoecord launch --profile <имя>`.",
+            "**Eklemek** için pencerede **{gui-tab-settings}** > **{gui-profiles}**, ya da `phoecord profiles add <ad>`. **Discord (PhoeCord, <ad>)** kısayolu ve görev çubuğunda kendi düğmesi olur; `phoecord launch --profile <ad>` ile de başlar.",
+          ],
+          [
+            "**It starts signed out.** Sign in there yourself. PhoeCord copies no token and no login, only its own settings and themes as they are at that moment. Plugins and their settings are separate from then on; added plugins have to be added again.",
+            "**Запускается без входа.** Войдите там сами. PhoeCord не копирует ни токен, ни вход, только свои настройки и темы на этот момент. Дальше плагины и их настройки у профиля отдельные; добавленные вами плагины нужно добавить заново.",
+            "**Oturum açılmamış olarak başlar.** Orada oturumu kendin aç. PhoeCord token veya giriş kopyalamaz, yalnızca kendi ayarlarını ve temalarını o anki haliyle alır. Sonrasında eklentiler ve ayarları ayrıdır; eklediğin eklentileri yeniden eklemen gerekir.",
+          ],
+          [
+            "**What both share:** the Discord install and its build, so the Phoenix settings of the main one count for profiles too. `discord://` links open in the main one.",
+            "**Что общее:** установка Discord и её сборка, поэтому настройки Phoenix из основного действуют и в профилях. Ссылки `discord://` открываются в основном.",
+            "**İkisinin ortak yanı:** Discord kurulumu ve sürümü; bu yüzden ana olanın Phoenix ayarları profillerde de geçerlidir. `discord://` bağlantıları ana olanda açılır.",
+          ],
+          [
+            "**Removing one** deletes its sign-in data and settings. Quit its Discord first, and log out in it first if you want the session ended.",
+            "**Удаление** стирает данные входа и настройки профиля. Сначала закройте его Discord, а если хотите завершить сеанс, сначала выйдите в нём из аккаунта.",
+            "**Silmek** oturum verisini ve ayarlarını siler. Önce onun Discord'unu kapat; oturumun sonlanmasını istiyorsan önce orada çıkış yap.",
+          ],
+          [
+            "**Limits:** not in PhoeCord Portable. Windows is where it was made; on Linux and macOS it has not been tried.",
+            "**Ограничения:** в PhoeCord Portable профилей нет. Сделано для Windows; на Linux и macOS не проверялось.",
+            "**Sınırlar:** PhoeCord Portable'da yoktur. Windows için yapıldı; Linux ve macOS'ta denenmedi.",
+          ],
         ] },
       ],
     },

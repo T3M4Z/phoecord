@@ -57,9 +57,86 @@ impl ClientLink {
     }
 }
 
+/// What starts a link to a user's profile, before the user's id.
+const PROFILE_STARTS: [&str; 5] = [
+    "https://discord.com/users/",
+    "https://ptb.discord.com/users/",
+    "https://canary.discord.com/users/",
+    "https://discordapp.com/users/",
+    "discord://-/users/",
+];
+
+/// A place the client can be sent to: a channel or a message ([`ClientLink`]), or a user's
+/// profile. What a click on a plugin's notification opens ([`crate::Host::notify_with_link`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientPlace {
+    Chat(ClientLink),
+    /// The profile of the user with this id.
+    Profile(u64),
+}
+
+impl ClientPlace {
+    /// The place `url` names: a channel or message link as [`ClientLink::parse`] reads it, or
+    /// `https://discord.com/users/<id>` (also `ptb.`, `canary.` and `discord://-/users/<id>`).
+    /// `None` for any other link.
+    pub fn parse(url: &str) -> Option<ClientPlace> {
+        if let Some(link) = ClientLink::parse(url) {
+            return Some(ClientPlace::Chat(link));
+        }
+        let rest = PROFILE_STARTS.iter().find_map(|s| url.strip_prefix(s))?;
+        id(rest.strip_suffix('/').unwrap_or(rest)).map(ClientPlace::Profile)
+    }
+
+    /// The place as the client's own link handler takes it.
+    pub fn app_url(&self) -> String {
+        match self {
+            ClientPlace::Chat(link) => link.app_url(),
+            ClientPlace::Profile(user) => format!("discord://-/users/{user}"),
+        }
+    }
+}
+
+impl From<ClientLink> for ClientPlace {
+    fn from(link: ClientLink) -> ClientPlace {
+        ClientPlace::Chat(link)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_place_is_a_chat_or_a_profile_and_nothing_else() {
+        for (url, app) in [
+            ("https://discord.com/users/42", "discord://-/users/42"),
+            (
+                "https://canary.discord.com/users/42/",
+                "discord://-/users/42",
+            ),
+            ("discord://-/users/42", "discord://-/users/42"),
+            (
+                "https://discord.com/channels/@me/2/3",
+                "discord://-/channels/@me/2/3",
+            ),
+        ] {
+            let place = ClientPlace::parse(url).unwrap_or_else(|| panic!("{url}"));
+            assert_eq!(place.app_url(), app);
+            assert_eq!(ClientPlace::parse(app), Some(place));
+        }
+        for url in [
+            "discord://-/users/",
+            "discord://-/users/0",
+            "discord://-/users/@me",
+            "discord://-/users/42/profile",
+            "discord://-/users/42 --multi-instance",
+            "https://discord.com/users/42?x=1",
+            "https://example.com/users/42",
+            "discord://-/quest-home",
+        ] {
+            assert_eq!(ClientPlace::parse(url), None, "{url}");
+        }
+    }
 
     #[test]
     fn channel_and_message_links_are_read_and_written_from_their_ids() {

@@ -21,7 +21,7 @@
 
 use crate::{
     Found,
-    index::{Func, Index, Isa, Op},
+    index::{Func, Index, Op},
     locate::stack_arity,
 };
 
@@ -55,11 +55,9 @@ pub struct MemberHeader {
 
 /// The header builder, with the item builder it is called from.
 ///
-/// x86-64 only: the arguments are counted as the build's own convention passes them.
+/// The arguments are counted as the build's own convention passes them: on macOS arm64 the twelve
+/// are eight in registers and four on the stack (Stable 2.0.102170).
 pub fn member_header(ix: &Index<'_>) -> Found<MemberHeader> {
-    if !matches!(ix.isa, Isa::X86_64 { .. }) {
-        return Err("read on x86-64 only".into());
-    }
     let items = ix
         .literal(GROUP_HOST)
         .one("member list item builder (member-group-host-{}-{})")?;
@@ -128,6 +126,7 @@ mod tests {
 
     use super::*;
     use crate::image::{DataHits, Format, Image, Pdata, Segment};
+    use crate::index::Isa;
 
     const BASE: usize = 0x1_4000_0000;
     const TEXT: usize = BASE + 0x1000;

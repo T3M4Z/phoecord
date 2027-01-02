@@ -24,7 +24,8 @@ const NITRO: u64 = 4000;
 /// Most bytes and first steps of the limit's function.
 const SIZE: usize = 0x40;
 const HEAD: usize = 12;
-/// Where `compose` takes the text, and the most arguments the loader's hook passes on.
+/// Where `compose` takes the text, and the most arguments the loader's hook passes on, the out
+/// pointer included.
 const TEXT: usize = 3;
 pub const ARGS: usize = 12;
 /// Where the check of a sent message takes the text; its length follows, and nothing after it.
@@ -45,9 +46,9 @@ pub struct SendLimit {
 
 /// Locates [`SendLimit`].
 pub fn send_limit(ix: &Index<'_>) -> Found<SendLimit> {
-    if !matches!(ix.isa, Isa::X86_64 { .. }) {
-        return Err("only x86-64 is supported".to_owned());
-    }
+    // arm64 passes the out pointer in `x8`, so every argument after it comes one register sooner.
+    let slot = usize::from(ix.isa == Isa::Aarch64);
+    let (text, sent_text) = (TEXT - slot, SENT_TEXT - slot);
     let limit = ix
         .heads(HEAD, picks_limit)
         .filter(|f| f.end - f.start <= SIZE && picks_limit(&f.flat_steps()))
@@ -55,10 +56,10 @@ pub fn send_limit(ix: &Index<'_>) -> Found<SendLimit> {
     let compose = ix
         .source(SOURCE)
         .and(&limit.callers())
-        .filter(|f| crate::locate::places(ix, f).is_some_and(|n| n > TEXT + 1))
+        .filter(|f| crate::locate::places(ix, f).is_some_and(|n| n > text + 1))
         .one("composed message")?;
     let args = crate::locate::places(ix, &compose).unwrap_or(0);
-    if args > ARGS {
+    if args > ARGS - slot {
         return Err(format!("{compose:?} takes {args} arguments"));
     }
     // It asks for the limit itself, or through the small function that also counts the text.
@@ -74,7 +75,7 @@ pub fn send_limit(ix: &Index<'_>) -> Found<SendLimit> {
         .filter(|f| f.callers().iter().any(|by| by.start != compose.start))
         .one("text written out")?;
     crate::locate::passes_on(ix, &expand)?;
-    if crate::locate::places(ix, &expand).is_some_and(|n| n <= TEXT) {
+    if crate::locate::places(ix, &expand).is_some_and(|n| n <= text) {
         return Err(format!("{expand:?} takes no text"));
     }
     let senders = ix.source(SENDERS);
@@ -84,10 +85,10 @@ pub fn send_limit(ix: &Index<'_>) -> Found<SendLimit> {
         .filter(|f| !f.callers().and(&senders).is_empty())
         .one("check of a sent message")?;
     let takes = |arg| crate::locate::kept(ix, &sent, arg, HEAD);
-    if !takes(SENT_TEXT) || !takes(SENT_TEXT + 1) {
+    if !takes(sent_text) || !takes(sent_text + 1) {
         return Err(format!("{sent:?} takes no text"));
     }
-    if crate::locate::places(ix, &sent).is_some_and(|n| n > SENT_TEXT + 2) {
+    if crate::locate::places(ix, &sent).is_some_and(|n| n > sent_text + 2) {
         return Err(format!("{sent:?} takes more than a text"));
     }
     for at in [limit.start, compose.start, expand.start, sent.start] {

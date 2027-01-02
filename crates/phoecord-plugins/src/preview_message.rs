@@ -9,10 +9,13 @@
 //! Here (task P.41) a click on the chat bar button "Preview Message" shows what is in the message
 //! box, in the channel on screen, as a local message from you (`EPHEMERAL`, only you see it;
 //! nothing is sent to Discord). The loader reads the draft from the client's memory (Windows x64,
-//! `hooks::draft`) and hands it over as a field of the window [`DRAFT`], which is never drawn.
+//! `hooks::draft`; macOS, `hooks::pane_draft`) and hands it over as a field of the window [`DRAFT`], which is never drawn.
 //! With an empty message box, or where the draft is not read, the button opens a window with a
 //! field to paste or type the message in; it shows in the channel the button was pressed in, or,
 //! where that is not known, the one you last typed in or loaded.
+//! With `previewKey` (off by default, Windows, needs a restart) Ctrl+Shift+Enter in the message
+//! box does what the button does with a draft (`phoecord_loader::hooks::ctrl_enter`); Discord
+//! would make it a new line. With an empty box the key stays a new line.
 //! Each signed-in account has its own channel and author. Not ported: the draft's uploads, and
 //! the button hiding while the input is empty.
 
@@ -28,6 +31,9 @@ use std::sync::Mutex;
 pub const PLUGIN_ID: &str = "preview_message";
 /// The chat bar button.
 pub const BUTTON: &str = "preview_message";
+/// The setting: Ctrl+Shift+Enter in the message box shows the preview (Windows, read by the
+/// loader when the client starts).
+pub const SETTING_KEY: &str = "previewKey";
 /// The window, its field and buttons.
 const WINDOW: &str = "preview_message";
 /// The window that is never drawn: the loader's `ModalField` for it carries the message box's

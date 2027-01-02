@@ -1,7 +1,7 @@
 name: Release
 
 # A `v*` tag calls package.yml, which builds everything once for Linux, Windows and macOS and packs
-# the native installers (.exe, .dmg, .deb, .rpm), the Windows zip and the command-line archives; then
+# the native installers (.exe, .dmg, .deb, .rpm, .AppImage, .flatpak), the Windows zip and the command-line archives; then
 # this workflow writes SHA256SUMS over every file and leaves a draft GitHub release. The owner then
 # signs SHA256SUMS with the offline minisign key and publishes it (scripts/sign-release.ps1, audit A1
 # of 2.4.6); installed copies pick up only signed releases as an automatic update (2.4.5). CI never
@@ -189,8 +189,11 @@ jobs:
           - **Mac with Apple Silicon (M1 and newer):** `PhoeCord_<version>_aarch64.dmg`. Intel Macs: build from source, no release build (since 0.10.1).
           - **Debian, Ubuntu, Mint:** `PhoeCord_<version>_amd64.deb` (`sudo apt install ./PhoeCord_<version>_amd64.deb`).
           - **Fedora, openSUSE:** `PhoeCord_<version>_x86_64.rpm` (`sudo rpm --import https://phoecord.dev/phoecord-rpm.asc` once, then `sudo dnf install ./PhoeCord_<version>_x86_64.rpm`). Without the key: `sudo rpm -U --nosignature ./PhoeCord_<version>_x86_64.rpm`.
-          - `phoecord-*` archives: the command-line tool, for advanced users and other Linux distributions. Most people want the installer above.
+          - **Any Linux, one file:** `PhoeCord_<version>_x86_64.AppImage` (`chmod +x` it and run it), or `PhoeCord_<version>_x86_64.flatpak` (`flatpak install --user ./PhoeCord_<version>_x86_64.flatpak`). PhoeCord runs outside the Flatpak's sandbox. An AppImage updates itself; a Flatpak you update by installing the new file.
+          - **Linux on ARM64 (Raspberry Pi 4 and 5, ARM laptops):** `PhoeCord_<version>_arm64.deb` or `PhoeCord_<version>_aarch64.rpm`, installed the same way (`PhoeCord_<version>_aarch64.AppImage` and `.flatpak` too). Discord does not ship Phoenix for Linux on ARM64 yet: until it does, PhoeCord has no client there to start.
+          - `phoecord-*` archives: the command-line tool, for advanced users and other Linux distributions. Most people want one of the files above.
           - `phoecord-<version>-windows-x86_64.zip`: for PhoeCord Portable's launcher, not for people.
+          - `phoecord-zygisk-<version>.zip` and `phoecord-lsposed-<version>.apk`: PhoeCord for rooted Android phones ([how](https://phoecord.dev/wiki/android/)). Take one of the two.
           - `phoecord-flow-<version>.zip`: fetched by PhoeCord itself when the experimental Flow is switched on, not for people.
 
           ## Updating

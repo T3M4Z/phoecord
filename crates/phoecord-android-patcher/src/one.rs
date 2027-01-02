@@ -18,6 +18,7 @@ use object::read::ReadCache;
 use zip::{CompressionMethod, ZipArchive};
 
 use crate::edit::{self, Rename};
+use crate::font::{self, Font};
 use crate::key::Pair;
 use crate::original::{self, Original, Unfit};
 use crate::zip_out::{About, Writer, each_piece};
@@ -265,8 +266,10 @@ pub fn merge<R: Read + Seek>(
     loader: &[u8],
     way: Way,
     pair: &Pair,
+    font: Option<&Font>,
     emit: impl FnMut(Part) -> anyhow::Result<()>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<usize> {
+    let mut replaced_fonts = 0;
     apk::check_loader(loader)?;
     let sorted = sort(apks.iter().map(Checked::about))?;
     let rename = match way {
@@ -317,6 +320,17 @@ pub fn merge<R: Read + Seek>(
                     continue;
                 }
             }
+            if let Some(font) = font
+                && font::is_font_name(&entry.name)
+                && entry.size <= font::MAX_FONT
+            {
+                let bytes = read(file, &entry.name, font::MAX_FONT)?.context("just listed")?;
+                if let Some(instead) = font.instead_of(&entry.name, &bytes) {
+                    writer.stored(&entry.name, instead.to_vec())?;
+                    replaced_fonts += 1;
+                    continue;
+                }
+            }
             let deflated = match entry.method {
                 CompressionMethod::Stored => false,
                 CompressionMethod::Deflated => true,
@@ -336,7 +350,8 @@ pub fn merge<R: Read + Seek>(
         names.contains_key(TARGET_ENTRY),
         "{TARGET_ENTRY} is missing"
     );
-    writer.finish()
+    writer.finish()?;
+    Ok(replaced_fonts)
 }
 
 /// `libapp.so` with our loader's name in place of `liblog.so`: 9 bytes among 100 MB, which stay

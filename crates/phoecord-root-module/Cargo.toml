@@ -1,0 +1,22 @@
+[package]
+name = "phoecord-root-module"
+description = "PhoeCord for rooted Android phones: the Zygisk module that loads libpcl.so into Discord without changing its APK"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+# The module's zip holds it as zygisk/arm64-v8a.so.
+name = "phoecord_zygisk"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni-sys = "0.4"
+libc = "0.2"
+
+[lints]
+workspace = true

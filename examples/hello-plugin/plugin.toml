@@ -1,13 +1,30 @@
 id = "hello_plugin"
 name = "Hello (SDK example)"
 version = "0.1.0"
-description = "Logs the ids of every new message"
+description = "Logs the ids of every new message and shows a page, a window and a command"
 authors = ["buslan07"]
 layers = ["network"]
 api = 1
 
-events = ["dispatch:MESSAGE_CREATE"]
-# `log` needs no right, and the plugin calls nothing else.
-rights = []
+events = ["dispatch:MESSAGE_CREATE", "ui:*"]
+# `ui`: windows, cards and a settings page. `log` and `command_reply` need no right.
+rights = ["ui"]
 # Parts of Discord to hide while the plugin is on: gift, gif, stickers, emoji, apps.
 # hide = ["gift"]
+
+# The page in PhoeCord's settings section; its content is the window of the same id.
+[[menu]]
+id = "page"
+label = "Hello"
+kind = "settings_page"
+
+# An entry in a message's menu.
+[[menu]]
+id = "greet"
+label = "Say hello"
+
+# `/phoecord hello`, heard as the UI event `slash_command`.
+[[command]]
+name = "hello"
+description = "Say hello"
+options = [{ name = "who", description = "Who to greet" }]

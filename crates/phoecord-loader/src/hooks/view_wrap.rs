@@ -56,6 +56,42 @@ pub struct RenderCall {
     pub cx: usize,
 }
 
+/// Which views' renders were found as traced renders (Canary 2.0.102293 on,
+/// `phoecord_sigs::locate::views::view_traced_render`): a short function that runs the view's
+/// body inside a tracing span and returns the finished `AnyElement` through `out`. There
+/// [`RenderCall::out`] holds that element itself, where other builds put the view's own element,
+/// in which a surface finds the element at an offset of its own.
+static TRACED: [std::sync::atomic::AtomicBool; View::ALL.len()] =
+    [const { std::sync::atomic::AtomicBool::new(false) }; View::ALL.len()];
+
+/// Says that `view`'s render was found as a traced render ([`traced`]). Call before the view's
+/// detour is installed.
+pub fn set_traced(view: View) {
+    if let Some(index) = View::ALL.iter().position(|v| *v == view) {
+        TRACED[index].store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Whether `view`'s render gives the `AnyElement` itself ([`set_traced`]).
+pub fn traced(view: View) -> bool {
+    View::ALL
+        .iter()
+        .position(|v| *v == view)
+        .is_some_and(|index| TRACED[index].load(std::sync::atomic::Ordering::Acquire))
+}
+
+impl RenderCall {
+    /// Where the view's element is: `out` itself where the render is traced ([`traced`]), else
+    /// `at` bytes into it, where the surface knows the view keeps it.
+    pub fn element(&self, at: usize) -> Option<usize> {
+        if traced(self.view) {
+            Some(self.out)
+        } else {
+            self.out.checked_add(at)
+        }
+    }
+}
+
 /// Code a surface runs around one view's render. Both run on the client's UI thread on every
 /// redraw: be quick, and never block.
 ///
@@ -202,7 +238,7 @@ mod install {
     }
 
     /// Room for every [`View`]; a view's slot is its place in [`View::ALL`].
-    const SLOTS_LEN: usize = 42;
+    const SLOTS_LEN: usize = 45;
     const _: () = assert!(View::ALL.len() <= SLOTS_LEN);
 
     static SLOTS: [Slot; SLOTS_LEN] = [const {
@@ -219,7 +255,7 @@ mod install {
     /// One detour per slot: a render's arguments do not say which view it is.
     static ENTRIES: [Render; SLOTS_LEN] = entries!(
         0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
-        32 33 34 35 36 37 38 39 40 41
+        32 33 34 35 36 37 38 39 40 41 42 43 44
     );
 
     /// The detour of the view in slot `SLOT`: the callbacks around the original render. The

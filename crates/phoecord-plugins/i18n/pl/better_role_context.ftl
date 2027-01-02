@@ -8,6 +8,9 @@ setting-role-icon-file-format-option-jpg = JPG
 menu-edit-role = Edytuj rolę
 menu-copy-role-color = Kopiuj kolor roli
 menu-view-role-icon = Pokaż ikonę roli
+menu-view-role-members = Członkowie roli
+window-members-seen = Członków znanych temu klientowi: { $count }
+window-members-more = i jeszcze { $count }
 
 # The window with a role's icon
 window-open = Otwórz w przeglądarce

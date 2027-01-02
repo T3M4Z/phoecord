@@ -39,27 +39,11 @@ pub fn start() {
 #[cfg(all(windows, feature = "dll"))]
 mod win {
     use crate::log::Logger;
+    use crate::overlay_window::{Layered, area, cursor_in, main_window, pump};
     use crate::ui::oneko::{Neko, SIZE, frame_bgra};
     use std::time::{Duration, Instant};
-    use windows_sys::Win32::Foundation::{
-        HWND, LPARAM, LRESULT, POINT, RECT, SIZE as WSIZE, WPARAM,
-    };
-    use windows_sys::Win32::Graphics::Gdi::{
-        AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-        ClientToScreen, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
-        DeleteObject, GetDC, HDC, HGDIOBJ, ReleaseDC, SelectObject,
-    };
-    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
-    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GW_OWNER,
-        GetClientRect, GetCursorPos, GetWindow, GetWindowThreadProcessId, IsIconic, IsWindow,
-        IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, RegisterClassExW, SW_HIDE,
-        SW_SHOWNOACTIVATE, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
-        WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
-        WS_POPUP,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindow;
 
     /// One step of the cat, as oneko.js' animation throttle.
     const TICK: Duration = Duration::from_millis(100);
@@ -67,10 +51,6 @@ mod win {
     const WINDOW_WAIT: Duration = Duration::from_secs(120);
     /// The sheet's largest size taken.
     const MAX_SHEET: u64 = 1 << 20;
-
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
 
     /// The sheet as RGBA pixels and its width.
     fn sheet() -> Result<(Vec<u8>, u32), String> {
@@ -95,139 +75,6 @@ mod win {
         Ok((img.into_raw(), width))
     }
 
-    struct Search {
-        pid: u32,
-        found: HWND,
-    }
-
-    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> i32 {
-        // SAFETY: `lparam` is the `&mut Search` `main_window` passed to `EnumWindows`.
-        let search = unsafe { &mut *(lparam as *mut Search) };
-        let mut pid = 0u32;
-        // SAFETY: plain Win32 calls on a handle `EnumWindows` gave.
-        unsafe {
-            GetWindowThreadProcessId(hwnd, &mut pid);
-            if pid == search.pid
-                && IsWindowVisible(hwnd) != 0
-                && GetWindow(hwnd, GW_OWNER).is_null()
-            {
-                search.found = hwnd;
-                return 0;
-            }
-        }
-        1
-    }
-
-    /// This process's visible top-level window without an owner: the client's main window.
-    fn main_window() -> Option<HWND> {
-        let mut search = Search {
-            // SAFETY: no arguments.
-            pid: unsafe { GetCurrentProcessId() },
-            found: std::ptr::null_mut(),
-        };
-        // SAFETY: `visit` only uses `lparam` as the `Search` that outlives this call.
-        unsafe { EnumWindows(Some(visit), &mut search as *mut Search as LPARAM) };
-        (!search.found.is_null()).then_some(search.found)
-    }
-
-    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-        // SAFETY: the default handling of a message the system sent this window.
-        unsafe { DefWindowProcW(hwnd, msg, w, l) }
-    }
-
-    /// The main window's client area on screen (physical pixels) and its scale.
-    fn client(main: HWND) -> Option<(POINT, i32, i32, f64)> {
-        let mut rect = RECT::default();
-        let mut origin = POINT { x: 0, y: 0 };
-        // SAFETY: plain Win32 calls on a live window handle.
-        unsafe {
-            if GetClientRect(main, &mut rect) == 0 || ClientToScreen(main, &mut origin) == 0 {
-                return None;
-            }
-            let dpi = GetDpiForWindow(main);
-            let scale = if dpi == 0 { 1.0 } else { f64::from(dpi) / 96.0 };
-            Some((
-                origin,
-                rect.right - rect.left,
-                rect.bottom - rect.top,
-                scale,
-            ))
-        }
-    }
-
-    /// A 32-bit top-down DIB of `side` pixels in a memory DC, for `UpdateLayeredWindow`.
-    struct Canvas {
-        dc: HDC,
-        bitmap: HGDIOBJ,
-        old: HGDIOBJ,
-        bits: *mut u8,
-        side: i32,
-    }
-
-    impl Canvas {
-        fn new(side: i32) -> Option<Canvas> {
-            let info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: side,
-                    biHeight: -side,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let mut bits = std::ptr::null_mut();
-            // SAFETY: a screen-compatible memory DC and a DIB section selected into it; both are
-            // released in `drop`.
-            unsafe {
-                let dc = CreateCompatibleDC(std::ptr::null_mut());
-                if dc.is_null() {
-                    return None;
-                }
-                let bitmap = CreateDIBSection(
-                    dc,
-                    &info,
-                    DIB_RGB_COLORS,
-                    &mut bits,
-                    std::ptr::null_mut(),
-                    0,
-                );
-                if bitmap.is_null() || bits.is_null() {
-                    DeleteDC(dc);
-                    return None;
-                }
-                let old = SelectObject(dc, bitmap);
-                Some(Canvas {
-                    dc,
-                    bitmap,
-                    old,
-                    bits: bits.cast(),
-                    side,
-                })
-            }
-        }
-
-        fn paint(&mut self, pixels: &[u8]) {
-            let len = (self.side * self.side * 4) as usize;
-            // SAFETY: the DIB section holds `side * side` 32-bit pixels.
-            let dst = unsafe { std::slice::from_raw_parts_mut(self.bits, len) };
-            dst.copy_from_slice(&pixels[..len.min(pixels.len())]);
-        }
-    }
-
-    impl Drop for Canvas {
-        fn drop(&mut self) {
-            // SAFETY: the objects `new` made, put back and deleted once.
-            unsafe {
-                SelectObject(self.dc, self.old);
-                DeleteObject(self.bitmap);
-                DeleteDC(self.dc);
-            }
-        }
-    }
-
     /// A tiny xorshift for the idle animations' rolls (`Math.random` in oneko.js).
     struct Rng(u64);
 
@@ -243,8 +90,10 @@ mod win {
     pub fn run(log: &Logger) -> Result<(), String> {
         let (sheet, width) = sheet()?;
         let started = Instant::now();
+        // SAFETY: no arguments.
+        let pid = unsafe { GetCurrentProcessId() };
         let main = loop {
-            if let Some(main) = main_window() {
+            if let Some(main) = main_window(pid) {
                 break main;
             }
             if started.elapsed() > WINDOW_WAIT {
@@ -252,110 +101,41 @@ mod win {
             }
             std::thread::sleep(Duration::from_millis(500));
         };
-        let class = wide("PhoeCordOneko");
-        // SAFETY: a window class of this module, registered once per process run.
-        let window = unsafe {
-            let instance = GetModuleHandleW(std::ptr::null());
-            let wc = WNDCLASSEXW {
-                cbSize: size_of::<WNDCLASSEXW>() as u32,
-                lpfnWndProc: Some(proc),
-                hInstance: instance,
-                lpszClassName: class.as_ptr(),
-                ..Default::default()
-            };
-            RegisterClassExW(&wc);
-            CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                class.as_ptr(),
-                class.as_ptr(),
-                WS_POPUP,
-                0,
-                0,
-                32,
-                32,
-                main,
-                std::ptr::null_mut(),
-                instance,
-                std::ptr::null(),
-            )
-        };
-        if window.is_null() {
+        let Some(mut window) = Layered::new(main) else {
             return Err("its window was not made".into());
-        }
+        };
         log.log("oneko: the cat is on");
         let mut neko = Neko::default();
         let mut mouse = (0.0, 0.0);
-        let mut canvas: Option<Canvas> = None;
-        let mut shown = false;
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ started.elapsed().as_nanos() as u64 | 1);
-        let mut msg = MSG::default();
         loop {
-            // SAFETY: the message pump of this thread's own window.
-            unsafe {
-                while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
-                    TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-                if IsWindow(main) == 0 {
-                    DestroyWindow(window);
-                    return Ok(());
-                }
+            pump();
+            // SAFETY: a plain check of a window handle.
+            if unsafe { IsWindow(main) } == 0 {
+                return Ok(());
             }
-            // SAFETY: plain Win32 calls on live handles.
-            let hidden = unsafe { IsIconic(main) != 0 || IsWindowVisible(main) == 0 };
-            match (hidden, client(main)) {
-                (false, Some((origin, w, h, scale))) => {
-                    let mut cursor = POINT { x: 0, y: 0 };
-                    // SAFETY: an out pointer to a local.
-                    if unsafe { GetCursorPos(&mut cursor) } != 0 {
-                        let (cx, cy) = (cursor.x - origin.x, cursor.y - origin.y);
-                        // As `mousemove`, only while the cursor is over the page.
-                        if (0..w).contains(&cx) && (0..h).contains(&cy) {
-                            mouse = (f64::from(cx) / scale, f64::from(cy) / scale);
-                        }
+            match area(main) {
+                Some(at) => {
+                    // As `mousemove`, only while the cursor is over the page.
+                    if let Some((x, y)) = cursor_in(at) {
+                        mouse = (f64::from(x) / at.scale, f64::from(y) / at.scale);
                     }
-                    let (lw, lh) = (f64::from(w) / scale, f64::from(h) / scale);
+                    let (lw, lh) = (
+                        f64::from(at.width) / at.scale,
+                        f64::from(at.height) / at.scale,
+                    );
                     neko.step(mouse, lw, lh, &mut || rng.next());
-                    let side = (SIZE * scale).round().max(1.0) as i32;
-                    if canvas.as_ref().is_none_or(|c| c.side != side) {
-                        canvas = Canvas::new(side);
-                    }
-                    if let Some(canvas) = canvas.as_mut() {
-                        canvas.paint(&frame_bgra(&sheet, width, neko.cell, side as u32));
-                        let (lx, ly) = neko.corner();
-                        let at = POINT {
-                            x: origin.x + (lx * scale).round() as i32,
-                            y: origin.y + (ly * scale).round() as i32,
-                        };
-                        let size = WSIZE { cx: side, cy: side };
-                        let from = POINT { x: 0, y: 0 };
-                        let blend = BLENDFUNCTION {
-                            BlendOp: AC_SRC_OVER as u8,
-                            BlendFlags: 0,
-                            SourceConstantAlpha: 255,
-                            AlphaFormat: AC_SRC_ALPHA as u8,
-                        };
-                        // SAFETY: the layered window, the screen DC and the canvas's DC.
-                        unsafe {
-                            let screen = GetDC(std::ptr::null_mut());
-                            UpdateLayeredWindow(
-                                window, screen, &at, &size, canvas.dc, &from, 0, &blend, ULW_ALPHA,
-                            );
-                            ReleaseDC(std::ptr::null_mut(), screen);
-                            if !shown {
-                                ShowWindow(window, SW_SHOWNOACTIVATE);
-                                shown = true;
-                            }
-                        }
-                    }
+                    let side = (SIZE * at.scale).round().max(1.0) as i32;
+                    let (lx, ly) = neko.corner();
+                    window.draw(
+                        at.left + (lx * at.scale).round() as i32,
+                        at.top + (ly * at.scale).round() as i32,
+                        side,
+                        side,
+                        &frame_bgra(&sheet, width, neko.cell, side as u32),
+                    );
                 }
-                _ => {
-                    if shown {
-                        // SAFETY: our own window.
-                        unsafe { ShowWindow(window, SW_HIDE) };
-                        shown = false;
-                    }
-                }
+                None => window.hide(),
             }
             std::thread::sleep(TICK);
         }

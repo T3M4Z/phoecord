@@ -242,6 +242,9 @@ impl Logger {
     }
 
     pub fn log(&self, msg: &str) {
+        // A line that says a hook stayed out may mean a card for the user.
+        #[cfg(feature = "dll")]
+        crate::lost_hooks::heard(msg);
         if let Some(p) = &self.0 {
             let _ = append(p, msg);
         }

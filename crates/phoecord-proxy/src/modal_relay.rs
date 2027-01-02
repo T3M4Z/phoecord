@@ -6,10 +6,12 @@
 //! (`Host::open_link_in_client`) takes the same way, and so does a toast ([`toast`]).
 
 use phoecord_core::Modal;
+use phoecord_core::overlay::{Pointer, Sprite};
 use phoecord_loader::ipc::{self, ModalOp, Msg, WireToast};
 use phoecord_plugins::outside::{Toast, ToastKind};
 use phoecord_transport::client_link::{Asked, ClientLinkSink, on_screen};
 use phoecord_transport::modal::ModalSink;
+use phoecord_transport::sprites::OverlaySink;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -87,6 +89,24 @@ impl State {
             (Some(one), None, _) | (None, None, [one]) => Ok(one.pid),
             (_, _, []) => Err("no client to open it in (PhoeCord's loader is not there)".into()),
             _ => Err("several clients are open and it is not known which one asked".into()),
+        }
+    }
+
+    /// A sprite's newest place replaces the one still waiting, so a client between two polls
+    /// draws where it is now and the queue stays for the windows.
+    fn push_sprite(&mut self, pid: Option<u32>, op: ModalOp) {
+        let ModalOp::Sprite { plugin, id, .. } = &op else {
+            return self.push(pid, op);
+        };
+        let Some(client) = self.client(pid) else {
+            return;
+        };
+        let waiting = client.queue.iter_mut().find(|queued| {
+            matches!(queued, ModalOp::Sprite { plugin: p, id: i, .. } if p == plugin && i == id)
+        });
+        match waiting {
+            Some(waiting) => *waiting = op,
+            None => self.push(pid, op),
         }
     }
 
@@ -235,6 +255,61 @@ impl ModalSink for ModalRelay {
     }
 }
 
+impl OverlaySink for ModalRelay {
+    fn pointer(&self) -> Option<Pointer> {
+        let pid = {
+            let mut state = self.state();
+            state.drop_gone();
+            state.place(None, &Default::default())?
+        };
+        pointer_of(pid?)
+    }
+
+    fn show(&self, plugin: &str, id: &str, sprite: Sprite) -> Result<(), String> {
+        let mut state = self.state();
+        state.drop_gone();
+        let Some(pid) = state.place(None, &Default::default()) else {
+            return Err("no client window to show it in (PhoeCord's loader is not there)".into());
+        };
+        let op = ModalOp::Sprite {
+            plugin: plugin.to_string(),
+            id: id.to_string(),
+            sprite: Some(sprite.into()),
+        };
+        state.push_sprite(pid, op);
+        drop(state);
+        self.added.notify_all();
+        Ok(())
+    }
+
+    fn hide(&self, plugin: &str, id: &str) {
+        let mut state = self.state();
+        state.drop_gone();
+        let Some(pid) = state.place(None, &Default::default()) else {
+            return;
+        };
+        let op = ModalOp::Sprite {
+            plugin: plugin.to_string(),
+            id: id.to_string(),
+            sprite: None,
+        };
+        state.push_sprite(pid, op);
+        drop(state);
+        self.added.notify_all();
+    }
+}
+
+/// The mouse over the window of the client `pid`.
+#[cfg(windows)]
+fn pointer_of(pid: u32) -> Option<Pointer> {
+    phoecord_loader::overlay_window::pointer_of(pid)
+}
+
+#[cfg(not(windows))]
+fn pointer_of(_: u32) -> Option<Pointer> {
+    None
+}
+
 impl ClientLinkSink for ModalRelay {
     fn go(&self, plugin: &str, asked: Asked) -> Result<(), String> {
         let mut state = self.state();
@@ -290,6 +365,7 @@ mod tests {
             ModalOp::Close { .. } => "close",
             ModalOp::Link { .. } => "link",
             ModalOp::Toast { .. } => "toast",
+            ModalOp::Sprite { .. } => "sprite",
         })
     }
 
@@ -298,6 +374,29 @@ mod tests {
         let relay = ModalRelay::default();
         assert_eq!((told(&relay, STABLE), told(&relay, CANARY)), (None, None));
         relay
+    }
+
+    #[test]
+    fn only_a_sprites_newest_place_waits_for_the_client() {
+        let relay = ModalRelay::default();
+        let at = |x| Sprite {
+            image: "cat".into(),
+            x,
+            y: 0.0,
+            cut: [0; 4],
+            scale: 1.0,
+        };
+        assert!(relay.show("pet", "cat", at(1.0)).is_err());
+        assert_eq!(told(&relay, STABLE), None);
+        relay.show("pet", "cat", at(1.0)).unwrap();
+        relay.show("pet", "cat", at(2.0)).unwrap();
+        let Some(ModalOp::Sprite { sprite, .. }) = relay.next(STABLE, Duration::ZERO) else {
+            panic!("no sprite");
+        };
+        assert_eq!(sprite.unwrap().x, 2.0);
+        assert_eq!(told(&relay, STABLE), None);
+        relay.hide("pet", "cat");
+        assert_eq!(told(&relay, STABLE), Some("sprite"));
     }
 
     #[test]
@@ -388,7 +487,7 @@ mod tests {
         let url = "https://discord.com/channels/1/2/3";
         let link = phoecord_core::client_link::ClientLink::parse(url).unwrap();
         let asked = Asked {
-            link,
+            link: link.into(),
             account,
             several: true,
         };

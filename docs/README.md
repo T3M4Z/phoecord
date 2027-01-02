@@ -14,6 +14,7 @@ One index page for `docs/`. The working rules are in [`AGENTS.md`](AGENTS.md) (t
 | Phase 1 (closed 26.11.2026, history) | [`phase-1/README.md`](phase-1/README.md) (tasks and where the open ones went), [`phase-1/ai/`](phase-1/ai/) (spec, plan, ledger) |
 | What is planned overall, and where each plan stands | [`ROADMAP.md`](ROADMAP.md) (stages and open counts; task status lives in the plan's README) |
 | Something broke | [`RUNBOOK.md`](RUNBOOK.md) |
+| Installing on NixOS (the flake) | [`NIXOS.md`](NIXOS.md) |
 | Writing a theme that styles Discord's own panels (`[elements]` in `theme.toml`) | [`element-rules.md`](element-rules.md) (the language, the element IDs, `phoecord theme elements`), [`plugins/themes.md`](plugins/themes.md) |
 | How the client is built (notes for plugin and theme authors) | [`re/notes/README.md`](re/notes/README.md) |
 | What a release says to users | [`releases/`](releases/) (`<version>.md`: the short release notes, one file per release since 0.10.2; the long history is in [`CHANGELOG.md`](CHANGELOG.md)) |

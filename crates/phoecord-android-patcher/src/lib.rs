@@ -18,6 +18,8 @@
 //! [`one`] makes one APK of them all instead, for the page on our site: it works in a browser,
 //! without files.
 //!
+//! On the user's wish Discord's text font is replaced by one of theirs ([`Font`]).
+//!
 //! What this does **not** do: touch the access gate, or install anything.
 
 mod apk;
@@ -35,6 +37,7 @@ mod edit;
 mod files;
 #[cfg(all(any(test, feature = "fixtures"), not(target_family = "wasm")))]
 pub mod fixtures;
+mod font;
 #[cfg(not(target_family = "wasm"))]
 mod inputs;
 mod key;
@@ -57,6 +60,7 @@ mod zip_out;
 
 #[cfg(not(target_family = "wasm"))]
 pub use files::{Job, Patched, Progress, check, patch, patch_one};
+pub use font::{Font, MAX_FONT, NotAFont};
 pub use key::{Pair, new_keystore};
 #[cfg(not(target_family = "wasm"))]
 pub use keyfile::default_path as default_keystore;

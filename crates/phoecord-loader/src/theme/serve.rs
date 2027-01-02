@@ -21,6 +21,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The largest picture served.
 pub const MAX_PICTURE: u64 = 32 * 1024 * 1024;
+/// The largest frame of an animated picture that is played, in pixels: 4K. A frame of it is 32 MB.
+pub const MAX_ANIMATION_PIXELS: u64 = 3840 * 2160;
 /// The longest request head read.
 pub const MAX_REQUEST: usize = 8 * 1024;
 const PREFIX: &str = "/phoecord/background/";

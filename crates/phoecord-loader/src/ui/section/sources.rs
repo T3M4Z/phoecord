@@ -59,6 +59,22 @@ pub const KEYS: &[&str] = &[
 
 /// The most characters of a source's name or link on a card.
 const LABEL: usize = 48;
+/// The same beside "Delete source" and "Cancel", which leave a row less room (#1557).
+const LABEL_ASKING: usize = 32;
+
+/// A source's row as it is shown: while it asks about deleting, the two buttons take the place of
+/// the count, and the name and the link are cut short.
+fn asking(row: ListRow) -> ListRow {
+    if row.buttons.is_empty() {
+        return row;
+    }
+    ListRow {
+        title: clamp(&row.title, LABEL_ASKING),
+        subtitle: clamp(&row.subtitle, LABEL_ASKING),
+        note: String::new(),
+        ..row
+    }
+}
 
 /// What the sources window remembers.
 #[derive(Default)]
@@ -403,6 +419,7 @@ impl<'a> Seen<'a> {
                     .iter()
                     .any(|s| phoecord_i18n::fold(s).contains(&query))
             })
+            .map(asking)
             .collect();
         out.push(if rows.is_empty() {
             Node::Muted(words("phoenix-sources-no-match"))

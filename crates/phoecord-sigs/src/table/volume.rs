@@ -9,13 +9,16 @@
 //! still matches. On 0.1.0.2498 each value is the instruction the AOB table's match plus the
 //! loader's offset gives.
 //!
+//! arm64 makes the ceiling in a register instead of loading it: [`super::volume_arm64`] finds the
+//! same seven volume names there, and three of a slider the menu makes again.
+//!
 //! One exception: since Canary 2.0.101584 the avatar crop slider's range is one 64-bit
 //! immediate, `mov r64, 0x40000000_3F800000` (the minimum `1.0` and the maximum `2.0`), and
 //! that instruction is the value ([`packed_avatar_zoom`]).
 
 use crate::{
     Found,
-    index::{Func, Index},
+    index::{Func, Index, Isa, Op},
 };
 use iced_x86::{Code, Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
 use std::collections::HashMap;
@@ -23,6 +26,33 @@ use std::collections::HashMap;
 /// Every name of this area with the RVA of its instruction (`rva` turns an address into one), or
 /// why it missed.
 pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found<usize>)> {
+    let volume = if ix.isa == Isa::Aarch64 {
+        super::volume_arm64::names(ix).to_vec()
+    } else {
+        let renewal = super::volume_arm64::RENEWAL.map(|name| {
+            let why = "the menu's renewed slider is looked for on arm64 only";
+            (name, Err(why.to_owned()))
+        });
+        volume_names(ix).into_iter().chain(renewal).collect()
+    };
+    let zoom = one(
+        Loads::of(ix, 2.0).matching(avatar_zoom),
+        "avatar crop slider",
+    )
+    .or_else(|loaded| packed_avatar_zoom(ix).map_err(|packed| format!("{loaded}; {packed}")));
+    volume
+        .into_iter()
+        .chain([("avatar_crop_zoom_slider_call", zoom)])
+        .map(|(name, value)| (name.to_owned(), value.map(rva)))
+        .collect()
+}
+
+fn one(sites: Vec<usize>, what: &str) -> Found<usize> {
+    crate::one(what, &sites)
+}
+
+/// The seven names of the volume ceiling on x86-64.
+fn volume_names(ix: &Index<'_>) -> [(&'static str, Found<usize>); 7] {
     let ceiling = Loads::of(ix, 200.0);
     let clamps = ceiling.matching(clamp);
     let pick = |found: &Found<Vec<usize>>, at: usize, what: &str| -> Found<usize> {
@@ -32,12 +62,11 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
             Err(e) => Err(e.clone()),
         }
     };
-    let one = |sites: Vec<usize>, what: &str| crate::one(what, &sites);
     let keys = one(ceiling.matching(stream_keys), "stream slider keys");
     let drag = one(ceiling.matching(stream_drag), "stream slider drag").or_else(|shape| {
         drag_beside_keys(ix, &ceiling, &keys).map_err(|calls| format!("{shape}; {calls}"))
     });
-    let found = [
+    [
         // The user's clamp comes before the stream's in the voice store's code.
         (
             "volume_user_ceiling",
@@ -61,21 +90,7 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
             one(ceiling.matching(stream_fill), "stream slider fill"),
         ),
         ("volume_stream_slider_keys", keys),
-        (
-            "avatar_crop_zoom_slider_call",
-            one(
-                Loads::of(ix, 2.0).matching(avatar_zoom),
-                "avatar crop slider",
-            )
-            .or_else(|loaded| {
-                packed_avatar_zoom(ix).map_err(|packed| format!("{loaded}; {packed}"))
-            }),
-        ),
-    ];
-    found
-        .into_iter()
-        .map(|(name, value)| (name.to_owned(), value.map(rva)))
-        .collect()
+    ]
 }
 
 /// The decoded instructions of the functions that load one `f32` constant, and where in them.
@@ -291,7 +306,7 @@ fn drag_beside_keys(ix: &Index<'_>, ceiling: &Loads, keys: &Found<usize>) -> Fou
 }
 
 /// The functions the two calls after `site` in `func` go to.
-fn calls_after(func: &Func<'_>, site: usize) -> Vec<usize> {
+pub(super) fn calls_after(func: &Func<'_>, site: usize) -> Vec<usize> {
     func.calls_at()
         .into_iter()
         .filter(|&(at, _)| at > site)
@@ -370,6 +385,9 @@ const AVATAR_ZOOM_STEP: u64 = 0x3CCC_CCCD;
 /// step `0.05`, and loads [`AVATAR_ZOOM_LABEL`]. The `mov` is the one instruction of that
 /// function with that immediate.
 fn packed_avatar_zoom(ix: &Index<'_>) -> Found<usize> {
+    if ix.isa == Isa::Aarch64 {
+        return packed_avatar_zoom_arm64(ix);
+    }
     let mut found = Vec::new();
     for func in ix.literal(AVATAR_ZOOM_LABEL).iter() {
         let code = decode(ix, func.start, func.end);
@@ -387,6 +405,43 @@ fn packed_avatar_zoom(ix: &Index<'_>) -> Found<usize> {
                     .filter(|insn| packs_zoom(insn))
                     .map(|insn| insn.ip() as usize),
             );
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    crate::one("packed avatar crop range", &found)
+}
+
+/// [`packed_avatar_zoom`] on arm64, which builds the range in a register with `mov` and `movk`
+/// (Stable 2.0.102170): the first instruction of the ones making [`PACKED_AVATAR_ZOOM`], in the
+/// function that loads the label and also makes the step.
+fn packed_avatar_zoom_arm64(ix: &Index<'_>) -> Found<usize> {
+    let mut found = Vec::new();
+    for func in ix.literal(AVATAR_ZOOM_LABEL).iter() {
+        let steps = func.steps();
+        let makes = |value: u64| {
+            steps
+                .iter()
+                .any(|step| matches!(step.op, Op::Imm { value: v, .. } if v == value))
+        };
+        if !makes(AVATAR_ZOOM_STEP) {
+            continue;
+        }
+        for (at, step) in steps.iter().enumerate() {
+            let Op::Imm {
+                reg,
+                value: PACKED_AVATAR_ZOOM,
+            } = step.op
+            else {
+                continue;
+            };
+            let first = steps[..at]
+                .iter()
+                .rev()
+                .take_while(|before| matches!(before.op, Op::Imm { reg: r, .. } if r == reg))
+                .last()
+                .unwrap_or(step);
+            found.push(first.at);
         }
     }
     found.sort_unstable();

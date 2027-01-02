@@ -36,14 +36,68 @@ export const PAGE: TPage = {
           "Önce PhoeCord'u telefonun kendisinde ya da bilgisayardan kur: [rehber](/guides/phoecord-android). Sonra telefonda Discord'un ayarlarını aç. **PhoeCord** satırı üstte, arama kutusunun altındadır.",
         ] },
         { p: [
-          "Its page lists the plugins with a switch for each. A switch takes effect at once and is kept after a restart. NoTrack, MessageLogger, PhoeCord's badges (GlobalBadges) and, since 1.6.13, FixCodeblockGap and ValidReply are on from the start. The page is in English.",
-          "На её странице список плагинов, у каждого свой переключатель. Переключатель действует сразу и запоминается после перезапуска. NoTrack, MessageLogger, значки PhoeCord (GlobalBadges) и, с 1.6.13, FixCodeblockGap и ValidReply включены с самого начала. Страница на английском.",
-          "Sayfasında eklentiler listelenir, her birinin bir anahtarı vardır. Anahtar hemen etki eder ve yeniden başlatmadan sonra da öyle kalır. NoTrack, MessageLogger, PhoeCord rozetleri (GlobalBadges) ve 1.6.13'ten beri FixCodeblockGap ile ValidReply baştan açıktır. Sayfa İngilizcedir.",
+          "Its page lists the plugins with a switch for each. A switch takes effect at once and is kept after a restart. NoTrack, MessageLogger, PhoeCord's badges (GlobalBadges) and, since 1.6.13, FixCodeblockGap and ValidReply are on from the start. The page, the plugins' message menu entries and notifications and the `/phoecord` answers follow the phone's language: English, Russian, Polish, Spanish, Turkish or Indonesian, else English. `language` in `config.toml` wins over it.",
+          "На её странице список плагинов, у каждого свой переключатель. Переключатель действует сразу и запоминается после перезапуска. NoTrack, MessageLogger, значки PhoeCord (GlobalBadges) и, с 1.6.13, FixCodeblockGap и ValidReply включены с самого начала. Страница, пункты плагинов в меню сообщения, их уведомления и ответы `/phoecord` идут на языке телефона: английский, русский, польский, испанский, турецкий или индонезийский, иначе английский. `language` в `config.toml` важнее.",
+          "Sayfasında eklentiler listelenir, her birinin bir anahtarı vardır. Anahtar hemen etki eder ve yeniden başlatmadan sonra da öyle kalır. NoTrack, MessageLogger, PhoeCord rozetleri (GlobalBadges) ve 1.6.13'ten beri FixCodeblockGap ile ValidReply baştan açıktır. Sayfa, eklentilerin mesaj menüsündeki öğeleri ve bildirimleri ile `/phoecord` yanıtları telefonun dilindedir: İngilizce, Rusça, Lehçe, İspanyolca, Türkçe veya Endonezce, yoksa İngilizce. `config.toml` içindeki `language` bundan önce gelir.",
         ] },
         { p: [
           "If the row is missing, the chat commands below still work.",
           "Если строки нет, команды в чате всё равно работают.",
           "Satır görünmüyorsa aşağıdaki sohbet komutları yine de çalışır.",
+        ] },
+      ],
+    },
+    {
+      id: "android-root",
+      title: ["On a rooted phone", "На телефоне с root", "Root'lu telefonda"],
+      blocks: [
+        { note: [
+          "**New and not tried on a phone yet.** If Discord does not start with it, turn the module off in your root manager and restart the phone.",
+          "**Новое и на телефоне ещё не проверено.** Если Discord с ним не запускается, выключите модуль в менеджере root и перезагрузите телефон.",
+          "**Yeni ve henüz bir telefonda denenmedi.** Discord onunla açılmazsa modülü root yöneticinde kapat ve telefonu yeniden başlat.",
+        ] },
+        { p: [
+          "On a rooted phone PhoeCord needs no patched APK. A module loads it into Discord as Discord starts, so the app from the Play Store stays, with your sign-in and notifications. The module does nothing in any other app. Like the patched app, it works only where Discord's new client, Phoenix, runs.",
+          "На телефоне с root патченый APK не нужен. Модуль подгружает PhoeCord в Discord при запуске, так что приложение из Play Store остаётся как было, со входом и уведомлениями. В других приложениях модуль ничего не делает. Как и патченое приложение, он работает только там, где запускается новый клиент Discord, Phoenix.",
+          "Root'lu telefonda yamalı APK gerekmez. Bir modül PhoeCord'u Discord açılırken içine yükler; Play Store'daki uygulama, girişin ve bildirimlerinle birlikte olduğu gibi kalır. Modül başka hiçbir uygulamada bir şey yapmaz. Yamalı uygulama gibi yalnızca Discord'un yeni istemcisi Phoenix'in çalıştığı yerde işe yarar.",
+        ] },
+        { p: [
+          "Take one of the two files from the [latest release](https://github.com/Nanda070/phoecord/releases/latest), not both. Do not use it together with the patched Discord installed in place of the normal one.",
+          "Возьмите один из двух файлов из [последнего релиза](https://github.com/Nanda070/phoecord/releases/latest), не оба. Не ставьте вместе с патченым Discord, установленным вместо обычного.",
+          "[Son sürümden](https://github.com/Nanda070/phoecord/releases/latest) iki dosyadan birini al, ikisini birden değil. Normal Discord'un yerine kurulmuş yamalı Discord ile birlikte kullanma.",
+        ] },
+        { ol: [
+          [
+            "Magisk, KernelSU or APatch: in the manager open Modules, choose to install from storage and pick `phoecord-zygisk-<version>.zip`. Magisk needs Zygisk on in its settings; KernelSU and APatch need a Zygisk module such as ZygiskNext first. If Magisk's DenyList is on, Discord must not be in it.",
+            "Magisk, KernelSU или APatch: в менеджере откройте «Модули», выберите установку из файла и укажите `phoecord-zygisk-<version>.zip`. В Magisk включите Zygisk в настройках; KernelSU и APatch сначала нужен модуль Zygisk, например ZygiskNext. Если в Magisk включён DenyList, Discord в нём быть не должно.",
+            "Magisk, KernelSU veya APatch: yöneticide Modüller'i aç, depolamadan kurmayı seç ve `phoecord-zygisk-<version>.zip` dosyasını seç. Magisk'te ayarlardan Zygisk açık olmalı; KernelSU ve APatch için önce ZygiskNext gibi bir Zygisk modülü gerekir. Magisk'in DenyList'i açıksa Discord listede olmamalı.",
+          ],
+          [
+            "Or LSPosed: install `phoecord-lsposed-<version>.apk` as an app, enable the module in LSPosed and tick Discord. To update it, uninstall the old one first: each build is signed with its own key.",
+            "Или LSPosed: установите `phoecord-lsposed-<version>.apk` как приложение, включите модуль в LSPosed и отметьте Discord. Чтобы обновить, сначала удалите старый: каждая сборка подписана своим ключом.",
+            "Ya da LSPosed: `phoecord-lsposed-<version>.apk` dosyasını uygulama olarak kur, modülü LSPosed'da etkinleştir ve Discord'u işaretle. Güncellemek için önce eskisini kaldır: her derleme kendi anahtarıyla imzalanır.",
+          ],
+          [
+            "Restart the phone and open Discord. A **PhoeCord** row appears in Discord's settings.",
+            "Перезагрузите телефон и откройте Discord. В настройках Discord появится строка **PhoeCord**.",
+            "Telefonu yeniden başlat ve Discord'u aç. Discord ayarlarında **PhoeCord** satırı görünür.",
+          ],
+        ] },
+      ],
+    },
+    {
+      id: "android-font",
+      title: ["A font of your own", "Свой шрифт", "Kendi yazı tipin"],
+      blocks: [
+        { p: [
+          "Discord's text on the phone can be drawn with your font. The font goes into the APK while it is made: choose a `.ttf` or `.otf` file in the **A font of your own** part of [phoecord.dev/android](/android), or with **Choose a font** on the Android page of the PhoeCord app on a PC. A second file for bold text is optional.",
+          "Текст Discord на телефоне можно рисовать своим шрифтом. Шрифт кладётся в APK при сборке: выберите файл `.ttf` или `.otf` в разделе **Свой шрифт** на [phoecord.dev/android](/ru/android) или кнопкой **Выбрать шрифт** на странице Android в приложении PhoeCord на компьютере. Второй файл для жирного текста по желанию.",
+          "Telefonda Discord'un metni senin yazı tipinle çizilebilir. Yazı tipi APK hazırlanırken içine konur: [phoecord.dev/android](/tr/android) sayfasının **Kendi yazı tipin** bölümünde ya da bilgisayardaki PhoeCord uygulamasının Android sayfasında **Yazı tipi seç** ile bir `.ttf` veya `.otf` dosyası seç. Kalın metin için ikinci dosya isteğe bağlıdır.",
+        ] },
+        { p: [
+          "If the file is not a font, it is refused. If Discord's text fonts are not found in the APK, it keeps its own. To go back, make the APK again without a font. The module for rooted phones does not change the font. Not tried on a phone yet.",
+          "Если файл не шрифт, он не принимается. Если текстовые шрифты Discord в APK не найдены, остаётся его шрифт. Чтобы вернуть всё как было, соберите APK ещё раз без шрифта. Модуль для телефонов с root шрифт не меняет. На телефоне ещё не проверено.",
+          "Dosya bir yazı tipi değilse kabul edilmez. APK'de Discord'un metin yazı tipleri bulunmazsa Discord kendi yazı tipini korur. Geri dönmek için APK'yi yazı tipi olmadan yeniden hazırla. Root'lu telefonlar için modül yazı tipini değiştirmez. Henüz bir telefonda denenmedi.",
         ] },
       ],
     },
@@ -152,11 +206,11 @@ export const PAGE: TPage = {
           "Эти плагины можно включить. NoTrack, MessageLogger, GlobalBadges, FixCodeblockGap и ValidReply включены сразу, остальные выключены. Что делает каждый, описано на [странице плагинов](/plugins).",
           "Şu eklentiler açılabilir. NoTrack, MessageLogger, GlobalBadges, FixCodeblockGap ve ValidReply baştan açık, diğerleri kapalıdır. Her birinin ne yaptığı [eklentiler sayfasında](/plugins) yazar.",
         ] },
-        { p: "NoTrack, MessageLogger, GlobalBadges, AnonymiseFileNames, AnsiColors, BetterGifAltText, BetterSearch, BlockKeywords, ClearURLs, ClientTheme, CustomCommands, Dearrow, FakeProfileThemes, FixCodeblockGap, FixEmbeds, FixImagesQuality, FriendInvites, GifNames, HideComposerButtons, HideNitroClutter, iLoveSpam, ImageLink, KeywordNotify, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NormalizeMessageLinks, OnePingPerDM, RelationshipNotifier, ReviewDB, SendTimestamps, SilentMessageToggle, SilentTyping, SpotifyShareCommands, StickerPaste, Translate, Unindent, ValidReply, ValidUser, ViewRaw, WriteUppercase." },
+        { p: "NoTrack, MessageLogger, GlobalBadges, AnonymiseFileNames, AnsiColors, BetterGifAltText, BetterSearch, BlockKeywords, ClearURLs, ClientTheme, CustomCommands, Dearrow, FakeProfileThemes, FixCodeblockGap, FixEmbeds, FixImagesQuality, FriendInvites, GifNames, HideComposerButtons, HideNitroClutter, iLoveSpam, ImageLink, KeepBluetoothQuality, KeywordNotify, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NormalizeMessageLinks, OnePingPerDM, RelationshipNotifier, ReviewDB, SendTimestamps, SilentMessageToggle, SilentTyping, SpotifyShareCommands, StickerPaste, Translate, Unindent, ValidReply, ValidUser, ViewRaw, WriteUppercase." },
         { p: [
-          "In the emulator all of them but ReviewDB, 41, were on together for 15 minutes without a crash. That does not show that each one does all it says. If one breaks something, switch it off.",
-          "В эмуляторе все, кроме ReviewDB, то есть 41, были включены вместе 15 минут без единого падения. Это не значит, что каждый делает всё, что обещает. Если какой-то что-то ломает, выключите его.",
-          "Emülatörde ReviewDB dışındakilerin tümü, yani 41 eklenti, 15 dakika boyunca birlikte açıkken çökme olmadı. Bu, her birinin söylediği her şeyi yaptığını göstermez. Biri bir şeyi bozarsa onu kapat.",
+          "In the emulator all of them but ReviewDB and KeepBluetoothQuality, 41, were on together for 15 minutes without a crash. That does not show that each one does all it says. If one breaks something, switch it off.",
+          "В эмуляторе все, кроме ReviewDB и KeepBluetoothQuality, то есть 41, были включены вместе 15 минут без единого падения. Это не значит, что каждый делает всё, что обещает. Если какой-то что-то ломает, выключите его.",
+          "Emülatörde ReviewDB ve KeepBluetoothQuality dışındakilerin tümü, yani 41 eklenti, 15 dakika boyunca birlikte açıkken çökme olmadı. Bu, her birinin söylediği her şeyi yaptığını göstermez. Biri bir şeyi bozarsa onu kapat.",
         ] },
         { p: [
           "Not everything from the desktop is here, such as CopyFileContents, PlatformIndicators and PinDMs. The screens of Phoenix on phones are built differently, so most plugins that draw on screen have to be written anew. ShowConnections is not needed: Discord on Android shows connections itself. Some others need things PhoeCord on Android cannot do yet.",

@@ -16,6 +16,8 @@
 #[cfg(any(target_os = "android", test))]
 mod alarm;
 #[cfg(any(target_os = "android", test))]
+mod bluetooth;
+#[cfg(any(target_os = "android", test))]
 mod calls;
 #[cfg(any(target_os = "android", test))]
 mod colors;
@@ -64,3 +66,5 @@ mod start;
 mod starts;
 #[cfg(any(target_os = "android", test))]
 mod watch;
+#[cfg(any(target_os = "android", test))]
+mod words;

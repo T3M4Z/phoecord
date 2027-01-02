@@ -21,3 +21,5 @@ setting-web-screen-share-audio = Звук ваших стримов. Если з
 setting-web-screen-share-audio-option-discord = Как в Discord
 setting-web-screen-share-audio-option-system = Все звуки ПК, кроме Discord, даже если показывается одно окно
 setting-web-screen-share-audio-option-off = Без звука
+setting-web-screen-share-app = Linux: звук только этого приложения вместо всего, что играет на компьютере. Нужен pactl (PulseAudio или PipeWire); приложение должно быть в списке, поэтому сначала включите в нём звук
+setting-web-screen-share-app-option-discord = Не ограничивать одним приложением

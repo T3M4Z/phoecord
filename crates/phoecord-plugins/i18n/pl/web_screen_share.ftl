@@ -21,3 +21,5 @@ setting-web-screen-share-audio = Dźwięk twoich transmisji. Jeśli wyłączysz 
 setting-web-screen-share-audio-option-discord = Jak w Discordzie
 setting-web-screen-share-audio-option-system = Wszystkie dźwięki komputera oprócz Discorda, także przy udostępnianiu jednego okna
 setting-web-screen-share-audio-option-off = Bez dźwięku
+setting-web-screen-share-app = Linux: tylko dźwięk tej aplikacji zamiast wszystkiego, co gra na komputerze. Wymaga pactl (PulseAudio lub PipeWire); aplikacja musi być na liście, więc najpierw coś w niej odtwórz
+setting-web-screen-share-app-option-discord = Bez ograniczania do jednej aplikacji

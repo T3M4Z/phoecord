@@ -5,12 +5,16 @@ menu-pin-dm-new = Pin DM › Kategori baru
 # A category's line: the category's name follows.
 menu-pin-dm-to = Pin DM ›
 menu-unpin-dm = Pin DM › Lepas pin DM
+menu-pin-dm-move-up = Pin DM › Naikkan
+menu-pin-dm-move-down = Pin DM › Turunkan
 menu-edit-category = Pin DM › Edit kategori
 # Clicks on a category's header in the DM list; never shown in a menu.
 menu-collapse-category = Ciutkan kategori
 menu-expand-category = Bentangkan kategori
 pin-dms-not-a-dm = Buka menu ini di DM untuk menyematkannya.
 pin-dms-not-a-dm-unpin = Buka menu ini di DM untuk melepas pin.
+pin-dms-full = Sudah ada { $n } obrolan yang disematkan, itu batasnya. Lepas satu pin dulu.
+pin-dms-full-categories = Sudah ada { $n } kategori, itu batasnya. Hapus satu dulu.
 # Categories (Vencord's names).
 pin-dms-category-name = Kategori Pin { $n }
 pin-dms-new-category = Kategori Baru
@@ -31,3 +35,7 @@ pin-dms-list-hint = Pilih kategori untuk mengganti nama, warna, memindah, atau m
 pin-dms-list-empty = Belum ada kategori. Gunakan "Kategori baru" di menu DM.
 pin-dms-list-item = { $name } ({ $n })
 pin-dms-close = Tutup
+pin-dms-sort-manual = Urutan: sesuai susunanmu
+pin-dms-sort-recent = Urutan: pesan terbaru dulu
+pin-dms-muted-category = Dibisukan
+setting-muted-category = DM dan grup yang dibisukan di bagian "Dibisukan" yang terlipat di bawah (setelah mulai ulang)

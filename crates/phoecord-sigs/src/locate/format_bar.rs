@@ -8,7 +8,7 @@
 
 use crate::{
     Found,
-    index::{Func, Index, Isa, Op, Step, Value},
+    index::{Func, Index, Step},
 };
 
 const SOURCE: &str = "crates/markup/src/editor.rs";
@@ -36,9 +36,6 @@ pub struct FormatBar {
 
 /// Locates [`FormatBar`].
 pub fn format_bar(ix: &Index<'_>) -> Found<FormatBar> {
-    if !matches!(ix.isa, Isa::X86_64 { .. }) {
-        return Err("only x86-64 is supported".to_owned());
-    }
     let list = ix
         .heads(HEAD, first_tags)
         .one("list of the formatting bar")?;
@@ -87,18 +84,15 @@ fn takes_six(ix: &Index<'_>, func: &Func<'_>) -> Found<()> {
     }
 }
 
-/// Whether `steps` write the tags of the first four buttons and the divider after them.
+/// Whether `steps` write the tags of the first four buttons and the divider after them, as
+/// constants (x86-64) or from registers just set to them (arm64).
 fn first_tags(steps: &[Step]) -> bool {
+    let stores = crate::locate::imm_stores(steps);
     let writes = |word: u64, bytes: u8| {
-        steps.iter().find_map(|s| match s.op {
-            Op::Store {
-                value: Value::Imm(v),
-                base,
-                offset,
-                size,
-            } if v == word && size == bytes => Some((base, offset)),
-            _ => None,
-        })
+        stores
+            .iter()
+            .find(|&&(v, size, ..)| v == word && size == bytes)
+            .map(|&(.., base, offset)| (base, offset))
     };
     match (writes(FIRST, 4), writes(DIVIDER, 1)) {
         (Some((a, at)), Some((b, next))) => a == b && next == at + 4,

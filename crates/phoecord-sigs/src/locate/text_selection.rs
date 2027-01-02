@@ -22,12 +22,23 @@
 //! movzx ebp, byte [r14 + REVERSED]
 //! ```
 //!
+//! arm64's (macOS) is the same again, with the state in a saved register:
+//!
+//! ```text
+//! ldr x1, [x19, #START] ; mov x0, x19 ; bl to_utf16 ; mov x20, x0
+//! ldr x1, [x19, #END]   ; mov x0, x19 ; bl to_utf16 ; mov x21, x0
+//! ldrb w22, [x19, #REVERSED]
+//! ```
+//!
+//! The text's own accessor for a marked range opens the same way, but has no flag to read.
+//!
 //! The offsets are read from those bytes; the two calls must reach the same helper and the end
 //! must be the word after the start (a `Range<usize>`). The selection is in bytes of the text
 //! the editor keeps at `state+0x38`/`+0x40` (the extend-selection actions clamp the moving end to
 //! that length); the moving end (the caret) is `END` unless `REVERSED` is set.
 
 use crate::Found;
+use crate::arm64::{Insn, decode};
 use crate::image::{Format, Image};
 use crate::pattern::Pattern;
 
@@ -91,8 +102,101 @@ fn call_target(base: usize, bytes: &[u8], at: usize) -> Option<usize> {
     (base + at + 5).checked_add_signed(rel as isize)
 }
 
+/// The read in the nine arm64 instructions at `pc`: `(helper, helper, offsets)`, the same checks
+/// left to the caller as for the byte patterns.
+fn arm64_read(words: &[u8], pc: usize) -> Option<(usize, usize, TextSelection)> {
+    let insn = |n: usize| {
+        let word = words.get(4 * n..4 * n + 4)?.try_into().ok()?;
+        Some(decode(u32::from_le_bytes(word), pc + 4 * n))
+    };
+    // `ldr x1, [state, #at]; mov x0, state; bl helper; mov saved, x0`.
+    let end = |n: usize| {
+        let Insn::Load {
+            rt: 1,
+            rn: state,
+            offset,
+            size: 8,
+        } = insn(n)?
+        else {
+            return None;
+        };
+        let handed = matches!(insn(n + 1)?, Insn::MovReg { rd: 0, rm, wide: true } if rm == state);
+        let Insn::Bl { target } = insn(n + 2)? else {
+            return None;
+        };
+        let kept = matches!(insn(n + 3)?, Insn::MovReg { rd, rm: 0, wide: true } if rd != state);
+        (handed && kept).then_some((state, offset, target))
+    };
+    let (state, start, first) = end(0)?;
+    let (same, end, second) = end(4)?;
+    let Insn::Load {
+        rn,
+        offset: reversed,
+        size: 1,
+        ..
+    } = insn(8)?
+    else {
+        return None;
+    };
+    (same == state && rn == state).then_some((
+        first,
+        second,
+        TextSelection {
+            start,
+            end,
+            reversed,
+        },
+    ))
+}
+
+/// A read of the selection in arm64 code.
+pub(super) struct Arm64Read {
+    /// Its first instruction.
+    pub at: usize,
+    /// The helper both ends go through, which reads the text.
+    pub helper: usize,
+    selection: TextSelection,
+}
+
+/// Every such read in the image's arm64 code.
+pub(super) fn arm64_reads(image: &Image<'_>) -> Vec<Arm64Read> {
+    /// Its length in bytes.
+    const LEN: usize = 9 * 4;
+    /// The high bits of the first instruction, `ldr x1, [xN, #imm]`, looked at before decoding.
+    const FIRST: (u32, u32) = (0xFFC0_001F, 0xF940_0001);
+    let mut found = Vec::new();
+    for segment in image.segments.iter().filter(|s| s.executable) {
+        for (n, word) in segment.bytes.as_chunks::<4>().0.iter().enumerate() {
+            let word = u32::from_le_bytes(*word);
+            if word & FIRST.0 != FIRST.1 {
+                continue;
+            }
+            let Some(words) = segment.bytes.get(4 * n..4 * n + LEN) else {
+                break;
+            };
+            let at = segment.addr + 4 * n;
+            if let Some((helper, second, selection)) = arm64_read(words, at)
+                && helper == second
+                && selection.end == selection.start + 8
+                && selection.reversed > selection.end
+            {
+                found.push(Arm64Read {
+                    at,
+                    helper,
+                    selection,
+                });
+            }
+        }
+    }
+    found
+}
+
 /// The selection's offsets, from the one place in the code that reads them as above.
 pub fn text_selection(image: &Image<'_>) -> Found<TextSelection> {
+    if image.format == Format::MachO {
+        let reads = arm64_reads(image);
+        return only(reads.into_iter().map(|read| read.selection).collect());
+    }
     let read = match image.format {
         Format::Elf => &SYSV,
         _ => &WIN64,
@@ -115,6 +219,11 @@ pub fn text_selection(image: &Image<'_>) -> Found<TextSelection> {
             });
         }
     }
+    only(found)
+}
+
+/// The one layout all of `found` agree on.
+fn only(mut found: Vec<TextSelection>) -> Found<TextSelection> {
     found.sort_unstable_by_key(|s| (s.start, s.reversed));
     found.dedup();
     match found.as_slice() {
@@ -261,5 +370,46 @@ mod tests {
         read(&mut code, 0x100, (0x100, 0x108, 0x300), (helper, helper));
         let err = text_selection(&image(code)).unwrap_err();
         assert!(err.contains("ambiguous"), "{err}");
+    }
+
+    /// The arm64 closure's words at offsets `(start, end, reversed)`, its calls reaching the words
+    /// `calls` of an image whose first word it is.
+    fn read_arm64((start, end, rev): (u32, u32, u32), calls: (u32, u32)) -> Vec<u32> {
+        vec![
+            0xF940_0261 | (start / 8) << 10, // ldr x1, [x19, #start]
+            0xAA13_03E0,                     // mov x0, x19
+            0x9400_0000 | (calls.0 - 2),     // bl
+            0xAA00_03F4,                     // mov x20, x0
+            0xF940_0261 | (end / 8) << 10,   // ldr x1, [x19, #end]
+            0xAA13_03E0,                     // mov x0, x19
+            0x9400_0000 | (calls.1 - 6),     // bl
+            0xAA00_03F5,                     // mov x21, x0
+            0x3940_0276 | rev << 10,         // ldrb w22, [x19, #rev]
+            0xD65F_03C0,                     // ret
+            0xD65F_03C0,                     // ret, the helper
+        ]
+    }
+
+    #[test]
+    fn the_mac_handler_reads_the_same_fields() {
+        use crate::index::test_image::arm64_image;
+        let of = |words: &[u32]| text_selection(&arm64_image(words, &[0]));
+        let offsets = (0x1F0, 0x1F8, 0x602);
+        let read = read_arm64(offsets, (10, 10));
+        assert_eq!(
+            of(&read),
+            Ok(TextSelection {
+                start: 0x1F0,
+                end: 0x1F8,
+                reversed: 0x602
+            })
+        );
+        // Two helpers, an end that is not the next word, and no flag read after them (the marked
+        // range's accessor: `mov w22, #1`).
+        assert!(of(&read_arm64(offsets, (10, 9))).is_err());
+        assert!(of(&read_arm64((0x1F0, 0x200, 0x602), (10, 10))).is_err());
+        let mut marked = read;
+        marked[8] = 0x5280_0036;
+        assert!(of(&marked).is_err());
     }
 }

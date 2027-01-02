@@ -236,6 +236,33 @@ interface host {
     /// the system sets the clock. Answers at any time, also while the plugin starts. Always allowed.
     /// Newer than the v1 freeze: a plugin that calls it does not load in a PhoeCord without it.
     now-ms: func() -> u64;
+    /// The mouse over Discord's window, in its logical pixels: x, y, and the window's width and
+    /// height; `none` while the mouse is elsewhere, the window is hidden or PhoeCord cannot tell
+    /// (only Windows). Right `overlay`. Newer than the v1 freeze, as the three below.
+    pointer: func() -> result<option<tuple<f64, f64, f64, f64>>, string>;
+    /// Keep a picture (PNG or GIF, at most 256 KiB and 1024 by 1024) under `name` (`a-z0-9_-`),
+    /// at most 8 per plugin. Right `overlay`.
+    sprite-image: func(name: string, data: list<u8>) -> result<_, string>;
+    /// Show or move the sprite `id` over Discord's window: the piece `cut` (x, y, width, height;
+    /// 0 for the rest of the picture, at most 256 by 256) of picture `image`, its top left at
+    /// `at`, one picture pixel `scale` (0.25 to 4) logical pixels. It takes no clicks and goes
+    /// away unless shown again within 10 s. At most 8 per plugin. Right `overlay`.
+    sprite-show: func(id: string, image: string, at: tuple<f64, f64>, cut: tuple<u32, u32, u32, u32>, scale: f64) -> result<_, string>;
+    /// Take the sprite `id` away. Right `overlay`.
+    sprite-hide: func(id: string) -> result<_, string>;
+    /// Show a window or a card over Discord, described by `window` (docs/plugins/ui.md):
+    /// `{"id", "title", "card"?, "body"?: [item], "buttons"?: [button]}`. Opening an id that is
+    /// open replaces it. What the user does comes back as the `modal_field`, `modal_action` and
+    /// `modal_closed` UI events. A window that covers Discord opens only from something the user
+    /// did (a menu entry, a button, a command); from other events use `card`. Right `ui`.
+    /// Newer than the v1 freeze, as the two below: a plugin that calls it does not work in a
+    /// PhoeCord without it.
+    open-modal: func(window: tree) -> result<_, string>;
+    /// Close this plugin's window `id`. No `modal_closed` follows. Right `ui`.
+    close-modal: func(id: string) -> result<_, string>;
+    /// Answer the `/phoecord` command being handled (the `slash_command` UI event) with `text`,
+    /// which only the user sees. An error outside that event. Always allowed.
+    command-reply: func(text: string) -> result<_, string>;
 }
 
 world plugin {

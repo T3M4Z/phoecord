@@ -123,6 +123,11 @@ impl State {
         }
     }
 
+    /// Where the originals and the chosen font are.
+    pub fn data(&self) -> &Path {
+        &self.installer.data
+    }
+
     pub fn keystore(&self) -> &Path {
         &self.installer.keystore
     }
@@ -320,10 +325,8 @@ impl State {
     pub fn install(&mut self, backend: &Backend) {
         self.putting = Put::PhoeCord;
         self.updating = has_phoecord(&self.page);
-        let first = Step::Copying { done: 0, total: 0 };
         self.work(
             backend,
-            first,
             |installer, phone, run| installer.install(phone, run),
             Event::Installed,
         );
@@ -337,7 +340,6 @@ impl State {
         self.updating = true;
         self.work(
             backend,
-            Step::Reading,
             move |installer, phone, run| installer.update_from(phone, &files, run),
             Event::Installed,
         );
@@ -351,7 +353,6 @@ impl State {
         };
         self.work(
             backend,
-            Step::Patching { done: 0, total: 0 },
             move |installer, phone, run| installer.use_anyway(phone, picked, run),
             Event::Installed,
         );
@@ -362,7 +363,6 @@ impl State {
         self.putting = Put::Original;
         self.work(
             backend,
-            Step::Sending { done: 0, total: 0 },
             |installer, phone, run| installer.restore(phone, run),
             Event::Installed,
         );
@@ -376,10 +376,8 @@ impl State {
         };
         self.putting = ready.put;
         self.updating = false;
-        let first = Step::Sending { done: 0, total: 0 };
         self.work(
             backend,
-            first,
             move |installer, phone, run| installer.replace(phone, &ready, run),
             Event::Replaced,
         );
@@ -392,10 +390,8 @@ impl State {
         }
         self.putting = put;
         self.updating = false;
-        let first = Step::Sending { done: 0, total: 0 };
         self.work(
             backend,
-            first,
             move |installer, phone, run| installer.recover(phone, put, run).map_err(Recovery),
             // Discord is gone already, so not reaching the phone changes nothing about that.
             |result: Result<(), Recovery>| Event::Replaced(result.map_err(|r| r.0)),
@@ -417,7 +413,6 @@ impl State {
     fn work<T: 'static, E: From<Problem> + 'static>(
         &mut self,
         backend: &Backend,
-        first: Step,
         job: impl FnOnce(
             &Installer,
             &mut dyn phoecord_android_install::Phone,
@@ -427,13 +422,14 @@ impl State {
         + 'static,
         done: impl FnOnce(Result<T, E>) -> Event + Send + 'static,
     ) {
-        self.page = Page::Working(first);
+        // Every kind of work opens the phone anew, and the phone may ask again.
+        self.page = Page::Working(Step::Opening);
         self.recovering = false;
         self.cancel = Arc::default();
         let (phones, installer) = (self.phones.clone(), self.installer.clone());
         let (id, cancel) = (self.chosen.clone(), self.cancel.clone());
         backend.spawn("android-install", move |b| {
-            let mut last = first;
+            let mut last = Step::Opening;
             let mut report = |step| {
                 if is_news(last, step) {
                     last = step;
@@ -504,6 +500,7 @@ impl State {
             }
             "working" => Page::Working(half),
             "checking" => Page::Working(Step::Checking { done: 2, total: 4 }),
+            "working-opening" => Page::Working(Step::Opening),
             "fitting" => Page::Working(Step::Fitting),
             "does-not-fit" => Page::Failed(
                 Problem::DoesNotFit {
@@ -847,6 +844,7 @@ mod tests {
         let empty = Step::Copying { done: 0, total: 0 };
         assert!(is_news(empty, Step::Copying { done: 0, total: 9 }));
         assert!(!is_news(empty, empty));
+        assert!(is_news(Step::Opening, empty));
     }
 
     #[test]

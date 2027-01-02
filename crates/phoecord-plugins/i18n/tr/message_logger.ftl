@@ -21,6 +21,7 @@ setting-cache-size = Düzenleme veya silme öncesi hatırlanan mesaj sayısı
 setting-write-log = messages.jsonl dosyasını yaz
 
 # Message menu
+menu-history = Düzenleme geçmişi
 menu-remove-deleted = Silinen mesajı kaldır
 menu-clear-logs = Mesaj günlüklerini temizle
 menu-clear-one = Bu mesajın geçmişini temizle
@@ -40,3 +41,15 @@ note-deleted = Silindi · { $time }
 note-edited = düzenlendi { $time }
 note-removed = Kaldırıldı: { $files } · { $time }
 note-empty = (boş)
+
+# The "Edit History" window
+history-title = Düzenleme geçmişi
+history-current = Güncel · { $time }
+history-time-unknown = zaman bilinmiyor
+history-copy-line = { $time } · Kopyala
+history-newer = Daha yeni
+history-older = Daha eski
+history-copy-all = Tümünü kopyala
+history-close = Kapat
+history-copied = Kopyalandı.
+history-no-window = Pencere açılamadı.

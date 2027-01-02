@@ -130,7 +130,7 @@ What the Linux loader has no use for is listed as optional and not counted:
 | self mute | only InstantScreenshare uses it, and its Go Live does not run there |
 | attach button | BetterUploadButton picks "Upload a File" with Windows key presses; the client's file dialog opener is not located |
 | modifier state, `modifier_update` | Windows only: it asks `GetKeyState`; Linux reads XKB |
-| stream policy, voice row over | WebScreenShare and CallTimer's card in the new channel list are read and hooked on Windows only so far |
+| stream policy, voice row over | WebScreenShare's quality and CallTimer's card in the new channel list are read and hooked on Windows only so far; on Linux WebScreenShare takes the sound only (`linux stream sound`) |
 | `settings_sidebar_list` | the render makes the list's `dyn` call itself, so there is no such function; the call is found (`sidebar list call`) and the loader redirects it |
 
 On System V a float argument has a register of its own, so a hook that passes on integers only would lose it: the locators of such hooks refuse a function that takes one (`locate::floats`).

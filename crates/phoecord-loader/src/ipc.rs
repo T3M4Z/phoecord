@@ -26,7 +26,7 @@
 //! | `avatars.push` | proxy → loader | `users`: pairs of user id and nullable avatar hash; empty for keep-alive |
 //! | `profile.get` | loader → proxy | `id`, `user` |
 //! | `profile.data` | proxy → loader | `id`, `url?`, `body?` (JSON text) |
-//! | `modal.op` | proxy → loader | `id`, `op?` ([`ModalOp`]: a plugin's window opened or closed, a channel or message link to go to, or a toast) |
+//! | `modal.op` | proxy → loader | `id`, `op?` ([`ModalOp`]: a plugin's window opened or closed, a channel or message link to go to, a toast, or a plugin's sprite) |
 //! | `timeout.get` | loader → proxy | `id`, `message` |
 //! | `timeout.value` | proxy → loader | `id`, `until_ms?`, `hover_only` |
 //! | `rickroll.get` | loader → proxy | `id`, `message` |
@@ -48,14 +48,34 @@
 //! | `names.value` | proxy → loader | `id`, `facts` (`phoecord_plugins::names::Fact`: accounts, servers with roles and owner, members, users), `more` (another `names.value` with this `id` follows) |
 //! | `members.get` | loader → proxy | `id`, `guild` |
 //! | `members.value` | proxy → loader | `id`, `guild`, `members?`, `online?` (MemberCount's counts of a server) |
+//! | `typing.get` | loader → proxy | `id`, `guild?`, `users`, `plain` (TypingTweaks' line for these typers, or NoTypingAnimation's plain one) |
+//! | `typing.value` | proxy → loader | `id`, `parts?` ([`WireTyping`]; absent when a typer is not known) |
+//! | `server.emojis.get` | loader → proxy | `id`, `guild` |
+//! | `server.emojis.value` | proxy → loader | `id`, `emojis?` (the ids of a server's emoji, for NoServerEmojis on macOS; absent while they are not known) |
+//! | `favorites.get` | loader → proxy | `id` |
+//! | `favorites.value` | proxy → loader | `id`, `emojis?` (the account's favourite emoji, for FavoriteEmojiFirst) |
+//! | `member.get` | loader → proxy | `id`, `guild` (0 while no server is known), `user` |
+//! | `member.value` | proxy → loader | `id`, `row` (PhoeCord's marks on one member list row, macOS) |
 //! | `plugins.list` | proxy → loader | `id`, `plugins` ([`PluginInfo`]), `more` (another `plugins.list` with this `id` follows) |
-//! | `pictures.sub` | loader → proxy | `banner`, `decoration` (that detour of the picture URL hook is in); the proxy keeps this connection and pushes `pictures.push` lines on it until it closes |
-//! | `pictures.push` | proxy → loader | `reset?`, `banners` (pairs of user id and URL, put), `remove` (user ids that no longer have one); see [`pictures_lines`] |
+//! | `pictures.sub` | loader → proxy | `banner`, `decoration` (that detour of the picture URL hook is in), `profile?` (the profile surface draws profile backgrounds); the proxy keeps this connection and pushes `pictures.push` lines on it until it closes |
+//! | `pictures.push` | proxy → loader | `reset?`, `banners` (pairs of user id and URL, put), `remove` (user ids that no longer have one), `decorations?`, `remove_decorations?`, `profiles?` (pairs of a user's key and URL), `remove_profiles?` (keys); see [`pictures_lines`] and [`profile_lines`] |
 //! | `channel.shown` | loader → proxy | `channel` (the one on screen now); the loader keeps the connection open and says each change on it |
 //! | `mic.sub` | loader → proxy | `pid?`; the loader can add sounds to the microphone; the proxy keeps this connection and pushes `mic.push` lines on it |
 //! | `mic.push` | proxy → loader | `id`, `until?`, `gain?`, `samples?`, `more?` (SoundboardToVoice: play a sound, or without `gain` ask about the microphone) |
 //! | `mic.done` | loader → proxy | `id`, `mic` ([`WireMic`]), `full?` (the answer, on its own connection) |
 //! | `voice.outcome` | loader → proxy | `works` (whether the voice server answered, for the bypass ladder) |
+//! | `voice.sub` | loader → proxy | who is in voice (UserVoiceShow's badges in a macOS member list); the proxy keeps this connection and pushes `voice.push` lines on it |
+//! | `voice.push` | proxy → loader | `reset?`, `open`, `muted`, `deafened` (user ids now in voice, by how they are silenced), `remove` (user ids that left); see [`voice_lines`] |
+//! | `roles.sub` | loader → proxy | the roles' colours (RoleColorEverywhere's role headers in a macOS member list); the proxy keeps this connection and pushes `roles.push` lines on it |
+//! | `streamer.sub` | loader → proxy | `pid?`; the loader has the client's streamer mode switch (StreamerModeOnStream on macOS); the proxy keeps this connection and pushes `streamer.push` lines on it |
+//! | `streamer.push` | proxy → loader | `on?` (switch it on or off; a line without it is a keep-alive) |
+//! | `people.sub` | loader → proxy | your friends, requests and blocked people (BetterFriendList's order and counts on macOS); the proxy keeps this connection and pushes `people.push` lines on it |
+//! | `people.push` | proxy → loader | `account`, `reset?` (an account's first line), `people` (`[id, relationship, since?]`, put), `gone`, `online` and `offline` (ids) |
+//! | `roles.push` | proxy → loader | `reset?`, `colors` (pairs of role id and `0xRRGGBB`, put), `remove` (role ids that no longer have one); see [`role_lines`] |
+//! | `role.menus.sub` | loader → proxy | what a role's menu shows of each role (BetterRoleContext, BetterRoleDot and PermissionsViewer in the macOS client's role menus); the proxy keeps this connection and pushes `role.menus.push` lines on it |
+//! | `role.menus.push` | proxy → loader | `reset?`, `roles` (pairs of role id and `[server id, 0xRRGGBB or 0, picture hash or null]`, put), `remove` (role ids that are gone); see [`role_menu_lines`] |
+//! | `voice.colors.sub` | loader → proxy | the role colours of who is in voice (RoleColorEverywhere's voice names in a macOS channel list); the proxy keeps this connection and pushes `voice.colors.push` lines on it |
+//! | `voice.colors.push` | proxy → loader | `reset?`, `colors` (pairs of user id and `[server id, 0xRRGGBB]`, put), `remove` (user ids that left voice or have no colour there); see [`voice_color_lines`] |
 //! | `fonts.sub` | loader → proxy | subscribe to FontLoader's active cached font packs; the proxy keeps this connection and pushes `fonts.push` lines on it |
 //! | `fonts.push` | proxy → loader | `generation`, `main?`, `mono?` ([`WireFontPack`]: family, slug, files; no font bytes) |
 //!
@@ -72,6 +92,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 
 /// The longest line (without the newline) either side accepts or sends.
 pub const MAX_LINE: usize = 64 * 1024;
+
+/// The most emoji one `server.emojis.value` line carries; Discord lets a server have far fewer.
+pub const MOST_SERVER_EMOJIS: usize = 3_000;
 
 /// A message without its version; [`Envelope`] adds `v`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -308,6 +331,53 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         online: Option<u64>,
     },
+    /// Ask for the chat's typing line (TypingTweaks, NoTypingAnimation) on macOS: the client's view
+    /// says who types, and only the proxy's plugins know their names, colours and pictures.
+    #[serde(rename = "typing.get")]
+    TypingGet {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        guild: Option<u64>,
+        users: Vec<u64>,
+        plain: bool,
+    },
+    /// The proxy's answer to `typing.get`; without `parts` the client's own line stays.
+    #[serde(rename = "typing.value")]
+    TypingValue {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parts: Option<Vec<WireTyping>>,
+    },
+    /// Ask which emoji a server has (NoServerEmojis' `currentServer`) on macOS, where the plugin
+    /// that knows runs in the proxy.
+    #[serde(rename = "server.emojis.get")]
+    ServerEmojisGet { id: u64, guild: u64 },
+    /// The proxy's answer to `server.emojis.get`; absent while the server's list was not read.
+    #[serde(rename = "server.emojis.value")]
+    ServerEmojisValue {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        emojis: Option<Vec<u64>>,
+    },
+    /// Ask for the account's favourite emoji (FavoriteEmojiFirst): the proxy reads its settings.
+    #[serde(rename = "favorites.get")]
+    FavoritesGet { id: u64 },
+    /// The proxy's answer to `favorites.get`: a custom emoji's id, a Unicode one's name; absent
+    /// while the settings were not read.
+    #[serde(rename = "favorites.value")]
+    FavoritesValue {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        emojis: Option<Vec<String>>,
+    },
+    /// Ask what the plugins know of `user`'s member list row on server `guild` (0 while the open
+    /// server is not known), where the loader draws the marks and the plugins run in the proxy
+    /// (macOS).
+    #[serde(rename = "member.get")]
+    MemberGet { id: u64, guild: u64, user: u64 },
+    /// The proxy's answer to `member.get`.
+    #[serde(rename = "member.value")]
+    MemberValue { id: u64, row: WireRow },
     /// Ask how long you have been in the voice call (CallTimer), where the loader cannot read
     /// the gateway itself and the plugin runs in the proxy (macOS).
     #[serde(rename = "call.get")]
@@ -320,6 +390,18 @@ pub enum Msg {
         millis: Option<u64>,
         #[serde(default)]
         streaming: bool,
+    },
+    /// Subscribe to whether you are in a call as CollapsibleUI knows it: the plugin runs in the
+    /// proxy and the loader sees no gateway (macOS). An older proxy drops the connection, and the
+    /// channel list is then never hidden.
+    #[serde(rename = "in_call.sub")]
+    InCallSub,
+    /// Whether you are in a call (pushed on `in_call.sub`), when it changes; `in_call` is absent
+    /// while the plugin saw no session begin. The same again is a keep-alive.
+    #[serde(rename = "in_call.push")]
+    InCallPush {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        in_call: Option<bool>,
     },
     /// The loader is drawing MentionAvatars but sees only gateway dispatches.
     #[serde(rename = "avatars.sub")]
@@ -366,6 +448,17 @@ pub enum Msg {
         commands: Vec<WireCommand>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+    },
+    /// The client is starting a reply to `message` (NoReplyMention on the proxy transport): the
+    /// proxy's plugin says whether it should ping, with `reply.ping.answer`.
+    #[serde(rename = "reply.ping")]
+    ReplyPing { id: u64, message: u64 },
+    /// The proxy's answer to `reply.ping`; `ping` absent when the plugin has not run.
+    #[serde(rename = "reply.ping.answer")]
+    ReplyPingAnswer {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ping: Option<bool>,
     },
     /// Ask for every plugin the settings tab lists (2.3.3, on the proxy transport, where the
     /// loader has no engine of its own).
@@ -439,6 +532,10 @@ pub enum Msg {
         banner: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         decoration: bool,
+        /// The profile surface draws profile backgrounds (USRBG's `profileBackgrounds`). An older
+        /// loader says nothing of them, and is pushed none.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        profile: bool,
     },
     /// A change to the proxy's picture overrides (pushed on a `pictures.sub` connection): `reset`
     /// first empties what the loader holds from the proxy; `banners` (by user) and `decorations`
@@ -456,6 +553,12 @@ pub enum Msg {
         decorations: Vec<(String, String)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remove_decorations: Vec<String>,
+        /// Profile backgrounds by the user's key in PhoeCord's lists, put; only to a loader that
+        /// subscribed with `profile`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        profiles: Vec<(String, String)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove_profiles: Vec<String>,
     },
     /// Subscribe to Translate's per-message translations and known message channel IDs on the
     /// proxy transport: while this connection stays open, the proxy's Translate plugin shows its
@@ -537,13 +640,123 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remove: Vec<u64>,
     },
+    /// Subscribe to who is in voice: the loader draws UserVoiceShow's badges and sees no gateway
+    /// itself (macOS). An older proxy drops the connection, and no badge is drawn.
+    #[serde(rename = "voice.sub")]
+    VoiceSub,
+    /// A change to who is in voice (pushed on `voice.sub`): `reset` first empties the loader's
+    /// copy; everyone in `open`, `muted` and `deafened` is in voice, silenced as the list says,
+    /// and everyone in `remove` left. No channel is named. A line with nothing in it is a
+    /// keep-alive.
+    #[serde(rename = "voice.push")]
+    VoicePush {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        open: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        muted: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        deafened: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<u64>,
+    },
+    /// Subscribe to the colours of the servers' roles: the loader draws RoleColorEverywhere's role
+    /// headers and sees no gateway itself (macOS). An older proxy drops the connection, and the
+    /// headers keep the client's colour.
+    #[serde(rename = "roles.sub")]
+    RolesSub,
+    /// A change to the roles' colours (pushed on `roles.sub`): `reset` first empties the loader's
+    /// copy; `colors` are put, `remove` are forgotten. No server, name or member is named. A line
+    /// with nothing in it is a keep-alive.
+    #[serde(rename = "roles.push")]
+    RolesPush {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        colors: Vec<(u64, u32)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<u64>,
+    },
+    /// Subscribe to what a role's menu shows of each role: the loader adds the entries and sees no
+    /// gateway itself (macOS). An older proxy drops the connection, and the menus stay the
+    /// client's.
+    #[serde(rename = "role.menus.sub")]
+    RoleMenusSub,
+    /// A change to the roles (pushed on `role.menus.sub`), as [`Msg::RolesPush`]: a role is put
+    /// with its server, its colour (0 for none) and its picture's hash.
+    #[serde(rename = "role.menus.push")]
+    RoleMenusPush {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        roles: Vec<(u64, MenuRole)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<u64>,
+    },
+    /// The loader of process `pid` has the client's streamer mode switch and takes what
+    /// StreamerModeOnStream asks for (macOS, where the plugin runs in the proxy). An older proxy
+    /// drops the connection, and the plugin is refused.
+    #[serde(rename = "streamer.sub")]
+    StreamerSub {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pid: Option<u32>,
+    },
+    /// Switch streamer mode (pushed on `streamer.sub`); without `on` a keep-alive.
+    #[serde(rename = "streamer.push")]
+    StreamerPush {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<bool>,
+    },
+    /// Subscribe to your friends, requests and blocked people of each account: the loader orders the
+    /// Friends page and counts its tabs for BetterFriendList, and sees no gateway itself (macOS). An
+    /// older proxy drops the connection: nobody's date is known and the tabs get no numbers.
+    #[serde(rename = "people.sub")]
+    PeopleSub,
+    /// A change to `account`'s people (pushed on `people.sub`; the fields of
+    /// `phoecord_plugins::better_friend_list::Change`). `account` 0 is a keep-alive.
+    #[serde(rename = "people.push")]
+    PeoplePush {
+        #[serde(default)]
+        account: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        people: Vec<(u64, u8, Option<i64>)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gone: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        online: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        offline: Vec<u64>,
+    },
+    /// Subscribe to the role colours of the people in voice: the loader draws RoleColorEverywhere's
+    /// voice names and sees no gateway itself (macOS). An older proxy drops the connection, and the
+    /// names keep the client's colour.
+    #[serde(rename = "voice.colors.sub")]
+    VoiceColorsSub,
+    /// A change to those colours (pushed on `voice.colors.sub`), as [`Msg::RolesPush`]: a user is
+    /// put with the server they are in voice on and their colour there. No channel is named.
+    #[serde(rename = "voice.colors.push")]
+    VoiceColorsPush {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        colors: Vec<(u64, (u64, u32))>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<u64>,
+    },
     /// Subscribe to the track SpotifyControls asked Spotify for while your status is Invisible or
-    /// the track is paused (no gateway event names it then): the loader's card shows it. An older proxy drops the
-    /// connection.
+    /// the track is paused (no gateway event names it then): the loader's card shows it. With `named` the track
+    /// Discord names is told as well, for a client that does not hear the gateway itself (macOS).
+    /// An older proxy drops the connection.
     #[serde(rename = "spotify.sub")]
-    SpotifySub,
+    SpotifySub {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        named: bool,
+    },
     /// The whole answer each time (pushed on `spotify.sub`); without `track` none plays, or you are
-    /// visible. The same again is a keep-alive.
+    /// visible and did not ask for `named`. The same again is a keep-alive.
     #[serde(rename = "spotify.push")]
     SpotifyPush {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -600,6 +813,24 @@ pub enum WireReplay {
     Left,
 }
 
+/// What the plugins know of one member list row (`member.value`): the loader draws what the
+/// plugins that are on at its start ask for. Who is in voice comes by `voice.push`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WireRow {
+    /// The user owns the server: where the client's crown is on (ForceOwnerCrown), the row gets
+    /// no staff tag beside it.
+    pub owner: bool,
+    /// The user is timed out on that server (ShowHiddenThings).
+    pub timed_out: bool,
+    /// PlatformIndicators: `client_status` platforms with their status, both Discord's words.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub platforms: Vec<(String, String)>,
+    /// StaffTags' tag: its text and colour (`0xRRGGBB`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<(String, u32)>,
+}
+
 /// `phoecord_plugins::spotify_controls::Links` on the wire.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireLinks {
@@ -631,6 +862,28 @@ pub struct WireTrack {
     /// When it was found paused; without it the track plays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused_ms: Option<u64>,
+}
+
+/// `phoecord_plugins::typing_tweaks::Part` on the wire.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireTyping {
+    Person {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar: Option<String>,
+    },
+    Text(String),
+}
+
+/// `phoecord_plugins::state::Quiet` for [`voice_lines`]: this module is built without that crate too
+/// (the installer, the proxy on its own).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WireQuiet {
+    Muted,
+    Deafened,
 }
 
 /// `phoecord_plugins::soundboard_to_voice::Mic` on the wire.
@@ -858,6 +1111,108 @@ pub fn logger_lines(reset: bool, marks: Vec<WireMark>, remove: &[u64]) -> Vec<Ms
     lines
 }
 
+/// The `voice.push` lines that put `users` in voice and take `remove` out, `reset` on the first.
+/// Always at least one line.
+pub fn voice_lines(reset: bool, users: &[(u64, Option<WireQuiet>)], remove: &[u64]) -> Vec<Msg> {
+    let mut lines: Vec<Msg> = users
+        .chunks(GATE_CHUNK)
+        .map(|chunk| {
+            let of = |quiet| {
+                let these = chunk.iter().filter(|(_, q)| *q == quiet);
+                these.map(|&(user, _)| user).collect()
+            };
+            Msg::VoicePush {
+                reset: false,
+                open: of(None),
+                muted: of(Some(WireQuiet::Muted)),
+                deafened: of(Some(WireQuiet::Deafened)),
+                remove: Vec::new(),
+            }
+        })
+        .collect();
+    // With nothing to say, the one empty line a reset or a keep-alive is.
+    let none = (users.is_empty() && remove.is_empty()).then(Vec::new);
+    let gone = remove.chunks(GATE_CHUNK).map(<[u64]>::to_vec);
+    lines.extend(gone.chain(none).map(|remove| Msg::VoicePush {
+        reset: false,
+        open: Vec::new(),
+        muted: Vec::new(),
+        deafened: Vec::new(),
+        remove,
+    }));
+    if let Some(Msg::VoicePush { reset: first, .. }) = lines.first_mut() {
+        *first = reset;
+    }
+    lines
+}
+
+/// The most `(role id, colour)` pairs one `roles.push` line carries (32 bytes each at most).
+const ROLE_CHUNK: usize = 1_500;
+
+/// A role's server, colour and picture in a `role.menus.push`.
+pub type MenuRole = (u64, u32, Option<String>);
+
+/// The most roles one `role.menus.push` line puts (92 bytes each at most).
+const MENU_ROLE_CHUNK: usize = 500;
+
+/// The most users one `voice.colors.push` line puts (56 bytes each at most).
+const VOICE_COLOR_CHUNK: usize = 1_000;
+
+/// The lines that put `colors`, `chunk` of them in each, and forget `remove`, with whether each is
+/// the first one, which carries the reset. Always at least one line.
+fn color_lines<V: Clone>(
+    chunk: usize,
+    colors: &[(u64, V)],
+    remove: &[u64],
+    line: impl Fn(bool, Vec<(u64, V)>, Vec<u64>) -> Msg,
+) -> Vec<Msg> {
+    let put = colors.chunks(chunk).map(|some| (some, &[][..]));
+    let gone = remove.chunks(GATE_CHUNK).map(|some| (&[][..], some));
+    let none = (colors.is_empty() && remove.is_empty()).then_some((&[][..], &[][..]));
+    put.chain(gone)
+        .chain(none)
+        .enumerate()
+        .map(|(i, (put, gone))| line(i == 0, put.to_vec(), gone.to_vec()))
+        .collect()
+}
+
+/// The `roles.push` lines that put `colors` and forget `remove`, `reset` on the first. Always at
+/// least one line.
+pub fn role_lines(reset: bool, colors: &[(u64, u32)], remove: &[u64]) -> Vec<Msg> {
+    color_lines(ROLE_CHUNK, colors, remove, |first, colors, remove| {
+        Msg::RolesPush {
+            reset: reset && first,
+            colors,
+            remove,
+        }
+    })
+}
+
+/// [`role_lines`] for `role.menus.push`.
+pub fn role_menu_lines(reset: bool, roles: &[(u64, MenuRole)], remove: &[u64]) -> Vec<Msg> {
+    color_lines(MENU_ROLE_CHUNK, roles, remove, |first, roles, remove| {
+        Msg::RoleMenusPush {
+            reset: reset && first,
+            roles,
+            remove,
+        }
+    })
+}
+
+/// [`role_lines`] for `voice.colors.push`.
+pub fn voice_color_lines(reset: bool, colors: &[(u64, (u64, u32))], remove: &[u64]) -> Vec<Msg> {
+    color_lines(
+        VOICE_COLOR_CHUNK,
+        colors,
+        remove,
+        |first, colors, remove| Msg::VoiceColorsPush {
+            reset: reset && first,
+            colors,
+            remove,
+        },
+    )
+}
+
 /// The most `(message_id, channel_id)` pairs one `translate.push` line carries (~42 bytes each).
 const TRANSLATE_CHANNELS_CHUNK: usize = 1_000;
 
@@ -1029,6 +1384,8 @@ pub fn banners_push(reset: bool, banners: Vec<(u64, String)>, remove: Vec<u64>) 
         remove,
         decorations: Vec::new(),
         remove_decorations: Vec::new(),
+        profiles: Vec::new(),
+        remove_profiles: Vec::new(),
     }
 }
 
@@ -1043,8 +1400,29 @@ pub fn decoration_lines(decorations: &[(String, String)], remove: &[String]) -> 
         remove: Vec::new(),
         decorations: decorations.to_vec(),
         remove_decorations: remove.to_vec(),
+        profiles: Vec::new(),
+        remove_profiles: Vec::new(),
     };
     let put = decorations.chunks(most).map(|c| push(c, &[]));
+    put.chain(remove.chunks(most).map(|c| push(&[], c)))
+        .collect()
+}
+
+/// The `pictures.push` lines that put the profile backgrounds `profiles` (a user's key and URL)
+/// into the loader's copy and take the keys `remove` out, each line within [`PICTURES_BUDGET`].
+pub fn profile_lines(profiles: &[(String, String)], remove: &[String]) -> Vec<Msg> {
+    // The longest URL, and room for a key of 32 hex digits.
+    let most = PICTURES_BUDGET / (2048 + 64);
+    let push = |profiles: &[(String, String)], remove: &[String]| Msg::PicturesPush {
+        reset: false,
+        banners: Vec::new(),
+        remove: Vec::new(),
+        decorations: Vec::new(),
+        remove_decorations: Vec::new(),
+        profiles: profiles.to_vec(),
+        remove_profiles: remove.to_vec(),
+    };
+    let put = profiles.chunks(most).map(|c| push(c, &[]));
     put.chain(remove.chunks(most).map(|c| push(&[], c)))
         .collect()
 }
@@ -1242,6 +1620,9 @@ pub struct MenuItem {
     /// from older proxies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<String>,
+    /// The entry is a package's (its settings page is listed from it); false from older proxies.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub package: bool,
     /// FakeDeafen's button: your account in the call and what of its voice state is faked
     /// (absent: in no call, for every other entry, and from older proxies).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1332,6 +1713,13 @@ pub enum ModalOp {
         /// Whether another account is known beside it.
         several: bool,
     },
+    /// A plugin's sprite shown or moved (`Host::sprite_show`); no `sprite`: taken away.
+    Sprite {
+        plugin: String,
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sprite: Option<WireSprite>,
+    },
     /// A toast at the top of the window (`phoecord_plugins::outside::toast_or_notify`).
     Toast {
         kind: WireToast,
@@ -1339,6 +1727,41 @@ pub enum ModalOp {
         /// Of the desktop notification it becomes where it cannot be drawn.
         title: String,
     },
+}
+
+/// A [`phoecord_core::overlay::Sprite`] on the wire. Its picture is a file in the data folder
+/// (`phoecord_transport::sprites::image_path`), not in the line.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WireSprite {
+    pub image: String,
+    pub x: f64,
+    pub y: f64,
+    pub cut: [u32; 4],
+    pub scale: f64,
+}
+
+impl From<phoecord_core::overlay::Sprite> for WireSprite {
+    fn from(s: phoecord_core::overlay::Sprite) -> WireSprite {
+        WireSprite {
+            image: s.image,
+            x: s.x,
+            y: s.y,
+            cut: s.cut,
+            scale: s.scale,
+        }
+    }
+}
+
+impl From<WireSprite> for phoecord_core::overlay::Sprite {
+    fn from(s: WireSprite) -> phoecord_core::overlay::Sprite {
+        phoecord_core::overlay::Sprite {
+            image: s.image,
+            x: s.x,
+            y: s.y,
+            cut: s.cut,
+            scale: s.scale,
+        }
+    }
 }
 
 /// `phoecord_plugins::outside::ToastKind` on the wire.
@@ -1960,6 +2383,19 @@ mod tests {
     }
 
     #[test]
+    fn whether_you_are_in_a_call_crosses_the_pipe() {
+        for in_call in [Some(true), Some(false), None] {
+            let push = super::Msg::InCallPush { in_call };
+            let wire = super::encode_line(&push).unwrap();
+            assert_eq!(super::decode_line(&wire).unwrap(), push);
+        }
+        let unknown = super::encode_line(&super::Msg::InCallPush { in_call: None }).unwrap();
+        assert!(!String::from_utf8_lossy(&unknown).contains("in_call\":"));
+        let wire = super::encode_line(&super::Msg::InCallSub).unwrap();
+        assert_eq!(super::decode_line(&wire).unwrap(), super::Msg::InCallSub);
+    }
+
+    #[test]
     fn the_call_time_crosses_the_pipe_and_no_call_is_left_out() {
         let ask = super::Msg::CallGet { id: 1 };
         let wire = super::encode_line(&ask).unwrap();
@@ -1972,6 +2408,40 @@ mod tests {
         let wire = super::encode_line(&none).unwrap();
         assert!(!String::from_utf8_lossy(&wire).contains("millis"));
         assert_eq!(super::decode_line(&wire).unwrap(), none);
+    }
+
+    #[test]
+    fn favourite_emoji_cross_the_pipe_and_unread_ones_are_left_out() {
+        for msg in [
+            super::Msg::FavoritesGet { id: 1 },
+            super::Msg::FavoritesValue {
+                id: 1,
+                emojis: Some(vec!["fire".into(), "1234".into()]),
+            },
+            super::Msg::FavoritesValue {
+                id: 1,
+                emojis: None,
+            },
+        ] {
+            let wire = super::encode_line(&msg).unwrap();
+            assert_eq!(super::decode_line(&wire).unwrap(), msg);
+        }
+    }
+
+    #[test]
+    fn a_servers_emoji_cross_the_pipe_and_unknown_ones_are_left_out() {
+        use super::Msg;
+        let value = |emojis| Msg::ServerEmojisValue { id: 1, emojis };
+        for msg in [
+            Msg::ServerEmojisGet { id: 1, guild: 42 },
+            // The longest list the proxy sends still fits one line.
+            value(Some(vec![u64::MAX; super::MOST_SERVER_EMOJIS])),
+            value(None),
+        ] {
+            let wire = super::encode_line(&msg).unwrap();
+            assert!(!String::from_utf8_lossy(&wire).contains("null"));
+            assert_eq!(super::decode_line(&wire).unwrap(), msg);
+        }
     }
 
     #[test]
@@ -1988,6 +2458,51 @@ mod tests {
         let wire = super::encode_line(&reply).unwrap();
         assert!(!String::from_utf8_lossy(&wire).contains("online"));
         assert_eq!(super::decode_line(&wire).unwrap(), reply);
+    }
+
+    #[test]
+    fn a_typing_line_crosses_the_pipe_and_an_unknown_one_is_left_out() {
+        use super::{Msg, WireTyping};
+        let ask = |guild| Msg::TypingGet {
+            id: 1,
+            guild,
+            users: vec![7, 8],
+            plain: false,
+        };
+        let value = |parts| Msg::TypingValue { id: 1, parts };
+        let person = WireTyping::Person {
+            name: "Annie".into(),
+            color: Some(0xFF0000),
+            avatar: None,
+        };
+        let line = vec![person, WireTyping::Text(" is typing…".into())];
+        for msg in [ask(Some(42)), ask(None), value(Some(line)), value(None)] {
+            let wire = super::encode_line(&msg).unwrap();
+            assert!(!String::from_utf8_lossy(&wire).contains("null"));
+            assert_eq!(super::decode_line(&wire).unwrap(), msg);
+        }
+    }
+
+    #[test]
+    fn a_member_rows_facts_cross_the_pipe() {
+        use super::{Msg, WireRow, decode_line, encode_line};
+        let ask = Msg::MemberGet {
+            id: 1,
+            guild: 42,
+            user: 7,
+        };
+        assert_eq!(decode_line(&encode_line(&ask).unwrap()).unwrap(), ask);
+        let row = WireRow {
+            owner: true,
+            timed_out: true,
+            platforms: vec![("mobile".into(), "idle".into())],
+            tag: Some(("[Admin]".into(), 0x00FF00)),
+        };
+        for row in [row, WireRow::default()] {
+            let reply = Msg::MemberValue { id: 1, row };
+            let wire = encode_line(&reply).unwrap();
+            assert_eq!(decode_line(&wire).unwrap(), reply);
+        }
     }
 
     #[test]
@@ -2043,6 +2558,68 @@ mod tests {
     }
 
     #[test]
+    fn a_full_voice_push_fits_its_lines() {
+        use super::WireQuiet;
+        let kinds = [None, Some(WireQuiet::Muted), Some(WireQuiet::Deafened)];
+        let users: Vec<_> = (0..super::GATE_CHUNK + 1)
+            .map(|i| (u64::MAX - i as u64, kinds[i % 3]))
+            .collect();
+        let gone: Vec<u64> = users.iter().map(|&(user, _)| user).collect();
+        let lines = super::voice_lines(true, &users, &gone);
+        assert_eq!(lines.len(), 4);
+        for (i, msg) in lines.iter().enumerate() {
+            let wire = super::encode_line(msg).unwrap();
+            assert!(wire.len() <= super::MAX_LINE, "{}", wire.len());
+            assert_eq!(super::decode_line(&wire).unwrap(), *msg);
+            assert!(matches!(msg, super::Msg::VoicePush { reset, .. } if *reset == (i == 0)));
+        }
+        let wire = super::encode_line(&super::Msg::VoiceSub).unwrap();
+        assert_eq!(super::decode_line(&wire).unwrap(), super::Msg::VoiceSub);
+        assert_eq!(super::voice_lines(false, &[], &[]).len(), 1);
+    }
+
+    #[test]
+    fn a_full_roles_push_fits_its_lines() {
+        let colors: Vec<_> = (0..super::ROLE_CHUNK as u64 + 1)
+            .map(|i| (u64::MAX - i, 0xff_ffff))
+            .collect();
+        let gone: Vec<u64> = (0..super::GATE_CHUNK as u64 + 1)
+            .map(|i| u64::MAX - i)
+            .collect();
+        let lines = super::role_lines(true, &colors, &gone);
+        assert_eq!(lines.len(), 4);
+        for (i, msg) in lines.iter().enumerate() {
+            let wire = super::encode_line(msg).unwrap();
+            assert!(wire.len() <= super::MAX_LINE, "{}", wire.len());
+            assert_eq!(super::decode_line(&wire).unwrap(), *msg);
+            assert!(matches!(msg, super::Msg::RolesPush { reset, .. } if *reset == (i == 0)));
+        }
+        let wire = super::encode_line(&super::Msg::RolesSub).unwrap();
+        assert_eq!(super::decode_line(&wire).unwrap(), super::Msg::RolesSub);
+        assert_eq!(super::role_lines(false, &[], &[]).len(), 1);
+    }
+
+    #[test]
+    fn a_full_voice_colors_push_fits_its_lines() {
+        let colors: Vec<_> = (0..super::VOICE_COLOR_CHUNK as u64 + 1)
+            .map(|i| (u64::MAX - i, (u64::MAX, 0xff_ffff)))
+            .collect();
+        let lines = super::voice_color_lines(true, &colors, &[7]);
+        assert_eq!(lines.len(), 3);
+        for (i, msg) in lines.iter().enumerate() {
+            let wire = super::encode_line(msg).unwrap();
+            assert!(wire.len() <= super::MAX_LINE, "{}", wire.len());
+            assert_eq!(super::decode_line(&wire).unwrap(), *msg);
+            assert!(matches!(msg, super::Msg::VoiceColorsPush { reset, .. } if *reset == (i == 0)));
+        }
+        let wire = super::encode_line(&super::Msg::VoiceColorsSub).unwrap();
+        assert_eq!(
+            super::decode_line(&wire).unwrap(),
+            super::Msg::VoiceColorsSub
+        );
+    }
+
+    #[test]
     fn a_track_crosses_the_pipe() {
         let push = super::Msg::SpotifyPush {
             track: Some(super::WireTrack {
@@ -2067,7 +2644,13 @@ mod tests {
             shuffle: false,
             repeat: "off".into(),
         };
-        for msg in [super::Msg::SpotifySub, push, none] {
+        let sub = |named| super::Msg::SpotifySub { named };
+        // As an older loader says it.
+        assert_eq!(
+            super::encode_line(&sub(false)).unwrap(),
+            b"{\"v\":1,\"type\":\"spotify.sub\"}\n"
+        );
+        for msg in [sub(false), sub(true), push, none] {
             let wire = super::encode_line(&msg).unwrap();
             assert_eq!(super::decode_line(&wire).unwrap(), msg);
         }
@@ -2482,6 +3065,7 @@ mod tests {
                     menu: "message".into(),
                     on: None,
                     icon: Some("Code".into()),
+                    package: false,
                     when: Some("own_message".into()),
                     voice: Some(OwnVoice {
                         user: 1_315_719_335_662_190_733,
@@ -2494,6 +3078,7 @@ mod tests {
             Msg::PicturesSub {
                 banner: true,
                 decoration: true,
+                profile: true,
             },
             Msg::PicturesPush {
                 reset: true,
@@ -2501,6 +3086,8 @@ mod tests {
                 remove: vec![6],
                 decorations: vec![("a_cat".into(), "https://decor.example/a_cat.png".into())],
                 remove_decorations: vec!["dog".into()],
+                profiles: vec![("6b23fe9b".into(), "https://raw.example/k-p-0.png".into())],
+                remove_profiles: vec!["old".into()],
             },
             banners_push(false, Vec::new(), Vec::new()),
         ]
@@ -2542,6 +3129,9 @@ mod tests {
         let lines = decoration_lines(&worn, &["x".into()]);
         assert!(lines.iter().all(|l| encode_line(l).is_ok()));
         assert!(lines.len() > 2 && decoration_lines(&[], &[]).is_empty());
+        let lines = profile_lines(&worn, &["x".into()]);
+        assert!(lines.iter().all(|l| encode_line(l).is_ok()));
+        assert!(lines.len() > 2 && profile_lines(&[], &[]).is_empty());
         // A loader from before decorations subscribes to banners alone.
         let old = br#"{"v":1,"type":"pictures.sub","banner":true}"#;
         assert_eq!(
@@ -2549,6 +3139,7 @@ mod tests {
             Msg::PicturesSub {
                 banner: true,
                 decoration: false,
+                profile: false,
             }
         );
     }

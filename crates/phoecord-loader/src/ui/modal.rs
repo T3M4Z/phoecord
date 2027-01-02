@@ -577,7 +577,7 @@ impl ModalSink for SharedSink {
 
     fn close(&self, plugin: &str, id: &str) {
         // A page's plugin may have both: its page and a real window from a title bar click.
-        let page = crate::ui::plugin_pages::drop_window(plugin);
+        let page = crate::ui::plugin_pages::drop_window(plugin, id);
         if with_shared(|m| m.close(plugin, id)) || page {
             REDRAW.store(true, Ordering::Relaxed);
         }

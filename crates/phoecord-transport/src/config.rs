@@ -23,11 +23,16 @@ pub fn holding_plugins() -> bool {
     HOLDING.load(std::sync::atomic::Ordering::Acquire)
 }
 
+/// Shows PhoeCord's own banners, and with [`USRBG_BANNERS`] those of USRBG.
+const USRBG: &str = "usrbg";
+const USRBG_BANNERS: &str = "usrbgBanners";
+
 /// Plugins that are on until the user switches them off. Everything else is off by default.
 /// The last three only repair a mistake of Discord's own.
 pub const DEFAULT_ON: &[&str] = &[
     "no_track",
     "global_badges",
+    USRBG,
     "sticker_server_icons",
     "fix_codeblock_gap",
     "valid_reply",
@@ -83,6 +88,10 @@ pub struct Catalog {
     /// cannot be removed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<CatalogSource>,
+    /// `false` stops automatic plugin updates and leaves downloaded plugin data unused
+    /// (docs/plugin-updates.md). On when the key is absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_update: Option<bool>,
     /// Keys a newer PhoeCord wrote are kept.
     #[serde(flatten)]
     pub extra: toml::Table,
@@ -99,6 +108,13 @@ pub struct CatalogSource {
     pub name: Option<String>,
 }
 
+impl Catalog {
+    /// Whether plugins update on their own.
+    pub fn auto_updates(&self) -> bool {
+        self.auto_update.unwrap_or(true)
+    }
+}
+
 fn is_empty_catalog(c: &Catalog) -> bool {
     *c == Catalog::default()
 }
@@ -113,6 +129,9 @@ impl Default for Config {
         for id in DEFAULT_ON {
             let mut t = toml::Table::new();
             t.insert("enabled".into(), true.into());
+            if *id == USRBG {
+                t.insert(USRBG_BANNERS.into(), false.into());
+            }
             plugins.insert((*id).to_string(), t);
         }
         Config {
@@ -213,6 +232,12 @@ pub struct Phoenix {
     /// default; written only when on.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_expiry: bool,
+    /// Hide Discord's own tray icon: `phoecord launch` starts Phoenix with `--no-tray`, which the
+    /// client takes on Windows, Linux and macOS. Counts from the next start. Off by default (the
+    /// icon shows); written only when on. Without the icon a closed window goes to the taskbar
+    /// (Windows) or to the background (Linux), and opening Discord again brings it back.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_tray: bool,
 }
 
 /// `[phoenix] release`: the Phoenix releases PhoeCord supports.
@@ -256,6 +281,7 @@ impl Default for Phoenix {
             release: PhoenixRelease::Stable,
             share_data: false,
             no_expiry: false,
+            no_tray: false,
         }
     }
 }
@@ -358,8 +384,21 @@ impl Config {
         let mut config = config;
         config.held = holding_plugins();
         config.drop_stale_aliases();
+        config.keep_usrbg();
         config.warn_archived();
         Ok(config)
+    }
+
+    /// USRBG was off by default and showed USRBG's banners alone until 1.6.19: whoever had switched it
+    /// on keeps them, for everybody else they are a choice. Written down at once, so that switching
+    /// the plugin off and on later changes nothing about it.
+    fn keep_usrbg(&mut self) {
+        let off = self.plugins_off.iter().any(|id| id == USRBG);
+        let table = self.plugins.entry(USRBG.into()).or_default();
+        if !table.keys().any(|k| same_setting(k, USRBG_BANNERS)) {
+            let had = off || table.get("enabled").and_then(|v| v.as_bool()) == Some(true);
+            table.insert(USRBG_BANNERS.into(), had.into());
+        }
     }
 
     /// Says once for each archived plugin the file switches on that it stays off (the config is
@@ -945,6 +984,12 @@ mod tests {
             assert_eq!(c.phoenix.transport, want);
             assert_eq!(want.name(), value);
         }
+        let c: Config = toml::from_str("[phoenix]\nno_tray = true\n").unwrap();
+        assert!(c.phoenix.no_tray);
+        assert!(
+            !Config::default().phoenix.no_tray,
+            "the icon shows by default"
+        );
         let c: Config =
             toml::from_str("[phoenix]\nalso_inject = ['C:\\OtherMod\\phoenix.dll']\n").unwrap();
         assert_eq!(
@@ -1023,5 +1068,53 @@ access_gate = false
             loaded.plugins["text_replace"].get("string_rules"),
             Some(&value)
         );
+    }
+
+    #[test]
+    fn who_had_usrbg_on_keeps_its_banners_and_nobody_else_gets_them() {
+        let path = temp("cfg-usrbg").join("config.toml");
+        let read = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            let c = Config::load(&path).unwrap();
+            (
+                c.switched_on("usrbg"),
+                c.plugins["usrbg"][USRBG_BANNERS].as_bool(),
+            )
+        };
+        assert_eq!(read(""), (true, Some(false)), "never touched");
+        assert_eq!(
+            read("[plugins.usrbg]\nenabled = true\n"),
+            (true, Some(true))
+        );
+        assert_eq!(
+            read("[plugins.usrbg]\nenabled = false\n"),
+            (false, Some(false))
+        );
+        assert_eq!(
+            read("plugins_off = [\"usrbg\"]\n[plugins.usrbg]\nenabled = false\n"),
+            (false, Some(true)),
+            "all plugins turned off for a while"
+        );
+        // A choice made stays, in either spelling.
+        assert_eq!(
+            read("[plugins.usrbg]\nenabled = true\nusrbgBanners = false\n"),
+            (true, Some(false))
+        );
+        std::fs::write(
+            &path,
+            "[plugins.usrbg]\nenabled = true\nusrbg_banners = false\n",
+        )
+        .unwrap();
+        assert!(!Config::load(&path).unwrap().plugins["usrbg"].contains_key(USRBG_BANNERS));
+
+        // Off and on again asks a third party for nothing new.
+        std::fs::remove_file(&path).unwrap();
+        let mut c = Config::load_or_init(&path).unwrap();
+        for on in [false, true] {
+            c.set_enabled("usrbg", on).unwrap();
+            c.save(&path).unwrap();
+            c = Config::load(&path).unwrap();
+        }
+        assert_eq!(c.plugins["usrbg"][USRBG_BANNERS].as_bool(), Some(false));
     }
 }

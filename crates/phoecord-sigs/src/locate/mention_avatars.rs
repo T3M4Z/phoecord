@@ -24,7 +24,8 @@
 
 use crate::{
     Found,
-    index::{Func, Index, Isa, LITERAL_REACH, Op, Step, Value},
+    arm64::Insn,
+    index::{Func, Index, Isa, LITERAL_REACH, Native, Op, Step, Value},
     locate::{image::reads_before_writing, stack_arity},
 };
 
@@ -41,6 +42,9 @@ const OBJECT_CHAR: u64 = 0x00BC_BFEF;
 
 /// How many steps before a run push the walk writes its link.
 const LINK_REACH: usize = 12;
+/// The same on arm64, which writes the run's style byte by byte between the link and the call
+/// (Stable 2.0.102170).
+const LINK_REACH_ARM64: usize = 64;
 
 /// Win64's register for `rsp`, whose `[rsp + 0x20]` holds a call's fifth argument.
 const RSP: u8 = 4;
@@ -68,12 +72,9 @@ pub struct MentionAvatars {
     pub highlight: Option<highlight::Highlight>,
 }
 
-/// The pieces, each failing alone with its own reason. x86-64 only: the run push's link is its
-/// fifth argument, on the stack under Win64 and in `r8` under System V.
+/// The pieces, each failing alone with its own reason. The run push's link is its fifth argument:
+/// on the stack under Win64, in `r8` under System V and in `x4` on arm64.
 pub fn mention_avatars(ix: &Index<'_>) -> Found<MentionAvatars> {
-    if !matches!(ix.isa, Isa::X86_64 { .. }) {
-        return Err("read on x86-64 only".into());
-    }
     let walk = walk(ix)?;
     let (run_push, user_runs) = run_push(ix, &walk)?;
     let inline_push = inline_push(ix, &walk)?;
@@ -105,7 +106,11 @@ pub fn run_push(ix: &Index<'_>, walk: &Func<'_>) -> Found<(usize, usize)> {
     let mut callees = Vec::new();
     for (i, step) in steps.iter().enumerate() {
         let Op::Call(callee) = step.op else { continue };
-        let reach = i.saturating_sub(LINK_REACH);
+        let reach = i.saturating_sub(if ix.isa == Isa::Aarch64 {
+            LINK_REACH_ARM64
+        } else {
+            LINK_REACH
+        });
         let from = steps[reach..i]
             .iter()
             .rposition(crate::index::flow::calls)
@@ -120,7 +125,7 @@ pub fn run_push(ix: &Index<'_>, walk: &Func<'_>) -> Found<(usize, usize)> {
     callees.dedup();
     match callees.as_slice() {
         [one] => {
-            check_arity(ix, *one, 5, "run push")?;
+            check_arity(ix, *one, 5, false, "run push")?;
             Ok((*one, count))
         }
         [] => Err("no call in the markup walk passes a user link".into()),
@@ -135,6 +140,9 @@ pub fn run_push(ix: &Index<'_>, walk: &Func<'_>) -> Found<(usize, usize)> {
 /// System V builds (Linux 2.0.101652) write the kind through the argument register itself,
 /// `[r8] = 6`, with `r8` set further up; it then must stay unchanged up to the call.
 fn links_user(isa: Isa, window: &[Step]) -> bool {
+    if isa == Isa::Aarch64 {
+        return links_user_arm64(window);
+    }
     window.iter().enumerate().any(|(i, kind)| {
         let Op::Store {
             value: Value::Imm(USER_LINK),
@@ -174,6 +182,72 @@ fn links_user(isa: Isa, window: &[Step]) -> bool {
     })
 }
 
+/// [`links_user`] on arm64: a register set to [`USER_LINK`] is stored as a word at a place whose
+/// address then goes to `x4`, which nothing changes before the call.
+fn links_user_arm64(window: &[Step]) -> bool {
+    const LINK: u8 = 4;
+    let mut held = [None::<u64>; 32];
+    let mut links = Vec::new();
+    for step in window {
+        if let Op::Store {
+            value: Value::Reg(reg),
+            base,
+            offset,
+            size: 8,
+        } = step.op
+            && held.get(usize::from(reg)).copied().flatten() == Some(USER_LINK)
+        {
+            links.push((base, offset));
+        }
+        for (r, slot) in held.iter_mut().enumerate() {
+            if step.writes & 1 << r != 0 {
+                *slot = None;
+            }
+        }
+        if let Op::Imm { reg, value } = step.op
+            && let Some(slot) = held.get_mut(usize::from(reg))
+        {
+            *slot = Some(value);
+        }
+    }
+    window.iter().enumerate().any(|(i, step)| {
+        matches!(step.op, Op::Offset { reg: LINK, base, offset } if links.contains(&(base, offset)))
+            && window[i + 1..].iter().all(|s| s.writes & (1 << LINK) == 0)
+    })
+}
+
+/// [`matches_arity`] with arm64 read as System V is: every argument in a register, the last one
+/// read before it is overwritten, none after it. `slot` is whether the function also returns
+/// through `x8`, which takes no argument register there.
+fn takes_args(ix: &Index<'_>, f: &Func<'_>, count: usize, slot: bool) -> bool {
+    if ix.isa != Isa::Aarch64 {
+        return matches_arity(ix, f, count);
+    }
+    let count = count - usize::from(slot);
+    if stack_arity(ix, f).is_some() || count == 0 {
+        return false;
+    }
+    let steps = f.steps();
+    // A float load through the register counts too (`ldp s0, s1, [x3]`, Canary 2.0.102275's
+    // emoji URL), which the steps leave as `Other`.
+    let head = steps
+        .iter()
+        .position(crate::index::flow::calls)
+        .unwrap_or(steps.len());
+    let based = |r: crate::index::Reg| {
+        steps[..head].iter().any(|s| {
+            matches!(s.native, Native::Arm64(Insn::Other(word))
+                if word >> 25 & 0b101 == 0b100 && (word >> 5) & 0x1F == u32::from(r))
+        })
+    };
+    let reads = |i| {
+        ix.isa
+            .arg(i)
+            .is_some_and(|r| reads_before_writing(ix.isa, Some(ix.image), &steps, r) || based(r))
+    };
+    reads(count - 1) && !(count..8).any(reads)
+}
+
 /// The walk's one callee that stores U+FFFC as a constant.
 pub fn inline_push(ix: &Index<'_>, walk: &Func<'_>) -> Found<usize> {
     let mut callees = walk.calls();
@@ -183,22 +257,15 @@ pub fn inline_push(ix: &Index<'_>, walk: &Func<'_>) -> Found<usize> {
         .into_iter()
         .filter(|&callee| {
             ix.func(callee).is_ok_and(|f| {
-                f.steps().iter().any(|s| {
-                    matches!(
-                        s.op,
-                        Op::Store {
-                            value: Value::Imm(OBJECT_CHAR),
-                            size: 4,
-                            ..
-                        }
-                    )
-                })
+                crate::locate::imm_stores(&f.steps())
+                    .iter()
+                    .any(|&(value, size, ..)| value == OBJECT_CHAR && size == 4)
             })
         })
         .collect();
     match found.as_slice() {
         [one] => {
-            check_arity(ix, *one, 3, "inline push")?;
+            check_arity(ix, *one, 3, false, "inline push")?;
             Ok(*one)
         }
         [] => Err("no callee of the markup walk stores U+FFFC".into()),
@@ -240,12 +307,12 @@ pub fn emoji_url(ix: &Index<'_>) -> Found<usize> {
     let wrappers: Vec<usize> = builder
         .callers()
         .into_iter()
-        .filter(|f| f.calls() == [start] && matches_arity(ix, f, 5))
+        .filter(|f| f.calls() == [start] && takes_args(ix, f, 5, true))
         .map(|f| f.start)
         .collect();
     match wrappers.as_slice() {
         [one] => Ok(*one),
-        [] if matches_arity(ix, &builder, 5) => Ok(start),
+        [] if takes_args(ix, &builder, 5, true) => Ok(start),
         [] => Err(format!(
             "no five-argument wrapper calls the emoji URL builder {start:#x}"
         )),
@@ -276,8 +343,8 @@ pub(super) fn matches_arity(ix: &Index<'_>, f: &Func<'_>, count: usize) -> bool 
     }
 }
 
-fn check_arity(ix: &Index<'_>, func: usize, want: usize, what: &str) -> Found<()> {
-    if matches_arity(ix, &ix.func(func)?, want) {
+fn check_arity(ix: &Index<'_>, func: usize, want: usize, slot: bool, what: &str) -> Found<()> {
+    if takes_args(ix, &ix.func(func)?, want, slot) {
         Ok(())
     } else {
         Err(format!(

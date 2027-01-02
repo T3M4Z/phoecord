@@ -20,6 +20,9 @@ pub enum Prop {
     /// The color of a solid background Discord set itself, its alpha times
     /// the tint's.
     BackgroundTint(Color),
+    /// How far what lies behind a container's own box is blurred, from
+    /// `backdrop-filter: blur(<length>)`; `none` is a length of zero.
+    BackdropFilter(Len),
     TextColor(Color),
     BorderColor(Color),
     /// A length on one side or corner, numbered from 0: top, right, bottom,
@@ -247,6 +250,7 @@ pub(crate) fn declaration(name: &str, text: &str) -> Result<Vec<Prop>, String> {
             return Ok(props);
         }
         "opacity" => Prop::Opacity(number("", 0.0, 1.0)?),
+        "backdrop-filter" => backdrop_filter(text.trim())?,
         "gap" if one()? == "auto" => return Err("gap cannot be auto".to_owned()),
         "gap" => Prop::Gap(len(one()?)?),
         "flex-grow" => Prop::FlexGrow(number("", 0.0, 1000.0)?),
@@ -287,6 +291,22 @@ pub(crate) fn declaration(name: &str, text: &str) -> Result<Vec<Prop>, String> {
         _ => return Err(format!("unknown property {name:?}")),
     };
     Ok(vec![prop])
+}
+
+/// `backdrop-filter`: `none`, or `blur(<length>)` of a length that is not negative.
+fn backdrop_filter(value: &str) -> Result<Prop, String> {
+    if value == "none" {
+        return Ok(Prop::BackdropFilter(Len::Px(0.0)));
+    }
+    let inside = value
+        .strip_prefix("blur(")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .ok_or("backdrop-filter is blur(<length>) or none")?;
+    let length = plain(Len::parse(inside.trim())?, "backdrop-filter")?;
+    if matches!(length, Len::Px(px) | Len::Dpx(px) if px < 0.0) {
+        return Err("backdrop-filter is not negative".to_owned());
+    }
+    Ok(Prop::BackdropFilter(length))
 }
 
 /// `gap` and `overflow` given an axis each, and their one-axis forms: `gap`'s
@@ -448,8 +468,8 @@ impl Edges {
 /// do anything. The loader leaves out the rest.
 pub(crate) const fn accepts(target: Target, block: Block, prop: &Prop) -> bool {
     use Prop::{
-        AxisGap, Background, BackgroundTint, BorderColor, Content, Edge, FontFamily, FontSize,
-        FontWeight, Gap, Hidden, LineHeight, Position, Size, TextColor,
+        AxisGap, BackdropFilter, Background, BackgroundTint, BorderColor, Content, Edge,
+        FontFamily, FontSize, FontWeight, Gap, Hidden, LineHeight, Position, Size, TextColor,
     };
     let rectangle = matches!(
         prop,
@@ -460,7 +480,8 @@ pub(crate) const fn accepts(target: Target, block: Block, prop: &Prop) -> bool {
         FontFamily(_) | FontSize(_) | FontWeight(_) | LineHeight(_)
     );
     match (target, block) {
-        (Target::Div, _) => !font && !matches!(prop, Content(_)),
+        (Target::Div, Block::Set) => !font && !matches!(prop, Content(_)),
+        (Target::Div, Block::Hover) => !font && !matches!(prop, Content(_) | BackdropFilter(_)),
         (Target::Svg, Block::Set) => {
             matches!(
                 prop,
@@ -585,10 +606,29 @@ mod tests {
             ("background", "rgb(1, 2)", "not a color"),
             ("inset-top", "0", "unknown property"),
             ("padding-inline", "1px 2px 3px", "one or two for two"),
+            ("backdrop-filter", "blur(-1px)", "not negative"),
+            ("backdrop-filter", "blur(20%)", "length in px"),
+            (
+                "backdrop-filter",
+                "drop-shadow(1px 2px)",
+                "blur(<length>) or none",
+            ),
         ] {
             let err = declaration(name, text).expect_err(name);
             assert!(err.contains(why), "{name}: {text}: {err}");
         }
+    }
+
+    #[test]
+    fn a_backdrop_blur_is_a_length_and_none_is_zero() {
+        assert_eq!(
+            declaration("backdrop-filter", "blur(20px)"),
+            Ok(vec![Prop::BackdropFilter(Len::Px(20.0))])
+        );
+        assert_eq!(
+            declaration("backdrop-filter", "none"),
+            Ok(vec![Prop::BackdropFilter(Len::Px(0.0))])
+        );
     }
 
     /// The one table of which target takes which property, in full.
@@ -597,6 +637,7 @@ mod tests {
         let said = [
             ('b', "background", "#000"),
             ('T', "background-tint", "#fff"),
+            ('u', "backdrop-filter", "blur(20px)"),
             ('c', "color", "#fff"),
             ('k', "border-color", "#fff"),
             ('w', "border-width", "1px"),
@@ -622,7 +663,7 @@ mod tests {
         for (target, set, hover) in [
             (
                 Target::Div,
-                "bTckwrpmigsnoaxvdGWRX",
+                "bTuckwrpmigsnoaxvdGWRX",
                 "bTckwrpmigsnoaxvdGWRX",
             ),
             (Target::Svg, "csod", ""),

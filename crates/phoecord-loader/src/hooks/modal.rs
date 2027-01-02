@@ -374,6 +374,9 @@ fn body_style() -> Style {
 fn title_style() -> Style {
     Style {
         shrink: Some(1.0),
+        // Without this a flex item is never narrower than its text on one line, and a long
+        // title runs out of a card and past the window's edge.
+        min_width: Some(Length::Px(0.0)),
         ..text_style(20.0, PANEL_TEXT)
     }
 }
@@ -1369,10 +1372,26 @@ pub fn escape_down() -> bool {
     in_front() && unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE)) as u16 } & 0x8000 != 0
 }
 
-/// The height of the client's window in logical pixels (its client area over the DPI scale),
-/// while the window in front is this process's.
+/// The height of the client's window in logical pixels (its client area over the DPI scale), as
+/// last measured while the window in front was this process's: one behind another window keeps
+/// the height it had, so a short window's dialog still fits there.
 #[cfg(windows)]
 pub fn client_height() -> Option<f32> {
+    use std::sync::atomic::AtomicU32;
+    /// The last height measured (`f32` bits); 0 before the first.
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    match front_height() {
+        Some(height) => {
+            LAST.store(height.to_bits(), Ordering::Relaxed);
+            Some(height)
+        }
+        None => Some(f32::from_bits(LAST.load(Ordering::Relaxed))).filter(|&h| h > 0.0),
+    }
+}
+
+/// The height of the window in front in logical pixels, when it is this process's.
+#[cfg(windows)]
+fn front_height() -> Option<f32> {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
@@ -1394,6 +1413,42 @@ pub fn client_height() -> Option<f32> {
         let dpi = GetDpiForWindow(window).max(96);
         Some((rect.bottom - rect.top) as f32 * 96.0 / dpi as f32)
     }
+}
+
+/// How far down the client area of the window in front the pointer is, in logical pixels, when
+/// that window is this process's: the units of [`client_height`].
+#[cfg(windows)]
+pub fn pointer_height() -> Option<f32> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId,
+    };
+    // SAFETY: plain queries; the out parameters are locals.
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_null() {
+            return None;
+        }
+        let mut process = 0u32;
+        GetWindowThreadProcessId(window, &mut process);
+        let mut at: POINT = std::mem::zeroed();
+        if process != GetCurrentProcessId()
+            || GetCursorPos(&mut at) == 0
+            || ScreenToClient(window, &mut at) == 0
+        {
+            return None;
+        }
+        let dpi = GetDpiForWindow(window).max(96);
+        Some(at.y as f32 * 96.0 / dpi as f32)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn pointer_height() -> Option<f32> {
+    None
 }
 
 #[cfg(not(windows))]
@@ -1485,6 +1540,11 @@ mod tests {
         Modal::new("m", "Raw")
             .field("note", "Note")
             .button(ModalButton::new("ok", "OK"))
+    }
+
+    #[test]
+    fn a_long_title_wraps_inside_the_panel() {
+        assert_eq!(title_style().min_width, Some(Length::Px(0.0)));
     }
 
     #[test]

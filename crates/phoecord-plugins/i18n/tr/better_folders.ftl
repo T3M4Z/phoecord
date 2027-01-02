@@ -10,3 +10,7 @@ setting-better-folders-icon = Sütunda klasörü sunucularının üstünde göst
 setting-better-folders-icon-option-0 = Asla
 setting-better-folders-icon-option-1 = Her zaman
 setting-better-folders-icon-option-2 = Birden fazla klasör açıkken
+setting-better-folders-columns = Sunucu listesi sütunları
+setting-better-folders-columns-option-1 = Bir
+setting-better-folders-columns-option-2 = İki
+setting-better-folders-columns-option-3 = Üç

@@ -26,9 +26,9 @@ const WINDOW: usize = 20;
 /// ([`Index::is_block_copy`]), or on Linux x86-64 an import, `call
 /// [rip + slot]` through a GOT slot only the dynamic linker fills. Which
 /// import it is stays unknown, so a caller has to match the arguments too.
-fn copies_block(ix: &Index<'_>, step: &Step) -> bool {
+pub(crate) fn copies_block(ix: &Index<'_>, step: &Step) -> bool {
     match step.op {
-        Op::Call(callee) => ix.is_block_copy(callee),
+        Op::Call(callee) => ix.is_block_copy(callee) || import_stub(ix, callee),
         // A slot that points at the client's own code gives an `Op::Call`.
         Op::Other => {
             ix.isa == (Isa::X86_64 { win64: false })
@@ -37,6 +37,21 @@ fn copies_block(ix: &Index<'_>, step: &Step) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether `addr` is a macOS import stub, `adrp x16, page; ldr x16, [x16, #slot]; br x16`: the
+/// binary calls libSystem's `memcpy` through one (Stable 2.0.102170), and which import a stub
+/// reaches is not read, so a caller has to match the arguments too.
+fn import_stub(ix: &Index<'_>, addr: usize) -> bool {
+    const ADRP_X16: (u32, u32) = (0x9F00_001F, 0x9000_0010);
+    const LDR_X16: (u32, u32) = (0xFFC0_03FF, 0xF940_0210);
+    const BR_X16: u32 = 0xD61F_0200;
+    let word = |at: usize| ix.image.read_u32(at);
+    ix.isa == Isa::Aarch64
+        && ix.image.format == Format::MachO
+        && word(addr).is_some_and(|word| word & ADRP_X16.0 == ADRP_X16.1)
+        && word(addr + 4).is_some_and(|word| word & LDR_X16.0 == LDR_X16.1)
+        && word(addr + 8) == Some(BR_X16)
 }
 
 /// Steps back past zero or more contiguous block-copy calls (`memcpy`, see
@@ -58,8 +73,10 @@ fn skip_copy_chains(ix: &Index<'_>, isa: Isa, steps: &[Step], mut at: usize) -> 
         }
         at = call;
         // The call's own up-to-3 destination/source/length setup steps,
-        // immediately before it.
-        for _ in 0..3 {
+        // immediately before it; on arm64 a frame slot past 4 KiB takes two steps each
+        // (`add x0, sp, #1, lsl #12; add x0, x0, #0xae8`).
+        let setups = if isa == Isa::Aarch64 { 5 } else { 3 };
+        for _ in 0..setups {
             let Some(setup) = at.checked_sub(1) else {
                 break;
             };
@@ -148,7 +165,8 @@ pub fn clickable(ix: &Index<'_>) -> Found<Clickable> {
 /// The builder sets a second byte the same way, the selected state, which
 /// `new` leaves 2. On Linux x86-64 only a byte `new` leaves `0xFF` counts.
 fn toolbar_placement(ix: &Index<'_>) -> Found<(usize, usize, usize)> {
-    let toolbar = channel::channel_toolbar(ix)?;
+    let toolbar = channel::channel_toolbar(ix);
+    let toolbar = toolbar?;
     let builder = ix.func(toolbar.button)?;
     let mut works = vec![builder];
     works.extend(
@@ -292,6 +310,12 @@ fn placement(
     let (destination, length) = copy_regs(isa)?;
     let call_length = isa.arg(2);
     let steps = func.steps();
+    let regs = (isa == Isa::Aarch64).then(|| crate::locate::regs_of(ix, &steps));
+    // Where a register points in the frame before `steps[at]`, on arm64.
+    let framed = |at: usize, reg: Reg| match regs.as_ref()?.get(at)?[usize::from(reg)] {
+        flow::Val::Stack(slot) => Some(slot),
+        _ => None,
+    };
     steps.iter().enumerate().find_map(|(at, step)| {
         let Op::Imm { reg, value } = step.op else {
             return None;
@@ -306,7 +330,10 @@ fn placement(
         }
         let field = isize::try_from(value).ok().filter(|&field| field > 0x100)?;
         // arm64 copies to a value in the frame (`add x0, sp, #n`), so the byte
-        // goes to `sp + n + field`.
+        // goes to `sp + n + field`. Stable 2.0.102170 reaches a frame slot past 4 KiB in two steps
+        // (`add x0, sp, #1, lsl #12; add x0, x0, #0xae8`) and stores the byte through another
+        // register pointing into the frame (`strb w24, [x25, #0xde9]`): there the frame offsets
+        // are compared.
         let (base, start) = match isa {
             Isa::Aarch64 => steps[..at]
                 .iter()
@@ -321,6 +348,7 @@ fn placement(
             _ => (None, 0),
         };
         let byte = start.checked_add(field)?;
+        let framed_byte = framed(at, destination).and_then(|slot| slot.checked_add(field));
         let (store, stored) =
             steps
                 .iter()
@@ -333,7 +361,11 @@ fn placement(
                         base: b,
                         offset,
                         size: 1,
-                    } if offset == byte && base.is_none_or(|base| base == b) => {
+                    } if (offset == byte && base.is_none_or(|base| base == b))
+                        || framed_byte.is_some_and(|byte| {
+                            framed(index, b).and_then(|slot| slot.checked_add(offset)) == Some(byte)
+                        }) =>
+                    {
                         Some((index, value))
                     }
                     _ => None,

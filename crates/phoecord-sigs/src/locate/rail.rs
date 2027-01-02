@@ -5,7 +5,7 @@ use crate::arm64::Insn;
 use crate::{
     Found,
     index::{Index, Isa, Native, Op, Reg, Step, Value, flow},
-    locate::x86_frame,
+    locate::{image::reads_before_writing, x86_frame},
     one,
 };
 
@@ -44,6 +44,9 @@ pub struct List {
     pub borrow: isize,
     /// `ListState::remeasure(&self)`, which lays every entry out anew.
     pub remeasure: usize,
+    /// Whether the render gives a UI node back: `fn(&Rail, window, cx) -> node`, the list first
+    /// and no return slot (Canary 2.0.102293 on Windows and Linux).
+    pub node: bool,
 }
 
 /// `fn(out: &mut AnyElement, &Rail, index: usize, u32, bool, window, cx) ->
@@ -105,7 +108,8 @@ pub struct OpenServer {
 /// `Rail` side by side and checks the tag against 1 (`Some`) before it uses
 /// the id. Seen on Windows Stable 2.0.101321: `mov rcx, [r14+0x6d0]; mov rax,
 /// [r14+0x6d8]; ...; cmp rcx, 1`, and the server tile is handed the same two
-/// words to light up the open server's entry.
+/// words to light up the open server's entry. macOS arm64 loads both through
+/// the register it keeps `Rail` in and skips the id with a `cbz` on the tag.
 pub fn open_server(ix: &Index<'_>) -> Found<OpenServer> {
     let item = item(ix)?;
     let rail = ix.isa.slot_arg(0).ok_or("no register for the rail")?;
@@ -147,9 +151,6 @@ fn open_fields(isa: Isa, steps: &[Step], rail: Reg) -> Vec<isize> {
     })
 }
 
-/// The stack pointer on x86-64.
-const RSP: Reg = 4;
-
 /// Where a register holds the rail again, loaded from the frame word the head kept it in: `(load,
 /// last step it holds in, register)`. Only a word that no other general-purpose store in the
 /// function writes, and nothing takes the address of, and only up to the register's next write, a
@@ -160,6 +161,7 @@ fn reloads(
     steps: &[Step],
     held: impl Fn(usize, Reg) -> bool,
 ) -> Vec<(usize, usize, Reg)> {
+    let sp = isa.sp();
     let kept_at = steps
         .iter()
         .enumerate()
@@ -167,26 +169,36 @@ fn reloads(
         .find_map(|(at, step)| match step.op {
             Op::Store {
                 value: Value::Reg(reg),
-                base: RSP,
+                base,
                 offset,
                 size: 8,
-            } if held(at, reg) => Some((at, offset)),
+            } if base == sp && held(at, reg) => Some((at, offset)),
+            // macOS Canary 2.0.102272 keeps it beside the return slot.
+            Op::StorePair {
+                values,
+                base,
+                offset,
+                size: 8,
+            } if base == sp => values
+                .iter()
+                .zip([offset, offset + 8])
+                .find(|&(&reg, _)| held(at, reg))
+                .map(|(_, offset)| (at, offset)),
             _ => None,
         });
     let Some((kept_at, slot)) = kept_at else {
         return Vec::new();
     };
     let overlaps = |offset: isize, size: u8| offset < slot + 8 && slot < offset + isize::from(size);
-    let changed = steps.iter().enumerate().any(|(at, step)| match step.op {
+    // The opening saves registers there before `sp` moves on arm64.
+    let changed = steps[kept_at + 1..].iter().any(|step| match step.op {
         Op::Store {
-            base: RSP,
-            offset,
-            size,
-            ..
-        } => at != kept_at && overlaps(offset, size),
-        Op::Offset {
-            base: RSP, offset, ..
-        } => offset == slot,
+            base, offset, size, ..
+        } if base == sp => overlaps(offset, size),
+        Op::StorePair {
+            base, offset, size, ..
+        } if base == sp => overlaps(offset, 2 * size),
+        Op::Offset { base, offset, .. } => base == sp && offset == slot,
         _ => false,
     });
     if changed {
@@ -199,10 +211,10 @@ fn reloads(
         .filter_map(|(at, step)| match step.op {
             Op::Load {
                 reg,
-                base: RSP,
+                base,
                 offset,
                 size: 8,
-            } if offset == slot => {
+            } if base == sp && offset == slot => {
                 let to = steps[at + 1..]
                     .iter()
                     .position(|step| {
@@ -260,10 +272,12 @@ fn tagged_words(steps: &[Step], held: impl Fn(usize, Reg) -> bool) -> Vec<isize>
 }
 
 /// Whether `tag` is compared with 1 within [`TAG_REACH`] of `steps`, before
-/// anything writes it.
+/// anything writes it. arm64 leaves at `None` instead: `cbz tag`.
 fn compared_to_one(steps: &[Step], tag: Reg) -> bool {
     for step in steps.iter().take(TAG_REACH) {
-        if step.op == (Op::Cmp { reg: tag, value: 1 }) {
+        if step.op == (Op::Cmp { reg: tag, value: 1 })
+            || matches!(step.native, Native::Arm64(Insn::Cbz { rt, .. }) if rt == tag)
+        {
             return true;
         }
         if step.writes & 1 << tag != 0 || flow::calls(step) {
@@ -285,41 +299,35 @@ pub fn list(ix: &Index<'_>) -> Found<List> {
     ix.func(render)?
         .callers()
         .one("the server list render's caller")?;
-    let this = ix.isa.slot_arg(0).ok_or("no register for self")?;
     let first = ix.isa.arg(0).ok_or("no register for the first argument")?;
-    // `first = &self.field`, then a call with it.
-    let mut field_arg = None;
-    let mut methods = Vec::new();
-    flow::follow(
-        ix.isa,
-        &ix.func(render)?.flat_steps(),
-        this,
-        |step, holds| match step.op {
-            Op::Offset { reg, base, offset } if reg == first && holds(base) => {
-                field_arg = Some(offset);
-            }
-            Op::Call(called) => {
-                let target = through_thunk(ix, called);
-                if let Some(field) = field_arg.take()
-                    && let Some((borrow, ..)) = borrows(ix, target)
-                {
-                    methods.push((field, borrow, target));
-                }
-            }
-            _ if flow::calls(step) || step.writes & 1 << first != 0 => field_arg = None,
-            _ => {}
-        },
-    );
-    let mut fields = methods.iter().map(|m| (m.0, m.1)).collect::<Vec<_>>();
-    fields.sort_unstable();
-    fields.dedup();
+    let steps = ix.func(render)?.flat_steps();
+    // The list after the return slot, or (a render giving a node back) first.
+    let (fields, node) = [false, true]
+        .into_iter()
+        .filter_map(|node| {
+            let this = if node {
+                Some(first)
+            } else {
+                ix.isa.slot_arg(0)
+            }?;
+            Some((list_fields(ix, &steps, this), node))
+        })
+        .find(|(fields, _)| !fields.is_empty())
+        .unwrap_or_default();
+    let node = node || takes_no_slot(ix, &steps);
     let (field, borrow) = one("the server list's list field", &fields)?;
     let found = ix
         .source(LIST_SOURCE)
         .iter()
         .filter(|func| {
             borrows(ix, func.start).is_some_and(|(offset, mutable, state)| {
-                mutable && offset == borrow && clears(ix, &func.steps(), state)
+                // Canary 2.0.102272 has a second method doing the same for a value it is handed.
+                mutable
+                    && offset == borrow
+                    && clears(ix, &func.steps(), state)
+                    && !ix.isa.arg(1).is_some_and(|value| {
+                        reads_before_writing(ix.isa, Some(ix.image), &func.steps(), value)
+                    })
             })
         })
         .map(|func| func.start)
@@ -331,7 +339,46 @@ pub fn list(ix: &Index<'_>) -> Found<List> {
         field,
         borrow,
         remeasure,
+        node,
     })
+}
+
+/// Whether a function does without a return slot: on arm64 that has a register of its own (`x8`), so
+/// the other arguments are where they always are, and the function that has one keeps it.
+fn takes_no_slot(ix: &Index<'_>, steps: &[Step]) -> bool {
+    ix.isa == Isa::Aarch64
+        && ix
+            .isa
+            .slot()
+            .is_some_and(|slot| !reads_before_writing(ix.isa, None, steps, slot))
+}
+
+/// `(field, borrow)` of each list method the render calls with `&self.field`, `self` in `this`.
+fn list_fields(ix: &Index<'_>, steps: &[Step], this: Reg) -> Vec<(isize, isize)> {
+    let Some(first) = ix.isa.arg(0) else {
+        return Vec::new();
+    };
+    // `first = &self.field`, then a call with it.
+    let mut field_arg = None;
+    let mut fields = Vec::new();
+    flow::follow(ix.isa, steps, this, |step, holds| match step.op {
+        Op::Offset { reg, base, offset } if reg == first && holds(base) => {
+            field_arg = Some(offset);
+        }
+        Op::Call(called) => {
+            let target = through_thunk(ix, called);
+            if let Some(field) = field_arg.take()
+                && let Some((borrow, ..)) = borrows(ix, target)
+            {
+                fields.push((field, borrow));
+            }
+        }
+        _ if flow::calls(step) || step.writes & 1 << first != 0 => field_arg = None,
+        _ => {}
+    });
+    fields.sort_unstable();
+    fields.dedup();
+    fields
 }
 
 /// Where a method of a `ListState` keeps its `RefCell`'s borrow count,
@@ -509,7 +556,7 @@ fn clears(ix: &Index<'_>, steps: &[Step], state: Reg) -> bool {
 }
 
 /// Where the `jmp [slot]` thunk at `target` leads, or `target` itself.
-pub(super) fn through_thunk(ix: &Index<'_>, target: usize) -> usize {
+pub(crate) fn through_thunk(ix: &Index<'_>, target: usize) -> usize {
     let Ok(func) = ix.func(target) else {
         return target;
     };
@@ -580,6 +627,19 @@ mod tests {
             test_image::{BASE, image},
         },
     };
+
+    #[test]
+    fn an_arm64_render_that_keeps_no_slot_gives_a_node() {
+        let node = |words: &[u32]| {
+            crate::index::test_image::arm64(words, |ix| {
+                takes_no_slot(ix, &ix.func(BASE).unwrap().flat_steps())
+            })
+        };
+        // mov x27, x0; str x8, [sp]; ldp x9, x8, [x0, #0x10]; ret
+        assert!(!node(&[0xAA00_03FB, 0xF900_03E8, 0xA941_2009, 0xD65F_03C0]));
+        // The same without the store: x8 is written before anything reads it.
+        assert!(node(&[0xAA00_03FB, 0xA941_2009, 0xF900_03E8, 0xD65F_03C0]));
+    }
 
     /// `rsi`, the rail under System V.
     const RAIL: Reg = 6;
@@ -655,5 +715,54 @@ mod tests {
         for away in [&[0xFF, 0xE0][..], &[0xC3], &[0xEB, 0x00]] {
             assert!(fields(&[&KEEP, &CLEAR_RSI, &RELOAD_R15, away, &READ_R15]).is_empty());
         }
+    }
+
+    /// macOS: `Rail` kept in `x20`, the open server's two words loaded one by one and its tag
+    /// branched on.
+    #[test]
+    fn arm64_leaves_at_no_open_server_with_a_cbz() {
+        let fields = |words: &[u32]| {
+            crate::index::test_image::arm64(words, |ix| {
+                open_fields(ix.isa, &ix.func(BASE).unwrap().steps(), 0)
+            })
+        };
+        // mov x20, x0; ldr x9, [x20, #0x7b0]; ldr x8, [x20, #0x7b8]; <tested>; ret; ret
+        let read = |tested| {
+            fields(&[
+                0xAA00_03F4,
+                0xF943_DA89,
+                0xF943_DE88,
+                tested,
+                0xD65F_03C0,
+                0xD65F_03C0,
+            ])
+        };
+        assert_eq!(read(0xB400_0049), [0x7B0]); // cbz x9, #8
+        assert_eq!(read(0x5280_0029), [0isize; 0]); // mov w9, #1
+    }
+
+    /// macOS Canary 2.0.102272: `Rail` kept in the frame beside the return slot, over a register the
+    /// opening saved at the same offset of an earlier `sp`.
+    #[test]
+    fn arm64_reads_the_rail_back_from_the_pair_it_was_kept_in() {
+        let read = |kept| {
+            let words = [
+                0xA901_6FFC, // stp x28, x27, [sp, #0x10]
+                0xD134_83FF, // sub sp, sp, #0xd20
+                kept,
+                0xAA1F_03E0, // mov x0, xzr
+                0xF940_0BE8, // ldr x8, [sp, #0x10]
+                0xF943_D909, // ldr x9, [x8, #0x7b0]
+                0xF943_DD08, // ldr x8, [x8, #0x7b8]
+                0xB400_0049, // cbz x9, #8
+                0xD65F_03C0,
+                0xD65F_03C0,
+            ];
+            crate::index::test_image::arm64(&words, |ix| {
+                open_fields(ix.isa, &ix.func(BASE).unwrap().steps(), 0)
+            })
+        };
+        assert_eq!(read(0xA900_83E8), [0x7B0]); // stp x8, x0, [sp, #8]
+        assert!(read(0xA900_87E8).is_empty()); // stp x8, x1, [sp, #8]
     }
 }

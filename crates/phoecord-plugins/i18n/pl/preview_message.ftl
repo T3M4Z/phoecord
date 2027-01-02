@@ -5,3 +5,4 @@ preview-message-close = Zamknij
 preview-message-empty = Najpierw wpisz wiadomość do podglądu.
 preview-message-no-channel = Najpierw otwórz kanał lub zacznij w nim pisać, aby podgląd wiedział, gdzie się pokazać.
 preview-message-no-window = Ta kompilacja nie potrafi otworzyć okna podglądu.
+setting-preview-message-key = Ctrl+Shift+Enter w polu wiadomości pokazuje podgląd zamiast nowej linii (Windows, wymaga ponownego uruchomienia)

@@ -61,6 +61,12 @@ export const LOOK: Record<string, Help> = {
     ru: "Впишите свои фразы через разделитель из настроек, и одна из них появится на экране загрузки Discord вместо совета. Советы Discord можно оставить в выборке. Списка цитат Vencord здесь нет.",
     tr: "Ayarlardaki işaretle ayırarak kendi satırlarını yaz; biri Discord'un yükleme ekranında ipucunun yerine çıkar. Discord'un kendi ipuçları da kurada kalabilir. Vencord'un alıntı listesi yoktur.",
   },
+  PlainCallTiles: {
+    group: "look",
+    en: "The coloured tiles of a call, and the background behind them, turn black or a colour you choose. The background can be left as it is. It applies without a restart, and your own Quick CSS wins over it.",
+    ru: "Цветные плитки звонка и фон за ними становятся чёрными или вашего цвета. Фон можно не трогать. Работает без перезапуска, а ваш быстрый CSS имеет приоритет.",
+    tr: "Aramadaki renkli karolar ve arkalarındaki arka plan siyah ya da seçtiğin renk olur. Arka plan olduğu gibi bırakılabilir. Yeniden başlatmadan uygulanır ve kendi Hızlı CSS'in ondan üstündür.",
+  },
   oneko: {
     group: "look",
     en: "A small cat runs after the mouse over Discord's window. Its picture is downloaded from GitHub once per start. There is nothing to set.",
@@ -81,9 +87,9 @@ export const LOOK: Record<string, Help> = {
   },
   ShowAllMessageButtons: {
     group: "look", on: "YYN",
-    en: "The bar over a message always shows the buttons you otherwise get with Shift held down. It has no card on the Plugins page: write `enabled = true` under `[plugins.show_all_message_buttons]` in `config.toml` and restart Discord.",
-    ru: "Панель над сообщением всегда показывает кнопки, которые обычно видны с зажатым Shift. Карточки на странице плагинов нет: впишите `enabled = true` в раздел `[plugins.show_all_message_buttons]` файла `config.toml` и перезапустите Discord.",
-    tr: "Mesajın üzerindeki çubuk, normalde Shift basılıyken çıkan düğmeleri hep gösterir. Eklentiler sayfasında kartı yok: `config.toml` içinde `[plugins.show_all_message_buttons]` altına `enabled = true` yaz ve Discord'u yeniden başlat.",
+    en: "The bar over a message always shows the buttons you otherwise get with Shift held down. It has no card in PhoeCord's pages: write `enabled = true` under `[plugins.show_all_message_buttons]` in `config.toml` and restart Discord.",
+    ru: "Панель над сообщением всегда показывает кнопки, которые обычно видны с зажатым Shift. Карточки на страницах PhoeCord нет: впишите `enabled = true` в раздел `[plugins.show_all_message_buttons]` файла `config.toml` и перезапустите Discord.",
+    tr: "Mesajın üzerindeki çubuk, normalde Shift basılıyken çıkan düğmeleri hep gösterir. PhoeCord sayfalarında kartı yok: `config.toml` içinde `[plugins.show_all_message_buttons]` altına `enabled = true` yaz ve Discord'u yeniden başlat.",
   },
   NoF1: {
     group: "look", on: "YYS",
@@ -93,9 +99,9 @@ export const LOOK: Record<string, Help> = {
   },
   AlwaysTrust: {
     group: "look", on: "YYS",
-    en: "Links and files open without Discord's warning about unknown sites and suspicious files. It has no card on the Plugins page: write `enabled = true` under `[plugins.always_trust]` in `config.toml` and restart Discord. `domain` and `file` are on, `protocol` (links that open other programs) is off. Those warnings protect you from harmful links, so think before you switch them off.",
-    ru: "Ссылки и файлы открываются без предупреждений Discord о незнакомых сайтах и подозрительных файлах. Карточки на странице плагинов нет: впишите `enabled = true` в раздел `[plugins.always_trust]` файла `config.toml` и перезапустите Discord. `domain` и `file` включены, `protocol` (ссылки, открывающие другие программы) выключен. Эти предупреждения защищают от вредных ссылок, подумайте, прежде чем их убирать.",
-    tr: "Bağlantılar ve dosyalar, Discord'un tanınmayan siteler ve şüpheli dosyalar uyarısı olmadan açılır. Eklentiler sayfasında kartı yok: `config.toml` içinde `[plugins.always_trust]` altına `enabled = true` yaz ve Discord'u yeniden başlat. `domain` ve `file` açık, `protocol` (başka programları açan bağlantılar) kapalıdır. Bu uyarılar seni zararlı bağlantılardan korur, kapatmadan önce düşün.",
+    en: "Links and files open without Discord's warning about unknown sites and suspicious files. It has no card in PhoeCord's pages: write `enabled = true` under `[plugins.always_trust]` in `config.toml` and restart Discord. `domain` and `file` are on, `protocol` (links that open other programs) is off. Those warnings protect you from harmful links, so think before you switch them off.",
+    ru: "Ссылки и файлы открываются без предупреждений Discord о незнакомых сайтах и подозрительных файлах. Карточки на страницах PhoeCord нет: впишите `enabled = true` в раздел `[plugins.always_trust]` файла `config.toml` и перезапустите Discord. `domain` и `file` включены, `protocol` (ссылки, открывающие другие программы) выключен. Эти предупреждения защищают от вредных ссылок, подумайте, прежде чем их убирать.",
+    tr: "Bağlantılar ve dosyalar, Discord'un tanınmayan siteler ve şüpheli dosyalar uyarısı olmadan açılır. PhoeCord sayfalarında kartı yok: `config.toml` içinde `[plugins.always_trust]` altına `enabled = true` yaz ve Discord'u yeniden başlat. `domain` ve `file` açık, `protocol` (başka programları açan bağlantılar) kapalıdır. Bu uyarılar seni zararlı bağlantılardan korur, kapatmadan önce düşün.",
   },
   ChannelTabs: {
     group: "look", on: "YPP",

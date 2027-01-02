@@ -358,6 +358,10 @@ impl Reactors {
         ) {
             st.avatar(user, hash.as_str());
         }
+        let user = d.id_at(&["user_id"]);
+        // The event of a DM has no `member`: who is not known yet is asked for, not drawn with
+        // the default avatar.
+        let known = user.is_some_and(|u| st.avatars.get(&u).is_some());
         let Some(note) = st.messages.get_mut(&message) else {
             return;
         };
@@ -369,7 +373,6 @@ impl Reactors {
         let (Some(emoji), false) = (d.get("emoji").and_then(Emoji::of), burst) else {
             return;
         };
-        let user = d.id_at(&["user_id"]);
         let at = note.reactions.iter().position(|r| r.emoji == emoji);
         match (name, at) {
             ("MESSAGE_REACTION_REMOVE_EMOJI", Some(i)) => {
@@ -378,6 +381,9 @@ impl Reactors {
             ("MESSAGE_REACTION_ADD", Some(i)) => {
                 let r = &mut note.reactions[i];
                 r.count += 1;
+                if !known {
+                    (r.users, r.asked) = (None, None);
+                }
                 if let (Some(users), Some(u)) = (&mut r.users, user)
                     && !users.contains(&u)
                 {
@@ -387,7 +393,7 @@ impl Reactors {
             ("MESSAGE_REACTION_ADD", None) => note.reactions.push(Reaction {
                 emoji,
                 count: 1,
-                users: user.map(|u| vec![u]),
+                users: user.filter(|_| known).map(|u| vec![u]),
                 asked: None,
                 failed: None,
             }),
@@ -1042,6 +1048,30 @@ mod tests {
     }
 
     #[test]
+    fn a_live_reaction_in_a_dm_asks_for_the_avatar() {
+        const HASH: &str = "0123456789abcdef0123456789abcdef";
+        let store = Arc::new(Reactors::default());
+        let p = WhoReacted::with_reactors(store.clone());
+        let users = format!(r#"[{{"id":"6","avatar":"{HASH}"}}]"#);
+        let mut h = Rec::default().answer("GET", PARTY, 200, &users);
+        history(&p, &mut h, r#"[{"id":"9"}]"#);
+        // No `member`, as in a DM.
+        let add =
+            r#"{"message_id":"9","user_id":"6","emoji":{"id":"555","name":"party"},"type":0}"#;
+        dispatch(&p, &mut h, "MESSAGE_REACTION_ADD", add);
+        assert_eq!(store.show(9), Some((vec![], true)));
+        dispatch(&p, &mut h, TIMER_EVENT, "{}");
+        let (shown, _) = store.show(9).unwrap();
+        assert_eq!(shown[0].avatars, [(6, Some(HASH.into()))]);
+        // Known from now on: the next one is there at once.
+        let other = r#"{"message_id":"9","user_id":"6","emoji":{"id":null,"name":"👍"}}"#;
+        dispatch(&p, &mut h, "MESSAGE_REACTION_ADD", other);
+        let (shown, pending) = store.show(9).unwrap();
+        assert!(shown.len() == 2 && !pending);
+        assert_eq!(h.rest_calls.len(), 1);
+    }
+
+    #[test]
     fn only_current_known_reactions_reach_rest_and_the_backlog_is_bounded() {
         let store = Arc::new(Reactors::default());
         let p = WhoReacted::with_reactors(store.clone());
@@ -1086,7 +1116,7 @@ mod tests {
         );
         store.live(
             "MESSAGE_REACTION_ADD",
-            &crate::testutil::j(r#"{"message_id":"9","user_id":"7","emoji":{"name":"👍"}}"#),
+            &crate::testutil::j(r#"{"message_id":"9","user_id":"7","member":{"user":{"id":"7","avatar":null}},"emoji":{"name":"👍"}}"#),
         );
         assert!(store.lock().requested(id, &emoji, asked).is_none());
         assert_eq!(store.show(id).unwrap().0[0].avatars, [(7, None)]);
@@ -1102,7 +1132,7 @@ mod tests {
             &p,
             &mut h,
             "MESSAGE_REACTION_ADD",
-            r#"{"message_id":"10","user_id":"7","emoji":{"id":"555","name":"party"}}"#,
+            r#"{"message_id":"10","user_id":"7","member":{"user":{"id":"7","avatar":null}},"emoji":{"id":"555","name":"party"}}"#,
         );
         let (shown, pending) = store.show(10).unwrap();
         assert!(!pending);

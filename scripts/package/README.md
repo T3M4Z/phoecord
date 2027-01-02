@@ -11,6 +11,8 @@ The installer window ships as a real installer on each OS, built by
 | Windows | `PhoeCord_<version>_x64-setup.exe` (NSIS, PhoeCord's own template `assets/installer/nsis/installer.nsi`) | Per-user install, no administrator prompt; Start menu entry and uninstaller; the loader in `loader\version.dll`; stops the proxy before copying; removing PhoeCord runs `phoecord uninstall` first |
 | macOS | `PhoeCord_<version>_<arch>.dmg` with `PhoeCord.app` | Drag into Applications; the DMG shows the GPL first |
 | Linux | `PhoeCord_<version>_amd64.deb`, `PhoeCord_<version>_x86_64.rpm` | Both binaries in `/usr/bin`, a menu entry for the window; built on Ubuntu 22.04 (glibc 2.35) |
+| Linux, any distribution | `PhoeCord_<version>_<arch>.AppImage`, `PhoeCord_<version>_<arch>.flatpak` | `build-appimage.sh`, `build-flatpak.sh` (after the release build; both carry what `linux-payload.sh` collects and copy it to the data folder at start, `packaging/linux/unpack.sh`) |
+| Linux ARM64 | `PhoeCord_<version>_arm64.deb`, `PhoeCord_<version>_aarch64.rpm`, `phoecord-<tag>-linux-aarch64.tar.gz` | The same, built on GitHub's `ubuntu-22.04-arm` runner. Discord ships no Phoenix for Linux on ARM64 yet, and the loader's hooks read x86-64 code only: on ARM64 `libphoecord_loader.so` holds no hooks |
 
 The file names are a contract: installed copies look for exactly these names when they update
 themselves (`phoecord_installer::update::asset_name`).

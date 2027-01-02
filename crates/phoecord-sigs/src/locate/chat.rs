@@ -24,6 +24,12 @@ pub struct PaneCommands {
     /// Optional selectable text mouse-down listener. A miss must not disable the commands.
     #[serde(default)]
     pub selection_down: Option<usize>,
+    /// What every command of the pane goes through:
+    /// `fn(context, command: u8, message_id: u64, shift: bool)`, `command` 0 a reply, whose
+    /// ping switch starts off with `shift`. Canary 102280 takes a fifth argument after these.
+    /// NoReplyMention detours it.
+    #[serde(default)]
+    pub start: Option<usize>,
     /// Offset in the `App` of the pointer to its entities' reference counts (an `Arc`), which
     /// every weak handle's `Weak` equals. Optional: a miss must not disable the commands.
     #[serde(default)]
@@ -127,6 +133,7 @@ pub fn pane_commands(ix: &Index<'_>) -> Found<PaneCommands> {
         edit,
         pane_type,
         selection_down: selection_down(ix),
+        start: Some(runner.start),
         ref_counts: ref_counts(ix, reply),
     })
 }
@@ -519,24 +526,38 @@ fn item_id(ix: &Index<'_>, builder: &Func<'_>, at: usize) -> Option<Vec<u8>> {
 /// target is the last one at or before it, when exactly one number picks that target.
 fn case_of(ix: &Index<'_>, func: &Func<'_>, site: usize) -> Option<usize> {
     const CASES: usize = 256;
-    if !matches!(ix.isa, Isa::X86_64 { .. }) {
-        return None;
-    }
-    let table = jump_table(&func.steps())?;
-    let mut targets = Vec::new();
-    for index in 0..CASES {
-        let Some(offset) = ix.image.read(table + 4 * index, 4) else {
-            break;
-        };
-        let offset = i32::from_le_bytes(offset.try_into().ok()?);
-        let Some(target) = table.checked_add_signed(isize::try_from(offset).ok()?) else {
-            break;
-        };
-        if !(func.start..func.end).contains(&target) {
-            break;
+    let targets = match ix.isa {
+        Isa::X86_64 { .. } => {
+            let table = jump_table(&func.steps())?;
+            let mut targets = Vec::new();
+            for index in 0..CASES {
+                let Some(offset) = ix.image.read(table + 4 * index, 4) else {
+                    break;
+                };
+                let offset = i32::from_le_bytes(offset.try_into().ok()?);
+                let Some(target) = table.checked_add_signed(isize::try_from(offset).ok()?) else {
+                    break;
+                };
+                if !(func.start..func.end).contains(&target) {
+                    break;
+                }
+                targets.push(target);
+            }
+            targets
         }
-        targets.push(target);
-    }
+        // macOS 2.0.102170 switches on the action's byte, read through its pointer.
+        Isa::Aarch64 => {
+            let (_, switch) = arm64_switch(&func.steps())?;
+            (0..CASES)
+                .map_while(|index| {
+                    switch
+                        .case(ix, index)
+                        .filter(|target| (func.start..func.end).contains(target))
+                })
+                .collect()
+        }
+        _ => return None,
+    };
     let case = targets.iter().copied().filter(|&t| t <= site).max()?;
     let mut numbers = targets.iter().enumerate().filter(|&(_, &t)| t == case);
     let (number, _) = numbers.next()?;
@@ -559,12 +580,79 @@ fn jump_table(steps: &[Step]) -> Option<usize> {
     })
 }
 
+/// An arm64 switch: `adrp`/`add` of the table, `adr` of the base, a `ldrb`/`ldrh` of the entry
+/// indexed by the case number, then `add base, base, entry, lsl #2; br base`.
+#[derive(Clone, Copy, Debug)]
+struct Arm64Switch {
+    table: usize,
+    base: usize,
+    /// The bytes of an entry, 1 or 2.
+    entry: usize,
+}
+
+impl Arm64Switch {
+    /// Where case `index` starts.
+    fn case(self, ix: &Index<'_>, index: usize) -> Option<usize> {
+        let bytes = ix.image.read(self.table + self.entry * index, self.entry)?;
+        let entry = match *bytes {
+            [byte] => usize::from(byte),
+            [low, high] => usize::from(u16::from_le_bytes([low, high])),
+            _ => return None,
+        };
+        self.base.checked_add(entry * 4)
+    }
+}
+
+/// The first switch of `steps` ([`Arm64Switch`]), with the index of its entry's load.
+fn arm64_switch(steps: &[Step]) -> Option<(usize, Arm64Switch)> {
+    /// Steps around the entry's load that set the table and the base.
+    const NEAR: usize = 4;
+    steps.iter().enumerate().find_map(|(at, step)| {
+        let Op::LoadIndexed {
+            base: table_reg,
+            offset: 0,
+            size,
+            scale,
+            ..
+        } = step.op
+        else {
+            return None;
+        };
+        if !matches!((size, scale), (1, 1) | (2, 2)) {
+            return None;
+        }
+        let near = &steps[at.saturating_sub(NEAR)..at];
+        let table = near.iter().rev().find_map(|s| match s.op {
+            Op::Addr { reg, target } if reg == table_reg => Some(target),
+            _ => None,
+        })?;
+        let base = near.iter().rev().find_map(|s| match (s.op, s.native) {
+            (Op::Addr { reg, target }, Native::Arm64(Insn::Adr { .. })) if reg != table_reg => {
+                Some(target)
+            }
+            _ => None,
+        })?;
+        Some((
+            at,
+            Arm64Switch {
+                table,
+                base,
+                entry: usize::from(size),
+            },
+        ))
+    })
+}
+
 /// What `func`, an action's id function, returns for action `number`: the
 /// `&'static str` the case its jump table picks returns. x86 tables hold each
-/// case's offset from the table as an `i32`.
+/// case's offset from the table as an `i32`; arm64 ones ([`Arm64Switch`]) a byte or a half-word
+/// count of instructions from a base, the action read through a pointer first.
 fn action_id(ix: &Index<'_>, func: usize, number: usize) -> Option<Vec<u8>> {
     const CASES: usize = 256;
     const LONGEST: u64 = 64;
+    if ix.isa == Isa::Aarch64 {
+        return action_id_arm64(ix, func, number);
+    }
     if !matches!(ix.isa, Isa::X86_64 { .. }) {
         return None;
     }
@@ -618,6 +706,57 @@ fn action_id(ix: &Index<'_>, func: usize, number: usize) -> Option<Vec<u8>> {
     let regs = crate::locate::regs_of(ix, &block[..=ret]);
     // A `&str` comes back in the first two return registers.
     let (Val::Addr(text), Val::Imm(size @ 1..=LONGEST)) = (regs[ret][0], regs[ret][2]) else {
+        return None;
+    };
+    ix.image
+        .read(text, usize::try_from(size).ok()?)
+        .map(<[u8]>::to_vec)
+}
+
+/// [`action_id`] on arm64: the case's steps up to its `ret`, through jumps to a tail it shares
+/// with other cases, read after the switch's own head (which sets a length most cases keep, as
+/// `mov w1, #0xc` on 2.0.102170). A `&str` comes back in `x0` and `x1`.
+fn action_id_arm64(ix: &Index<'_>, func: usize, number: usize) -> Option<Vec<u8>> {
+    const LONGEST: u64 = 64;
+    const BLOCK: usize = 8;
+    const LEAF: usize = 0x200;
+    let (start, end) = match ix.function(func) {
+        Some(func) => (func.start, func.end),
+        None => (func, func.checked_add(LEAF)?),
+    };
+    let steps = crate::index::op::decode(ix.image, ix.isa, start, end);
+    let (load, switch) = arm64_switch(&steps)?;
+    let jump = steps[load..]
+        .iter()
+        .position(|step| matches!(step.native, Native::Arm64(Insn::Br { .. })))?;
+    let mut path = steps[..load + jump].to_vec();
+    let head = path.len();
+    let mut from = switch.case(ix, number)?;
+    if !(start..end).contains(&from) {
+        return None;
+    }
+    'block: while path.len() < head + BLOCK {
+        for step in crate::index::op::decode(ix.image, ix.isa, from, end) {
+            match step.op {
+                Op::Jump(target) if (start..end).contains(&target) => {
+                    from = target;
+                    continue 'block;
+                }
+                Op::Ret => {
+                    path.push(step);
+                    break 'block;
+                }
+                _ => path.push(step),
+            }
+            if path.len() >= head + BLOCK {
+                break 'block;
+            }
+        }
+        break;
+    }
+    let ret = path.iter().position(|step| step.op == Op::Ret)?;
+    let regs = crate::locate::regs_of(ix, &path[..=ret]);
+    let (Val::Addr(text), Val::Imm(size @ 1..=LONGEST)) = (regs[ret][0], regs[ret][1]) else {
         return None;
     };
     ix.image

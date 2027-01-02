@@ -101,6 +101,9 @@ pub struct Fit {
 /// What is being done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
+    /// The phone is being opened, before any work here begins. It may ask its user to allow this
+    /// computer, and waits for the answer.
+    Opening,
     /// The originals come from the phone; bytes.
     Copying { done: u64, total: u64 },
     /// The user's files are copied.
@@ -820,11 +823,14 @@ impl Installer {
         self.fits(original, run)?;
         let dir = self.store().work_dir().map_err(|e| Problem::file(&e))?;
         let apks = original.apks();
+        // A font that can no longer be read or used leaves Discord's own.
+        let font = crate::font::chosen(&self.data);
         let job = patcher::Job {
             apks: &apks,
             loader,
             keystore: &self.keystore,
             out: dir.path(),
+            font: font.as_ref(),
         };
         let total = apks.len();
         (run.report)(Step::Patching { done: 0, total });

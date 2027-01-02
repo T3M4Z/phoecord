@@ -295,6 +295,29 @@ fn the_voice_join_is_found_on_the_given_builds() {
     }
 }
 
+/// VoiceChatDoubleClick: the "switch voice channel?" check is one function on Phoenix 2.0.x. The
+/// RVAs are printed (`--nocapture`) for the live check.
+#[test]
+fn the_voice_switch_check_is_found_on_the_given_builds() {
+    use phoecord_sigs::locate::voice_switch::{SwitchConfirm, switch_confirm};
+    let Some(paths) = std::env::var_os("PHOECORD_PHOENIX_EXE") else {
+        eprintln!("PHOECORD_PHOENIX_EXE is not set: nothing to check");
+        return;
+    };
+    for path in std::env::split_paths(&paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let ix = Index::new(parsed.image(), Isa::X86_64 { win64: true });
+        let found = switch_confirm(&ix).unwrap_or_else(|why| panic!("{name}: {why}"));
+        eprintln!("{name}: voice switch {found:x?}");
+        assert!(
+            matches!(found, SwitchConfirm::Check(_)),
+            "{name}: {found:x?}"
+        );
+    }
+}
+
 /// PlatformIndicators' phone in every status: the avatar picks the kind of its mark once on each
 /// given build, and the patch rewrites the test of the status there with one store.
 #[test]
@@ -308,10 +331,12 @@ fn the_phone_mark_patch_is_found_on_the_given_builds() {
         let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
         let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
         let ix = Index::new(parsed.image(), Isa::X86_64 { win64: true });
-        let patch = phoecord_sigs::locate::phone_mark::any_status(&ix)
+        let patches = phoecord_sigs::locate::phone_mark::any_status(&ix)
             .unwrap_or_else(|e| panic!("{name}: phone_mark: {e}"));
-        eprintln!("{name}: phone_mark at {:#x}: {patch:02x?}", patch.site);
-        assert!(patch.site % 64 + 4 <= 64, "{name}");
+        for patch in patches {
+            eprintln!("{name}: phone_mark at {:#x}: {patch:02x?}", patch.site);
+            assert!(patch.site % 64 + patch.len <= 64, "{name}");
+        }
         // The second avatar was read on 2.0.102170 only: older builds may not have it.
         match phoecord_sigs::locate::phone_mark::any_status_view(&ix) {
             Ok(view) => {
@@ -486,6 +511,12 @@ fn the_member_nodes_have_their_icon_leaf_on_the_given_builds() {
         eprintln!("{name}: {svg:x?}");
         assert!(svg.color + 8 <= svg.size && svg.size <= 0x100, "{name}");
         eprintln!("{name}: {:x?}", nodes.phones);
+        // The voice badge's tooltip and click: every build with node rows read so far has them.
+        let mark = nodes
+            .mark
+            .unwrap_or_else(|| panic!("{name}: a row's node takes no tooltip or click"));
+        eprintln!("{name}: {mark:x?}");
+        assert!(!mark.clicks.is_empty() && mark.message % 8 == 0, "{name}");
     }
 }
 
@@ -920,6 +951,30 @@ fn the_context_menus_hook_sites_are_found_on_the_given_builds() {
     }
 }
 
+/// PinDMs' group chats (#1584): a group chat's menu builder and its "Edit Group" handler are
+/// found on each given Windows and Linux build whose menu records are 0x220 bytes or more.
+#[test]
+fn the_group_chat_menu_is_found_on_the_given_builds() {
+    let builds = ["PHOECORD_PHOENIX_EXE", "PHOECORD_PHOENIX_ELF"].map(std::env::var_os);
+    for path in builds.iter().flatten().flat_map(std::env::split_paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let isa = parsed
+            .desktop_isa()
+            .unwrap_or_else(|| panic!("{name}: not a desktop client"));
+        let ix = Index::new(parsed.image(), isa);
+        let menu = phoecord_sigs::locate::menu::message_context_menu(&ix)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        if menu.layout.size < 0x220 {
+            continue;
+        }
+        let group = phoecord_sigs::table::menus::group_menu(&ix, &menu)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        eprintln!("{name}: {group:x?}");
+    }
+}
+
 /// RoleColorEverywhere's `memberList` (P.57): the member list's role group header builder is found
 /// through the item builder's `member-group-host-{}-{}` and the members label it formats, and it
 /// reads the header's colour at `channels-default`'s palette slot. Stable 2.0.x only; builds
@@ -973,11 +1028,16 @@ fn the_icon_paint_and_its_color_are_found_on_the_given_builds() {
         eprintln!("{name}: {paints:x?}");
         assert!(paints.svg.is_some(), "{name}: {paints:x?}");
         assert!(matches!(paints.subject[2], 6 | 7), "{name}: {paints:x?}");
+        // The backdrop has glyphs drawn grayscale through it.
+        assert!(
+            paints.text_mode.is_some(),
+            "{name}: no text mode: {paints:x?}"
+        );
     }
 }
 
 /// NotificationVolume (P.103): the sound commands' sender and layout are found on each given
-/// build, Windows or Linux, and every field lies inside a command.
+/// build, and every field lies inside a command.
 #[test]
 fn the_sound_commands_are_found_on_the_given_builds() {
     let Some(paths) = std::env::var_os("PHOECORD_PHOENIX_EXE") else {
@@ -1215,5 +1275,38 @@ fn the_playback_speed_controls_are_found_on_the_given_builds() {
                 assert!(last - first < 2 * ALLOWED_LEN + 0x18, "{name}");
             }
         }
+    }
+}
+
+/// What the hooks of the badge pictures, the tray icon, PinDMs' scroll and Translate's toolbar
+/// button take is found on each given build, Windows and Linux.
+#[test]
+fn the_picture_tray_scroll_and_toolbar_targets_are_found_on_the_given_builds() {
+    let builds = ["PHOECORD_PHOENIX_EXE", "PHOECORD_PHOENIX_ELF"].map(std::env::var_os);
+    for path in builds.iter().flatten().flat_map(std::env::split_paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let isa = parsed.desktop_isa().expect("desktop Phoenix build");
+        let ix = Index::new(parsed.image(), isa);
+        let picture = phoecord_sigs::table::elements::media_picture(&ix);
+        eprintln!("{name}: {picture:x?}");
+        let picture = picture.unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!((picture.url, picture.animated), (0x68, 0x9b), "{name}");
+        let tray = phoecord_sigs::locate::system_badge::tray_icon(&ix);
+        let tray = tray.unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!((tray.unread, tray.plain), (1, 0), "{name}");
+        let bar = phoecord_sigs::locate::hover_bar::hover_bar(&ix);
+        let bar = bar.unwrap_or_else(|e| panic!("{name}: {e}"));
+        eprintln!("{name}: {bar:x?}");
+        assert!(bar.mount.is_some(), "{name}");
+        assert!(
+            bar.component.is_some() || bar.node_component.is_some(),
+            "{name}"
+        );
+        let scroll = phoecord_sigs::table::lists::names(&ix, &|at| at)
+            .into_iter()
+            .find(|(n, _)| n == "dm_list_scroll_to");
+        assert!(matches!(scroll, Some((_, Ok(_)))), "{name}: {scroll:x?}");
     }
 }

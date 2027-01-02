@@ -31,8 +31,9 @@ pub const SWATCHES: [u32; 20] = [
 pub const MIGRATED_NAME: &str = "Pinned";
 /// The most categories kept.
 pub const MAX_CATEGORIES: usize = 50;
-/// The most channels pinned, over all categories.
-pub const MAX_PINNED: usize = 100;
+/// The most channels pinned, over all categories: far more than anybody pins by hand, a bound for
+/// a broken store. (It was 100 up to 1.6.19, and people reached it.)
+pub const MAX_PINNED: usize = 1000;
 /// The longest category name kept, in characters.
 pub const MAX_NAME: usize = 64;
 
@@ -46,6 +47,8 @@ pub struct Category {
     pub collapsed: bool,
     /// In pin order.
     pub channels: Vec<u64>,
+    /// Listed by newest message instead of pin order: the client's own DM order, which is that.
+    pub recent: bool,
 }
 
 impl Category {
@@ -56,6 +59,7 @@ impl Category {
             color: DEFAULT_COLOR,
             collapsed: false,
             channels: Vec::new(),
+            recent: false,
         }
     }
 }
@@ -167,6 +171,53 @@ pub fn can_move(cats: &[Category], index: usize, step: i8) -> bool {
     }
 }
 
+/// Where `channel` would go one place up (`-1`) or down (`1`) inside its category, past the
+/// ones `shown` leaves out (another account's DMs): its category, place and the other's place.
+fn channel_step(
+    cats: &[Category],
+    channel: u64,
+    step: i8,
+    shown: &dyn Fn(u64) -> bool,
+) -> Option<(usize, usize, usize)> {
+    let i = category_of(cats, channel)?;
+    let channels = &cats[i].channels;
+    let at = channels.iter().position(|&c| c == channel)?;
+    let seen = |j: &usize| shown(channels[*j]);
+    let to = match step {
+        -1 => (0..at).rev().find(seen)?,
+        1 => (at + 1..channels.len()).find(seen)?,
+        _ => return None,
+    };
+    Some((i, at, to))
+}
+
+/// Whether "Move up" (`-1`) or "Move down" (`1`) does something for `channel`: its category is in
+/// pin order and there is a shown DM to move past.
+pub fn can_move_channel(
+    cats: &[Category],
+    channel: u64,
+    step: i8,
+    shown: &dyn Fn(u64) -> bool,
+) -> bool {
+    channel_step(cats, channel, step, shown).is_some_and(|(i, ..)| !cats[i].recent)
+}
+
+/// Moves `channel` one place inside its category. Whether it moved.
+pub fn move_channel(
+    cats: &mut [Category],
+    channel: u64,
+    step: i8,
+    shown: &dyn Fn(u64) -> bool,
+) -> bool {
+    match channel_step(cats, channel, step, shown) {
+        Some((i, at, to)) if !cats[i].recent => {
+            cats[i].channels.swap(at, to);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Collapses or opens the category `channel` is in. Whether that changed anything.
 pub fn set_collapsed(cats: &mut [Category], channel: u64, collapsed: bool) -> bool {
     match category_of(cats, channel) {
@@ -214,7 +265,7 @@ pub fn color_text(color: u32) -> String {
 }
 
 /// The categories as stored: a list of `{id, name, color, collapsed, channels}`, channel ids as
-/// strings (Vencord's shape).
+/// strings (Vencord's shape), and `sort: "recent"` on one listed by newest message.
 pub fn categories_value(cats: &[Category]) -> Val {
     Val::List(
         cats.iter()
@@ -233,6 +284,9 @@ pub fn categories_value(cats: &[Category]) -> Val {
                             .collect(),
                     ),
                 );
+                if c.recent {
+                    v.set("sort", Val::Str("recent".into()));
+                }
                 v
             })
             .collect(),
@@ -273,6 +327,7 @@ pub fn categories_of(v: &Val) -> Option<Vec<Category>> {
             color,
             collapsed: item.get("collapsed").and_then(Val::as_bool) == Some(true),
             channels: Vec::new(),
+            recent: item.get("sort").and_then(Val::as_str) == Some("recent"),
         };
         for ch in item.get("channels").map(Val::as_list).unwrap_or_default() {
             let Some(id) = ch.snowflake().filter(|&id| id != 0) else {
@@ -360,6 +415,24 @@ mod tests {
         assert!(remove(&mut cats, 1));
         assert!(!is_pinned(&cats, 10), "its pins go with it");
         assert!(!remove(&mut cats, 9));
+    }
+
+    #[test]
+    fn a_dm_moves_inside_its_category_past_the_shown_ones_only() {
+        let mut cats = vec![cat("1", &[10, 11, 12]), cat("2", &[20])];
+        let all = |_| true;
+        assert!(!can_move_channel(&cats, 10, -1, &all), "the first one");
+        assert!(!can_move_channel(&cats, 20, 1, &all), "alone");
+        assert!(!can_move_channel(&cats, 99, 1, &all), "not pinned");
+        assert!(move_channel(&mut cats, 10, 1, &all));
+        assert_eq!(cats[0].channels, [11, 10, 12]);
+        // 10 is another account's: 12 moves past it, to 11's place.
+        assert!(move_channel(&mut cats, 12, -1, &|c| c != 10));
+        assert_eq!(cats[0].channels, [12, 10, 11]);
+        cats[0].recent = true;
+        assert!(!can_move_channel(&cats, 11, -1, &all), "sorted by message");
+        assert!(!move_channel(&mut cats, 11, -1, &all));
+        assert_eq!(categories_of(&categories_value(&cats)), Some(cats));
     }
 
     #[test]

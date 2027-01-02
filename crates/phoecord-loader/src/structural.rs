@@ -142,6 +142,17 @@ pub fn current() -> Option<&'static Structural> {
 /// Makes `s`, found on the build of version `build` (empty when it has none), what [`current`]
 /// answers; a second call is ignored.
 pub fn set_current(s: Structural, build: &str) {
+    // The views whose render gives the `AnyElement` itself, for the surfaces that read it.
+    #[cfg(feature = "dll")]
+    for view in crate::found::View::ALL {
+        if s.targets
+            .traced_views
+            .iter()
+            .any(|name| name == view.signature())
+        {
+            crate::hooks::view_wrap::set_traced(view);
+        }
+    }
     let _ = BUILD.set(build.to_owned());
     let _ = CURRENT.set(s);
 }
@@ -710,14 +721,20 @@ pub(crate) mod tests {
             autocomplete: miss(),
             quick_switcher: miss(),
             friends_page: miss(),
+            edit_last: miss(),
             voice_join: miss(),
+            voice_switch: miss(),
+            global_key: miss(),
             ctrl_enter: miss(),
             text_selection: miss(),
+            message_update_parse: miss(),
+            composer_draft: miss(),
             resolve_font: miss(),
             pane_commands: miss(),
             user_menu: miss(),
             rail: miss(),
             server_row: miss(),
+            server_row_nodes: miss(),
             folder_switch: miss(),
             rail_tooltips: miss(),
             open_server: miss(),
@@ -736,6 +753,7 @@ pub(crate) mod tests {
             settings_menu: miss(),
             image_into_any: miss(),
             view_renders: Vec::new(),
+            traced_views: Vec::new(),
             settings_page: Err("not in this test".into()),
             access_gate: Err("not in this test".into()),
             access_enforced: Err("not in this test".into()),
@@ -748,11 +766,13 @@ pub(crate) mod tests {
             name_font: Err("not in this test".into()),
             window_refresh: Err("not in this test".into()),
             panel_height: Err("not in this test".into()),
+            user_panel_node: Err("not in this test".into()),
             layout_bounds: Err("not in this test".into()),
             read_from_primary: Err("not in this test".into()),
             middle_press: Err("not in this test".into()),
             text_area: Err("not in this test".into()),
             bundled_icons: Err("not in this test".into()),
+            emoji_art: Err("not in this test".into()),
             table: Vec::new(),
             layouts: phoecord_sigs::table::Layouts::missed("not in this test"),
         }

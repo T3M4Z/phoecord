@@ -353,6 +353,9 @@ mod live {
         pub select: bool,
         /// NoMaskedUrlPaste is on ([`crate::hooks::no_masked_url_paste`]).
         pub unmask: bool,
+        /// AddAttachments is on: files pasted into an edit box are its
+        /// ([`crate::hooks::edit_box::paste`]).
+        pub paste: bool,
         pub layout: TextSelection,
         pub whole: bool,
         /// Whether Ctrl+Up/Down move the caret (not while QuickReply has those keys).
@@ -372,6 +375,7 @@ mod live {
     pub struct Live {
         select: bool,
         unmask: bool,
+        paste: bool,
         layout: TextSelection,
         whole: bool,
         moves: bool,
@@ -399,6 +403,7 @@ mod live {
             Live {
                 select: setup.select,
                 unmask: setup.unmask,
+                paste: setup.paste,
                 layout: setup.layout,
                 whole: setup.whole,
                 moves: setup.moves,
@@ -424,6 +429,25 @@ mod live {
         /// Whether NoMaskedUrlPaste is on.
         pub fn unmasks(&self) -> bool {
             self.unmask
+        }
+
+        /// Whether AddAttachments takes files pasted into an edit box.
+        pub fn pastes(&self) -> bool {
+            self.paste
+        }
+
+        /// The loader's log.
+        pub fn log(&self) -> LogFn {
+            self.log.clone()
+        }
+
+        /// Takes a key-down from the client: it is dropped as the dispatcher would have.
+        ///
+        /// # Safety
+        /// `event` is the dispatcher's live key-down, owned by the call, and is not passed on.
+        pub unsafe fn swallow(&self, event: *mut u8) {
+            // SAFETY: the caller's contract; `drop_event` is the client's destructor of it.
+            unsafe { (self.drop_event)(event) }
         }
 
         /// Logs a line of `kind`, at most [`LINES`] of each kind ([`PRESSES`] of `press`), so a

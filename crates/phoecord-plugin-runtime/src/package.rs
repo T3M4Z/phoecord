@@ -46,6 +46,19 @@
 //! label = "setting-mode"       # a key of the plugin's own i18n/<lang>.ftl
 //! ```
 //!
+//! ```toml
+//! # `/phoecord <name>`: running it sends `ui:slash_command` to this package alone, which answers
+//! # with `command_reply`. Option values arrive as strings.
+//! [[command]]
+//! name = "greet"               # 1 to 32 of a-z, 0-9, _ and -
+//! description = "cmd-greet"    # a key of the plugin's own i18n/<lang>.ftl
+//! options = [{ name = "who", description = "opt-who", required = true }]
+//! ```
+//!
+//! A `[[menu]]` of kind `settings_page` is a page of the package's own in PhoeCord's section of
+//! Discord's settings: opening it sends `ui:settings_page_action`, and the window the package
+//! then opens with that entry's id is the page.
+//!
 //! Rights (`rights = [...]`): a call without its right is an error for the guest and one log line
 //! per right. `setting`, `self_id`, `log`, `t`, `schedule`, `cancel_schedule` and
 //! `request_query` need none.
@@ -61,6 +74,7 @@
 //! | `rest`          | `rest`, `rest_files` (Discord API as the user)    |
 //! | `plugins`       | `plugin_enabled`, `set_plugin_enabled`            |
 //! | `data`          | `append_data` (`data/plugins/<id>/<file>`)        |
+//! | `ui`            | `open_modal`, `close_modal`                       |
 //!
 //! Strings: an optional `i18n/<lang>.ftl` (Fluent; `<lang>` is `en`, `ru`, `pl`, `es` or `tr`) next to the manifest
 //! holds the plugin's own messages. `Host::t` reads them in the user's language, falling back to
@@ -72,8 +86,8 @@
 use crate::wasm::{Setup, WasmPlugin, WasmRuntime};
 use phoecord_core::plugin::API_VERSION;
 use phoecord_core::{
-    Event, EventKind, HidePart, Host, Layer, Manifest, MenuEntry, MenuKind, MenuWhen, Plugin,
-    SettingKind, SettingSpec, Val, Verdict,
+    CommandSpec, Event, EventKind, HidePart, Host, Layer, Manifest, MenuEntry, MenuKind, MenuWhen,
+    Plugin, SettingKind, SettingSpec, Val, Verdict,
 };
 use phoecord_i18n::PluginStrings;
 use serde::Deserialize;
@@ -116,6 +130,77 @@ struct RawManifest {
     /// `[[setting]]` tables: what the settings tab shows.
     #[serde(default)]
     setting: Vec<RawSetting>,
+    /// `[[command]]` tables: `/phoecord <name>` commands.
+    #[serde(default)]
+    command: Vec<RawCommand>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCommand {
+    name: String,
+    /// A key of the plugin's own strings.
+    description: String,
+    #[serde(default)]
+    options: Vec<RawCommandOption>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCommandOption {
+    name: String,
+    description: String,
+    #[serde(default)]
+    required: bool,
+}
+
+/// Discord's rule for command and option names, as PhoeCord keeps it.
+fn valid_command_name(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+fn commands(raw: Vec<RawCommand>) -> Result<Vec<CommandSpec>, String> {
+    let mut out: Vec<CommandSpec> = Vec::new();
+    let bad = |name: &str| format!("command name {name:?}: 1 to 32 of a-z, 0-9, _ and -");
+    for c in raw {
+        if !valid_command_name(&c.name) {
+            return Err(bad(&c.name));
+        }
+        if out.iter().any(|o| o.name == c.name) {
+            return Err(format!("command {:?} is listed twice", c.name));
+        }
+        if c.description.trim().is_empty() {
+            return Err(format!("command {:?} has an empty description", c.name));
+        }
+        let mut spec = CommandSpec::new(c.name, c.description);
+        // Discord's limit, and required options come before the others there.
+        if c.options.len() > 25 {
+            return Err(format!("command {:?} has more than 25 options", spec.name));
+        }
+        for o in c.options {
+            if !valid_command_name(&o.name) {
+                return Err(bad(&o.name));
+            }
+            if spec.options.iter().any(|have| have.name == o.name) {
+                return Err(format!(
+                    "command {:?}: option {:?} is listed twice",
+                    spec.name, o.name
+                ));
+            }
+            if o.required && spec.options.iter().any(|have| !have.required) {
+                return Err(format!(
+                    "command {:?}: required options come before the optional ones",
+                    spec.name
+                ));
+            }
+            spec = spec.option(o.name, o.description, o.required);
+        }
+        out.push(spec);
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize)]
@@ -298,6 +383,7 @@ impl PackageManifest {
             }
             settings.push(spec);
         }
+        let commands = commands(raw.command)?;
         Ok(PackageManifest {
             manifest: {
                 let mut m = Manifest::new(raw.id, raw.name, raw.version, raw.description);
@@ -309,6 +395,7 @@ impl PackageManifest {
                 m.hide = hide;
                 m.menu = menu;
                 m.settings = settings;
+                m.commands = commands;
                 m
             },
             events,
@@ -1133,6 +1220,34 @@ mod tests {
         assert!(!glob_match("a?c", "ac"));
         assert!(glob_match("*", ""));
         assert!(glob_match("*a*b*", "xxaxxbxx"));
+    }
+
+    #[test]
+    fn commands_are_read_and_checked() {
+        let toml = |commands: &str| {
+            format!("id = \"p\"\nname = \"P\"\nversion = \"1.0.0\"\napi = 1\n{commands}")
+        };
+        let good = toml(
+            "[[command]]\nname = \"hello\"\ndescription = \"d\"\n\
+             options = [{ name = \"who\", description = \"w\", required = true }, \
+             { name = \"how\", description = \"h\" }]",
+        );
+        let commands = PackageManifest::parse(&good).unwrap().manifest.commands;
+        assert_eq!(commands[0].name, "hello");
+        assert!(commands[0].options[0].required);
+        assert!(!commands[0].options[1].required);
+        let command = |name: &str| format!("[[command]]\nname = \"{name}\"\ndescription = \"d\"\n");
+        for bad in [
+            command("Hello"),
+            command("two words"),
+            command(&"a".repeat(33)),
+            command("a") + &command("a"),
+            command("a")
+                + "options = [{ name = \"x\", description = \"d\" }, \
+                   { name = \"y\", description = \"d\", required = true }]",
+        ] {
+            assert!(PackageManifest::parse(&toml(&bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]

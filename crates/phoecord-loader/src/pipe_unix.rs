@@ -59,6 +59,7 @@ pub fn current_pipe_name() -> io::Result<String> {
     )
     .into_os_string()
     .into_string()
+    .map(phoecord_core::profile::own_name)
     .map(crate::safe_mode::own_pipe)
     .map_err(|p| {
         io::Error::new(

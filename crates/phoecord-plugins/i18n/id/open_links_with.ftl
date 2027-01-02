@@ -1,0 +1,12 @@
+setting-open-links-browser = Browser yang membuka tautan
+setting-open-links-command = Perintah sendiri: program dan argumennya; %1 atau {"{url}"} diganti tautan
+setting-open-links-browser-option-default = Bawaan sistem
+setting-open-links-browser-option-chrome = Google Chrome
+setting-open-links-browser-option-firefox = Firefox
+setting-open-links-browser-option-edge = Microsoft Edge
+setting-open-links-browser-option-brave = Brave
+setting-open-links-browser-option-opera = Opera
+setting-open-links-browser-option-opera_gx = Opera GX
+setting-open-links-browser-option-vivaldi = Vivaldi
+setting-open-links-browser-option-yandex = Yandex Browser
+setting-open-links-browser-option-custom = Perintah sendiri

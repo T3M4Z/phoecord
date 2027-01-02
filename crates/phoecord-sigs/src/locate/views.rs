@@ -381,6 +381,153 @@ pub(super) fn wrapped_render(
     })
 }
 
+/// [`wrapped_render`] of a view whose render gives a UI node back (Canary 2.0.102272): the node, a
+/// pointer in the return register, goes on as the next call's second argument, past its slot. On
+/// arm64, whose slot has a register of its own, it is there already.
+/// The render and that next call, the node's `into_any_element`.
+fn wrapped_node_render(ix: &Index<'_>, wrapper: &Func<'_>) -> Option<(usize, usize)> {
+    let node = ix.isa.slot_arg(0)?;
+    let steps = wrapper.steps();
+    let calls = steps
+        .iter()
+        .enumerate()
+        .filter_map(|(at, step)| match step.op {
+            Op::Call(callee) => Some((at, callee)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    calls.windows(2).find_map(|pair| {
+        let ((at, render), (next_at, next)) = (pair[0], pair[1]);
+        let last = steps[at + 1..next_at]
+            .iter()
+            .rfind(|step| step.writes & (1 << node) != 0);
+        let handed_on = last.map_or(
+            node == ix.isa.ret(),
+            |last| matches!(last.op, Op::Move { dst, src } if dst == node && src == ix.isa.ret()),
+        );
+        (callee_size(ix, render) > RENDER_MIN && callee_size(ix, next) <= INTO_ANY_MAX && handed_on)
+            // Past the lone jump macOS reaches a far function by.
+            .then(|| (render, wrapper.through_outlined(next).unwrap_or(next)))
+    })
+}
+
+/// The render of the view `type_name` where it gives a UI node back, and the function that makes
+/// an element of that node: [`view_render`] for the other shape.
+pub fn view_node_render(ix: &Index<'_>, type_name: &str) -> Found<(usize, usize)> {
+    let of = |name: &[u8]| {
+        closures(ix, name)
+            .iter()
+            .filter_map(|wrapper| wrapped_node_render(ix, wrapper))
+            .collect::<Vec<_>>()
+    };
+    let mut found = of(type_name.as_bytes());
+    if found.is_empty() {
+        let moved = moved_names(ix, type_name.as_bytes());
+        found = moved.iter().flat_map(|name| of(name)).collect();
+    }
+    found.sort_unstable();
+    found.dedup();
+    crate::only(found, &format!("{type_name} render of a node"))
+}
+
+/// A traced render is no longer than this: it only passes the body on.
+const TRACED_MAX: usize = 0x40;
+
+/// The render of the view `type_name` where it runs the view's body inside a tracing span named
+/// after the view (Canary 2.0.102293 and 2.0.102295; on macOS a five-instruction stub that loads the
+/// body and jumps on), for builds where [`view_render`]
+/// finds none. The closure's `call_mut` calls a short function, `fn(out, view, window, cx) ->
+/// out`, which hands its arguments and the body to code generic over the view (the one function
+/// it calls, which loads the view's name for the span), and which returns an `AnyElement` through
+/// `out`; the closure moves that on with `AnyElement`'s own `into_any_element`, a short copy. A
+/// hook on this function finds the element itself in `out`, not the view's own element.
+pub fn view_traced_render(ix: &Index<'_>, type_name: &[u8]) -> Found<usize> {
+    let what = String::from_utf8_lossy(type_name).into_owned();
+    let mut names = std::iter::once(type_name)
+        .chain(
+            RENAMED
+                .iter()
+                .filter(|(old, _)| old.as_bytes() == type_name)
+                .map(|(_, new)| new.as_bytes()),
+        )
+        .map(<[u8]>::to_vec)
+        .collect::<Vec<_>>();
+    names.extend(moved_names(ix, type_name));
+    names.sort_unstable();
+    names.dedup();
+    let mut found = names
+        .iter()
+        .flat_map(|name| {
+            closures(ix, name)
+                .iter()
+                .filter_map(|wrapper| traced_call(ix, wrapper, name))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    found.sort_unstable();
+    found.dedup();
+    crate::one(&format!("{what} traced render"), &found)
+}
+
+/// The traced render `wrapper` calls, made for the view `name`: a short callee writing to a slot
+/// in the wrapper's frame, which the next call, a short `into_any_element`, takes where there is
+/// one (Linux copies the element on inline).
+fn traced_call(ix: &Index<'_>, wrapper: &Func<'_>, name: &[u8]) -> Option<usize> {
+    let (out, element) = ix.isa.slot().zip(ix.isa.slot_arg(0))?;
+    let steps = wrapper.steps();
+    let slot = |at: usize, reg: Reg| {
+        steps[..at].iter().rev().find_map(|step| match step.op {
+            Op::Offset {
+                reg: r,
+                base,
+                offset,
+            } if r == reg => Some(Some((base, offset))),
+            _ if step.writes & (1 << reg) != 0 => Some(None),
+            _ => None,
+        })?
+    };
+    let calls = steps
+        .iter()
+        .enumerate()
+        .filter_map(|(at, step)| match step.op {
+            Op::Call(callee) => Some((at, callee)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    calls.iter().enumerate().find_map(|(index, &(at, render))| {
+        let handed_on = calls.get(index + 1).is_none_or(|&(next_at, next)| {
+            slot(at, out) == slot(next_at, element) && callee_size(ix, next) <= INTO_ANY_MAX
+                || ix.isa != crate::index::Isa::X86_64 { win64: true }
+        });
+        (slot(at, out).is_some() && handed_on && traces(ix, render, name)).then_some(render)
+    })
+}
+
+/// Whether `render` is a traced render of the view `name`: a short function making one call, to
+/// code that loads the view's name. Linux jumps there at its end, through the GOT.
+fn traces(ix: &Index<'_>, render: usize, name: &[u8]) -> bool {
+    let Ok(func) = ix.func(render) else {
+        return false;
+    };
+    let size = callee_size(ix, render);
+    if size == 0 || size > TRACED_MAX {
+        return false;
+    }
+    let mut calls = func.steps().into_iter().filter_map(|step| match step.op {
+        Op::Call(callee) => Some(callee),
+        Op::Jump(target) if !(func.start..func.end).contains(&target) => Some(target),
+        _ => None,
+    });
+    let (Some(generic), None) = (calls.next(), calls.next()) else {
+        return false;
+    };
+    ix.text(name).into_iter().any(|hit| {
+        ix.loaders(hit..hit + 1)
+            .iter()
+            .any(|func| func.start == generic)
+    })
+}
+
 /// How long the function at `callee` is, 0 where there is none or where it only jumps on: such a
 /// thunk has no unwind entry, so the size the index gives it reaches over the leaves after it
 /// (Canary 2.0.101828 and 2.0.101917's second `into_any_element`, 5 bytes read as 0xc0).
@@ -404,6 +551,9 @@ const RENDER_MIN: usize = 0x80;
 /// A render that only dispatches (the composer's, whose body the compiler split off) is longer
 /// than this; tried only when no render passes [`RENDER_MIN`].
 const DISPATCH_MIN: usize = 0x30;
+/// The same on arm64, where the composer's render is a field test and two tail calls of 0x2c bytes
+/// (macOS Stable 2.0.102170 and Canary 2.0.102275).
+const ARM64_DISPATCH_MIN: usize = 0x28;
 /// Whether `file` is GPUI's own `app.rs`, in whatever directory the client keeps its copy: Canary
 /// 2.0.101722 moved it from `gpui-pre` to `vendor/gpui`, and every view's render was lost with it.
 fn gpui_app(file: &str) -> bool {
@@ -424,8 +574,39 @@ const INTO_ANY_MAX: usize = 0x40;
 /// (`into_any`, the GPUI builders' `div_into_any`). The render is that call, the same from every
 /// loader of the name.
 pub fn view_render(ix: &Index<'_>, type_name: &[u8], into_any: usize) -> Found<usize> {
+    view_render_of(ix, type_name, into_any, false)
+}
+
+/// [`view_render`], or on arm64 the code generic over the view that its closure calls in place of
+/// it ([`takes_more_than_a_render`]): enough to read the view's fields through, not to hook (the
+/// views of [`ARM64_GENERIC`] aside).
+pub fn view_render_or_generic(ix: &Index<'_>, type_name: &[u8], into_any: usize) -> Found<usize> {
+    view_render_of(ix, type_name, into_any, true)
+}
+
+fn view_render_of(
+    ix: &Index<'_>,
+    type_name: &[u8],
+    into_any: usize,
+    generic: bool,
+) -> Found<usize> {
     let what = String::from_utf8_lossy(type_name).into_owned();
+    if ix.isa == crate::index::Isa::Aarch64 && !ARM64_READ.contains(&what.as_str()) {
+        return Err(format!("{what} render: not read on arm64 yet"));
+    }
     let mut found = view_render_candidates(ix, type_name, into_any);
+    if ix.isa == crate::index::Isa::Aarch64 && !generic && !found.is_empty() {
+        let own = ARM64_GENERIC.contains(&what.as_str());
+        found.retain(|&render| {
+            !takes_more_than_a_render(ix, render) || own && made_for(ix, render, type_name)
+        });
+        if found.is_empty() {
+            return Err(format!(
+                "{what} render: the view's closure calls code generic over the view, which takes \
+                 the render's body as an argument, not its render"
+            ));
+        }
+    }
     if found.len() > 1
         && let Some((_, text)) = DRAWN.iter().find(|(name, _)| name.as_bytes() == type_name)
     {
@@ -441,7 +622,29 @@ pub fn view_render(ix: &Index<'_>, type_name: &[u8], into_any: usize) -> Found<u
             .collect::<Vec<_>>();
         found.retain(|render| loaders.contains(render));
     }
+    if found.is_empty() && gone(ix, type_name) {
+        return Err(format!("{what} {GONE}"));
+    }
     crate::one(&format!("{what} render"), &found)
+}
+
+/// What a view's miss says where the build has no type of that name, in no crate.
+/// The DM list's row view.
+pub const DM_ROW_VIEW: &str =
+    "discord_desktop_private_channels::ui::sidebar::dm_row_view::DmRowView";
+
+pub const GONE: &str = "is not in this build";
+
+/// Whether the build names the view `type_name` nowhere: neither the name, nor a later one
+/// ([`RENAMED`]), nor its module and type in another crate. Canary 2.0.102293 has no
+/// `ChannelListView`.
+fn gone(ix: &Index<'_>, type_name: &[u8]) -> bool {
+    ix.text(type_name).is_empty()
+        && RENAMED
+            .iter()
+            .filter(|(old, _)| old.as_bytes() == type_name)
+            .all(|(_, new)| ix.text(new.as_bytes()).is_empty())
+        && moved_names(ix, type_name).is_empty()
 }
 
 /// Every `(wrapper, render)` pair [`view_render`] considers, for diagnostics.
@@ -456,7 +659,12 @@ pub fn view_render_candidates(ix: &Index<'_>, type_name: &[u8], into_any: usize)
         )
         .collect::<Vec<_>>();
     let drawn_by = |names: &[&[u8]]| {
-        for render_min in [RENDER_MIN, DISPATCH_MIN] {
+        let tiers: &[usize] = if ix.isa == crate::index::Isa::Aarch64 {
+            &[RENDER_MIN, DISPATCH_MIN, ARM64_DISPATCH_MIN]
+        } else {
+            &[RENDER_MIN, DISPATCH_MIN]
+        };
+        for &render_min in tiers {
             let mut found = names
                 .iter()
                 .flat_map(|name| render_candidates(ix, name, into_any, render_min))
@@ -516,6 +724,123 @@ pub(super) fn moved_names(ix: &Index<'_>, type_name: &[u8]) -> Vec<Vec<u8>> {
     names
 }
 
+/// Whether the function at `render` takes more arguments than a render's `(self, window, cx)`: it
+/// keeps its fourth or fifth argument register before writing it. The code generic over a view
+/// that some closures call in place of its render (on macOS Canary 2.0.102275 for
+/// `GuildHeaderView`, `ChannelRowView<..>` and `TypingIndicator`: a tracing span named after the
+/// view) takes the render's body and another function there; no render read on arm64 does.
+fn takes_more_than_a_render(ix: &Index<'_>, render: usize) -> bool {
+    /// How far into the function its arguments are kept.
+    const HEAD: usize = 24;
+    let extra = [3, 4].map(|n| ix.isa.arg(n));
+    let Ok(func) = ix.func(render) else {
+        return false;
+    };
+    let mut written = 0u32;
+    for step in func.steps().iter().take(HEAD) {
+        let kept = match step.op {
+            Op::Move { src, .. } => Some(src),
+            Op::Store {
+                value: Value::Reg(reg),
+                ..
+            } => Some(reg),
+            _ => None,
+        };
+        if kept.is_some_and(|reg| extra.contains(&Some(reg)) && written & 1 << reg == 0) {
+            return true;
+        }
+        written |= step.writes;
+    }
+    false
+}
+
+/// The views whose render the search gives on arm64 is the code generic over the view, read to be
+/// good to hook too: it takes the output in `x8` and the view, the window and the context first, as
+/// a render does, and its two functions after them, which the loader's view wrap hands on
+/// (`FullProfileView` on macOS Stable 2.0.102170 and Canary 2.0.102246 and 2.0.102275, the others
+/// on that last Canary).
+const ARM64_GENERIC: &[&str] = &[
+    "discord_desktop_profile_view::full_profile::FullProfileView",
+    "discord_desktop::ui::sidebar::banner::GuildHeaderView",
+    "discord_desktop_channel_list::channel_row_view::ChannelRowView",
+    "discord_desktop_chat::chat::typing::TypingIndicator",
+];
+
+/// Whether the generic code at `render` is the copy made for the view `type_name` alone: it loads
+/// the view's name (for its tracing spans), and one closure calls it, or copies of one, which hand
+/// it the same render's body (`TypingIndicator`'s two on macOS Canary 2.0.102275). A copy shared by
+/// several views would run a hook of one of them for all.
+fn made_for(ix: &Index<'_>, render: usize, type_name: &[u8]) -> bool {
+    let named = |name: &[u8]| {
+        ix.text(name).into_iter().any(|hit| {
+            ix.loaders(hit..hit + 1)
+                .iter()
+                .any(|func| func.start == render)
+        })
+    };
+    takes_one_body(ix, &ix.call_sites(render))
+        && (named(type_name) || moved_names(ix, type_name).iter().any(|name| named(name)))
+}
+
+/// Whether the calls at `sites` are one, or all pass the same function as the fourth argument: the
+/// render's body the generic code runs.
+fn takes_one_body(ix: &Index<'_>, sites: &[usize]) -> bool {
+    let body = |site: usize| {
+        let fourth = ix.isa.arg(3)?;
+        let steps = ix.function(site)?.steps();
+        let before = steps.iter().take_while(|step| step.at < site);
+        let set = before
+            .filter(|step| step.writes & 1 << fourth != 0)
+            .last()?;
+        match set.op {
+            Op::Addr { target, .. } => Some(target),
+            _ => None,
+        }
+    };
+    match sites {
+        [] => false,
+        [_] => true,
+        [first, rest @ ..] => {
+            body(*first).is_some_and(|known| rest.iter().all(|&site| body(site) == Some(known)))
+        }
+    }
+}
+
+/// The views whose find on arm64 was read in the client's code (macOS Stable 2.0.102170 and
+/// Canary 2.0.102275): each render the search gives is called by the view's own `call_mut`
+/// wrapper, and it or the body it calls panics at locations in the view's own source file
+/// (`RowView`, `ProfileView`, `TypingIndicator` and on that Canary `QuestBarBountyView` render
+/// through a short function calling the body; `ComposerView` tests a field and tail calls one of
+/// two). `DiscordApp` stays out: there the search gives a helper of 0xa0 bytes the wrapper calls
+/// first, and the root view is found by what it draws ([`super::app`]). Where a closure calls
+/// code generic over the view in place of its render (on that Canary `GuildHeaderView`,
+/// `ChannelRowView` and `TypingIndicator`), [`takes_more_than_a_render`] turns it away unless the
+/// view is one of [`ARM64_GENERIC`]. A name goes in here once its function was read.
+const ARM64_READ: &[&str] = &[
+    "discord_desktop::ui::user_panel_view::PanelView",
+    "discord_desktop::ui::sidebar::banner::GuildHeaderView",
+    "discord_desktop::workspace::ChromeView",
+    "discord_desktop_channel_list::channel_row_view::ChannelRowView",
+    "discord_desktop_channel_list::channels::ChannelListView",
+    "discord_desktop_chat::chat::pane_parts::ComposerView",
+    "discord_desktop_chat::chat::row_view::RowView",
+    "discord_desktop_chat::chat::typing::TypingIndicator",
+    "discord_desktop_chat::voice_messages::player::VoiceMessageView",
+    "discord_desktop_guild_rail::rail::tile_view::RailActionView",
+    "discord_desktop_guild_rail::rail::tile_view::RailDmView",
+    "discord_desktop_guild_rail::rail::tile_view::RailFolderView",
+    "discord_desktop_guild_rail::rail::tile_view::RailTileView",
+    "discord_desktop_guild_rail::rail::view::RailView",
+    "discord_desktop_media_viewer::video::VideoView",
+    "discord_desktop_media_viewer::view::Viewer",
+    "discord_desktop_private_channels::ui::sidebar::dm_row_view::DmRowView",
+    "discord_desktop_profile::nav::profile::ProfileView",
+    "discord_desktop_profile_view::full_profile::FullProfileView",
+    "discord_desktop_quests::nav::quest_bar::QuestBar",
+    "discord_desktop_quests::nav::quest_bar_bounty::QuestBarBountyView",
+    "discord_desktop_workspace::nav::layer_host::LayerHost",
+];
+
 /// Views whose closures call another function the same way as their render, with a text only the
 /// render loads: `(the name in [`VIEW_TYPES`], the text)`. From Canary 2.0.101584 a helper building
 /// part of the video's element is called like that too.
@@ -574,6 +899,12 @@ const RENAMED: &[(&str, &str)] = &[
         "discord_desktop::ui::sidebar::banner::GuildHeaderView",
         "discord_desktop_channel_list_view::ui::sidebar::banner::GuildHeaderView",
     ),
+    // Canary 2.0.102299 moved the typing line into the composer's view crate, in a module of its
+    // own name.
+    (
+        "discord_desktop_chat::chat::typing::TypingIndicator",
+        "discord_desktop_chat_composer_view::typing_indicator::TypingIndicator",
+    ),
 ];
 
 fn render_candidates(
@@ -582,8 +913,34 @@ fn render_candidates(
     into_any: usize,
     render_min: usize,
 ) -> Vec<usize> {
-    let image = ix.image;
     let mut found = Vec::<(usize, bool)>::new();
+    for wrapper in closures(ix, type_name) {
+        // The return slot and the element: the first two arguments on x86-64, `x8` and `x0` on
+        // arm64.
+        if let Some(render) = ix
+            .isa
+            .slot()
+            .zip(ix.isa.slot_arg(0))
+            .and_then(|regs| wrapped_render(ix, &wrapper, into_any, regs, render_min))
+        {
+            found.push((render, plain(ix, &wrapper, render_min)));
+        }
+    }
+    found.sort_unstable();
+    found.dedup_by_key(|(render, _)| *render);
+    // A closure that does more than render the view (the message list's, which calls the row's
+    // render-sized helpers several times) gives way to the plain ones, which call one.
+    if found.len() > 1 && found.iter().any(|&(_, plain)| plain) {
+        found.retain(|&(_, plain)| plain);
+    }
+    found.into_iter().map(|(render, _)| render).collect()
+}
+
+/// The `call_mut` of every closure built by code that names `type_name` and borrowing an entity as
+/// `Entity::update` does.
+fn closures<'a>(ix: &'a Index<'a>, type_name: &[u8]) -> Vec<Func<'a>> {
+    let image = ix.image;
+    let mut found = Vec::new();
     for hit in ix.text(type_name) {
         // Only the name itself, not a longer one it starts (`…::DmRowView` in `…::DmRowViewModel`).
         // 2.0.x pools names without a NUL, so a name followed by another is taken where its
@@ -624,25 +981,11 @@ fn render_candidates(
                 if wrapper.size() > WRAPPER || borrows < 2 {
                     continue;
                 }
-                if let Some(render) = ix
-                    .isa
-                    .arg(0)
-                    .zip(ix.isa.arg(1))
-                    .and_then(|regs| wrapped_render(ix, &wrapper, into_any, regs, render_min))
-                {
-                    found.push((render, plain(ix, &wrapper, render_min)));
-                }
+                found.push(wrapper);
             }
         }
     }
-    found.sort_unstable();
-    found.dedup_by_key(|(render, _)| *render);
-    // A closure that does more than render the view (the message list's, which calls the row's
-    // render-sized helpers several times) gives way to the plain ones, which call one.
-    if found.len() > 1 && found.iter().any(|&(_, plain)| plain) {
-        found.retain(|&(_, plain)| plain);
-    }
-    found.into_iter().map(|(render, _)| render).collect()
+    found
 }
 
 /// Whether `func` sets `len` as an immediate within a few steps of the load at `site`.
@@ -700,6 +1043,10 @@ pub const VIEW_TYPES: &[(&str, &str)] = &[
     (
         "dm_row_render",
         "discord_desktop_private_channels::ui::sidebar::dm_row_view::DmRowView",
+    ),
+    (
+        "full_profile_render",
+        "discord_desktop_profile_view::full_profile::FullProfileView",
     ),
     (
         "guild_header_render",
@@ -777,9 +1124,11 @@ pub const VIEW_TYPES: &[(&str, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
+
     use super::*;
     use crate::{
-        image::Format,
+        image::{Format, FunctionStarts, Segment},
         index::{
             Isa, op,
             test_image::{BASE, image},
@@ -829,6 +1178,94 @@ mod tests {
     }
 
     #[test]
+    fn arm64_answers_only_for_the_views_read_there() {
+        for read in ARM64_READ {
+            assert!(VIEW_TYPES.iter().any(|(_, view)| view == read), "{read}");
+        }
+        crate::index::test_image::arm64(&[0xD65F_03C0], |ix| {
+            let asked = |name: &str| view_render(ix, name.as_bytes(), BASE).unwrap_err();
+            assert!(asked("discord_desktop::app::DiscordApp").ends_with("not read on arm64 yet"));
+            let dm_row = "discord_desktop_private_channels::ui::sidebar::dm_row_view::DmRowView";
+            // The image names no view at all.
+            assert!(asked(dm_row).ends_with(GONE));
+        });
+    }
+
+    #[test]
+    fn code_keeping_a_fourth_or_fifth_argument_is_no_render() {
+        let more = |words: &[u32]| {
+            crate::index::test_image::arm64(words, |ix| takes_more_than_a_render(ix, BASE))
+        };
+        // macOS Canary 2.0.102275's code generic over a view: `mov x26, x3`, `str x4, [sp, #0x28]`.
+        assert!(more(&[0xAA03_03FA, 0xD65F_03C0]));
+        assert!(more(&[0xF900_17E4, 0xD65F_03C0]));
+        // The composer's render sets `x3` for the call it ends in, and keeps nothing there.
+        assert!(!more(&[0xAA01_03E3, 0xAA03_03FA, 0xD65F_03C0]));
+    }
+
+    #[test]
+    fn generic_code_is_a_views_own_by_its_name_and_the_one_body_it_runs() {
+        const RENDER: usize = 0x20;
+        const NAME: usize = 0x800;
+        let view = ARM64_GENERIC[0].as_bytes();
+        // `x3` set to a function, `bl render` and `ret`, twice.
+        let calls = |second_set: u32, second_call: u32| {
+            [
+                0x9000_0003, // adrp x3, the page
+                0x9100_0063, // add x3, x3, #0
+                0x9400_0006,
+                0xD65F_03C0,
+                0x9000_0003,
+                second_set,
+                second_call,
+                0xD65F_03C0,
+            ]
+        };
+        let own = |calls: [u32; RENDER / 4], asked: &[u8]| {
+            let mut words = calls.to_vec();
+            words.extend([
+                0x9000_0000, // adrp x0, the page
+                0x9120_0000, // add x0, x0, the name in it
+                0xD65F_03C0,
+            ]);
+            let bytes = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+            let mut img = image(Format::MachO, bytes);
+            img.function_starts = Some(FunctionStarts::new(BASE + 0x400, 3, BASE - 1));
+            img.segments.push(Segment {
+                addr: BASE + 0x400,
+                bytes: Cow::Owned(vec![1, 0x10, 0x10]),
+                executable: false,
+                writable: false,
+            });
+            img.segments.push(Segment {
+                addr: BASE + NAME,
+                bytes: Cow::Owned(view.to_vec()),
+                executable: false,
+                writable: false,
+            });
+            made_for(&Index::new(&img, Isa::Aarch64), BASE + RENDER, asked)
+        };
+        const NOP: u32 = 0xD503_201F;
+        const CALL: u32 = 0x9400_0002;
+        const SAME: u32 = 0x9100_0063;
+        assert!(own(calls(SAME, NOP), view));
+        // A copy of the closure hands over the same body.
+        assert!(own(calls(SAME, CALL), view));
+        // Another body (`add x3, x3, #0x10`), and one not known (`mov x3, x19`).
+        assert!(!own(calls(0x9100_4063, CALL), view));
+        assert!(!own(calls(0xAA13_03E3, CALL), view));
+        // No caller, and another view's name.
+        let mut none = calls(SAME, NOP);
+        none[2] = NOP;
+        assert!(!own(none, view));
+        let other = b"discord_desktop_chat::chat::typing::TypingIndicator";
+        assert!(!own(calls(SAME, NOP), other));
+        for generic in ARM64_GENERIC {
+            assert!(ARM64_READ.contains(generic), "{generic}");
+        }
+    }
+
+    #[test]
     fn every_moved_view_is_one_of_the_view_types() {
         for (old, new) in RENAMED {
             assert!(VIEW_TYPES.iter().any(|(_, name)| name == old), "{old}");
@@ -837,5 +1274,41 @@ mod tests {
         for (name, _) in DRAWN {
             assert!(VIEW_TYPES.iter().any(|(_, view)| view == name), "{name}");
         }
+    }
+
+    #[test]
+    fn arm64_leaves_the_node_where_the_next_call_takes_it() {
+        const RENDER: usize = 0x20;
+        const INTO: usize = RENDER + RENDER_MIN + 4;
+        let read = |between: u32| {
+            let mut words = vec![
+                0xB400_0020, // cbz x0, the next one
+                0x9400_0007, // bl render
+                between,
+                0x9400_0026, // bl into_any
+                0xD65F_03C0, // ret
+            ];
+            words.resize(RENDER / 4, 0xD503_201F);
+            words.push(0xB400_0020); // render: no outlined code, by its branch
+            words.resize(INTO / 4 - 1, 0xD503_201F);
+            words.push(0xD65F_03C0);
+            words.push(0xB400_0020); // into_any
+            words.push(0xD65F_03C0);
+            let bytes = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+            let mut img = image(Format::MachO, bytes);
+            img.function_starts = Some(FunctionStarts::new(BASE + 0x400, 4, BASE - 1));
+            img.segments.push(Segment {
+                addr: BASE + 0x400,
+                bytes: Cow::Owned(vec![1, RENDER as u8, 0x84, 1]),
+                executable: false,
+                writable: false,
+            });
+            let ix = Index::new(&img, Isa::Aarch64);
+            wrapped_node_render(&ix, &ix.func(BASE).unwrap())
+        };
+        // add x8, sp, #0x8: the slot of the element
+        assert_eq!(read(0x9100_23E8), Some((BASE + RENDER, BASE + INTO)));
+        // mov x0, x19: the next call takes something else
+        assert_eq!(read(0xAA13_03E0), None);
     }
 }

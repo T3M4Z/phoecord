@@ -1,0 +1,17 @@
+#!/bin/sh
+# PhoeCord.AppImage: with no argument the PhoeCord window, with arguments the `phoecord` command.
+# The programs are copied to the data folder first and run from there (unpack.sh says why).
+# `--unpack` only copies; the updater runs it after it replaced the AppImage file.
+set -eu
+here=$(dirname "$(readlink -f "$0")")
+dest="${XDG_DATA_HOME:-$HOME/.local/share}/phoecord/appimage"
+"$here/usr/lib/phoecord/unpack.sh" "$here/usr/lib/phoecord" "$dest"
+# Which file this is, for the updater: it replaces that file.
+if [ -n "${APPIMAGE:-}" ]; then printf '%s' "$APPIMAGE" > "$dest/appimage.path"; fi
+# Nothing of the AppImage's own environment reaches Discord.
+unset APPIMAGE APPDIR ARGV0 OWD
+case "${1:-}" in
+    --unpack) exit 0 ;;
+    "") exec "$dest/phoecord-installer" ;;
+    *) exec "$dest/phoecord" "$@" ;;
+esac

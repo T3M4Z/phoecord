@@ -315,9 +315,100 @@ pub fn split(text: &str, limit: usize, max: usize) -> Option<Vec<String>> {
     Some(parts)
 }
 
+/// Where `text` has a line that is `marker` alone, outside code blocks: the byte ranges of those
+/// lines, their line ends included. Nothing for an empty marker.
+fn marker_lines(text: &str, marker: &str) -> Vec<std::ops::Range<usize>> {
+    let marker = marker.trim();
+    if marker.is_empty() || !text.contains(marker) {
+        return Vec::new();
+    }
+    let blocks = blocks(text);
+    let mut out = Vec::new();
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        let end = start + line.len();
+        let in_code = blocks.iter().any(|b| b.open <= start && start < b.close);
+        if !in_code && line.trim() == marker {
+            out.push(start..end);
+        }
+        start = end;
+    }
+    out
+}
+
+/// Whether `text` is cut by hand somewhere: it has a line that is `marker` alone.
+pub fn has_marker(text: &str, marker: &str) -> bool {
+    !marker_lines(text, marker).is_empty()
+}
+
+/// `text` as messages, cut first at every line that is `marker` alone (that line is dropped, and
+/// so are the empty lines around it), then each piece by [`split`] when it is over `limit`.
+/// Pieces with nothing but white space are left out. `None` when it needs more than `max`
+/// messages. Without such a line this is [`split`].
+pub fn split_marked(text: &str, marker: &str, limit: usize, max: usize) -> Option<Vec<String>> {
+    let cuts = marker_lines(text, marker);
+    if cuts.is_empty() {
+        return split(text, limit, max);
+    }
+    let mut pieces = Vec::new();
+    let mut from = 0;
+    for cut in cuts
+        .iter()
+        .chain(std::iter::once(&(text.len()..text.len())))
+    {
+        pieces.push(&text[from..cut.start]);
+        from = cut.end;
+    }
+    let mut parts = Vec::new();
+    for piece in pieces {
+        let piece = piece.trim_matches(|c| c == '\n' || c == '\r');
+        if piece.trim().is_empty() {
+            continue;
+        }
+        let left = max.checked_sub(parts.len()).filter(|n| *n > 0)?;
+        parts.extend(split(piece, limit, left)?);
+    }
+    Some(parts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_marker_line_cuts_the_text_there() {
+        let text = "one\n[split]\ntwo\n\n  [split]  \n\nthree";
+        let parts = split_marked(text, "[split]", 2000, 5).unwrap();
+        assert_eq!(parts, ["one", "two", "three"]);
+        assert!(has_marker(text, "[split]"));
+        // Not inside a line, not inside a code block, not with no marker.
+        let text = "one [split] two\n```\n[split]\n```";
+        assert_eq!(split_marked(text, "[split]", 2000, 5).unwrap(), [text]);
+        assert!(!has_marker(text, "[split]"));
+        assert_eq!(
+            split_marked("a\n[split]\nb", "", 2000, 5).unwrap(),
+            ["a\n[split]\nb"]
+        );
+    }
+
+    #[test]
+    fn marked_pieces_over_the_limit_are_cut_again_and_counted() {
+        let text = format!("{}\n[split]\nend", "word ".repeat(500));
+        let parts = split_marked(&text, "[split]", 2000, 5).unwrap();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[2], "end");
+        assert!(split_marked(&text, "[split]", 2000, 2).is_none());
+        // Empty pieces are dropped, and a marker alone leaves nothing.
+        assert_eq!(
+            split_marked("[split]\n\n[split]\nx", "[split]", 2000, 1).unwrap(),
+            ["x"]
+        );
+        assert!(
+            split_marked("[split]", "[split]", 2000, 1)
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     fn cut(text: &str, limit: usize) -> Vec<String> {
         let parts = split(text, limit, 1000).expect("fits in 1000");

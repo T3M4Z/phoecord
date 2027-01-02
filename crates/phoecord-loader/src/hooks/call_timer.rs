@@ -111,6 +111,8 @@ pub struct CallTimerHook<M, E> {
     unasked: AtomicBool,
     /// When the next frame is due ([`now_ms`]); 0 when none is pending.
     due: AtomicU32,
+    /// When the time was last drawn into the panel stack ([`now_ms`]); 0 before that.
+    stack_at: AtomicU32,
     /// What the panel's last render was logged as: 0 nothing yet, 1 no call, 2 the overlay, 3 the
     /// stack, 4 the stack missed (overlay used).
     logged: AtomicU8,
@@ -138,6 +140,7 @@ impl<M: Memory + Send + Sync + 'static, E: Elapsed> CallTimerHook<M, E> {
             off: AtomicBool::new(false),
             unasked: AtomicBool::new(false),
             due: AtomicU32::new(0),
+            stack_at: AtomicU32::new(0),
             logged: AtomicU8::new(0),
         }
     }
@@ -164,6 +167,14 @@ const ROW_AT: Placement = Placement {
     from_bottom: true,
     from_left: true,
 };
+
+/// How long the time in the stack counts as on the screen. It is drawn there every second.
+const STACK_STAYS_MS: u32 = 3000;
+
+/// Whether the stack, last drawn on at `at` (0: never), still shows the time at `now`.
+fn still_shown(at: u32, now: u32) -> bool {
+    at != 0 && !has_come(now, at.wrapping_add(STACK_STAYS_MS))
+}
 
 /// The row: the pieces side by side, small and quiet, only as wide as they are.
 pub(crate) fn row_style() -> Style {
@@ -195,7 +206,14 @@ impl<M: Memory + Send + Sync + 'static, E: Elapsed> ViewHook for CallTimerHook<M
         // the overlay, saying so once.
         let stacked = user_stack::armed();
         if stacked && user_stack::take_drawn() {
+            self.stack_at.store(now_ms().max(1), Ordering::Release);
             self.note(3, "call timer: time drawn in the panel stack");
+            self.ask_for_next_second(call, elapsed);
+            return;
+        }
+        // A render that did not go through the stack: the stack's time is still on the screen, and
+        // the overlay would be a second one.
+        if stacked && still_shown(self.stack_at.load(Ordering::Acquire), now_ms()) {
             self.ask_for_next_second(call, elapsed);
             return;
         }
@@ -295,6 +313,15 @@ mod tests {
     use crate::found::View;
     use crate::hooks::element::stand_in;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn the_overlay_waits_until_the_stack_has_stopped_drawing() {
+        assert!(!still_shown(0, 500), "never drawn there");
+        assert!(still_shown(1_000, 1_000));
+        assert!(still_shown(1_000, 2_016), "a frame between two seconds");
+        assert!(!still_shown(1_000, 4_000));
+        assert!(still_shown(u32::MAX - 10, 5), "across the wrap");
+    }
 
     struct Out(usize);
 

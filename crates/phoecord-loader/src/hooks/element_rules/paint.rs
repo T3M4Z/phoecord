@@ -21,7 +21,7 @@ use std::cell::{Cell, LazyCell, RefCell};
 
 /// The four hooks, in the order of `Paints::subject`.
 const GLYPH: usize = 0;
-const IMAGE: usize = 1;
+pub(super) const IMAGE: usize = 1;
 const SVG: usize = 2;
 pub(super) const QUAD: usize = 3;
 pub(super) const ENDINGS: [Target; 4] = [Target::Text, Target::Image, Target::Icon, Target::Box];
@@ -62,23 +62,81 @@ struct Memo {
 unsafe fn painted<const KIND: usize>(mut call: Call) -> usize {
     #[cfg(target_arch = "x86_64")]
     let mut clip = None;
+    if KIND == IMAGE && super::lens_wanted() && crate::lens_source::watching() {
+        // SAFETY: `paint_image`'s own arguments, before Discord paints them.
+        guard("looking at the viewer's picture", || unsafe {
+            lens_picture(&call.x)
+        });
+    }
     guard("painting", || {
         #[cfg(target_arch = "x86_64")]
         if KIND == QUAD && crate::hooks::server_row::active() {
             // SAFETY: `paint_quad`'s own arguments, decoded by `paints`.
             clip = unsafe { turn_marker(&mut call.x) };
         }
+        if KIND == QUAD {
+            // SAFETY: `paint_quad`'s own arguments, decoded by `paints`.
+            unsafe { full_profile_panel(&mut call.x) };
+        }
         // SAFETY: `Window`'s paint function's own arguments, decoded by `paints`.
         unsafe { repaint(KIND, &mut call.x) };
     });
+    // A blur of what lies behind the box, read off the quad as it will be painted.
+    let mut blur = None;
+    if KIND == QUAD {
+        guard("blurring a backdrop", || {
+            // SAFETY: `paint_quad`'s own arguments, the quad not painted yet.
+            blur = unsafe { super::blur::open(&call.x) };
+        });
+    }
+    if let Some(blur) = &blur {
+        // SAFETY: the window `open` read is being painted, before the quad.
+        unsafe { blur.push() };
+    }
     // SAFETY: the caller's call, its subject at most swapped for a copy.
     let out = unsafe { HOOKS[KIND].pass(&call) };
+    if let Some(blur) = &blur {
+        // SAFETY: right after the quad was painted in the layer just pushed.
+        unsafe { blur.pop() };
+    }
     #[cfg(target_arch = "x86_64")]
     if let Some((at, clip)) = clip {
         // SAFETY: the window's own clip, which painting a quad neither moves nor drops.
         unsafe { at.write_unaligned(clip) };
     }
     out
+}
+
+/// Hands [`crate::lens_source`] the rectangle a picture is drawn over, when it is painted under
+/// the media viewer's element. `paint_image` takes the rectangle the picture is stretched over
+/// right before its corners where it takes two (`(window, &clip, &bounds, &corners, ..)`,
+/// Windows Stable 2.0.102170: the visible part is the two's intersection, the texture's corner
+/// the second's origin), else right after the window.
+///
+/// # Safety
+/// `x` are the arguments of `paint_image`.
+unsafe fn lens_picture(x: &[usize; 8]) {
+    const VIEWER: &[u8] = b"media-viewer";
+    let Some(found) = FOUND.get() else { return };
+    let Ok(paints) = &found.rules.paints else {
+        return;
+    };
+    let corners = paints.subject[IMAGE];
+    let at = if corners >= 3 { corners - 1 } else { 1 };
+    let Some(&rect) = x.get(at) else { return };
+    if x[0] == 0 || rect == 0 {
+        return;
+    }
+    // SAFETY: the window being painted.
+    let Some(stack) = (unsafe { found.stack(x[0]) }) else {
+        return;
+    };
+    if !stack.names(0).any(|name| name == VIEWER) {
+        return;
+    }
+    // SAFETY: `paint_image`'s `&Bounds<Pixels>`, four `f32`.
+    let bounds = unsafe { (rect as *const Floats).read_unaligned() };
+    crate::lens_source::painted(x[0], bounds);
 }
 
 /// Moves the marker of an entry of the server list in a row from the entry's left to the row's
@@ -170,6 +228,43 @@ unsafe fn in_place(places: *mut usize, change: impl FnOnce(&mut [usize; 8])) {
             // SAFETY: an argument of the hooked function, whose place belongs to the callee.
             unsafe { places.add(at).write(now) };
         }
+    }
+}
+
+/// Hands each quad to [`crate::hooks::full_profile_card::quad`], and paints the full profile
+/// card's own panel without its fill when it says so: the client paints that panel together
+/// with the card's content, so no place among the card's children puts the picture over the
+/// one and under the other.
+///
+/// # Safety
+/// `x` are the arguments of `paint_quad`.
+unsafe fn full_profile_panel(x: &mut [usize; 8]) {
+    let Some(found) = FOUND.get() else {
+        return;
+    };
+    let Ok(paints) = &found.rules.paints else {
+        return;
+    };
+    let subject = paints.subject[QUAD];
+    if subject >= x.len() || x[subject] == 0 {
+        return;
+    }
+    // SAFETY: `paint_quad`'s `&PaintQuad`, of the shape `paints` read.
+    let host = unsafe { Quad::read(x[subject] as *const u8, &paints.shape) };
+    let shape = host.shape;
+    let background = &host.bytes[shape.background..shape.background + layout::BACKGROUND];
+    let verdict = crate::hooks::full_profile_card::quad(
+        background,
+        host.get(shape.solid()),
+        host.get(shape.bounds),
+    );
+    if verdict == crate::hooks::full_profile_card::QuadVerdict::Clear {
+        let mut quad = host;
+        quad.bytes[shape.background..shape.background + layout::BACKGROUND].fill(0);
+        x[subject] = QUAD_COPY.with(|cell| {
+            cell.set(quad.bytes);
+            cell.as_ptr() as usize
+        });
     }
 }
 
@@ -282,7 +377,7 @@ fn set(sides: &mut Floats, side: u8, value: Option<f32>) {
 
 /// A copy of a `PaintQuad`, its parts where `shape` has them.
 #[derive(Clone, Copy)]
-struct Quad {
+pub(super) struct Quad {
     bytes: [u8; layout::PAINT_QUAD_CAP],
     shape: QuadShape,
 }
@@ -297,7 +392,7 @@ impl Quad {
 
     /// # Safety
     /// `at` points to a `PaintQuad` of `shape`.
-    unsafe fn read(at: *const u8, shape: &QuadShape) -> Self {
+    pub(super) unsafe fn read(at: *const u8, shape: &QuadShape) -> Self {
         let mut quad = Self::empty(*shape);
         let bytes = shape.bytes.min(layout::PAINT_QUAD_CAP);
         // SAFETY: the caller's quad, `shape.bytes` long, which the locator checked fits the copy.
@@ -305,7 +400,7 @@ impl Quad {
         quad
     }
 
-    fn get(&self, at: usize) -> Floats {
+    pub(super) fn get(&self, at: usize) -> Floats {
         std::array::from_fn(|index| {
             let word = self.bytes[at + index * 4..at + index * 4 + 4]
                 .try_into()
@@ -320,7 +415,7 @@ impl Quad {
         }
     }
 
-    fn filled(&self) -> bool {
+    pub(super) fn filled(&self) -> bool {
         let background = self.shape.background;
         self.bytes[background..background + 4] != [0; 4] || self.get(self.shape.solid())[3] > 0.0
     }

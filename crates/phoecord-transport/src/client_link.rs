@@ -7,13 +7,15 @@
 //! refuses. How the client is told: `docs/re/notes/re-navigation-2026-12-22.md`.
 
 use crate::phoenix_store;
-use phoecord_core::client_link::ClientLink;
+use phoecord_core::client_link::ClientPlace;
 use std::path::Path;
 
 /// A link and whose it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Asked {
-    pub link: ClientLink,
+    /// A channel or a message (`Host::open_link_in_client`), or also a profile when it comes from
+    /// a click on a notification (`Host::notify_with_link`).
+    pub link: ClientPlace,
     /// The account whose event asked.
     pub account: u64,
     /// Whether PhoeCord knows of another account beside it.
@@ -59,6 +61,7 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::host::{ProxyHost, Shared};
+    use phoecord_core::client_link::ClientLink;
     use phoecord_core::{ChainHost, Host};
     use std::sync::{Arc, Mutex};
 
@@ -97,7 +100,7 @@ mod tests {
         assert_eq!(host.open_link_in_client(LINK), Ok(()));
         let link = ClientLink::parse(LINK).unwrap();
         let asked = Asked {
-            link,
+            link: link.into(),
             account: 7,
             several: true,
         };
@@ -129,6 +132,57 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_a_notification_opens_its_place_as_the_account_of_the_event() {
+        use crate::host::OnClick;
+        use phoecord_core::client_link::ClientPlace;
+        let cfg = Config::default();
+        let recorder = Arc::new(Recorder::default());
+        let plain = Arc::new(Mutex::new(Vec::new()));
+        let clicks: Arc<Mutex<Vec<(String, OnClick)>>> = Arc::default();
+        let into = plain.clone();
+        let mut shared = Shared::with_notifier(
+            dir("click"),
+            Box::new(move |t, _| into.lock().unwrap().push(t.to_string())),
+        );
+        let into = clicks.clone();
+        shared.click_notifier = Some(Box::new(move |t, _, click| {
+            into.lock().unwrap().push((t.to_string(), click));
+        }));
+        shared.client_links = recorder.clone();
+        signed_in(&shared, &[7, 8]);
+        let mut host = ProxyHost::new(&shared, &cfg).with_session(Some(7));
+        host.begin_plugin("friends");
+        host.notify_with_link("gone", "b", "https://discord.com/users/42");
+        host.notify_with_link("odd", "b", "https://example.com/users/42");
+        assert_eq!(*plain.lock().unwrap(), ["odd"], "a link it does not take");
+        assert!(
+            recorder.0.lock().unwrap().is_empty(),
+            "nothing before a click"
+        );
+        let (title, click) = clicks.lock().unwrap().pop().unwrap();
+        assert_eq!(title, "gone");
+        click();
+        let asked = Asked {
+            link: ClientPlace::Profile(42),
+            account: 7,
+            several: true,
+        };
+        assert_eq!(*recorder.0.lock().unwrap(), [("friends".into(), asked)]);
+
+        // A host whose notifications take no click shows the plain one.
+        let into = plain.clone();
+        let shared = Shared::with_notifier(
+            dir("no-click"),
+            Box::new(move |t, _| into.lock().unwrap().push(t.to_string())),
+        );
+        signed_in(&shared, &[7]);
+        let mut host = ProxyHost::new(&shared, &cfg);
+        host.begin_plugin("friends");
+        host.notify_with_link("plain", "b", LINK);
+        assert_eq!(*plain.lock().unwrap(), ["odd", "plain"]);
+    }
+
+    #[test]
     fn a_plugin_cannot_flood_the_client() {
         let cfg = Config::default();
         let recorder = Arc::new(Recorder::default());
@@ -144,7 +198,7 @@ mod tests {
     #[test]
     fn with_several_accounts_the_one_on_screen_must_have_asked() {
         let asked = |account, several| Asked {
-            link: ClientLink::parse(LINK).unwrap(),
+            link: ClientLink::parse(LINK).unwrap().into(),
             account,
             several,
         };

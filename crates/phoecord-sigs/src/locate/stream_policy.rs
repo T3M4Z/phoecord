@@ -30,8 +30,12 @@
 //! A voice connection is a call or a stream; the byte at [`StreamPolicy::is_stream`] says which,
 //! and `limit` and `bitrate` leave a call's camera as it is by it.
 //!
-//! Windows x64 only: Stable 2.0.101989 and 2.0.102170, Canary 2.0.102180 and 2.0.102196. Every
-//! place named here is checked in the code, so a build of another shape is a miss.
+//! Windows x64: Stable 2.0.101989 and 2.0.102170, Canary 2.0.102180 and 2.0.102196. Every place
+//! named here is checked in the code, so a build of another shape is a miss.
+//!
+//! Linux x86-64 has the same `limit`, `start` and `change`, with System V's registers: all six
+//! arguments of `start` and `change` are in registers ([`linux_stream_sound`], Canary
+//! 2.0.102280). Only the sound is taken there.
 
 use crate::{
     Found,
@@ -88,6 +92,7 @@ const PRESETS: [(u32, u32); 18] = [
     (480, 5),
 ];
 
+const WIN64: Isa = Isa::X86_64 { win64: true };
 const MBIT_9: u64 = 9_000_000;
 const MBIT_3_5: u64 = 3_500_000;
 /// The most bytes the reader of the presets may have (0xD7 on Canary 2.0.102196). It has no
@@ -154,7 +159,7 @@ pub fn stream_policy(ix: &Index<'_>) -> Found<StreamPolicy> {
         .funcs(ix.call_sites(reader))
         .filter(|f| limits(&f.steps()))
         .one("stream policy: the limit of a stream's quality")?;
-    let is_stream = stream_flag(&limits.steps())
+    let is_stream = stream_flag(&limits.steps(), WIN64)
         .ok_or("stream policy: the limit does not ask first whether it is a stream")?;
 
     let users = limits.callers();
@@ -168,7 +173,7 @@ pub fn stream_policy(ix: &Index<'_>) -> Found<StreamPolicy> {
         .filter(|&callee| {
             ix.func(callee).is_ok_and(|f| {
                 let steps = f.steps();
-                stream_flag(&steps) == Some(is_stream) && sets_bitrate(&steps)
+                stream_flag(&steps, WIN64) == Some(is_stream) && sets_bitrate(&steps)
             })
         })
         .collect::<Vec<_>>();
@@ -197,6 +202,96 @@ fn stream_sound(users: &Funcs<'_>) -> Found<StreamSound> {
         .collect::<Vec<_>>();
     let change = crate::one("stream policy: the change of a stream", &changes)?;
     Ok(StreamSound { start, change })
+}
+
+/// The stream's functions on Linux x86-64.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LinuxStreamSound {
+    /// `start(out, &mut connection, &source, kind, sound, &quality) -> out`.
+    pub start: usize,
+    /// `change(..)`, as `start`.
+    pub change: usize,
+    /// As [`StreamPolicy::is_stream`].
+    pub is_stream: usize,
+}
+
+impl LinuxStreamSound {
+    /// Every address through `rva`.
+    #[must_use]
+    pub fn map(self, rva: impl Fn(usize) -> usize) -> LinuxStreamSound {
+        LinuxStreamSound {
+            start: rva(self.start),
+            change: rva(self.change),
+            is_stream: self.is_stream,
+        }
+    }
+}
+
+const SYSV: Isa = Isa::X86_64 { win64: false };
+
+/// The start and change of a stream on Linux x86-64, found as on Windows from the reader of the
+/// presets and the limit of the quality.
+pub fn linux_stream_sound(ix: &Index<'_>) -> Found<LinuxStreamSound> {
+    if ix.isa != SYSV {
+        return Err("linux stream sound: System V x86-64 only".into());
+    }
+    let reader = presets_reader(ix)?;
+    let limits = ix
+        .funcs(ix.call_sites(reader))
+        .filter(|f| limits(&f.steps()))
+        .one("linux stream sound: the limit of a stream's quality")?;
+    let is_stream = stream_flag(&limits.steps(), SYSV)
+        .ok_or("linux stream sound: the limit does not ask first whether it is a stream")?;
+    let users = limits.callers();
+    let begins = users
+        .iter()
+        .filter(|f| {
+            let steps = f.steps();
+            knows_sound_and_camera(&steps) && passes_sound_and_quality(&steps)
+        })
+        .map(|f| f.start)
+        .collect::<Vec<_>>();
+    let start = crate::one("linux stream sound: the start of a stream", &begins)?;
+    let changes = users
+        .iter()
+        .filter(|f| f.calls().contains(&start) && passes_sound_and_quality(&f.steps()))
+        .map(|f| f.start)
+        .collect::<Vec<_>>();
+    let change = crate::one("linux stream sound: the change of a stream", &changes)?;
+    Ok(LinuxStreamSound {
+        start,
+        change,
+        is_stream,
+    })
+}
+
+/// Whether before its first call a function keeps what came as its fifth and sixth argument (the
+/// sound and the quality): System V hands both over in registers.
+fn passes_sound_and_quality(steps: &[Step]) -> bool {
+    let mut written = 0_u32;
+    let mut kept = [false; 2];
+    for step in steps {
+        if matches!(step.op, Op::Call(_)) {
+            break;
+        }
+        let from = match step.op {
+            Op::Move { src, .. } => Some(src),
+            Op::Store {
+                value: Value::Reg(reg),
+                ..
+            } => Some(reg),
+            _ => None,
+        };
+        if let Some(from) = from
+            && written & (1 << from) == 0
+        {
+            for (kept, arg) in kept.iter_mut().zip([4, 5]) {
+                *kept |= SYSV.arg(arg) == Some(from);
+            }
+        }
+        written |= step.writes;
+    }
+    kept == [true, true]
 }
 
 /// The function that looks its pair up in [`PRESETS`]. It calls nothing and has no unwind entry,
@@ -273,8 +368,8 @@ fn sets_bitrate(steps: &[Step]) -> bool {
 }
 
 /// The place of the byte of its second argument a function tests first, before it calls.
-fn stream_flag(steps: &[Step]) -> Option<usize> {
-    let connection = Isa::X86_64 { win64: true }.arg(1)?;
+fn stream_flag(steps: &[Step], isa: Isa) -> Option<usize> {
+    let connection = isa.arg(1)?;
     steps
         .iter()
         .take_while(|s| !matches!(s.op, Op::Call(_) | Op::Branch(_) | Op::Jump(_)))
@@ -292,11 +387,14 @@ fn stream_flag(steps: &[Step]) -> Option<usize> {
 /// Whether these are the steps of `start`: it takes the sound and the quality from the stack, asks
 /// for a camera, and tests [`SOUND_SOME`] and [`SOUND_LIVE`] at once.
 fn begins(steps: &[Step]) -> bool {
+    knows_sound_and_camera(steps) && takes_sound_and_quality(steps)
+}
+
+fn knows_sound_and_camera(steps: &[Step]) -> bool {
     has_imms(steps, &[SOUND_SOME | SOUND_LIVE])
         && steps
             .iter()
             .any(|s| matches!(s.op, Op::Cmp { value, .. } if value == u64::from(KIND_CAMERA)))
-        && takes_sound_and_quality(steps)
 }
 
 /// Whether a function takes six arguments: the fifth and sixth from the stack, and no seventh.
@@ -332,11 +430,14 @@ mod tests {
 
     #[test]
     fn the_stream_flag_is_the_byte_tested_before_anything_is_called() {
-        assert_eq!(stream_flag(&steps(&asks(0x350))), Some(0x350));
+        assert_eq!(stream_flag(&steps(&asks(0x350)), WIN64), Some(0x350));
         let after_a_call = [vec![0xe8, 0, 0, 0, 0], asks(0x350)].concat();
-        assert_eq!(stream_flag(&steps(&after_a_call)), None);
+        assert_eq!(stream_flag(&steps(&after_a_call), WIN64), None);
         // cmp byte [rcx+350h], 0: of the first argument.
-        assert_eq!(stream_flag(&steps(&[0x80, 0xb9, 0x50, 3, 0, 0, 0])), None);
+        assert_eq!(
+            stream_flag(&steps(&[0x80, 0xb9, 0x50, 3, 0, 0, 0]), WIN64),
+            None
+        );
     }
 
     #[test]
@@ -391,6 +492,25 @@ mod tests {
         assert!(!begins(&steps(&start(&[0x30, 0x38], 3))));
         assert!(!begins(&steps(&start(&[0x30], KIND_CAMERA))));
         assert!(!begins(&steps(&start(&[0x30, 0x38, 0x40], KIND_CAMERA))));
+    }
+
+    #[test]
+    fn system_v_keeps_the_sound_and_quality_from_their_registers() {
+        let sysv = |bytes: &[u8]| {
+            let img = image(Format::Elf, bytes.to_vec());
+            op::decode(&img, SYSV, BASE, BASE + bytes.len())
+        };
+        // mov r13, r9; mov r12, r8.
+        let start = [0x4d, 0x89, 0xcd, 0x4d, 0x89, 0xc4];
+        assert!(passes_sound_and_quality(&sysv(&start)));
+        // Only one of the two.
+        assert!(!passes_sound_and_quality(&sysv(&start[..3])));
+        // mov r8, rax first: what is in r8 then is not the argument.
+        let overwritten = [&[0x49, 0x89, 0xc0][..], &start].concat();
+        assert!(!passes_sound_and_quality(&sysv(&overwritten)));
+        // Not before a call.
+        let late = [&[0xe8, 0, 0, 0, 0][..], &start].concat();
+        assert!(!passes_sound_and_quality(&sysv(&late)));
     }
 
     #[test]

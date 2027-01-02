@@ -27,9 +27,12 @@
 //! says the phone is online, so an idle or busy one is passed on as online ([`phones_shown`]);
 //! the status itself stays, and the loader lets the mark have the phone's shape in every status
 //! (`phoecord_sigs::locate::phone_mark`, Windows). The loader reads `list` and
-//! `colorMobileIndicator` at start. Not ported: `messages`, as nothing is drawn in message headers.
+//! `colorMobileIndicator` at start. `messages` puts one sign per platform, in the status' colour,
+//! after the author's name in a message header (`hooks::row_ui`, `header_marks`): for that the
+//! plugin also notes who wrote each message in the names model.
 
 use crate::commands::{Args, FnCmd, Subcommand};
+use crate::names::{Names, shared_names};
 use crate::state::{Bounded, Users, dispatch_data, dispatch_data_mut, is_one_of};
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::collections::{HashMap, HashSet};
@@ -469,6 +472,8 @@ pub fn shared_presences() -> Arc<Presences> {
 pub struct PlatformIndicators {
     manifest: Manifest,
     state: Arc<Presences>,
+    /// Who wrote each message, for `messages`.
+    names: Arc<Names>,
 }
 
 impl PlatformIndicators {
@@ -492,6 +497,7 @@ impl PlatformIndicators {
                 m
             },
             state: model,
+            names: shared_names(),
         }
     }
 
@@ -555,7 +561,13 @@ impl Plugin for PlatformIndicators {
     }
 
     fn wants(&self, event: &EventKind) -> bool {
-        matches!(event, EventKind::Dispatch { name } if is_one_of(name, EVENTS))
+        match event {
+            EventKind::Dispatch { name } => {
+                is_one_of(name, EVENTS) || is_one_of(name, crate::names::EVENTS)
+            }
+            EventKind::RestResponse { method, route } => Names::reads_rest(method, route),
+            _ => false,
+        }
     }
 
     /// Without this the gateway is not decoded for these dispatches when no other plugin asks.
@@ -564,6 +576,19 @@ impl Plugin for PlatformIndicators {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
+        let messages = host.setting("messages").and_then(|v| v.as_bool()) != Some(false);
+        if messages {
+            match &event {
+                Event::Dispatch { name, payload, .. } => self.names.observe(name, payload),
+                Event::RestResponse {
+                    method,
+                    route,
+                    status: 200..=299,
+                    body,
+                } => self.names.observe_rest(method, route, body),
+                _ => {}
+            }
+        }
         if let Event::Dispatch { name, payload, .. } = event
             && is_one_of(name, EVENTS)
         {

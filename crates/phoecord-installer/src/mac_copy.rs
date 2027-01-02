@@ -3,16 +3,20 @@
 //! Phoenix is signed with the hardened runtime: dyld ignores `DYLD_INSERT_LIBRARIES` for it and
 //! refuses libraries Discord did not sign, and its code pages may not be changed. So
 //! `phoecord launch --channel phoenix` never starts Discord's own bundle with the loader: it keeps
-//! a copy in PhoeCord's data folder (`<data>/phoenix-macos/Discord.app`), signed ad hoc without
-//! the hardened runtime, and starts that. Discord's own bundle is never written to, so its updates
+//! a copy in PhoeCord's data folder (`<data>/phoenix-macos/Discord.app`), signed without the
+//! hardened runtime with a certificate made on this Mac and with a bundle id of its own
+//! ([`crate::mac_sign`]), so macOS keeps its Screen Recording and other permissions across
+//! rebuilds, and starts that. When that signing fails the copy is signed ad hoc, as before. Discord's own bundle is never written to, so its updates
 //! never undo PhoeCord and an uninstall leaves it as it was.
 //!
 //! The copy is made again whenever the source changes: [`Stamp`] records the source's path,
-//! bundle version and executable size and time; a copy whose stamp matches is reused. A new copy
+//! bundle version, executable size and time and who signed the copy; a copy whose stamp matches
+//! is reused. A new copy
 //! is built beside the old one and renamed into place, so a half-written copy is never started.
 //!
 //! What the copy loses: the restricted entitlements (keychain access groups, the associated
-//! domain) cannot be kept by an ad hoc signature, so Discord may ask to log in once in the copy.
+//! domain) cannot be kept by a signature of our own, so Discord may ask to log in once in the
+//! copy, and once more when its bundle id changes to PhoeCord's.
 //! Its data folder (`~/Library/Application Support/discord/phoenix`) is the same.
 
 use anyhow::{Context, Result, bail};
@@ -31,7 +35,14 @@ pub struct Stamp {
     pub version: String,
     pub exe_len: u64,
     pub exe_modified: u64,
+    /// Who signed the copy: its bundle id ([`crate::mac_sign::Identity::bundle_id`]) or `adhoc`.
+    /// Empty in a stamp written before the copy had a signature of its own, so that copy is
+    /// made again once.
+    pub signer: String,
 }
+
+/// [`Stamp::signer`] of a copy signed ad hoc.
+pub const AD_HOC: &str = "adhoc";
 
 impl Stamp {
     /// The stamp of the bundle `app` whose executable is `exe`.
@@ -51,16 +62,18 @@ impl Stamp {
             version,
             exe_len: meta.len(),
             exe_modified,
+            signer: String::new(),
         })
     }
 
     pub fn to_text(&self) -> String {
         format!(
-            "{}\n{}\n{}\n{}\n",
+            "{}\n{}\n{}\n{}\n{}\n",
             self.source.display(),
             self.version,
             self.exe_len,
-            self.exe_modified
+            self.exe_modified,
+            self.signer
         )
     }
 
@@ -71,6 +84,7 @@ impl Stamp {
             version: lines.next()?.to_string(),
             exe_len: lines.next()?.parse().ok()?,
             exe_modified: lines.next()?.parse().ok()?,
+            signer: lines.next().unwrap_or_default().to_string(),
         })
     }
 }
@@ -107,15 +121,34 @@ pub fn is_current(copy_dir: &Path, bundle: &Path, stamp: &Stamp) -> bool {
 pub fn ensure(data: &Path, exe: &Path) -> Result<PathBuf> {
     let app =
         bundle_of(exe).with_context(|| format!("{} is not inside an app bundle", exe.display()))?;
-    let stamp = Stamp::of(&app, exe)?;
+    let mut stamp = Stamp::of(&app, exe)?;
     let (bundle, copy_exe) =
         copy_paths(data, &app, exe).context("cannot name the copy of the Phoenix bundle")?;
     let copy_dir = data.join(COPY_DIR);
+    std::fs::create_dir_all(&copy_dir)
+        .with_context(|| format!("creating {}", copy_dir.display()))?;
+    // A start killed while signing left PhoeCord's keychain on the search list.
+    crate::mac_sign::unlist(&copy_dir);
+    let identity = if crate::mac_sign::failed_lately(&copy_dir) {
+        None
+    } else {
+        match crate::mac_sign::ensure_identity(&copy_dir) {
+            Ok(id) => Some(id),
+            Err(e) => {
+                tracing::warn!(
+                    "macOS copy: no signing certificate of its own, signed ad hoc: {e:#}"
+                );
+                crate::mac_sign::note_failure(&copy_dir);
+                None
+            }
+        }
+    };
+    stamp.signer = identity
+        .as_ref()
+        .map_or_else(|| AD_HOC.to_string(), crate::mac_sign::Identity::bundle_id);
     if is_current(&copy_dir, &bundle, &stamp) {
         return Ok(copy_exe);
     }
-    std::fs::create_dir_all(&copy_dir)
-        .with_context(|| format!("creating {}", copy_dir.display()))?;
     remove_unfinished(&copy_dir, std::time::SystemTime::now());
     let name = app.file_name().context("bundle name")?;
     let fresh = copy_dir.join(format!(
@@ -128,10 +161,24 @@ pub fn ensure(data: &Path, exe: &Path) -> Result<PathBuf> {
         let _ = std::fs::remove_dir_all(&fresh);
         return Err(e.context(format!("copying {}", app.display())));
     }
-    // Ad hoc, without `--options runtime` and without Discord's entitlements.
-    let signed = run(Command::new("/usr/bin/codesign")
-        .args(["--force", "--sign", "-"])
-        .arg(&fresh));
+    // Without `--options runtime` and without Discord's entitlements: with the certificate of its
+    // own and its own bundle id, else ad hoc.
+    let signed = match &identity {
+        Some(id) => {
+            let own = set_bundle_id(&fresh, &id.bundle_id())
+                .and_then(|()| crate::mac_sign::sign(&fresh, &copy_dir, id));
+            own.or_else(|e| {
+                tracing::warn!(
+                    "macOS copy: signing it with its own certificate failed, signed ad hoc: {e:#}"
+                );
+                // Not tried again for a day: every try costs a whole new copy.
+                crate::mac_sign::note_failure(&copy_dir);
+                stamp.signer = AD_HOC.to_string();
+                crate::mac_sign::sign_ad_hoc(&fresh)
+            })
+        }
+        None => crate::mac_sign::sign_ad_hoc(&fresh),
+    };
     if let Err(e) = signed {
         let _ = std::fs::remove_dir_all(&fresh);
         return Err(e.context("re-signing the copy of Phoenix"));
@@ -142,6 +189,29 @@ pub fn ensure(data: &Path, exe: &Path) -> Result<PathBuf> {
     std::fs::write(copy_dir.join(STAMP), stamp.to_text())
         .with_context(|| format!("writing {}", copy_dir.join(STAMP).display()))?;
     Ok(copy_exe)
+}
+
+/// Gives the bundle at `bundle` the id `id` (`CFBundleIdentifier` in its `Info.plist`).
+fn set_bundle_id(bundle: &Path, id: &str) -> Result<()> {
+    run(Command::new("/usr/bin/plutil")
+        .args(["-replace", "CFBundleIdentifier", "-string", id])
+        .arg(bundle.join("Contents/Info.plist")))
+    .context("giving the copy its own bundle id")
+}
+
+/// Signs the copy at `bundle` again after a change of its `Info.plist`: with its own certificate
+/// when the copy carries that certificate's bundle id, else ad hoc.
+#[cfg(target_os = "macos")]
+fn sign_again(bundle: &Path) -> Result<()> {
+    let plist = std::fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap_or_default();
+    let id_now = crate::discord_build::plist_string(&plist, "CFBundleIdentifier");
+    if let Some(copy_dir) = bundle.parent()
+        && let Some(id) = crate::mac_sign::identity(copy_dir)
+        && id_now.as_deref() == Some(id.bundle_id().as_str())
+    {
+        return crate::mac_sign::sign(bundle, copy_dir, &id);
+    }
+    crate::mac_sign::sign_ad_hoc(bundle)
 }
 
 /// Removes the half-made copies (`Discord.app.new-<pid>`, hundreds of MB each) that starts which
@@ -189,9 +259,10 @@ fn changed(m: &std::fs::Metadata) -> std::io::Result<std::time::SystemTime> {
 /// fallback: every launch of the copy, the first one included, then carries the loader.
 ///
 /// Only the keys in `vars` are touched; the bundle's own `LSEnvironment` entries (Phoenix sets a
-/// few) are kept. `Info.plist` is sealed by the code signature, so the copy is re-signed ad hoc
-/// (no hardened runtime, as [`ensure`] signs it) when anything changed. Unchanged launches neither
-/// rewrite nor re-sign, so this adds nothing to the common path.
+/// few) are kept. `Info.plist` is sealed by the code signature, so the copy is signed again (no
+/// hardened runtime, as [`ensure`] signs it) when anything changed. Unchanged launches neither
+/// rewrite nor re-sign, so this adds nothing to the common path. The copy is signed again as
+/// [`ensure`] signed it ([`sign_again`]), so macOS still knows it as the same app.
 #[cfg(target_os = "macos")]
 pub fn bake_run_env(bundle: &Path, vars: &[(String, String)]) -> Result<()> {
     let plist = bundle.join("Contents/Info.plist");
@@ -215,10 +286,7 @@ pub fn bake_run_env(bundle: &Path, vars: &[(String, String)]) -> Result<()> {
             .arg(&plist))
         .with_context(|| format!("setting LSEnvironment.{k} in the copy"))?;
     }
-    run(Command::new("/usr/bin/codesign")
-        .args(["--force", "--sign", "-"])
-        .arg(bundle))
-    .context("re-signing the copy after baking LSEnvironment")
+    sign_again(bundle).context("re-signing the copy after baking LSEnvironment")
 }
 
 /// The string value of `LSEnvironment.<key>` in `plist`, or `None` when it is absent.
@@ -263,9 +331,21 @@ mod tests {
             version: "2.0.101321".into(),
             exe_len: 340_215_984,
             exe_modified: 1_765_000_000,
+            signer: "dev.phoecord.phoenix.0a1b2c3d4e5f".into(),
         };
-        assert_eq!(Stamp::parse(&s.to_text()), Some(s));
+        assert_eq!(Stamp::parse(&s.to_text()), Some(s.clone()));
         assert_eq!(Stamp::parse("x\ny\nnot a number\n1\n"), None);
+        // A stamp from before the copy had a signature of its own: made again once.
+        let old = Stamp::parse(&format!(
+            "{}\n{}\n{}\n{}\n",
+            s.source.display(),
+            s.version,
+            s.exe_len,
+            s.exe_modified
+        ))
+        .unwrap();
+        assert_eq!(old.signer, "");
+        assert_ne!(old, s);
     }
 
     #[test]
@@ -313,6 +393,7 @@ mod tests {
             version: "2.0.1".into(),
             exe_len: 10,
             exe_modified: 20,
+            signer: AD_HOC.into(),
         };
         assert!(!is_current(&copy_dir, &bundle, &s));
         std::fs::write(copy_dir.join(STAMP), s.to_text()).unwrap();
@@ -322,6 +403,17 @@ mod tests {
             ..s
         };
         assert!(!is_current(&copy_dir, &bundle, &newer));
+        let signed_now = Stamp {
+            source: PathBuf::from("/a/Discord.app"),
+            version: "2.0.1".into(),
+            exe_len: 10,
+            exe_modified: 20,
+            signer: "dev.phoecord.phoenix.0a1b2c3d4e5f".into(),
+        };
+        assert!(
+            !is_current(&copy_dir, &bundle, &signed_now),
+            "a new signer: made again"
+        );
     }
 
     /// `bake_run_env` writes the variables as `LSEnvironment`, keeps the bundle's own entries, and
@@ -392,10 +484,10 @@ mod tests {
         );
     }
 
-    /// The real thing on a small bundle: copied, signed ad hoc without the runtime, reused.
+    /// The real thing on a small bundle: copied, signed without the runtime, reused.
     #[cfg(target_os = "macos")]
     #[test]
-    fn ensure_makes_an_ad_hoc_copy_and_reuses_it() {
+    fn ensure_makes_a_signed_copy_and_reuses_it() {
         let t = tempfile::tempdir().unwrap();
         let app = t.path().join("src/Discord.app");
         let exe = app.join("Contents/MacOS/Discord");
@@ -417,7 +509,11 @@ mod tests {
             .output()
             .unwrap();
         let info = String::from_utf8_lossy(&out.stderr);
-        assert!(info.contains("Signature=adhoc"), "{info}");
+        // Signed with the local identity, or ad hoc when that could not be made here.
+        assert!(
+            info.contains("Signature=adhoc") || info.contains("Identifier=dev.phoecord.phoenix."),
+            "{info}"
+        );
         assert!(!info.contains("runtime"), "{info}");
         // Unchanged source: the same copy, not made again.
         let marker = copy.with_file_name("marker");

@@ -52,13 +52,16 @@ fn the_three_read_with_no_problem() {
 /// Only Discord+ names a picture: its author drew it. The other two's are not theirs to give.
 #[test]
 fn only_discord_plus_has_a_picture() {
+    let background = theme(DISCORD_PLUS).background.expect("a [background]");
     assert_eq!(
-        theme(DISCORD_PLUS)
-            .background
-            .expect("a [background]")
-            .image,
+        background.image,
         Some(Picture::Url("https://i.imgur.com/3AiL3yN.png".into()))
     );
+    // Where the picture does not load (Imgur is blocked in some countries) the see-through
+    // panels lie on a dark colour of the theme's own, not on whatever is behind.
+    let ground = background.color.expect("a ground under the picture");
+    assert_eq!(ground[3], 255);
+    assert!(ground[..3].iter().all(|part| *part < 0x30), "{ground:?}");
     for text in [DARK_MATTER, ANIME] {
         assert!(theme(text).background.is_none());
         // What their files tell the user to do for a picture of their own reads as well.
@@ -156,7 +159,13 @@ fn every_text_reads_on_its_panels() {
                 &["rail", "list", "chat", "header", "members"],
                 vec![window, over(WHITE, shade)],
             ),
-            "Discord+" => (&["panel", "chat", "solid"], vec![window]),
+            // Its window is see-through: over a white picture, and over the ground where the
+            // picture does not load.
+            "Discord+" => {
+                let color = theme.background.as_ref().and_then(|b| b.color);
+                let ground = over(WHITE, color.expect("a ground"));
+                (&["panel", "chat", "solid"], vec![window, ground])
+            }
             _ => (&["box"], vec![window, over(WHITE, shade)]),
         };
         for (i, back) in windows.into_iter().enumerate() {

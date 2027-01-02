@@ -14,6 +14,7 @@ phoecord-bypass = { workspace = true }
 phoecord-core.workspace = true
 phoecord-i18n = { path = "../phoecord-i18n" }
 phoecord-plugin-runtime.workspace = true
+phoecord-plugins.workspace = true
 anyhow.workspace = true
 dirs.workspace = true
 notify-rust = "4"
@@ -24,8 +25,9 @@ tracing.workspace = true
 tokio = { version = "1", features = ["sync"] }
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 
-[dev-dependencies]
-phoecord-plugins.workspace = true
+# The toast with a click handler (`desktop_notify_clickable`); the version `notify-rust` brings.
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.7"
 
 [lints]
 workspace = true

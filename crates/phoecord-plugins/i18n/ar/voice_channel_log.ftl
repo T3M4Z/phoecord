@@ -1,0 +1,25 @@
+# VoiceChannelLog: settings, the channel menu entry, its window and lines.
+setting-voice-log-join-leave = تسجيل الانضمام والمغادرة والانتقال
+setting-voice-log-mute-deafen = تسجيل الكتم وتعطيل السماع من الخادم
+setting-voice-log-video = تسجيل تشغيل الكاميرات وإيقافها
+setting-voice-log-stream = تسجيل بدء البث وإيقافه
+setting-voice-log-ignore-blocked = استبعاد من حظرتهم
+setting-voice-log-keep = الاحتفاظ بالسجلات على القرص بعد إعادة التشغيل
+menu-voice-channel-log = عرض سجل القناة الصوتية
+voice_channel_log-title = سجل الصوت: { $channel }
+voice_channel_log-empty = لا شيء بعد. تُدرج التغييرات من الآن.
+voice_channel_log-clear = مسح السجلات
+voice_channel_log-refresh = تحديث
+voice_channel_log-close = إغلاق
+voice_channel_log-join = انضم { $user }
+voice_channel_log-leave = غادر { $user }
+voice_channel_log-to = انتقل { $user } إلى { $channel }
+voice_channel_log-from = انتقل { $user } إلى هنا من { $channel }
+voice_channel_log-mute = كتم الخادم { $user }
+voice_channel_log-unmute = ألغى الخادم كتم { $user }
+voice_channel_log-deafen = عطّل الخادم سماع { $user }
+voice_channel_log-undeafen = أعاد الخادم تفعيل سماع { $user }
+voice_channel_log-video-on = شغّل { $user } الكاميرا
+voice_channel_log-video-off = أوقف { $user } الكاميرا
+voice_channel_log-stream-on = بدأ { $user } البث
+voice_channel_log-stream-off = أوقف { $user } البث

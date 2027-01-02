@@ -25,6 +25,7 @@ phoecord-plugin-runtime.workspace = true
 phoecord-plugins.workspace = true
 phoecord-transport.workspace = true
 phoecord-core.workspace = true
+phoecord-i18n = { path = "../phoecord-i18n" }
 serde_json.workspace = true
 # Without `ureq/rustls`, which brings aws-lc: `ring` is smaller and the workspace has it already.
 rustls.workspace = true
@@ -39,6 +40,7 @@ phoecord-plugin-runtime.workspace = true
 phoecord-plugins.workspace = true
 phoecord-transport.workspace = true
 phoecord-core.workspace = true
+phoecord-i18n = { path = "../phoecord-i18n" }
 serde_json.workspace = true
 rustls.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }

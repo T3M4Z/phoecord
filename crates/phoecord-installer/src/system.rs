@@ -138,6 +138,15 @@ pub trait System {
     /// Windows: give the existing shortcut `lnk` the icon (index 0 of `icon`, when given) and the
     /// AppUserModel ID `app_id`, so a window with that ID shows the icon in the taskbar.
     fn shortcut_brand(&self, lnk: &Path, icon: Option<&Path>, app_id: &str) -> Result<()>;
+    /// Windows: what the existing shortcut `lnk` runs.
+    fn shortcut_read(&self, lnk: &Path) -> Result<crate::discord_shortcuts::Link> {
+        bail!("{}: shortcuts are not read here", lnk.display())
+    }
+    /// Windows: make the existing shortcut `lnk` run `link`, saved in place, so everything else
+    /// in it (its name, working folder, taskbar id) stays.
+    fn shortcut_write(&self, lnk: &Path, _link: &crate::discord_shortcuts::Link) -> Result<()> {
+        bail!("{}: shortcuts are not written here", lnk.display())
+    }
 }
 
 /// The process ids in `listing` (lines of pid, a tab or space, command line) that run one of `exes` as a proxy:
@@ -278,6 +287,19 @@ const LIST_PROXIES: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \
 const LIST_WARMING: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \
     Get-CimInstance Win32_Process -Filter \"Name='phoecord.exe' OR Name='warm-phoecord.exe'\" | \
     ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }";
+
+/// [`run`], and what the command printed.
+fn run_output(cmd: &mut Command) -> Result<String> {
+    let what = format!("{cmd:?}");
+    let out = cmd.output().with_context(|| format!("running {what}"))?;
+    if !out.status.success() {
+        bail!(
+            "{what} failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
 
 fn run(cmd: &mut Command) -> Result<()> {
     let what = format!("{cmd:?}");
@@ -479,6 +501,25 @@ impl System for RealSystem {
         ]))
     }
 
+    fn shortcut_read(&self, lnk: &Path) -> Result<crate::discord_shortcuts::Link> {
+        let text = run_output(phoecord_proxy::process::command("powershell").args([
+            "-NoProfile",
+            "-EncodedCommand",
+            &crate::shortcut::encoded_command(&crate::shortcut::read_script(lnk)),
+        ]))?;
+        crate::shortcut::parse_read(&text)
+            .with_context(|| format!("{}: the shell's answer does not read", lnk.display()))
+    }
+
+    fn shortcut_write(&self, lnk: &Path, link: &crate::discord_shortcuts::Link) -> Result<()> {
+        host_write_now("a shortcut")?;
+        run(phoecord_proxy::process::command("powershell").args([
+            "-NoProfile",
+            "-EncodedCommand",
+            &crate::shortcut::encoded_command(&crate::shortcut::write_script(lnk, link)),
+        ]))
+    }
+
     fn stop_proxies(&self, exes: &[PathBuf]) -> Result<Vec<u32>> {
         let os = Os::current();
         let out = if os == Os::Windows {
@@ -554,6 +595,35 @@ pub mod fake {
         pub approved: RefCell<Vec<(String, Vec<u8>)>>,
         /// The flow service's folder, when it is "installed".
         pub flow: RefCell<Option<PathBuf>>,
+        /// Shortcuts "on disk": what each `.lnk` runs.
+        pub links: RefCell<Vec<(PathBuf, crate::discord_shortcuts::Link)>>,
+    }
+
+    impl FakeSystem {
+        /// Puts a shortcut "on disk": the file (its arguments in UTF-16, as the shell writes them)
+        /// and what it runs.
+        pub fn put_link(&self, lnk: &Path, link: crate::discord_shortcuts::Link) {
+            if let Some(dir) = lnk.parent() {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            let bytes: Vec<u8> = link
+                .args
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            std::fs::write(lnk, bytes).unwrap();
+            let mut v = self.links.borrow_mut();
+            v.retain(|(p, _)| p != lnk);
+            v.push((lnk.to_path_buf(), link));
+        }
+
+        pub fn link(&self, lnk: &Path) -> Option<crate::discord_shortcuts::Link> {
+            self.links
+                .borrow()
+                .iter()
+                .find(|(p, _)| p == lnk)
+                .map(|(_, l)| l.clone())
+        }
     }
 
     impl FakeSystem {
@@ -674,6 +744,20 @@ pub mod fake {
                 bytes.extend(s.encode_utf16().flat_map(u16::to_le_bytes));
             }
             std::fs::write(lnk, bytes)?;
+            Ok(())
+        }
+        fn shortcut_read(&self, lnk: &Path) -> Result<crate::discord_shortcuts::Link> {
+            self.hit(format!("shortcut_read {}", lnk.display()))?;
+            self.link(lnk).context("no such shortcut")
+        }
+        fn shortcut_write(&self, lnk: &Path, link: &crate::discord_shortcuts::Link) -> Result<()> {
+            self.hit(format!(
+                "shortcut_write {} {} {}",
+                lnk.display(),
+                link.target.display(),
+                link.args
+            ))?;
+            self.put_link(lnk, link.clone());
             Ok(())
         }
         fn stop_proxies(&self, exes: &[PathBuf]) -> Result<Vec<u32>> {

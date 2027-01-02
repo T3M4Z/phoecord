@@ -79,12 +79,12 @@ I looked at the two candidates.
 
 ## The menu of a message: built
 
-`phoecord-android-ui/src/menu.rs`, after the recorder's answers for 359.24. **None of it has run in the app**: the tests use batches made by hand in the form the recorder described. What 359.24 showed:
+`phoecord-android-ui/src/menu.rs`, after the recorder's answers for 359.24. It ran in an emulator: about 50 menus, no entry on a wrong message; after scrolling far up the entries can be missing until a new message or a restart ([ledger](ledger.md), 5.4.3). The tests use batches made by hand in the form the recorder described. What 359.24 showed:
 
 | | |
 |:--|:--|
 | The press | `rowLongPress` with `index` and `epoch`, on the `list` of the chat. That list has `first`, `count` and `epoch` |
-| The rows | In each the ids `message.content:<number>`, `message.author:`, `message.avatar:` and `message.timestamp:`, all with one number; a follow-up has the first only. A message just sent changes from a temporary number to its real one on the same view |
+| The rows | In each the ids `message.content:<number>`, `message.author:`, `message.avatar:` and `message.timestamp:`, all with one number; a follow-up has the first only, and one with no text none of them: such a row is placed by counting rows that have `accessibilityId` `message-row` from the nearest one with an id (1.6.25, `menu.rs`, `MessageFacts::near`). A message just sent changes from a temporary number to its real one on the same view |
 | The menu | A `sheet` with groups; the rows in them are `message.actions.…` |
 
 **Which message.** The row is taken to be child `index - first` of the list. **This is the one guess**; it is how it works in build 356207. There is an entry only if all of this holds: every batch since the list was drawn could be read, no operation 12 has been on the list since Discord last named all its rows, `epoch` in the press is that of the list, the place is within its rows, all ids in the row have one number, and the menu comes within 3 seconds. The number is read at the press. Then the plugin has its say: MessageLogger's entries come only for a message it kept something of, and Translate and ViewRaw only for one whose channel was seen on the bridge. A page Discord shows from its own store without asking its servers is not seen, so there these two are missing. If the menu has "Edit" and the message is known to be somebody else's, there are none.

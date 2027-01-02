@@ -24,7 +24,7 @@ const SETTLED: Duration = Duration::from_millis(1500);
 /// How long a reaction button asks about a message the proxy has not seen. The client draws a
 /// channel from its own cache first; the history that tells the proxy comes a moment later, and
 /// a button whose reactions it does not change is not drawn again.
-const HISTORY: Duration = Duration::from_secs(10);
+pub const HISTORY: Duration = Duration::from_secs(10);
 
 type Snapshot = (Vec<Shown>, bool);
 type Request = (u64, Instant);

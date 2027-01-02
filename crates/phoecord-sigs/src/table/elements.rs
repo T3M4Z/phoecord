@@ -14,8 +14,9 @@ use iced_x86::{Decoder, DecoderOptions, Instruction};
 
 use crate::{
     Found,
+    arm64::{self, Insn},
     image::Format,
-    index::{Func, Index, Isa, Op, Reg, Step, Value, flow},
+    index::{Func, Index, Isa, Native, Op, Reg, Step, Value, flow},
     locate::{self, fields::TextFields, gpui::Gpui, gpui_layout::GpuiLayout},
     one,
 };
@@ -115,7 +116,13 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
             }),
         );
     }
-    put("status_bubble_box", status_bubble_box(ix));
+    let style = |bubble: usize| {
+        let style = &layout.as_ref().map_err(Clone::clone)?.style;
+        locate::status_bubble::node_style(ix, bubble, style)
+    };
+    let bubble_box = status_bubble_box(ix, &style);
+    put("node_style_mut", bubble_box.clone().and_then(style));
+    put("status_bubble_box", bubble_box);
     for (at, name) in ["avatar_render_3", "avatar_render_4"]
         .into_iter()
         .enumerate()
@@ -214,13 +221,17 @@ fn image_news(ix: &Index<'_>, layout: &GpuiLayout) -> Found<Vec<(usize, isize, b
     const LONGEST: usize = 0x200;
     let default = style_default(ix, layout)?;
     let style = isize::try_from(layout.style.bytes).map_err(|e| e.to_string())?;
-    let (Some(out), Some(source), Some(id), Some(id_len)) =
-        (ix.isa.arg(0), ix.isa.arg(1), ix.isa.arg(2), ix.isa.arg(3))
-    else {
+    // On arm64 the element goes to `x8` and the source is the first argument.
+    let (Some(out), Some(source), Some(id), Some(id_len)) = (
+        ix.isa.slot(),
+        ix.isa.slot_arg(0),
+        ix.isa.slot_arg(1),
+        ix.isa.slot_arg(2),
+    ) else {
         return Err("no argument registers".to_owned());
     };
     let sp = ix.isa.sp();
-    let frame: Reg = 5;
+    let frame: Reg = if ix.isa == Isa::Aarch64 { 29 } else { 5 };
     let mut news = Vec::new();
     for site in ix.call_sites(default) {
         let Some(func) = ix.function(site).filter(|f| f.size() <= LONGEST) else {
@@ -249,11 +260,24 @@ fn image_news(ix: &Index<'_>, layout: &GpuiLayout) -> Found<Vec<(usize, isize, b
                 size: 8,
                 ..
             } if base == sp || base == frame => Some(reg),
+            // arm64 stores the pointer and the length side by side.
+            Op::StorePair {
+                values: [reg, _],
+                base,
+                size: 8,
+                ..
+            } if base == sp || base == frame => Some(reg),
             _ => None,
         });
         let value_is_id_len = holds_at(ix, &steps, id_len, |step| match step.op {
             Op::Store {
                 value: Value::Reg(reg),
+                base,
+                size: 8,
+                ..
+            } if base == sp || base == frame => Some(reg),
+            Op::StorePair {
+                values: [_, reg],
                 base,
                 size: 8,
                 ..
@@ -325,6 +349,12 @@ pub fn image_builders(ix: &Index<'_>, layout: &GpuiLayout) -> Found<ImageBuilder
     /// The source's tag for a URI string.
     const URI: u64 = 5;
     let new = image_new(ix, layout)?;
+    if ix.isa == Isa::Aarch64 {
+        return Ok(ImageBuilders {
+            new,
+            source: image_source_arm64(ix, new)?,
+        });
+    }
     let (Some(source), Some(first)) = (ix.isa.arg(1), ix.isa.arg(0)) else {
         return Err("no argument registers".to_owned());
     };
@@ -405,29 +435,76 @@ pub fn image_builders(ix: &Index<'_>, layout: &GpuiLayout) -> Found<ImageBuilder
     })
 }
 
+/// `ImageSource` from a `&str` on arm64, `(x0: ptr, x1: len) -> x0`: the call whose result a caller
+/// of the constructor `new` leaves in `x0`, where the constructor takes its source, and that is
+/// [`source_from_str`].
+fn image_source_arm64(ix: &Index<'_>, new: usize) -> Found<usize> {
+    /// How many steps before the constructor's call the source is made: the id's address and
+    /// length and the element's place are set between.
+    const BEFORE: usize = 12;
+    let ret = ix.isa.ret();
+    let mut sources = Vec::new();
+    for site in ix.call_sites(new) {
+        let Some(caller) = ix.function(site) else {
+            continue;
+        };
+        let steps = caller.steps();
+        let Some(at) = steps.iter().position(|step| step.at == site) else {
+            continue;
+        };
+        let window = &steps[at.saturating_sub(BEFORE)..at];
+        let Some(call) = window.iter().rposition(flow::calls) else {
+            continue;
+        };
+        let Op::Call(made) = window[call].op else {
+            continue;
+        };
+        let handed = window[call + 1..].iter().all(|step| {
+            step.writes & 1 << ret == 0 && !matches!(step.op, Op::Branch(_) | Op::Jump(_) | Op::Ret)
+        });
+        if handed && ix.func(made).is_ok_and(|func| source_from_str(ix, &func)) {
+            sources.push(made);
+        }
+    }
+    sources.sort_unstable();
+    sources.dedup();
+    one("ImageSource from a &str", &sources)
+}
+
+/// Whether the arm64 function `func` makes an image source of a `&str`: two calls, the first
+/// handed `x0` and `x1` as they came (the string is made in the frame, through `x8`), then the
+/// source's tag for a URI stored below the string. Makers from a `String` or an `Arc` take one
+/// argument and make no string first.
+fn source_from_str(ix: &Index<'_>, func: &Func<'_>) -> bool {
+    const URI: u64 = 5;
+    if func.size() > SMALL || func.calls().len() != 2 {
+        return false;
+    }
+    let steps = func.steps();
+    let Some(first) = steps.iter().position(flow::calls) else {
+        return false;
+    };
+    let given = steps[..first].iter().all(|step| step.writes & 0b11 == 0);
+    let regs = locate::regs_of(ix, &steps);
+    let tagged = steps[first + 1..]
+        .iter()
+        .zip(&regs[first + 1..])
+        .take_while(|(step, _)| !flow::calls(step))
+        .any(|(step, regs)| {
+            matches!(
+                step.op,
+                Op::Store { value, base, size: 8, .. }
+                    if base == ix.isa.sp() && flow::imm_of(value, regs) == Some(URI)
+            )
+        });
+    given && tagged
+}
+
 /// `fn(source, how) -> source`: how an animated picture plays. The profile header makes its banner
 /// with `source` ([`ImageBuilders::source`]) and calls it next. A small function whose one call makes the source
 /// its own (`Rc::make_mut`), then one byte is written there; how the picture fits its box is set by
 /// a twin the header calls on other sources, so the first after `source` is taken.
 fn image_play(ix: &Index<'_>, source: usize) -> Found<usize> {
-    const LARGEST: usize = 0x40;
-    if !matches!(ix.isa, crate::index::Isa::X86_64 { .. }) {
-        return Err("read on x86-64 only".to_owned());
-    }
-    let ret = ix.isa.ret();
-    let sets_a_byte = |callee: usize| {
-        ix.func(callee).is_ok_and(|func| {
-            let steps = func.steps();
-            let Some(call) = steps.iter().position(|s| matches!(s.op, Op::Call(_))) else {
-                return false;
-            };
-            func.size() <= LARGEST
-                && func.calls().len() == 1
-                && steps[call..].iter().any(|s| {
-                    matches!(s.op, Op::Store { value: Value::Reg(_), base, size: 1, .. } if base == ret)
-                })
-        })
-    };
     let calls = ix
         .literal(locate::animate::HEADER_BANNER)
         .one("the profile header")?
@@ -436,11 +513,60 @@ fn image_play(ix: &Index<'_>, source: usize) -> Found<usize> {
         .iter()
         .enumerate()
         .filter(|&(_, &callee)| callee == source)
-        .filter_map(|(at, _)| calls[at..].iter().copied().find(|&c| sets_a_byte(c)))
+        .filter_map(|(at, _)| calls[at..].iter().copied().find(|&c| sets_a_byte(ix, c)))
         .collect::<Vec<_>>();
     found.sort_unstable();
     found.dedup();
     one("the picture's play setter", &found)
+}
+
+/// Whether `callee` is a small function whose one call hands it what it then stores a byte in.
+fn sets_a_byte(ix: &Index<'_>, callee: usize) -> bool {
+    const LARGEST: usize = 0x40;
+    let ret = ix.isa.ret();
+    ix.func(callee).is_ok_and(|func| {
+        let steps = func.steps();
+        let Some(call) = steps.iter().position(|s| matches!(s.op, Op::Call(_))) else {
+            return false;
+        };
+        // Linux and macOS keep the cleanup after a panic behind the return, Windows elsewhere.
+        // On macOS it calls more.
+        let arm64 = ix.isa == Isa::Aarch64;
+        let Some(last) = steps.iter().rfind(|s| s.op == Op::Ret) else {
+            return false;
+        };
+        let calls = func.calls_at();
+        let calls = calls.iter().filter(|(at, _)| !arm64 || *at < last.at);
+        last.at + usize::from(last.len) - callee <= LARGEST
+            && calls.count() == 1
+            && steps[call..].iter().any(|s| {
+                matches!(s.op, Op::Store { value: Value::Reg(_), base, size: 1, .. } if base == ret)
+            })
+    })
+}
+
+/// The byte `wanted` was last loaded from in `steps`, `(base, offset)`, through the registers it
+/// was moved from: Linux adds 1 to it in another register and widens that into the argument.
+fn byte_behind(mut wanted: Reg, steps: &[Step]) -> Option<(Reg, isize)> {
+    for step in steps.iter().rev() {
+        match step.op {
+            Op::Load {
+                reg,
+                base,
+                offset,
+                size: 1,
+            } if reg == wanted => return Some((base, offset)),
+            Op::Move { dst, src } if dst == wanted => wanted = src,
+            // arm64 adds the 1 on the way into the argument.
+            Op::Offset {
+                reg,
+                base,
+                offset: 1,
+            } if reg == wanted && matches!(step.native, Native::Arm64(_)) => wanted = base,
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The client's picture component, which draws a picture from its URL (a profile's badges).
@@ -455,7 +581,8 @@ pub struct MediaPicture {
 }
 
 /// Its render sets how the picture plays ([`image_play`]) only where a byte of the component is 1
-/// (`animated`). `url` is the last field it takes before it looks for `://` in it.
+/// (`animated`). `url` is the last field it takes before it looks for `://` in it. On macOS arm64
+/// the function has no slot in `x8`: it takes the output in `x0`, as on x86-64.
 pub fn media_picture(ix: &Index<'_>) -> Found<MediaPicture> {
     const BEFORE: usize = 10;
     let gpui = locate::gpui::gpui(ix)?;
@@ -464,36 +591,38 @@ pub fn media_picture(ix: &Index<'_>) -> Found<MediaPicture> {
     let how = ix.isa.arg(1).ok_or("no second argument register")?;
     let read = |func: &Func<'_>| -> Option<MediaPicture> {
         let steps = func.steps();
-        let call = steps.iter().position(|s| s.op == Op::Call(play))?;
-        let before = &steps[call.saturating_sub(BEFORE)..call];
-        let load = |wanted: Reg, steps: &[Step]| {
-            steps.iter().rev().find_map(|s| match s.op {
-                Op::Load {
-                    reg,
-                    base,
-                    offset,
-                    size: 1,
-                } if reg == wanted => Some((base, offset)),
-                _ => None,
-            })
-        };
-        // Loaded and compared, or compared where it is (Canary 2.0.102223).
-        let (at, (component, animated)) =
-            before.iter().enumerate().find_map(|(at, s)| match s.op {
-                Op::Cmp { reg, value: 1 } => Some((at, load(reg, &before[..at])?)),
-                Op::CmpMem {
-                    base,
-                    offset,
-                    size: 1,
-                    value: 1,
-                } => Some((at, (base, offset))),
-                _ => None,
-            })?;
-        // How it plays is another byte of the same component.
-        load(how, &before[at..]).filter(|&(base, _)| base == component)?;
         let scheme = steps.iter().position(
             |s| matches!(s.op, Op::Addr { target, .. } if ix.image.read(target, 3) == Some(b"://")),
         )?;
+        let load = byte_behind;
+        // Loaded and compared, or compared where it is (Canary 2.0.102223), with 1 or, since
+        // Canary 2.0.102263, with 0; there it is read so before some of the calls only.
+        let (component, animated) = steps
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.op == Op::Call(play))
+            .find_map(|(call, _)| {
+                let before = &steps[call.saturating_sub(BEFORE)..call];
+                let (at, field) = before.iter().enumerate().find_map(|(at, s)| match s.op {
+                    Op::Cmp { reg, value: 0 | 1 } => Some((at, load(reg, &before[..at])?)),
+                    Op::CmpMem {
+                        base,
+                        offset,
+                        size: 1,
+                        value: 0 | 1,
+                    } => Some((at, (base, offset))),
+                    _ => match s.native {
+                        Native::Arm64(Insn::Cbz { rt, .. } | Insn::Tbz { rt, bit: 0, .. }) => {
+                            Some((at, load(rt, &before[..at])?))
+                        }
+                        _ => None,
+                    },
+                })?;
+                // How it plays is another byte of the same component.
+                load(how, &before[at..])
+                    .filter(|&(base, offset)| base == field.0 && offset != field.1)
+                    .map(|_| field)
+            })?;
         let url = steps[..scheme].iter().rev().find_map(|s| match s.op {
             Op::Offset { base, offset, .. } if base == component => Some(offset),
             _ => None,
@@ -536,6 +665,12 @@ const NO_KEY_STATE: &str = "no such function on Linux: it is the one calling Win
      and the Linux client takes its modifiers from X11 and Wayland events (nothing hooks it: \
      ShowAllMessageButtons's target is message_buttons)";
 
+/// Why [`modifier_update`] is never there on macOS either: AppKit hands the client its modifiers
+/// with each event, and the Mac client imports no `GetKeyState`.
+const NO_KEY_STATE_MAC: &str = "no such function on macOS: it is the one calling Win32's \
+     GetKeyState, and the Mac client takes its modifiers from AppKit's events (nothing hooks it: \
+     ShowAllMessageButtons's target is message_buttons)";
+
 /// [`ModifierUpdate`]: the function that opens by asking `GetKeyState` for Control (`0x11`), Alt
 /// (`0x12`), Shift (`0x10`) and the left Windows key (`0x5b`), in that order. The client compiles
 /// it twice, byte for byte the same; the first is taken (the AOB table's on 2498), and the
@@ -550,6 +685,9 @@ fn modifier_update_now(ix: &Index<'_>) -> Found<ModifierUpdate> {
     const KEYS: [u64; 4] = [0x11, 0x12, 0x10, 0x5b];
     if matches!(ix.isa, Isa::X86_64 { win64: false }) {
         return Err(NO_KEY_STATE.to_owned());
+    }
+    if ix.image.format == Format::MachO {
+        return Err(NO_KEY_STATE_MAC.to_owned());
     }
     let key = ix.isa.arg(0).ok_or("no first argument register")?;
     let ret = ix.isa.ret();
@@ -656,6 +794,9 @@ pub fn interactivity_layout(ix: &Index<'_>) -> Found<InteractivityLayout> {
     let this = ix.isa.arg(0).ok_or("no first argument register")?;
     let hover = isize::try_from(hover).map_err(|e| e.to_string())?;
     let cmps = |head: &[Step]| {
+        if ix.isa == crate::index::Isa::Aarch64 {
+            return arm64_field_tests(ix, head, this);
+        }
         head.iter()
             .filter_map(|step| match step.op {
                 Op::CmpMem {
@@ -702,6 +843,54 @@ pub fn interactivity_layout(ix: &Index<'_>) -> Found<InteractivityLayout> {
     match found[..] {
         [only] => Ok(only),
         _ => Err(format!("interactivity layouts: {found:x?}")),
+    }
+}
+
+/// `(offset, size, value)` for each field of `this` that `head` loads and then compares, in order:
+/// arm64's `cmp [base + offset], imm` is a load and a `cmp`, `ccmp`, `cbz` or `cbnz` of the loaded
+/// register (`ldrb w9, [x0, #0x4ef]; cbnz w9`, `ldr x10, [x8, #0x470]; ccmp x10, #0, #0, eq`).
+fn arm64_field_tests(ix: &Index<'_>, head: &[Step], this: Reg) -> Vec<(isize, u8, u64)> {
+    use crate::{arm64::Insn, index::Native};
+    let mut loaded = HashMap::<Reg, (isize, u8)>::new();
+    let mut tests = Vec::new();
+    flow::follow(ix.isa, head, this, |step, holds| {
+        let tested = match (step.op, step.native) {
+            (Op::Cmp { reg, value }, _) => Some((reg, value)),
+            (_, Native::Arm64(Insn::Cbz { rt, .. })) => Some((rt, 0)),
+            _ => ix.image.read_u32(step.at).and_then(ccmp_imm),
+        };
+        if let Some((reg, value)) = tested
+            && let Some(&(offset, size)) = loaded.get(&reg)
+        {
+            tests.push((offset, size, value));
+        }
+        match step.op {
+            Op::Load {
+                reg,
+                base,
+                offset,
+                size,
+            } if holds(base) => {
+                loaded.insert(reg, (offset, size));
+            }
+            _ => {
+                for reg in 0..32 {
+                    if step.writes & 1 << reg != 0 {
+                        loaded.remove(&reg);
+                    }
+                }
+            }
+        }
+    });
+    tests
+}
+
+/// `(rn, imm)` of an arm64 `ccmp rn, #imm, #nzcv, cond`.
+const fn ccmp_imm(word: u32) -> Option<(Reg, u64)> {
+    if word & 0x7FE0_0C10 == 0x7A40_0800 {
+        Some((((word >> 5) & 31) as Reg, ((word >> 16) & 31) as u64))
+    } else {
+        None
     }
 }
 
@@ -1265,11 +1454,12 @@ fn input_value<'ix>(
     // `SharedString` clone (its tag compared at `+0`) and an entity read (`lea rsi, [rsi+0x28]`,
     // taken by the loose test above). `value` compares the tag of a field inside the state, so
     // the callees that compare it at a positive offset come next, the clear winner among them
-    // first, then the rest by count.
+    // first, then the rest by count. macOS Stable 2.0.102170 and Canary 2.0.102253 count two to
+    // one the same way.
     let in_state = ranked
         .iter()
         .copied()
-        .filter(|&(_, f)| ix.isa != crate::index::Isa::Aarch64 && tests_field_tag(ix, f))
+        .filter(|&(_, f)| tests_field_tag(ix, f, state))
         .collect::<Vec<_>>();
     let mut candidates = Vec::new();
     let mut add = |value: usize| {
@@ -1299,7 +1489,7 @@ fn opens_on_tag(ix: &Index<'_>, value: usize, state: Reg) -> bool {
     ix.func(value).is_ok_and(|func| {
         let steps = func.steps();
         if ix.isa == crate::index::Isa::Aarch64 {
-            return loads_tag(&steps[..steps.len().min(8)], state);
+            return loads_tag(&steps[..steps.len().min(8)], state, 0);
         }
         steps.iter().take(8).any(|step| {
             matches!(
@@ -1314,11 +1504,15 @@ fn opens_on_tag(ix: &Index<'_>, value: usize, state: Reg) -> bool {
     })
 }
 
-/// Whether the opening of the x86-64 function at `value` compares the tag byte of a
-/// `SharedString` at a positive offset of a pointer with [`ARC_STRING`] (`cmp byte ptr
-/// [rcx+0x98], 0x19`): a field of a struct, not a string of its own.
-fn tests_field_tag(ix: &Index<'_>, value: usize) -> bool {
+/// Whether the opening of the function at `value` compares the tag byte of a `SharedString` at a
+/// positive offset of a pointer with [`ARC_STRING`] (`cmp byte ptr [rcx+0x98], 0x19`, on arm64
+/// `ldrb w9, [x0, #0x98]!; cmp w9, #0x19` with the pointer in `state`): a field of a struct, not a
+/// string of its own.
+fn tests_field_tag(ix: &Index<'_>, value: usize, state: Reg) -> bool {
     ix.func(value).is_ok_and(|func| {
+        if ix.isa == Isa::Aarch64 {
+            return loads_tag(&func.head(8), state, 1);
+        }
         func.steps().iter().take(8).any(|step| {
             matches!(
                 step.op,
@@ -1333,19 +1527,22 @@ fn tests_field_tag(ix: &Index<'_>, value: usize) -> bool {
     })
 }
 
-/// Whether `opening` loads the tag byte of the `SharedString` at `state` and compares it with
-/// [`ARC_STRING`], as `FieldState::value` opens on arm64 (`ldrb w9, [x0, #0x98]!; cmp w9, #0x19`
-/// on macOS 2.0.101321). The `add x0, x1, #0x28` an entity read opens with is no tag test, which
-/// x86-64's looser test would take for one (P.89).
-fn loads_tag(opening: &[Step], state: Reg) -> bool {
+/// Whether `opening` loads the tag byte of a `SharedString` `least` bytes or more past `state` and
+/// compares it with [`ARC_STRING`], as `FieldState::value` opens on arm64 (`ldrb w9, [x0, #0x98]!;
+/// cmp w9, #0x19` on macOS 2.0.101321). The `add x0, x1, #0x28` an entity read opens with is no tag
+/// test, which x86-64's looser test would take for one (P.89).
+fn loads_tag(opening: &[Step], state: Reg, least: isize) -> bool {
     opening.iter().enumerate().any(|(at, step)| {
         let loaded = match (step.op, step.native) {
             (
                 Op::Load {
-                    reg, base, size: 1, ..
+                    reg,
+                    base,
+                    offset,
+                    size: 1,
                 },
                 _,
-            ) if base == state => Some(reg),
+            ) if base == state && offset >= least => Some(reg),
             // A pre-indexed load (`ldrb w9, [x0, #0x98]!`), which lowers to `Op::Other`.
             (
                 _,
@@ -1355,7 +1552,7 @@ fn loads_tag(opening: &[Step], state: Reg) -> bool {
                     imm,
                     load: true,
                 }),
-            ) if rn == state && imm > 0 => Some(rt),
+            ) if rn == state && imm > 0 && imm >= least => Some(rt),
             _ => None,
         };
         loaded.is_some_and(|reg| {
@@ -1655,6 +1852,10 @@ pub struct AvatarLayout {
     /// 0 for none.
     #[serde(default)]
     pub plain: [usize; 2],
+    /// The two more of these macOS arm64 keeps, which folds no copies: a hook on [`Self::plain`]
+    /// has to be on these too. 0 for none.
+    #[serde(default)]
+    pub plain_copies: [usize; 2],
 }
 
 /// The type name of the custom status's thought bubble on a profile, a component.
@@ -1714,9 +1915,14 @@ pub fn status_bubble_closures(ix: &Index<'_>) -> Found<Vec<usize>> {
 /// The builder of the status bubble's box (`status_bubble_box`), `(&mut props, cx) -> node`, on a
 /// build where the bubble is no component ([`locate::status_bubble::status_bubble_box`]). The hook
 /// on it writes the box's style through the client's node `style_mut`, so a build without that one
-/// has nothing for it either.
-pub fn status_bubble_box(ix: &Index<'_>) -> Found<usize> {
+/// has nothing for it either. On arm64 `style` finds that one from the box
+/// ([`locate::status_bubble::node_style`], also `node_style_mut`).
+fn status_bubble_box(ix: &Index<'_>, style: &dyn Fn(usize) -> Found<usize>) -> Found<usize> {
     let func = locate::status_bubble::status_bubble_box(ix)?;
+    if ix.isa == Isa::Aarch64 {
+        style(func).map_err(|e| format!("the status bubble's box needs the node style: {e}"))?;
+        return Ok(func);
+    }
     locate::header::message_header(ix)
         .and_then(|header| locate::header::node_text(ix, &header))
         .and_then(|text| locate::header::node_style(ix, &text))
@@ -1763,16 +1969,231 @@ pub fn status_dot_metrics(ix: &Index<'_>) -> Found<usize> {
 /// comparing its size byte with 13 (the sides past the table's), which no other component's
 /// does. Exactly one closure (0.1.0.2498, 2.0.101321 and 2.0.101329 have one each).
 pub fn avatar_layout(ix: &Index<'_>) -> Found<AvatarLayout> {
-    ix.memo("avatar_layout", || avatar_layout_now(ix))
+    ix.memo("avatar_layout", || {
+        if ix.isa == Isa::Aarch64 {
+            avatar_layout_arm64(ix)
+        } else {
+            avatar_layout_now(ix)
+        }
+    })
+}
+
+/// How many steps into an avatar's render its size byte is compared.
+const AVATAR_RENDER_HEAD: usize = 32;
+/// The sides the size byte indexes before the custom ones.
+const TABLE_SIDES: u64 = 13;
+/// How far past the size byte's compare the status byte's `0xff` is looked for.
+const STATUS_AFTER: usize = 8;
+
+/// [`avatar_layout`] on macOS arm64, found from the render out: `(out: x8, &mut Avatar: x0,
+/// window: x1, cx: x2)`. The closures are its small callers, `(out: x8, &&cell: x0, window: x1,
+/// cx: x2)`: two take the avatar out of a `RefCell`, four out of a plain cell, each group the same
+/// code ([`avatar_cell`]).
+fn avatar_layout_arm64(ix: &Index<'_>) -> Found<AvatarLayout> {
+    let mut found = Vec::new();
+    for render in ix
+        .heads(AVATAR_RENDER_HEAD, |head| {
+            avatar_bytes(ix.isa, head).is_some()
+        })
+        .iter()
+    {
+        let head = render.head(AVATAR_RENDER_HEAD);
+        let Some((size_at, status_at)) = avatar_bytes(ix.isa, &head) else {
+            continue;
+        };
+        let cells = render
+            .callers()
+            .iter()
+            .filter(|closure| closure.size() < SMALL)
+            .filter_map(|closure| {
+                let cell = avatar_cell(ix, &closure.steps(), render.start)?;
+                Some((cell, closure.start))
+            })
+            .collect::<Vec<_>>();
+        if !cells.is_empty() {
+            found.push((size_at, status_at, cells));
+        }
+    }
+    let [(size_at, status_at, cells)] = &found[..] else {
+        return Err(format!("the avatar's render matched {} times", found.len()));
+    };
+    let of = |at: usize| {
+        let mut closures = cells
+            .iter()
+            .filter(|((start, _), _)| *start == at)
+            .map(|&(_, closure)| closure)
+            .collect::<Vec<_>>();
+        closures.sort_unstable();
+        closures
+    };
+    let (borrowed, plain) = (of(8), of(0));
+    let len = cells[0].0.1;
+    let (render_closure, twin) = match borrowed[..] {
+        [one] => (one, None),
+        [one, twin] => (one, Some(twin)),
+        _ => return Err(format!("avatar render closures: {borrowed:x?}")),
+    };
+    if plain.len() > 4 || cells.iter().any(|((_, other), _)| *other != len) {
+        return Err(format!("avatar closures of other shapes: {cells:x?}"));
+    }
+    if *size_at >= len {
+        return Err(format!(
+            "avatar size byte {size_at:#x} past its {len:#x} bytes"
+        ));
+    }
+    let kept = |at: usize| plain.get(at).copied().unwrap_or(0);
+    Ok(AvatarLayout {
+        at: 8,
+        len,
+        size_at: *size_at,
+        render_closure,
+        twin,
+        status_at: status_at.filter(|&at| at < len),
+        plain: [kept(0), kept(1)],
+        plain_copies: [kept(2), kept(3)],
+    })
+}
+
+/// Where an avatar keeps its size and status bytes, as its render opens with them on arm64: `ldrb
+/// w8, [avatar, #size]; cmp w8, #13`, and `strb` of `0xff` to the status for the custom sides.
+fn avatar_bytes(isa: Isa, head: &[Step]) -> Option<(usize, Option<usize>)> {
+    let avatar = isa.slot_arg(0)?;
+    let mut held = Vec::new();
+    flow::follow(isa, head, avatar, |step, holds| {
+        held.push(match step.op {
+            Op::Load { base, .. } | Op::Store { base, .. } => holds(base),
+            _ => false,
+        });
+    });
+    let (at, size_at) = head.windows(2).enumerate().find_map(|(at, pair)| {
+        let Op::Load {
+            reg,
+            offset,
+            size: 1,
+            ..
+        } = pair[0].op
+        else {
+            return None;
+        };
+        let compared = pair[1].op
+            == Op::Cmp {
+                reg,
+                value: TABLE_SIDES,
+            };
+        (compared && *held.get(at)?).then_some((at, usize::try_from(offset).ok()?))
+    })?;
+    let mut none = None;
+    let status = head
+        .iter()
+        .enumerate()
+        .skip(at + 2)
+        .take(STATUS_AFTER)
+        .find_map(|(at, step)| {
+            if let Op::Imm { reg, value: 0xff } = step.op {
+                none = Some(reg);
+            }
+            match step.op {
+                Op::Store {
+                    value: Value::Reg(value),
+                    offset,
+                    size: 1,
+                    ..
+                } if Some(value) == none && held.get(at) == Some(&true) => {
+                    usize::try_from(offset).ok()
+                }
+                _ => None,
+            }
+        });
+    Some((size_at, status))
+}
+
+/// How an arm64 closure takes the avatar out of its cell before it calls `render`: where the
+/// avatar starts in the cell (8 past a `RefCell`'s flag, else 0) and its length.
+///
+/// It reads the cell's address through its captures, marks the cell empty (`-2` where the avatar
+/// starts, with the flag at `-1` before it in one store for a `RefCell`) and copies what follows
+/// the avatar's first word.
+fn avatar_cell(ix: &Index<'_>, steps: &[Step], render: usize) -> Option<(usize, usize)> {
+    const EMPTY: u64 = u64::MAX - 1;
+    let captures = ix.isa.slot_arg(0)?;
+    let (from, len) = (ix.isa.arg(1)?, ix.isa.arg(2)?);
+    let (at, cell) = steps
+        .iter()
+        .enumerate()
+        .find_map(|(at, step)| match step.op {
+            Op::Load {
+                reg,
+                base,
+                offset: 0,
+                size: 8,
+            } if base == captures => Some((at, reg)),
+            _ => None,
+        })?;
+    let word = |at: usize| Some(u64::from_le_bytes(ix.image.read(at, 8)?.try_into().ok()?));
+    let (mut emptied, mut copied) = (None, None);
+    let mut after = None;
+    let mut vectors = HashMap::<Reg, usize>::new();
+    flow::walk(ix.isa, steps, |index, step, regs| {
+        // The first call past the emptied cell copies the rest, the next one renders.
+        if index <= at || after.is_some() {
+            return;
+        }
+        match step.op {
+            Op::Store {
+                value: Value::Reg(value),
+                base,
+                offset: 0,
+                size: 8,
+            } if base == cell && regs[usize::from(value)] == flow::Val::Imm(EMPTY) => {
+                emptied = Some(0);
+            }
+            Op::Offset { reg, base, offset } if reg == from && base == cell => {
+                copied = Some(offset);
+            }
+            Op::Call(_) => {
+                after = Some((index, regs[usize::from(len)]));
+            }
+            _ => {}
+        }
+        let crate::index::Native::Arm64(insn) = step.native else {
+            return;
+        };
+        let Some(access) = arm64::float_access(insn).filter(|a| a.size == 16) else {
+            return;
+        };
+        if access.load {
+            vectors.remove(&access.regs.0);
+            if let flow::Val::Addr(page) = regs[usize::from(access.base)]
+                && let Some(constant) = page.checked_add_signed(access.offset)
+            {
+                vectors.insert(access.regs.0, constant);
+            }
+        } else if access.base == cell
+            && access.offset == 0
+            && let Some(&constant) = vectors.get(&access.regs.0)
+            && word(constant) == Some(u64::MAX)
+            && word(constant + 8) == Some(EMPTY)
+        {
+            emptied = Some(8);
+        }
+    });
+    let start = emptied?;
+    let (call, flow::Val::Imm(rest)) = after? else {
+        return None;
+    };
+    let renders = steps[call + 1..]
+        .iter()
+        .find_map(|step| match step.op {
+            Op::Call(target) => Some(target),
+            _ => None,
+        })
+        .map(|target| locate::rail::through_thunk(ix, target));
+    (copied == isize::try_from(start + 8).ok() && renders == Some(render))
+        .then_some((start, usize::try_from(rest).ok()? + 8))
 }
 
 fn avatar_layout_now(ix: &Index<'_>) -> Found<AvatarLayout> {
     const HEAD: usize = 24;
-    const RENDER_HEAD: usize = 32;
-    /// The sides the size byte indexes before the custom ones.
-    const TABLE_SIDES: u64 = 13;
-    /// How far past the size byte's compare the status byte's `0xff` is looked for.
-    const STATUS_AFTER: usize = 8;
     let (Some(cell_arg), Some(len_arg)) = (ix.isa.arg(1), ix.isa.arg(2)) else {
         return Err("no argument registers".to_owned());
     };
@@ -1817,7 +2238,7 @@ fn avatar_layout_now(ix: &Index<'_>) -> Found<AvatarLayout> {
                 let steps = ix.func(render).ok()?.steps();
                 steps
                     .iter()
-                    .take(RENDER_HEAD)
+                    .take(AVATAR_RENDER_HEAD)
                     .enumerate()
                     .find_map(|(at, step)| match step.op {
                         Op::CmpMem {
@@ -1856,6 +2277,7 @@ fn avatar_layout_now(ix: &Index<'_>) -> Found<AvatarLayout> {
             twin: None,
             status_at: status_at.filter(|&s| s < copy + 8),
             plain: [0; 2],
+            plain_copies: [0; 2],
         });
     }
     let mut layout = match found[..] {
@@ -1904,11 +2326,13 @@ fn avatar_layout_now(ix: &Index<'_>) -> Found<AvatarLayout> {
 /// The source of `BaseUserProfileBanner`, the banner of a profile and a popout.
 const BANNER_SOURCE: &str = "features_ui/profile_banner.rs";
 /// The names of the banner's render closures, in address order.
-pub const BANNER_RENDERS: [&str; 4] = [
+pub const BANNER_RENDERS: [&str; 6] = [
     "banner_render",
     "banner_render_2",
     "banner_render_3",
     "banner_render_4",
+    "banner_render_5",
+    "banner_render_6",
 ];
 
 /// ViewIcons' click on a profile's banner (P.1): the closures GPUI's cached component path calls
@@ -1919,7 +2343,8 @@ pub const BANNER_RENDERS: [&str; 4] = [
 /// element into an `AnyElement`. 0.1.0.2498 compiles three byte-identical ones (0x148c699b0,
 /// 0x148c87ba0, 0x148ca9780), one per crate that draws a banner. Linux 2.0.101652 and 2.0.101828
 /// compile four: two take the banner out of a `RefCell`, two out of a bare `Option`, both of which
-/// the loader reads.
+/// the loader reads. macOS Stable 2.0.102170 and Canary 2.0.102246 compile six, two and four of
+/// them.
 ///
 /// The render used to be each closure's first call; on Canary 2.0.101405 a cache-slot helper
 /// (`RefCell`'s take, or GPUI's own cached-element check) is called first instead, pushing the
@@ -2096,7 +2521,97 @@ fn pane_submit_step(ix: &Index<'_>, add: usize) -> Found<usize> {
 mod tests {
     use super::*;
     use crate::file::BinaryFile;
-    use crate::index::test_image::{BASE, DATA, call, rip, x86_functions};
+    use crate::index::test_image::{BASE, DATA, arm64, arm64_functions, call, rip, x86_functions};
+
+    /// macOS Stable 2.0.102170's hitbox check tests the hover box with `ccmp x10, #0, #0, eq`.
+    #[test]
+    fn a_ccmp_compares_a_register_with_its_immediate() {
+        assert_eq!(ccmp_imm(0xFA40_0940), Some((10, 0)));
+        assert_eq!(ccmp_imm(0x7A42_0960), Some((11, 2)));
+        // `cmp w9, #0xff` is no `ccmp`.
+        assert_eq!(ccmp_imm(0x7103_FD3F), None);
+    }
+
+    #[test]
+    fn a_setter_is_as_large_as_what_it_returns_from() {
+        const MADE: usize = BASE + 0x200;
+        let sets = |before: usize, behind: usize| {
+            let mut code = vec![0x90; before];
+            code.extend(call(BASE + before, MADE));
+            code.extend([0x88, 0x98, 0x84, 0, 0, 0, 0xc3]); // mov [rax+84h], bl; ret
+            code.extend(vec![0x90; behind]);
+            x86_functions(&[(0, code), (0x200, vec![0xc3])], &[], |ix| {
+                sets_a_byte(ix, BASE)
+            })
+        };
+        assert!(sets(0, 0));
+        // The cleanup Linux keeps behind the return.
+        assert!(sets(0x18, 0x26));
+        assert!(!sets(0x40, 0));
+    }
+
+    /// macOS Stable 2.0.102170's play setter, with a call in the cleanup behind its return.
+    #[test]
+    fn an_arm64_setter_calls_once_before_it_returns() {
+        const MADE: u32 = 20;
+        let sets = |second: u32| {
+            let mut words = vec![
+                0xD100_C3FF, // sub sp, sp, #0x30
+                0xA901_4FF4, // stp x20, x19, [sp, #0x10]
+                0xAA01_03F3, // mov x19, x1
+                0xF900_07E0, // str x0, [sp, #8]
+                0x9100_23E0, // add x0, sp, #8
+                0x9400_0000 | (MADE - 5),
+                0x3901_D413, // strb w19, [x0, #0x75]
+                second,
+                0xF940_07E0, // ldr x0, [sp, #8]
+                0xD65F_03C0, // ret
+                0x9400_0000 | (MADE - 10),
+                0x9400_0000 | (MADE - 11),
+            ];
+            words.resize(MADE as usize, 0xD503_201F);
+            // The callee is longer than an outlined stub, so its call counts when the image keeps
+            // its function starts (the `file` feature).
+            words.extend([0xD503_201F; 7]);
+            words.push(0xD65F_03C0);
+            arm64_functions(&words, &[0, MADE as usize], |ix| sets_a_byte(ix, BASE))
+        };
+        assert!(sets(0xD503_201F));
+        assert!(!sets(0x9400_0000 | (MADE - 7)));
+    }
+
+    #[test]
+    fn an_arm64_byte_is_followed_through_the_one_added_to_it() {
+        let read = |add: u32| {
+            // ldrb w8, [x20, #0xa1]; add w1, w8, #…; ret
+            arm64_functions(&[0x3942_8688, add, 0xD65F_03C0], &[0], |ix| {
+                byte_behind(1, &ix.func(BASE).unwrap().steps())
+            })
+        };
+        assert_eq!(read(0x1100_0501), Some((20, 0xa1)));
+        assert_eq!(read(0x1100_0901), None); // #2
+    }
+
+    #[test]
+    fn a_byte_is_followed_through_the_register_it_was_changed_in() {
+        const RSI: Reg = 6;
+        let code = |from: u8| {
+            vec![
+                0x41, 0x0f, 0xb6, 0x8e, 0xa1, 0, 0, 0, // movzx ecx, byte [r14+0A1h]
+                0xfe, 0xc1, // inc cl
+                0x0f, 0xb6, from, // movzx esi, cl
+                0xc3,
+            ]
+        };
+        let read = |from| {
+            x86_functions(&[(0, code(from))], &[], |ix| {
+                byte_behind(RSI, &ix.func(BASE).unwrap().steps())
+            })
+        };
+        assert_eq!(read(0xf1), Some((14, 0xa1)));
+        // movzx esi, dl
+        assert_eq!(read(0xf2), None);
+    }
 
     /// A `cx.new` compiled twice reads its entity's `TypeId` at two addresses; two that read
     /// different ones make different entities.
@@ -2127,6 +2642,80 @@ mod tests {
         assert!(!same(DATA, OTHER));
     }
 
+    /// The closures macOS 2.0.102263 renders an avatar by, from a plain cell and from a `RefCell`.
+    #[test]
+    fn arm64_avatar_cells_are_read() {
+        /// `bl` from word `at` to the function at word `to`.
+        fn bl(at: u32, to: u32) -> u32 {
+            0x9400_0000 | (to - at)
+        }
+        const COPY: u32 = 22;
+        const RENDER: u32 = 23;
+        let cell = |words: Vec<u32>| {
+            let mut words = words;
+            words.resize(COPY as usize, 0xD503_201F);
+            words.extend([0xD65F_03C0; 2]);
+            // -1 and -2, the flag and the avatar's first word of an emptied `RefCell`.
+            words.extend([0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFE, 0xFFFF_FFFF]);
+            arm64_functions(&words, &[0, COPY as usize, RENDER as usize], |ix| {
+                let closure = ix.func(BASE).expect("the closure");
+                avatar_cell(ix, &closure.steps(), BASE + 4 * RENDER as usize)
+            })
+        };
+        let plain = |emptied: u32, from: u32| {
+            cell(vec![
+                0xF940_0008,                     // ldr x8, [x0]
+                0xF940_0109,                     // ldr x9, [x8]
+                0x9280_0000 | emptied << 5 | 10, // mov x10, #!emptied
+                0xF900_010A,                     // str x10, [x8]
+                0x9100_43E0,                     // add x0, sp, #0x10
+                0x9100_0101 | from << 10,        // add x1, x8, #from
+                0x5280_3802,                     // mov w2, #0x1c0
+                bl(7, COPY),
+                0x9100_23E0, // add x0, sp, #8
+                bl(9, RENDER),
+                0xD65F_03C0, // ret
+            ])
+        };
+        assert_eq!(plain(1, 8), Some((0, 0x1c8)));
+        assert_eq!(plain(0, 8), None); // -1 is no empty avatar
+        assert_eq!(plain(1, 16), None); // a copy from elsewhere
+        let borrowed = cell(vec![
+            0xF940_0016, // ldr x22, [x0]
+            0x9000_0008, // adrp x8, page
+            0x3DC0_1900, // ldr q0, [x8, #0x60]
+            0x3D80_02C0, // str q0, [x22]
+            0x9100_42C1, // add x1, x22, #0x10
+            0x5280_3802, // mov w2, #0x1c0
+            bl(6, COPY),
+            0xF900_02DF, // str xzr, [x22]
+            bl(8, RENDER),
+            0xD65F_03C0, // ret
+        ]);
+        assert_eq!(borrowed, Some((8, 0x1c8)));
+    }
+
+    /// How macOS 2.0.102263's avatar render opens.
+    #[test]
+    fn arm64_avatar_bytes_are_read() {
+        let read = |sides: u32| {
+            let words = [
+                0xAA00_03F8,               // mov x24, x0
+                0x3947_0C08,               // ldrb w8, [x0, #0x1c3]
+                0x7100_011F | sides << 10, // cmp w8, #sides
+                0x5400_0063,               // b.lo +12
+                0x5280_1FE8,               // mov w8, #0xff
+                0x3907_0B08,               // strb w8, [x24, #0x1c2]
+                0xD65F_03C0,               // ret
+            ];
+            arm64_functions(&words, &[0], |ix| {
+                avatar_bytes(ix.isa, &ix.func(BASE).expect("the render").steps())
+            })
+        };
+        assert_eq!(read(13), Some((0x1c3, Some(0x1c2))));
+        assert_eq!(read(12), None);
+    }
+
     /// On real Windows builds (`PHOECORD_PHOENIX_EXE`, separated like `PATH`; client binaries never
     /// go into the repository): `value` and its read are found as a pair, `value` compares the tag
     /// inside the state, and no other callee that follows a read and opens on a `SharedString` tag
@@ -2144,9 +2733,10 @@ mod tests {
             let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
             let ix = Index::new(parsed.image(), Isa::X86_64 { win64: true });
             let fields = locate::fields::text_fields(&ix).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let state = ix.isa.slot_arg(0).expect("x86-64 has a state register");
             let (value, read) =
                 input_value_read(&ix, &fields).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert!(tests_field_tag(&ix, value), "{name}: {value:#x}");
+            assert!(tests_field_tag(&ix, value, state), "{name}: {value:#x}");
             let reads = field_reads(&ix, &fields, false);
             assert!(reads.iter().any(|f| f.start == read), "{name}: {read:#x}");
             let mut followers = Vec::new();
@@ -2162,7 +2752,6 @@ mod tests {
             }
             followers.sort_unstable();
             followers.dedup();
-            let state = ix.isa.slot_arg(0).expect("x86-64 has a state register");
             let others = followers
                 .into_iter()
                 .filter(|&f| f != value && opens_on_tag(&ix, f, state));
@@ -2173,5 +2762,61 @@ mod tests {
                 );
             }
         }
+    }
+
+    const RET: u32 = 0xD65F_03C0;
+
+    #[test]
+    fn a_mac_value_tests_a_tag_inside_the_state() {
+        let tests = |load: u32, tag: u32| {
+            // `load`; cmp w9, #tag; ret
+            arm64(&[load, 0x7100_013F | tag << 10, RET], |ix| {
+                tests_field_tag(ix, BASE, 0)
+            })
+        };
+        // ldrb w9, [x0, #0x98]! and ldrb w9, [x0, #0x98]
+        assert!(tests(0x3849_8C09, 0x19));
+        assert!(tests(0x3942_6009, 0x19));
+        // The clone of a string of its own, another tag, another argument's string.
+        assert!(!tests(0x3940_0009, 0x19));
+        assert!(!tests(0x3849_8C09, 0x1A));
+        assert!(!tests(0x3849_8C29, 0x19));
+    }
+
+    #[test]
+    fn a_mac_image_source_is_made_of_a_text_right_before_the_image() {
+        // The caller: bl source; `between`; bl new; ret. The source keeps its text with `string`,
+        // tags it `tag` and converts it.
+        let found = |between: u32, string: u32, tag: u32| {
+            let mut words = vec![
+                0x9400_0004, // bl source
+                between,
+                0x9400_001E, // bl new
+                RET,
+                0xD100_C3FF, // the source: sub sp, sp, #0x30
+                string,
+                0x9400_000A,            // bl string
+                0x5280_0008 | tag << 5, // mov w8, #tag
+                0xF900_03E8,            // str x8, [sp]
+                0x9100_03E0,            // mov x0, sp
+                0x9400_000E,            // bl convert
+                RET,
+            ];
+            // The string's, the conversion's and the constructor, longer than an outlined stub.
+            for start in [16, 24, 32] {
+                words.resize(start + 7, 0xD503_201F);
+                words.push(RET);
+            }
+            arm64_functions(&words, &[0, 4, 16, 24, 32], |ix| {
+                image_source_arm64(ix, BASE + 32 * 4)
+            })
+        };
+        // mov w2, #0x18 between; add x8, sp, #8
+        assert_eq!(found(0x5280_0302, 0x9100_23E8, 5), Ok(BASE + 16));
+        // mov x0, x19: another source is handed on.
+        assert!(found(0xAA13_03E0, 0x9100_23E8, 5).is_err());
+        // mov x1, x0: the string is not made of both arguments as they came.
+        assert!(found(0x5280_0302, 0xAA00_03E1, 5).is_err());
+        assert!(found(0x5280_0302, 0x9100_23E8, 4).is_err());
     }
 }

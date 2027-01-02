@@ -188,7 +188,7 @@ pub fn apply(dir: &Path, id: &str, active_file: &Path) -> Result<(), loader_them
     loader_themes::select(dir, id, active_file)
 }
 
-/// Deletes a saved theme: its file and the `<id>.bg.png` "Save to PhoeCord" bakes next to it.
+/// Deletes a saved theme: its file and the `<id>.bg.*` picture "Save to PhoeCord" puts next to it.
 /// A shipped theme (the loader would only write it again) or an id that is not a bare file stem
 /// is refused. The active `theme.toml` is a copy and is left as it is.
 pub fn delete(dir: &Path, id: &str) -> std::io::Result<()> {
@@ -200,7 +200,7 @@ pub fn delete(dir: &Path, id: &str) -> std::io::Result<()> {
         ));
     }
     std::fs::remove_file(dir.join(format!("{id}.toml")))?;
-    let _ = std::fs::remove_file(dir.join(format!("{id}.bg.png")));
+    phoecord_theme::remove_pictures(dir, id);
     link::forget(dir, id);
     Ok(())
 }
@@ -701,11 +701,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("themes");
         let id = loader_themes::save_new(&dir, "Mine", "name = \"Mine\"\n[colors]\n").unwrap();
-        std::fs::write(dir.join(format!("{id}.bg.png")), b"x").unwrap();
+        for ext in ["png", "gif", "webp"] {
+            std::fs::write(dir.join(format!("{id}.bg.{ext}")), b"x").unwrap();
+        }
         loader_themes::load_missing(&dir).unwrap();
         delete(&dir, &id).unwrap();
         assert!(!dir.join(format!("{id}.toml")).exists());
-        assert!(!dir.join(format!("{id}.bg.png")).exists());
+        for ext in ["png", "gif", "webp"] {
+            assert!(!dir.join(format!("{id}.bg.{ext}")).exists(), "{ext}");
+        }
         // Shipped themes and paths are refused; the files stay.
         assert!(delete(&dir, "midnight").is_err());
         assert!(delete(&dir, "../theme").is_err());

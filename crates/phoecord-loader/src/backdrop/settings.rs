@@ -3,14 +3,16 @@
 //! ```toml
 //! [background_effect]
 //! effect = "theme"        # "theme" (default: what the theme's [background] says), "none",
-//!                         # "gradient", "waves", "stars" or "aurora"
-//! fps = 30                # 10 to 60
-//! panels = 65             # how opaque Discord's panels are over an effect, 20 to 100 percent
+//!                         # "gradient", "waves", "stars", "aurora" or "video"
+//! video = "C:\\a.mp4"      # the file of "video": mp4, webm, mov or m4v, at most 500 MB
+//! fps = 30                # 10 to 60; a video shows 30 at most
+//! panels = 65             # how opaque Discord's panels are over an effect or a video, 20 to 100
 //! pause_unfocused = true
 //! ```
 
 pub use crate::theme::Effect;
 use phoecord_transport::config::Config;
+use std::path::PathBuf;
 
 /// The table in `config.toml`.
 pub const TABLE: &str = "background_effect";
@@ -28,6 +30,8 @@ pub enum Choice {
     /// Nothing moves: an animated picture of a theme shows its first frame.
     Off,
     Effect(Effect),
+    /// The video file of [`Settings::video`].
+    Video,
 }
 
 impl Choice {
@@ -42,6 +46,7 @@ impl Choice {
             Choice::Theme => "theme",
             Choice::Off => "none",
             Choice::Effect(effect) => effect.name(),
+            Choice::Video => "video",
         }
     }
 
@@ -49,14 +54,17 @@ impl Choice {
         match Effect::parse(text) {
             Some(effect) => Choice::Effect(effect),
             None if text.trim().eq_ignore_ascii_case("none") => Choice::Off,
+            None if text.trim().eq_ignore_ascii_case("video") => Choice::Video,
             None => Choice::Theme,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub choice: Choice,
+    /// The video file picked last; kept while something else is chosen.
+    pub video: Option<PathBuf>,
     pub fps: u32,
     /// Percent.
     pub panels: u32,
@@ -67,6 +75,7 @@ impl Default for Settings {
     fn default() -> Settings {
         Settings {
             choice: Choice::Theme,
+            video: None,
             fps: 30,
             panels: 65,
             pause_unfocused: true,
@@ -75,9 +84,11 @@ impl Default for Settings {
 }
 
 /// What the user changed on the page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Edit {
     Choice(Choice),
+    /// This video file as the background.
+    Video(PathBuf),
     /// Moves the frame rate cap by so much.
     Fps(i32),
     Panels(i32),
@@ -109,6 +120,11 @@ impl Settings {
                 .get("effect")
                 .and_then(|v| v.as_str())
                 .map_or(d.choice, Choice::parse),
+            video: t
+                .get("video")
+                .and_then(|v| v.as_str())
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from),
             fps: number("fps", d.fps, FPS),
             panels: number("panels", d.panels, PANELS),
             pause_unfocused: t
@@ -123,6 +139,10 @@ impl Settings {
         let mut s = Settings::read(config);
         match *edit {
             Edit::Choice(choice) => s.choice = choice,
+            Edit::Video(ref file) => {
+                s.choice = Choice::Video;
+                s.video = Some(file.clone());
+            }
             Edit::Fps(by) => s.fps = moved(s.fps, by, FPS),
             Edit::Panels(by) => s.panels = moved(s.panels, by, PANELS),
             Edit::PauseUnfocused(on) => s.pause_unfocused = on,
@@ -138,6 +158,9 @@ impl Settings {
             return;
         };
         t.insert("effect".into(), s.choice.name().into());
+        if let Some(video) = &s.video {
+            t.insert("video".into(), video.to_string_lossy().into_owned().into());
+        }
         t.insert("fps".into(), i64::from(s.fps).into());
         t.insert("panels".into(), i64::from(s.panels).into());
         t.insert("pause_unfocused".into(), s.pause_unfocused.into());
@@ -145,16 +168,17 @@ impl Settings {
 }
 
 /// What the Themes page shows of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct View {
     pub settings: Settings,
     pub status: super::Status,
 }
 
 impl View {
-    /// `None` where nothing can be drawn behind the client.
+    /// `None` where the page offers nothing of it: it is Windows' only, macOS's trial
+    /// (`PHOECORD_MAC_TRY=backdrop`) is set in `config.toml`.
     pub fn read(config: &std::path::Path) -> Option<View> {
-        super::supported().then(|| View {
+        cfg!(windows).then(|| View {
             settings: Config::load(config)
                 .map_or_else(|_| Settings::default(), |c| Settings::read(&c)),
             status: super::status(),
@@ -178,6 +202,18 @@ mod tests {
             assert_eq!(Settings::read(&c).choice, choice);
         }
         assert_eq!(c.extra[TABLE]["note"].as_str(), Some("mine"));
+    }
+
+    #[test]
+    fn a_picked_video_is_the_choice_and_its_path_stays() {
+        let mut c = config("");
+        let file = PathBuf::from(r"C:\Videos\a b.mp4");
+        Settings::apply(&mut c, &Edit::Video(file.clone()));
+        let s = Settings::read(&c);
+        assert_eq!((s.choice, s.video), (Choice::Video, Some(file.clone())));
+        Settings::apply(&mut c, &Edit::Choice(Choice::Off));
+        let s = Settings::read(&c);
+        assert_eq!((s.choice, s.video), (Choice::Off, Some(file)));
     }
 
     #[test]

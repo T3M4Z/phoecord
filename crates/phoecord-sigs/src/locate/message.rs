@@ -1,5 +1,7 @@
 //! The chat's message rows: `MessageRow::render`, the body builder it calls,
 //! and the fields their arguments keep the message in.
+//!
+//! Third-party code (EUPL-1.2): see LICENSES/.
 
 use std::{cmp::Reverse, ops::Range};
 
@@ -617,6 +619,56 @@ pub fn message_writer(ix: &Index<'_>) -> Found<MessageWriter> {
             super::http::host_allocator(ix, gpui.alloc_or_oom).map(|(_, dealloc)| dealloc)
         })?,
         message_id,
+    })
+}
+
+/// Where a `Message` keeps its id, its channel's id and its last edit time, as its serializer
+/// (`<Message as Serialize>::serialize`) reads them: the address it passes beside each key
+/// (`locate::message_author::message_fields`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MessageFields {
+    /// `message + id` holds the id.
+    pub id: usize,
+    /// `message + channel_id` holds the channel's id.
+    pub channel_id: usize,
+    /// `message + edited` holds when it was last edited, zero for never.
+    pub edited: usize,
+}
+
+/// Discord's parse of a `MESSAGE_UPDATE` and where the `Message` it may give keeps the fields
+/// that tell it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UpdateParse {
+    /// `fn(out, &GatewayEvent) -> out`. `out` holds the fields the update names and, when it
+    /// carries an edit time, the whole `Message`.
+    pub func: usize,
+    pub fields: MessageFields,
+}
+
+/// Locates [`UpdateParse`] from `handler`, `MESSAGE_UPDATE`'s: the handler,
+/// `fn(out, store, event, cx)`, hands its event to the parse before anything else sees it.
+pub fn update_parse(ix: &Index<'_>, handler: usize) -> Found<UpdateParse> {
+    let (Some(event), Some(taken)) = (ix.isa.slot_arg(1), ix.isa.slot_arg(0)) else {
+        return Err("no argument registers".to_owned());
+    };
+    let mut func = None;
+    flow::follow(
+        ix.isa,
+        &ix.func(handler)?.flat_steps(),
+        event,
+        |step, holds| {
+            if let Op::Call(target) = step.op
+                && holds(taken)
+            {
+                func.get_or_insert(target);
+            }
+        },
+    );
+    let func = func.ok_or("MESSAGE_UPDATE's handler passes its event to nothing")?;
+    super::entry_hookable(ix, func)?;
+    Ok(UpdateParse {
+        func,
+        fields: super::message_author::message_fields(ix)?,
     })
 }
 

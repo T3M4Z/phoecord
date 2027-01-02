@@ -19,11 +19,34 @@ const PL: &str = include_str!("../i18n/pl/main.ftl");
 const ES: &str = include_str!("../i18n/es/main.ftl");
 const TR: &str = include_str!("../i18n/tr/main.ftl");
 const ID: &str = include_str!("../i18n/id/main.ftl");
+const AR: &str = include_str!("../i18n/ar/main.ftl");
 
 type Bundle = FluentBundle<FluentResource>;
 
+/// Messages of PhoeCord's own that replace the built-in ones, by language: from a signed data
+/// bundle (docs/plugin-updates.md). Read when a [`Localizer`] is made.
+static OVERRIDES: RwLock<Vec<(String, String)>> = RwLock::new(Vec::new());
+
+/// Replace the overrides with `(language, ftl text)` pairs.
+pub fn set_overrides(overrides: Vec<(String, String)>) {
+    *OVERRIDES
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = overrides;
+}
+
+/// `bundle` with the overrides of `code` on top.
+fn overridden(mut bundle: Bundle, code: &str) -> Bundle {
+    let overrides = OVERRIDES
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (_, ftl) in overrides.iter().filter(|(l, _)| l == code) {
+        add(&mut bundle, ftl);
+    }
+    bundle
+}
+
 /// Languages with a translation. English is the source and the fallback.
-pub const SUPPORTED: &[&str] = &["en", "ru", "pl", "es", "tr", "id"];
+pub const SUPPORTED: &[&str] = &["en", "ru", "pl", "es", "tr", "id", "ar"];
 
 /// Detects the OS language and returns a supported code (one of [`SUPPORTED`]), or `None`
 /// when the OS language is unknown or has no translation.
@@ -129,11 +152,11 @@ impl Localizer {
     /// `lang` is a language tag such as `ru` or `ru-RU`; an unknown one means English.
     pub fn new(lang: &str) -> Self {
         let code = normalize(lang).unwrap_or_else(|| "en".to_string());
-        let primary = (code != "en").then(|| bundle(&code, source(&code)));
+        let primary = (code != "en").then(|| overridden(bundle(&code, source(&code)), &code));
         Self {
             lang: code,
             primary,
-            english: bundle("en", EN),
+            english: overridden(bundle("en", EN), "en"),
             reported: Mutex::new(HashSet::new()),
         }
     }
@@ -231,6 +254,20 @@ impl PluginStrings {
         all.extend(next);
     }
 
+    /// Put the messages of `ftl` on top of what `plugin` has for `lang`; the others stay.
+    pub fn patch(&self, plugin: &str, lang: &str, ftl: &str) {
+        let Some(code) = normalize(lang) else {
+            return;
+        };
+        let mut all = self.bundles.write().unwrap();
+        match all.get_mut(&(plugin.to_string(), code.clone())) {
+            Some(b) => add(b, ftl),
+            None => {
+                all.insert((plugin.to_string(), code.clone()), bundle(&code, ftl));
+            }
+        }
+    }
+
     /// Drop every bundle of `plugin`.
     pub fn remove_plugin(&self, plugin: &str) {
         self.bundles
@@ -276,6 +313,7 @@ fn source(code: &str) -> &'static str {
         "es" => ES,
         "tr" => TR,
         "id" => ID,
+        "ar" => AR,
         _ => EN,
     }
 }
@@ -288,6 +326,12 @@ fn bundle(code: &str, ftl: &str) -> Bundle {
     b.set_use_isolating(false);
     b.add_resource_overriding(res);
     b
+}
+
+fn add(b: &mut Bundle, ftl: &str) {
+    // On a syntax error keep the messages that did parse.
+    let res = FluentResource::try_new(ftl.to_string()).unwrap_or_else(|(res, _errors)| res);
+    b.add_resource_overriding(res);
 }
 
 fn format(b: &Bundle, key: &str, args: Option<&FluentArgs>) -> Option<String> {
@@ -360,6 +404,8 @@ mod tests {
         assert_eq!(Localizer::new("tr_TR.UTF-8").language(), "tr");
         assert_eq!(Localizer::new("id-ID").language(), "id");
         assert_eq!(Localizer::new("id_ID.UTF-8").language(), "id");
+        assert_eq!(Localizer::new("ar-SA").language(), "ar");
+        assert_eq!(Localizer::new("ar_EG.UTF-8").language(), "ar");
         assert_eq!(normalize("de-DE"), None);
     }
 
@@ -371,6 +417,40 @@ mod tests {
             l.t_args("plugin-enabled", &args("Spoof")),
             "Plugin Spoof diaktifkan."
         );
+    }
+
+    #[test]
+    fn arabic_lookup_and_arguments() {
+        let l = Localizer::new("ar");
+        assert_eq!(l.t("proxy-stopped"), "تم إيقاف الوكيل.");
+        assert_eq!(
+            l.t_args("plugin-enabled", &args("Spoof")),
+            "تم تفعيل الإضافة Spoof."
+        );
+    }
+
+    /// Arabic has all six plural categories. CLDR takes 3 to 99 by the last two digits, but
+    /// intl_pluralrules 7.0.2 by the whole number: from 103 on it answers `other`, not tested here.
+    #[test]
+    fn arabic_counts_take_their_plural_form() {
+        let l = Localizer::new("ar");
+        let more = |count: usize| {
+            let mut a = FluentArgs::new();
+            a.set("count", count);
+            l.t_args("overlay-more", &a)
+        };
+        assert_eq!(more(0), "لا إشعارات أخرى");
+        assert_eq!(more(1), "إشعار واحد آخر");
+        assert_eq!(more(2), "إشعاران آخران");
+        for few in [3, 10] {
+            assert_eq!(more(few), format!("{few} إشعارات أخرى"));
+        }
+        for many in [11, 99] {
+            assert_eq!(more(many), format!("{many} إشعارًا آخر"));
+        }
+        for other in [100, 102] {
+            assert_eq!(more(other), format!("{other} إشعار آخر"));
+        }
     }
 
     #[test]

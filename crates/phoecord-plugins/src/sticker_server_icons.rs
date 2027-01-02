@@ -8,6 +8,8 @@
 //! turning it on or off needs a client restart. Canary 2.0.102213 has the bug fixed: there it
 //! changes nothing.
 
+// DISCORD-BUG: the sticker picker's server icons are empty, the client builds an address out of an address; remove when Stable shows them with this plugin off, as Canary 2.0.102213 does (docs/DISCORD-BUGS.md).
+
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Verdict};
 
 pub const PLUGIN_ID: &str = "sticker_server_icons";

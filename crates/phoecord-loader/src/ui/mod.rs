@@ -51,6 +51,8 @@ pub mod collapsible_ui;
 pub mod context_menu;
 #[cfg(feature = "dll")]
 pub mod contrast;
+#[cfg(test)]
+mod element_paths_tests;
 #[cfg(all(any(feature = "dll", feature = "player"), windows))]
 pub mod file_dialog;
 /// The settings section's dialogs on Linux (3.4.4): `zenity` or `kdialog`.
@@ -69,6 +71,7 @@ pub mod kit;
 pub mod labels;
 #[cfg(feature = "dll")]
 pub mod lists;
+pub mod menu_rows;
 pub mod message_logger;
 #[cfg(feature = "dll")]
 pub mod modal;
@@ -83,7 +86,6 @@ pub mod overlay;
 pub mod packages;
 #[cfg(feature = "dll")]
 pub mod phoecord_page;
-#[cfg(feature = "dll")]
 pub mod plugin_marks;
 #[cfg(feature = "dll")]
 pub mod plugin_pages;

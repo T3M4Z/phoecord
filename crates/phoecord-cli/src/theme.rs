@@ -164,10 +164,33 @@ pub fn run(cmd: ThemeCmd, paths: &Paths, l10n: &Localizer) -> Result<()> {
                     )
                 );
             }
-            if r.colors.is_empty() {
+            let lost: Vec<String> = r
+                .rules
+                .not_applied
+                .iter()
+                .chain(&r.rules.dropped)
+                .cloned()
+                .collect();
+            if !lost.is_empty() {
+                eprintln!(
+                    "{}",
+                    tf(l10n, "cli-theme-rules-lost", &[("list", &lost.join(", "))])
+                );
+            }
+            if r.is_empty() {
                 anyhow::bail!(l10n.t("cli-theme-none"));
             }
-            let toml = r.to_toml(&name);
+            if r.rules.count > 0 {
+                eprintln!(
+                    "{}",
+                    tf(
+                        l10n,
+                        "cli-theme-element-rules",
+                        &[("count", &r.rules.count.to_string())]
+                    )
+                );
+            }
+            let toml = r.theme_text(&name, None);
             match out {
                 Some(path) => {
                     std::fs::write(&path, &toml).with_context(|| {

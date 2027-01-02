@@ -4,8 +4,9 @@
 //! banner of a profile and of a popout with one component,
 //! `features_ui::profile_banner::BaseUserProfileBanner`; the hook sits on the closures GPUI's
 //! cached component path calls to render it ([`View::Banner`], [`View::Banner2`],
-//! [`View::Banner3`], [`View::Banner4`], signatures `banner_render*`: 0.1.0.2498 compiles three
-//! byte-identical copies, Linux 2.0.101652 four).
+//! [`View::Banner3`], [`View::Banner4`], [`View::Banner5`], [`View::Banner6`], signatures
+//! `banner_render*`: 0.1.0.2498 compiles three byte-identical copies, Linux 2.0.101652 four,
+//! macOS 2.0.102170 six).
 //!
 //! * **Before the render** the banner is still in its cell. The closure's second argument points
 //!   at a pointer to the cell (`&&RefCell<Option<Banner>>`): the borrow flag, then the banner at
@@ -45,7 +46,14 @@ pub const BANNER_LEN: usize = 0x90;
 pub const NONE: u32 = 2;
 
 /// The views the surface hooks: every copy of the banner's closure.
-pub const VIEWS: [View; 4] = [View::Banner, View::Banner2, View::Banner3, View::Banner4];
+pub const VIEWS: [View; 6] = [
+    View::Banner,
+    View::Banner2,
+    View::Banner3,
+    View::Banner4,
+    View::Banner5,
+    View::Banner6,
+];
 
 /// The picture of the banner whose cell `state` points at through a pointer, when it links a
 /// user's (or a member's) banner.
@@ -267,10 +275,13 @@ mod tests {
 
     #[test]
     fn every_copy_of_the_closure_is_hooked() {
-        assert_eq!(VIEWS.len(), 4);
+        // Every name the search may give a copy.
+        assert_eq!(
+            VIEWS.map(View::signature),
+            phoecord_sigs::table::elements::BANNER_RENDERS
+        );
         for view in VIEWS {
             assert!(View::ALL.contains(&view));
-            assert!(view.signature().starts_with("banner_render"));
         }
     }
 }

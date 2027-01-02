@@ -360,13 +360,15 @@ pub fn repair_shortcut_icons(
         let icon = custom.get(&client.exe);
         let mut files = phoenix_shortcut_files(env, desktop, clients, client);
         // A pin starts `launch --channel phoenix`: the first Phoenix. Pins are the user's own, so
-        // one is changed only for an icon the user asked for, and to take that back.
+        // one is changed only for an icon the user asked for, to take that back, and when its
+        // icon is of a Discord version that an update removed (#1631: Windows copies the icon of
+        // PhoeCord's shortcut into the pin, and the pin then shows a blank page).
         if std::mem::take(&mut first) {
-            files.extend(
-                taskbar_pins(env)
-                    .into_iter()
-                    .filter(|f| icon.is_some() || applied.contains_key(f)),
-            );
+            files.extend(taskbar_pins(env).into_iter().filter(|f| {
+                icon.is_some()
+                    || applied.contains_key(f)
+                    || crate::shortcut::icon_left_with_its_version(f)
+            }));
         }
         for file in files {
             let done = match (icon, applied.get(&file)) {
@@ -803,7 +805,14 @@ mod tests {
             repair_shortcut_icons(&e, &sys, None, listed, &none, had, &mut applied)
         };
         assert!(start(&[], true).is_empty());
-        assert_eq!(start(&listed, false), [pin, later]);
+        assert_eq!(start(&listed, false), [pin.clone(), later]);
+        // #1631: a Discord update removed the folder the pin's icon is in.
+        let old = t.path().join("phoenix-2.0.100000").join("Discord.exe");
+        let with = |icon: &Path| crate::shortcut::tests::lnk_with_icon(&icon.display().to_string());
+        std::fs::write(&pin, with(&old)).unwrap();
+        assert_eq!(start(&listed, false), std::slice::from_ref(&pin));
+        std::fs::write(&pin, with(&t.path().join("mine.ico"))).unwrap();
+        assert!(start(&listed, false).is_empty(), "the user's own icon");
     }
 }
 

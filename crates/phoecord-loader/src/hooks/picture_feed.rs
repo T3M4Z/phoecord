@@ -17,14 +17,29 @@ use crate::ipc::{self, Msg};
 use phoecord_plugins::picture_overrides::PictureOverrides;
 use std::collections::HashSet;
 use std::io::BufRead;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// What the subscription asks for: [`BANNER`], [`DECORATION`] and [`PROFILE`] together. The
+/// profile surface may want its pictures after the picture URL hook subscribed: a change makes
+/// the connection subscribe again ([`read_pushes`]).
+static WANTED: AtomicU8 = AtomicU8::new(0);
+const BANNER: u8 = 1;
+const DECORATION: u8 = 2;
+const PROFILE: u8 = 4;
 
 /// What the loader took from the proxy.
 #[derive(Default)]
 pub struct Pushed {
     users: HashSet<u64>,
     assets: HashSet<String>,
+    /// The profile backgrounds' keys.
+    profiles: HashSet<String>,
+    /// The first profile backgrounds pushed were logged.
+    profiles_said: bool,
     /// The first banner was logged (one line for a live check).
     told: bool,
+    /// [`WANTED`] when this connection subscribed.
+    wanted: u8,
 }
 
 impl Pushed {
@@ -87,6 +102,31 @@ impl Pushed {
             }
         }
     }
+
+    /// The same for the profile backgrounds of one `pictures.push`; they come only from the proxy.
+    pub fn apply_profiles(
+        &mut self,
+        model: &PictureOverrides,
+        reset: bool,
+        profiles: Vec<(String, String)>,
+        remove: &[String],
+    ) {
+        if reset {
+            for key in self.profiles.drain() {
+                model.remove_profile(&key);
+            }
+        }
+        for key in remove {
+            if self.profiles.remove(key) {
+                model.remove_profile(key);
+            }
+        }
+        for (key, url) in profiles {
+            if model.set_profile(&key, &url) {
+                self.profiles.insert(key);
+            }
+        }
+    }
 }
 
 /// Reads `pictures.push` lines into `model` until the connection ends; returns why it ended.
@@ -108,13 +148,26 @@ pub fn read_pushes(
                     remove,
                     decorations,
                     remove_decorations,
+                    profiles,
+                    remove_profiles,
                 }) => {
                     let changed = reset
                         || !(banners.is_empty()
                             && remove.is_empty()
                             && decorations.is_empty()
-                            && remove_decorations.is_empty());
+                            && remove_decorations.is_empty()
+                            && profiles.is_empty()
+                            && remove_profiles.is_empty());
                     pushed.apply_decorations(model, reset, decorations, &remove_decorations);
+                    let pushed_profiles = profiles.len();
+                    pushed.apply_profiles(model, reset, profiles, &remove_profiles);
+                    if pushed_profiles > 0 && !pushed.profiles_said {
+                        pushed.profiles_said = true;
+                        log(&format!(
+                            "profile backgrounds: first list from the proxy ({pushed_profiles} pushed, {} known)",
+                            model.profile_count()
+                        ));
+                    }
                     if let Some(user) = pushed.apply(model, reset, banners, &remove) {
                         log(&format!(
                             "{}: first USRBG banner from the proxy (user {user})",
@@ -125,6 +178,9 @@ pub fn read_pushes(
                     // after the model has it: a frame drawn in between would use up the ask.
                     if changed {
                         crate::hooks::element_rules::refresh::want_frame();
+                    }
+                    if WANTED.load(Ordering::Acquire) != pushed.wanted {
+                        return "the loader wants other pictures now".to_string();
                     }
                 }
                 Ok(_) => return "not a pictures.push".to_string(),
@@ -137,7 +193,7 @@ pub fn read_pushes(
 /// Keeps the push connection: subscribes, reads until it breaks, tries again with a growing
 /// pause (an older proxy drops the subscription at once).
 #[cfg(native_hooks)]
-fn subscribe_forever(banner: bool, decoration: bool) {
+fn subscribe_forever() {
     use phoecord_plugins::picture_overrides::shared_pictures;
     use std::io::{BufReader, Write};
     use std::time::{Duration, Instant};
@@ -153,11 +209,26 @@ fn subscribe_forever(banner: bool, decoration: bool) {
         let Ok(name) = crate::pipe::current_pipe_name() else {
             return;
         };
+        let wanted = WANTED.load(Ordering::Acquire);
+        pushed.wanted = wanted;
+        let (banner, decoration, profile) = (
+            wanted & BANNER != 0,
+            wanted & DECORATION != 0,
+            wanted & PROFILE != 0,
+        );
         if let Ok(mut f) = crate::pipe::connect_waiting(&name)
-            && let Ok(line) = ipc::encode_line(&Msg::PicturesSub { banner, decoration })
+            && let Ok(line) = ipc::encode_line(&Msg::PicturesSub {
+                banner,
+                decoration,
+                profile,
+            })
             && f.write_all(&line).and_then(|()| f.flush()).is_ok()
         {
             let why = read_pushes(&mut BufReader::new(f), &model, &mut pushed, &log);
+            if WANTED.load(Ordering::Acquire) != wanted {
+                // Subscribe again at once, with what is wanted now.
+                continue;
+            }
             if !said || began.elapsed() > RECONNECT_MAX {
                 log(&format!("{}: pictures push ended ({why})", super::cdn::ID));
                 said = true;
@@ -176,17 +247,36 @@ fn subscribe_forever(banner: bool, decoration: bool) {
 /// (`banner`) and decorations (`decoration`) went in.
 #[cfg(native_hooks)]
 pub fn start(banner: bool, decoration: bool, log: &dyn Fn(&str)) {
+    let wanted = if banner { BANNER } else { 0 } | if decoration { DECORATION } else { 0 };
+    want(wanted);
+    log(&format!(
+        "{}: the detours read the proxy's pictures (pictures.sub; banners {banner}, decorations {decoration})",
+        super::cdn::ID
+    ));
+}
+
+/// Asks the proxy for the profile backgrounds too (the profile surface draws them), on the
+/// proxy transport.
+#[cfg(native_hooks)]
+pub fn start_profiles(log: &dyn Fn(&str)) {
+    want(PROFILE);
+    log("profile backgrounds: read from the proxy (pictures.sub with profile)");
+}
+
+/// Adds `wanted` to what the connection subscribes to, and starts it (once).
+#[cfg(native_hooks)]
+fn want(wanted: u8) {
     static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    WANTED.fetch_or(wanted, Ordering::AcqRel);
     STARTED.get_or_init(|| {
         let spawned = std::thread::Builder::new()
             .name("phoecord-pictures".into())
-            .spawn(move || subscribe_forever(banner, decoration));
-        match spawned {
-            Ok(_) => log(&format!(
-                "{}: the detours read the proxy's pictures (pictures.sub; banners {banner}, decorations {decoration})",
+            .spawn(subscribe_forever);
+        if let Err(e) = spawned {
+            crate::log::Logger::from_env().log(&format!(
+                "{}: no pictures push thread ({e})",
                 super::cdn::ID
-            )),
-            Err(e) => log(&format!("{}: no pictures push thread ({e})", super::cdn::ID)),
+            ));
         }
     });
 }
@@ -225,6 +315,11 @@ mod tests {
                     ("mine".into(), "https://decor.example/mine.png".into()),
                 ],
                 remove_decorations: Vec::new(),
+                profiles: vec![
+                    ("k5".into(), "https://raw.example/k5-p-0.png".into()),
+                    ("k6".into(), "https://raw.example/k6-p-0.png".into()),
+                ],
+                remove_profiles: Vec::new(),
             },
             Msg::PicturesPush {
                 reset: false,
@@ -232,6 +327,8 @@ mod tests {
                 remove: vec![9],
                 decorations: vec![("dog".into(), "https://decor.example/dog.png".into())],
                 remove_decorations: vec!["cat".into(), "mine".into()],
+                profiles: Vec::new(),
+                remove_profiles: vec!["k6".into()],
             },
         ]);
         let end = read_pushes(&mut wire.as_slice(), &model, &mut pushed, &log);
@@ -243,9 +340,13 @@ mod tests {
         assert_eq!(model.decoration("cat"), None);
         assert!(model.decoration("dog").is_some());
         assert_eq!(model.decoration("mine").as_deref(), Some(mine));
+        let profiles = model.profiles();
+        assert_eq!(profiles.len(), 1, "k6 was taken out");
+        assert_eq!(profiles[0].0, "k5");
         let said = said.lock().unwrap().clone();
-        assert_eq!(said.len(), 1, "{said:?}");
-        assert!(said[0].contains("first USRBG banner from the proxy (user 5)"));
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].contains("profile backgrounds: first list from the proxy (2 pushed"));
+        assert!(said[1].contains("first USRBG banner from the proxy (user 5)"));
         // A new connection resets what came from the proxy, never the config's.
         let wire = lines(&[ipc::banners_push(true, Vec::new(), vec![5])]);
         read_pushes(&mut wire.as_slice(), &model, &mut pushed, &|_| {});
@@ -253,6 +354,10 @@ mod tests {
         assert_eq!(model.banner(6), None);
         assert_eq!(model.decoration("dog"), None);
         assert_eq!(model.decoration("mine").as_deref(), Some(mine));
+        assert!(
+            model.profiles().is_empty(),
+            "the proxy's profile backgrounds go too"
+        );
         assert_eq!(model.banner(9).as_deref(), Some(mine));
     }
 

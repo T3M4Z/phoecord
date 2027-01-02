@@ -141,6 +141,20 @@ pub struct Border {
     pub color: Hsla,
 }
 
+/// The four corner radii of a style as it keeps them (top left, top right, bottom right, bottom
+/// left): each its unit's tag (pixels as drawn or rems) and its value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Corners(pub [(u32, f32); 4]);
+
+/// GPUI's linear gradient: from `from` at the start to `to` at the end, along `angle` degrees as
+/// CSS has it (180 runs from the top down), in sRGB.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gradient {
+    pub angle: f32,
+    pub from: Hsla,
+    pub to: Hsla,
+}
+
 /// What to set on a `Div`; a `None` (or `false`) leaves the client's default.
 ///
 /// Every length is in pixels at Discord's 100 % zoom and is written as rems, so it follows the
@@ -189,6 +203,11 @@ pub struct Style {
     pub inset: Option<[Option<f32>; 4]>,
     /// All four corners, in pixels.
     pub radius: Option<f32>,
+    /// The four corners exactly as another style keeps them ([`corners_in`]), its units with
+    /// them; over [`Style::radius`] and [`Style::corners`].
+    pub same_corners: Option<Corners>,
+    /// A linear gradient for the background, over [`Style::background`].
+    pub gradient: Option<Gradient>,
     /// Inherited by the text inside.
     pub text_color: Option<Hsla>,
     /// In pixels, inherited by the text inside.
@@ -235,6 +254,10 @@ const BACKGROUND: usize = 0x150;
 const BACKGROUND_SPACE: usize = 0x154;
 const BACKGROUND_COLOR: usize = 0x158;
 const BACKGROUND_LEN: usize = 0x48;
+/// The gradient's angle, after the solid colour; its two stops follow it.
+const BACKGROUND_ANGLE: usize = 0x168;
+/// `BackgroundTag::LinearGradient`.
+const LINEAR_GRADIENT: u32 = 1;
 const NO_BACKGROUND: u32 = 2;
 const PADDING: [usize; 4] = [0x198, 0x1a0, 0x1a8, 0x1b0];
 /// Between columns, then between rows.
@@ -482,7 +505,27 @@ impl Style {
             }
         }
         fields.extend(self.height.map(|h| length(HEIGHT, h)));
-        if let Some(color) = self.background {
+        if let Some(gradient) = self.gradient {
+            // GPUI's `Background`: its kind, the colour space (sRGB), the solid colour (unused),
+            // the angle, then two stops of a colour and where it is (0 the start, 1 the end).
+            let mut bytes = vec![0u8; BACKGROUND_LEN];
+            bytes[..4].copy_from_slice(&LINEAR_GRADIENT.to_le_bytes());
+            let mut at = BACKGROUND_ANGLE - BACKGROUND;
+            bytes[at..at + 4].copy_from_slice(&gradient.angle.to_le_bytes());
+            at += 4;
+            for (color, place) in [(gradient.from, 0.0f32), (gradient.to, 1.0)] {
+                for part in parts(color).into_iter().chain([place]) {
+                    bytes[at..at + 4].copy_from_slice(&part.to_le_bytes());
+                    at += 4;
+                }
+            }
+            fields.push(Field {
+                tag: BACKGROUND_SPACE,
+                unset: Tag::Word(NO_BACKGROUND),
+                at: BACKGROUND,
+                bytes,
+            });
+        } else if let Some(color) = self.background {
             // A solid fill in sRGB; the gradient's fields stay zero.
             let mut bytes = vec![0u8; BACKGROUND_LEN];
             let start = BACKGROUND_COLOR - BACKGROUND;
@@ -505,10 +548,14 @@ impl Style {
             fields.extend(BORDER_WIDTHS.map(|at| words(at, NO_ABSOLUTE, tag, &[width])));
             fields.push(words(BORDER_COLOR, NONE, SOME, &parts(border.color)));
         }
-        if let Some(radius) = self.radius {
+        if let Some(radius) = self.radius.filter(|_| self.same_corners.is_none()) {
             fields.extend(RADII.map(|at| absolute(at, NO_ABSOLUTE, radius)));
         }
-        if let Some(corners) = self.corners {
+        if let Some(Corners(same)) = self.same_corners {
+            for (at, (tag, value)) in RADII.into_iter().zip(same) {
+                fields.push(words(at, NO_ABSOLUTE, tag, &[value]));
+            }
+        } else if let Some(corners) = self.corners {
             // GPUI's `Corners`: top left, top right, bottom right, bottom left.
             for (at, px) in RADII.into_iter().zip(corners) {
                 fields.push(absolute(at, NO_ABSOLUTE, px));
@@ -643,6 +690,60 @@ fn describe_length(bytes: &[u8], at: usize) -> String {
     }
 }
 
+/// The corner radii a style sets, as it keeps them; `None` when it sets none of them, or one
+/// reads as no unit known here.
+pub fn corners_in(style: &[u8]) -> Option<Corners> {
+    let word = |at: usize| Some(u32::from_le_bytes(style.get(at..at + 4)?.try_into().ok()?));
+    let mut corners = [(NO_ABSOLUTE, 0.0); 4];
+    for (corner, at) in corners.iter_mut().zip(RADII) {
+        let tag = word(at)?;
+        let value = f32::from_bits(word(at + 4)?);
+        *corner = match tag {
+            PIXELS | REMS if value.is_finite() && value >= 0.0 => (tag, value),
+            NO_ABSOLUTE => (PIXELS, 0.0),
+            _ => return None,
+        };
+    }
+    RADII
+        .iter()
+        .any(|&at| word(at) != Some(NO_ABSOLUTE))
+        .then_some(Corners(corners))
+}
+
+/// How opaque a style's solid background is: `None` without one, `Some(1.0)` for a gradient or
+/// a pattern (taken as covering).
+pub fn background_alpha_in(style: &[u8]) -> Option<f32> {
+    let word = |at: usize| Some(u32::from_le_bytes(style.get(at..at + 4)?.try_into().ok()?));
+    if word(BACKGROUND_SPACE)? == NO_BACKGROUND {
+        return None;
+    }
+    match word(BACKGROUND)? {
+        0 => word(BACKGROUND_COLOR + 12).map(f32::from_bits),
+        _ => Some(1.0),
+    }
+}
+
+/// Makes the solid background of the `StyleRefinement` at `into` transparent: its colour stays,
+/// its opacity becomes 0, so what is drawn under the `Div` shows (a profile background under the
+/// card's body). `false`, with nothing changed, when it has no solid background.
+///
+/// # Safety
+/// As [`write()`].
+pub unsafe fn clear_background(into: *mut u8) -> bool {
+    // SAFETY: the fields lie inside the style, by the caller's contract; read unaligned.
+    unsafe {
+        let space = into.add(BACKGROUND_SPACE).cast::<u32>().read_unaligned();
+        let kind = into.add(BACKGROUND).cast::<u32>().read_unaligned();
+        if space == NO_BACKGROUND || kind != 0 {
+            return false;
+        }
+        into.add(BACKGROUND_COLOR + 12)
+            .cast::<f32>()
+            .write_unaligned(0.0);
+    }
+    true
+}
+
 /// The width a style sets in pixels; `None` for another unit or none.
 pub fn width_in(style: &[u8]) -> Option<f32> {
     let word = |at: usize| Some(u32::from_le_bytes(style.get(at..at + 4)?.try_into().ok()?));
@@ -727,6 +828,18 @@ pub(crate) mod stand_in {
     pub fn background_alpha(style: &[u8]) -> Option<f32> {
         (word_at(style, BACKGROUND_SPACE) != NO_BACKGROUND)
             .then(|| float_at(style, BACKGROUND_COLOR + 12))
+    }
+
+    /// The opacities of a style's gradient at its start and its end, if it has one.
+    pub fn gradient_alphas(style: &[u8]) -> Option<(f32, f32)> {
+        (word_at(style, BACKGROUND_SPACE) != NO_BACKGROUND
+            && word_at(style, BACKGROUND) == LINEAR_GRADIENT)
+            .then(|| {
+                (
+                    float_at(style, BACKGROUND_ANGLE + 16),
+                    float_at(style, BACKGROUND_ANGLE + 36),
+                )
+            })
     }
 
     /// A style's right padding in pixels at 100 % zoom, if it is set.
@@ -841,6 +954,8 @@ mod tests {
         };
         Style {
             corners: None,
+            same_corners: None,
+            gradient: None,
             inset: None,
             flex: Some(Direction::Column),
             wrap: true,
@@ -1128,5 +1243,101 @@ mod tests {
         // A second strike finds the tag set and writes nothing.
         // SAFETY: as above.
         assert!(!unsafe { write(style.0.as_mut_ptr(), &struck) });
+    }
+
+    #[test]
+    fn corners_are_read_and_copied_as_they_are() {
+        let mut card = fresh();
+        assert_eq!(corners_in(&card.0), None, "none set");
+        // SAFETY: a fresh refinement of `SIZE` bytes.
+        unsafe {
+            assert!(write(
+                card.0.as_mut_ptr(),
+                &Style {
+                    corners: Some([8.0, 8.0, 0.0, 0.0]),
+                    ..Style::default()
+                }
+            ));
+        }
+        let read = corners_in(&card.0).unwrap();
+        assert_eq!(read.0[0], (REMS, 0.5));
+        assert_eq!(read.0[3], (REMS, 0.0));
+        let mut picture = fresh();
+        // SAFETY: as above.
+        unsafe {
+            assert!(write(
+                picture.0.as_mut_ptr(),
+                &Style {
+                    same_corners: Some(read),
+                    radius: Some(30.0),
+                    ..Style::default()
+                }
+            ));
+        }
+        assert_eq!(
+            &picture.0[RADII[0]..RADII[3] + 8],
+            &card.0[RADII[0]..RADII[3] + 8]
+        );
+        // One corner in an unknown unit: nothing is read.
+        card.0[RADII[1]..RADII[1] + 4].copy_from_slice(&9u32.to_le_bytes());
+        assert_eq!(corners_in(&card.0), None);
+    }
+
+    #[test]
+    fn a_gradient_goes_into_the_background() {
+        let mut style = fresh();
+        let gradient = Gradient {
+            angle: 180.0,
+            from: Hsla::rgb(0, 0.2),
+            to: Hsla::rgb(0, 0.45),
+        };
+        // SAFETY: a fresh refinement of `SIZE` bytes.
+        unsafe {
+            assert!(write(
+                style.0.as_mut_ptr(),
+                &Style {
+                    gradient: Some(gradient),
+                    background: Some(Hsla::rgb(0xff_ffff, 1.0)),
+                    ..Style::default()
+                }
+            ));
+        }
+        assert_eq!(word(&style, BACKGROUND), LINEAR_GRADIENT);
+        assert_eq!(word(&style, BACKGROUND_SPACE), 0, "sRGB");
+        assert_eq!(float(&style, BACKGROUND_ANGLE), 180.0);
+        assert_eq!(
+            float(&style, BACKGROUND_ANGLE + 16),
+            0.2,
+            "first stop's alpha"
+        );
+        assert_eq!(float(&style, BACKGROUND_ANGLE + 20), 0.0, "at the start");
+        assert_eq!(
+            float(&style, BACKGROUND_ANGLE + 36),
+            0.45,
+            "second stop's alpha"
+        );
+        assert_eq!(float(&style, BACKGROUND_ANGLE + 40), 1.0, "at the end");
+        const { assert!(BACKGROUND_ANGLE + 44 <= BACKGROUND + BACKGROUND_LEN) };
+        assert_eq!(background_alpha_in(&style.0), Some(1.0));
+    }
+
+    #[test]
+    fn a_solid_background_is_cleared_and_nothing_else() {
+        let mut style = fresh();
+        assert_eq!(background_alpha_in(&style.0), None);
+        // SAFETY: a fresh refinement of `SIZE` bytes.
+        unsafe {
+            assert!(!clear_background(style.0.as_mut_ptr()), "none to clear");
+            assert!(write(
+                style.0.as_mut_ptr(),
+                &Style {
+                    background: Some(Hsla::rgb(0x2b_2d31, 1.0)),
+                    ..Style::default()
+                }
+            ));
+            assert_eq!(background_alpha_in(&style.0), Some(1.0));
+            assert!(clear_background(style.0.as_mut_ptr()));
+        }
+        assert_eq!(background_alpha_in(&style.0), Some(0.0));
     }
 }

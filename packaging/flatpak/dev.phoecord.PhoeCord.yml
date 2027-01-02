@@ -1,0 +1,36 @@
+# The Flatpak of PhoeCord, built by scripts/package/build-flatpak.sh from a release build: `payload`
+# is made by scripts/package/linux-payload.sh beside a copy of this folder.
+#
+# It is a carrier, not a sandbox: its entry point copies PhoeCord into the user's data folder and
+# runs it on the host (phoecord-flatpak says why). For Flathub the `payload` source would have to
+# become a build from source, and `org.freedesktop.Flatpak` below needs Flathub's permission.
+app-id: dev.phoecord.PhoeCord
+runtime: org.freedesktop.Platform
+runtime-version: "24.08"
+sdk: org.freedesktop.Sdk
+command: phoecord-flatpak
+# flatpak-builder before 1.4 (Ubuntu 22.04's, in CI) runs `appstream-compose`, which the 24.08 SDK
+# no longer has. The metainfo file is installed all the same.
+appstream-compose: false
+finish-args:
+  # flatpak-spawn --host: PhoeCord has to run outside the sandbox.
+  - --talk-name=org.freedesktop.Flatpak
+  # Where the programs are copied to.
+  - --filesystem=xdg-data/phoecord:create
+build-options:
+  # The programs are built already and stripped; flatpak-builder has nothing to strip or to split.
+  strip: false
+  no-debuginfo: true
+modules:
+  - name: phoecord
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/lib/phoecord
+      - cp -R payload/. /app/lib/phoecord/
+      - install -Dm755 phoecord-flatpak /app/bin/phoecord-flatpak
+      - install -Dm644 dev.phoecord.PhoeCord.desktop /app/share/applications/dev.phoecord.PhoeCord.desktop
+      - install -Dm644 dev.phoecord.PhoeCord.metainfo.xml /app/share/metainfo/dev.phoecord.PhoeCord.metainfo.xml
+      - install -Dm644 icon.png /app/share/icons/hicolor/256x256/apps/dev.phoecord.PhoeCord.png
+    sources:
+      - type: dir
+        path: .

@@ -12,8 +12,14 @@
 //! attachments to the Downloads folder, under its own name (made safe, with ` (1)` when taken),
 //! through the loader ([`crate::outside::download`]: on a thread of its own, straight to disk).
 //! The notification says where each file goes. Without the loader (a proxy launch), or for a link
-//! it refuses, the link is opened in the browser, as Vencord's fallback does. Not ported: the
-//! client's own download buttons (no hook on them yet).
+//! it refuses, the link is opened in the browser, as Vencord's fallback does.
+//!
+//! The client's own download buttons open an attachment's link outside the client. On Windows the
+//! loader sees those calls (`phoecord-loader` `hooks/browser.rs`) and saves the file instead,
+//! when [`linked_file`] says the link is one to save. Pictures and videos are left to the browser
+//! unless [`SETTING_MEDIA`] is on: their viewer saves them by itself and its "Open in Browser"
+//! should keep doing that. A click on an attachment's link cannot be told from a press of its
+//! button, so both save.
 
 use crate::outside;
 use phoecord_core::plugin::HostResponse;
@@ -21,7 +27,15 @@ use phoecord_core::{
     Event, EventKind, Host, Manifest, MenuEntry, MenuWhen, Plugin, UiEvent, Val, Verdict,
 };
 
-const PLUGIN_ID: &str = "direct_file_download";
+pub const PLUGIN_ID: &str = "direct_file_download";
+/// Also save the pictures and videos whose links the client opens.
+pub const SETTING_MEDIA: &str = "media";
+/// The hosts attachments are on (Vencord's `ALLOWED_HOSTS`).
+const HOSTS: [&str; 2] = ["cdn.discordapp.com", "media.discordapp.net"];
+/// The file name endings the media viewer shows.
+const MEDIA: [&str; 13] = [
+    "avif", "bmp", "gif", "heic", "jpeg", "jpg", "m4v", "mkv", "mov", "mp4", "png", "webm", "webp",
+];
 /// The message menu entry.
 const MENU_DOWNLOAD: &str = "download_attachments";
 
@@ -62,6 +76,53 @@ pub fn files_of(message: &Val) -> Vec<File> {
         .filter_map(|s| s.get("message"))
         .flat_map(read)
         .collect()
+}
+
+/// The file name to save `url` under when it is an attachment's link; `None` for any other link,
+/// and for a picture or video unless `media`.
+pub fn linked_file(url: &str, media: bool) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let (host, path) = rest.split_once('/')?;
+    if !HOSTS.iter().any(|h| host.eq_ignore_ascii_case(h)) {
+        return None;
+    }
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    let mut parts = path.split('/');
+    if !matches!(parts.next(), Some("attachments" | "ephemeral-attachments")) {
+        return None;
+    }
+    // The channel, the attachment and its name.
+    let (_, _, name) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() || name.is_empty() {
+        return None;
+    }
+    let name = decode(name);
+    let ending = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    if !media && ending.is_some_and(|e| MEDIA.contains(&e.as_str())) {
+        return None;
+    }
+    Some(name)
+}
+
+/// `%XX` escapes read back; anything else, and what is no UTF-8, stays as written.
+fn decode(name: &str) -> String {
+    let bytes = name.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |at: usize| bytes.get(at).and_then(|b| (*b as char).to_digit(16));
+        match (bytes[i], hex(i + 1), hex(i + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push((high * 16 + low) as u8);
+                i += 3;
+            }
+            (b, ..) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| name.to_owned())
 }
 
 fn fetch(host: &mut dyn Host, channel: u64, id: u64) -> Option<Val> {
@@ -162,6 +223,29 @@ mod tests {
     use crate::testutil::{Rec, j};
 
     const PNG: &str = "https://cdn.discordapp.com/attachments/10/30/cat.png?ex=1";
+
+    #[test]
+    fn only_attachment_links_are_saved_and_media_only_when_asked() {
+        let zip = "https://cdn.discordapp.com/attachments/10/30/my%20mod.zip?ex=1&hm=2";
+        assert_eq!(linked_file(zip, false), Some("my mod.zip".into()));
+        let odd = "https://CDN.discordapp.com/ephemeral-attachments/1/2/%D1%84%zz";
+        assert_eq!(linked_file(odd, false), Some("ф%zz".into()));
+        assert_eq!(linked_file(PNG, false), None);
+        assert_eq!(linked_file(PNG, true), Some("cat.png".into()));
+        let video = "https://media.discordapp.net/attachments/10/31/v.MP4";
+        assert_eq!(linked_file(video, false), None);
+        for other in [
+            "http://cdn.discordapp.com/attachments/1/2/a.zip",
+            "https://cdn.discordapp.com.evil.example/attachments/1/2/a.zip",
+            "https://cdn.discordapp.com/avatars/1/a.zip",
+            "https://cdn.discordapp.com/attachments/1/a.zip",
+            "https://cdn.discordapp.com/attachments/1/2/",
+            "https://example.com/attachments/1/2/a.zip",
+            "https://discord.com/channels/1/2",
+        ] {
+            assert_eq!(linked_file(other, true), None, "{other}");
+        }
+    }
 
     #[test]
     fn the_files_of_a_message_or_of_what_it_forwards() {

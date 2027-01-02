@@ -194,6 +194,11 @@ pub enum RowAction {
     },
     /// Open or close a message's history.
     History(u64),
+    /// Open MessageLogger's "Edit History" window.
+    EditHistory {
+        message: u64,
+        channel: u64,
+    },
     /// Show or fold a collapsed deleted message.
     Reveal(u64),
     /// Take a deleted message MessageLogger kept off the screen and out of its log (P.101).
@@ -567,14 +572,24 @@ fn logged(
         let edits = if open {
             let red = mark.deleted && s.delete_style == DeleteStyle::Text;
             // Shown at once on a click: an entrance here read as a lag (owner, live 2026-12-13).
-            let mut parts = vec![match s.edit_style {
+            let mut versions = match s.edit_style {
                 EditStyle::Below => {
                     history_lines(mark, if red { DELETED_RED } else { Tone::Muted }, ctx)
                 }
                 EditStyle::Above => {
                     versions_above(mark, if red { DELETED_RED } else { Tone::Text }, ctx)
                 }
-            }];
+            };
+            // A click on the earlier versions opens the window with all of them and their times.
+            if ctx.clickable {
+                let action = RowAction::EditHistory {
+                    message: id,
+                    channel: mark.channel_id,
+                };
+                let press = ctx.press("edit-history", id, action);
+                versions = versions.press(press);
+            }
+            let mut parts = vec![versions];
             if !s.inline_edits && ctx.clickable {
                 let press = ctx.press("history", id, RowAction::History(id));
                 parts.push(Node::link(
@@ -1392,6 +1407,36 @@ mod tests {
         state.toggle_history(ID);
         let plan = f.plan(&row(Some(&mark), None), &s, &state);
         assert_eq!(texts(&plan), ["helo (edited)", "Hide history"]);
+    }
+
+    #[test]
+    fn a_click_on_the_earlier_versions_asks_for_the_edit_history_window() {
+        let mark = edited();
+        let mut f = Fixture::new(false);
+        for edit_style in [EditStyle::Below, EditStyle::Above] {
+            let s = RowSettings {
+                edit_style,
+                ..RowSettings::default()
+            };
+            let plan = f.plan(&row(Some(&mark), None), &s, &RowState::default());
+            let presses = plan.edits.as_ref().unwrap().presses();
+            assert_eq!(presses.len(), 1);
+            assert_eq!(
+                f.actions.get(presses[0].key),
+                Some(&RowAction::EditHistory {
+                    message: ID,
+                    channel: mark.channel_id,
+                })
+            );
+        }
+        // Where clicks do not reach PhoeCord the lines take none.
+        f.clickable = false;
+        let plan = f.plan(
+            &row(Some(&mark), None),
+            &RowSettings::default(),
+            &RowState::default(),
+        );
+        assert!(plan.edits.unwrap().presses().is_empty());
     }
 
     #[test]

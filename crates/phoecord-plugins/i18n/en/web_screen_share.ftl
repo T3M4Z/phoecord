@@ -21,3 +21,5 @@ setting-web-screen-share-audio = Sound of your streams. If you turn sound off in
 setting-web-screen-share-audio-option-discord = As in Discord
 setting-web-screen-share-audio-option-system = All sounds of the PC except Discord, also when you share one window
 setting-web-screen-share-audio-option-off = No sound
+setting-web-screen-share-app = Linux: the sound of only this app, in place of all the PC plays. Needs pactl (PulseAudio or PipeWire); the app has to be in this list, so let it play something first
+setting-web-screen-share-app-option-discord = Not limited to one app

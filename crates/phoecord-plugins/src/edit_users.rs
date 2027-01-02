@@ -42,7 +42,7 @@
 //! Your own accounts only get a colour, never a name or a picture: their profile is what the client
 //! saves, and its avatar editor may load the picture it shows.
 //!
-//! needs: Vencord's pronouns, tags, shop cosmetics, banner colour, `disableNicks`, the default avatar
+//! needs: Vencord's tags, shop cosmetics, the default avatar
 //! switch and pictures from a file (the client loads `https` addresses only).
 
 use crate::names::{Names, shared_names};
@@ -65,6 +65,8 @@ pub const SETTING: &str = "users";
 pub const MAX_USERS: usize = 500;
 /// The longest name, in characters.
 pub const MAX_NAME: usize = 64;
+/// The longest pronouns, in characters (Discord's own limit).
+const MAX_PRONOUNS: usize = 40;
 /// The store's key of the names changed or taken away, oldest first: `id name`.
 pub const KV_OLD: &str = "old_names";
 const MAX_OLD: usize = 500;
@@ -90,6 +92,15 @@ pub struct Edit {
     /// The colour of the name, `rrggbb`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Server nicknames of this user are not shown.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disable_nick: bool,
+    /// The pronouns on the profile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
+    /// The banner colour on the profile, `rrggbb`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub banner_color: Option<String>,
     /// `color` goes over a role's colour too.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub override_role_color: bool,
@@ -107,12 +118,15 @@ pub struct Edit {
 }
 
 impl Edit {
-    /// Whether nothing is set (switches alone change nothing).
+    /// Whether nothing is set (the other switches change nothing alone).
     pub fn is_empty(&self) -> bool {
         self.name.is_none()
             && self.color.is_none()
             && self.avatar.is_none()
             && self.banner.is_none()
+            && self.pronouns.is_none()
+            && self.banner_color.is_none()
+            && !self.disable_nick
     }
 
     /// What of it applies to one of your own accounts.
@@ -128,6 +142,8 @@ impl Edit {
     fn checked(mut self) -> Edit {
         self.name = self.name.and_then(|n| clean_name(&n));
         self.color = self.color.and_then(|c| clean_color(&c));
+        self.pronouns = self.pronouns.and_then(|p| clean_pronouns(&p));
+        self.banner_color = self.banner_color.and_then(|c| clean_color(&c));
         self.avatar = self.avatar.and_then(|u| clean_url(&u));
         self.banner = self.banner.and_then(|u| clean_url(&u));
         self
@@ -184,6 +200,12 @@ fn clean_name(text: &str) -> Option<String> {
     let name: String = words.join(" ").chars().take(MAX_NAME).collect();
     let name = name.trim_end().to_string();
     (!name.is_empty()).then_some(name)
+}
+
+fn clean_pronouns(text: &str) -> Option<String> {
+    let name = clean_name(text)?;
+    let short: String = name.chars().take(MAX_PRONOUNS).collect();
+    Some(short.trim_end().to_string())
 }
 
 /// `#rrggbb` or `#rgb`, with or without the `#`, as `rrggbb`.
@@ -526,7 +548,7 @@ impl State {
         member: &mut Val,
     ) -> bool {
         let Some(name) = &edit.name else {
-            return false;
+            return edit.disable_nick && self.hide_nick(names, guild, id, member);
         };
         let nick = member.str_at(&["nick"]).filter(|s| !s.is_empty());
         // A payload seen twice is written already.
@@ -541,7 +563,8 @@ impl State {
             }
             nick => nick.map(str::to_string),
         };
-        let keep = edit.prefer_server_nicks && real.is_some();
+        // Without a name of yours the server nickname is only hidden.
+        let keep = edit.prefer_server_nicks && !edit.disable_nick && real.is_some();
         if let Some(guild) = guild {
             self.real.insert((guild, id), real);
         }
@@ -551,6 +574,22 @@ impl State {
         // No model of real names takes it for one, should it read this payload later.
         names.mark_ours(name);
         member.set("nick", Val::Str(name.clone()));
+        true
+    }
+
+    /// `disableNicks` with no name given: the member is shown without the server nickname.
+    fn hide_nick(&mut self, names: &Names, guild: Option<u64>, id: u64, member: &mut Val) -> bool {
+        let Some(nick) = member.str_at(&["nick"]).filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        let real = match nick {
+            line if names.is_ours(line) => guild.and_then(|g| names.real_nick(g, id)).flatten(),
+            nick => Some(nick.to_string()),
+        };
+        if let Some(guild) = guild {
+            self.real.insert((guild, id), real);
+        }
+        member.set("nick", Val::Null);
         true
     }
 }
@@ -656,6 +695,40 @@ impl EditUsers {
 
     /// The banner in the answer to `GET /users/{id}/profile`: a hash to swap where there is none,
     /// and no server's own. Whether it changed.
+    /// The pronouns and banner colour of a profile.
+    fn profile_text(&self, edits: &Edits, body: &mut Val) -> bool {
+        let Some(edit) = body.id_at(&["user", "id"]).and_then(|id| edits.get(&id)) else {
+            return false;
+        };
+        let mut changed = false;
+        if let Some(pronouns) = &edit.pronouns {
+            for part in ["user_profile", "guild_member_profile"] {
+                if let Some(obj @ Val::Map(_)) = body.get_mut(part) {
+                    // A server profile without its own pronouns shows the account's.
+                    let own = obj.str_at(&["pronouns"]).is_some_and(|p| !p.is_empty());
+                    if part == "user_profile" || own {
+                        obj.set("pronouns", Val::Str(pronouns.clone()));
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if let Some(color) = &edit.banner_color
+            && let Some(value) = rgb(color)
+        {
+            for part in ["user", "user_profile", "guild_member_profile"] {
+                if let Some(obj @ Val::Map(_)) = body.get_mut(part) {
+                    obj.set("accent_color", Val::Int(value.into()));
+                    if part == "user" {
+                        obj.set("banner_color", Val::Str(format!("#{color}")));
+                    }
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
     fn profile_banner(&self, edits: &Edits, body: &mut Val) -> bool {
         let Some(edit) = body
             .id_at(&["user", "id"])
@@ -841,6 +914,16 @@ impl Draft {
             let (slot, clean, problem) = match field.as_str() {
                 "name" => (&mut self.edit.name, clean_name(text), "window-bad-name"),
                 "color" => (&mut self.edit.color, clean_color(text), "window-bad-color"),
+                "pronouns" => (
+                    &mut self.edit.pronouns,
+                    clean_pronouns(text),
+                    "window-bad-name",
+                ),
+                "banner-color" => (
+                    &mut self.edit.banner_color,
+                    clean_color(text),
+                    "window-bad-color",
+                ),
                 "avatar" => (&mut self.edit.avatar, clean_url(text), "window-bad-picture"),
                 "banner" => (&mut self.edit.banner, clean_url(text), "window-bad-picture"),
                 _ => continue,
@@ -860,6 +943,9 @@ impl Draft {
             "prefer-nicks" => self.edit.prefer_server_nicks ^= true,
             "remove-color" => self.edit.color = None,
             "over-role" => self.edit.override_role_color ^= true,
+            "disable-nick" => self.edit.disable_nick ^= true,
+            "remove-pronouns" => self.edit.pronouns = None,
+            "remove-banner-color" => self.edit.banner_color = None,
             "remove-avatar" => self.edit.avatar = None,
             "keep-avatar" => self.edit.keep_server_avatar ^= true,
             "remove-banner" => self.edit.banner = None,
@@ -916,7 +1002,36 @@ fn draw(host: &mut dyn Host, st: &mut State) {
                 "prefer-nicks",
                 host.t("window-prefer-nicks", &[]),
                 edit.prefer_server_nicks,
+            ))
+            .with(switch(
+                "disable-nick",
+                host.t("window-disable-nick", &[]),
+                edit.disable_nick,
             ));
+        if let Some(pronouns) = &edit.pronouns {
+            modal = modal
+                .text(host.t("window-pronouns-now", &[("pronouns", pronouns)]))
+                .with(line(
+                    "remove-pronouns",
+                    host.t("window-remove-pronouns", &[]),
+                    false,
+                ));
+        }
+        modal = modal.field("pronouns", host.t("window-pronouns", &[]));
+        if let Some(color) = &edit.banner_color {
+            let label = host.t(
+                "window-remove-banner-color",
+                &[("color", &format!("#{color}"))],
+            );
+            modal = modal.with(ModalItem::Entry {
+                action: "remove-banner-color".into(),
+                label,
+                color: rgb(color),
+                icon: None,
+                selected: false,
+            });
+        }
+        modal = modal.field("banner-color", host.t("window-banner-color", &[]));
     }
     if let Some(color) = &edit.color {
         let label = host.t("window-remove-color", &[("color", &format!("#{color}"))]);
@@ -1083,6 +1198,7 @@ impl Plugin for EditUsers {
                 });
                 if kind == RestKind::Profile {
                     changed |= self.profile_banner(&edits, body);
+                    changed |= self.profile_text(&edits, body);
                 }
                 changed
             }

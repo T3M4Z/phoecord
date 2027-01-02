@@ -1,4 +1,4 @@
-//! Chat reactions on Linux are cached views. The bar captures an ID in each button's
+//! Chat reactions on x86-64 are cached views. The bar captures an ID in each button's
 //! render closure. That closure builds a tree of UI nodes, NOT the ordinary GPUI
 //! reaction element. Find the helper that finishes the emoji/count row, before the
 //! outer node gets its listeners. All addresses returned here are RVAs.
@@ -7,7 +7,7 @@ use super::{header, mention_avatars::matches_arity};
 use crate::{
     Found,
     image::Format,
-    index::{Func, Index, Isa, Native, Op, Step, Value},
+    index::{Func, Index, Isa, Native, Op, Reg, Step, Value},
     only,
 };
 use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
@@ -26,13 +26,16 @@ pub struct NodeImage {
 /// Maximum checked leaf size, used for the loader’s aligned buffer.
 pub const IMAGE_BYTES: usize = 168;
 
-/// Verified capture/parts/leaf layouts for the two native reaction shapes.
+/// Verified capture/parts/leaf layouts for the native reaction shapes.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
 pub enum Layout {
     Original,
     Expanded,
+    /// Since Canary 2.0.102250: the button is made by a function of its own, which takes the
+    /// capture, and the parts no longer hold it.
+    Split,
 }
 
 impl Layout {
@@ -40,6 +43,7 @@ impl Layout {
         match self {
             Self::Original => 0x270,
             Self::Expanded => 0x2a0,
+            Self::Split => 0x298,
         }
     }
 
@@ -47,17 +51,19 @@ impl Layout {
         self.key() + 0x68
     }
 
-    pub const fn parts_state(self) -> usize {
-        2 * match self {
-            Self::Original => 0x160,
-            Self::Expanded => 0x168,
+    /// Where the parts keep the capture; `None` where they do not.
+    pub const fn parts_state(self) -> Option<usize> {
+        match self {
+            Self::Original => Some(2 * 0x160),
+            Self::Expanded => Some(2 * 0x168),
+            Self::Split => None,
         }
     }
 
     const fn image_bytes(self) -> usize {
         match self {
             Self::Original => 160,
-            Self::Expanded => IMAGE_BYTES,
+            Self::Expanded | Self::Split => IMAGE_BYTES,
         }
     }
 }
@@ -74,12 +80,15 @@ pub struct ReactionNodes {
     pub layout: Layout,
     /// `contents(row, &parts) -> row`.
     pub contents: usize,
+    /// `button(message, &capture, &parts) -> node`, which calls `contents` ([`Layout::Split`]).
+    #[serde(default)]
+    pub button: Option<usize>,
     pub image: NodeImage,
 }
 
 pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<ReactionNodes> {
-    if ix.isa != (Isa::X86_64 { win64: false }) || ix.image.format != Format::Elf {
-        return Err("reaction nodes need Linux x86-64".into());
+    if !matches!(ix.isa, Isa::X86_64 { .. }) || ix.image.format == Format::MachO {
+        return Err("reaction nodes need Windows or Linux x86-64".into());
     }
     let bar = ix
         .literal(b"reaction-count-{}-{}")
@@ -92,7 +101,7 @@ pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<ReactionNod
         .source("burst.rs")
         .filter(|f| hosted(ix, f))
         .one("hosted reaction button")?;
-    let (vtable, contents, layout) = only(
+    let (vtable, (button, contents), layout) = only(
         bar.loads()
             .into_iter()
             .filter_map(|table| {
@@ -102,7 +111,11 @@ pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<ReactionNod
                     .into_iter()
                     .filter_map(|target| {
                         let f = ix.func(target).ok()?;
-                        contents(ix, &f, header.child_node, layout)
+                        if layout == Layout::Split {
+                            let inner = split_contents(ix, &f, header.child_node)?;
+                            return Some((Some(target), inner));
+                        }
+                        Some((None, contents(ix, &f, header.child_node, layout)?))
                     })
                     .collect();
                 Some((table, only(inner, "reaction contents").ok()?, layout))
@@ -114,6 +127,7 @@ pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<ReactionNod
         render: rva(render.start),
         vtable: rva(vtable),
         contents: rva(contents),
+        button: button.map(rva),
         layout,
         image: node_image(ix, &svg, layout, rva)?,
     })
@@ -121,15 +135,18 @@ pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<ReactionNod
 
 fn hosted(ix: &Index<'_>, f: &Func<'_>) -> bool {
     let steps = f.steps();
+    let Some(view) = ix.isa.arg(1) else {
+        return false;
+    };
     // The saved view owns a RefCell: load the render environment and its vtable
     // together after the borrow word. The virtual call is Fn::call, not FnOnce.
     let Some(cell) = steps.iter().take(12).find_map(|s| match s.op {
         Op::Load {
             reg,
-            base: 6,
+            base,
             offset: 0,
             size: 8,
-        } => Some(reg),
+        } if base == view => Some(reg),
         _ => None,
     }) else {
         return false;
@@ -142,6 +159,17 @@ fn hosted(ix: &Index<'_>, f: &Func<'_>) -> bool {
     });
     pair && matches_arity(ix, f, 4)
         && steps.iter().any(|s| {
+            // Control Flow Guard: the target is loaded first and called through the guard.
+            if ix.isa == (Isa::X86_64 { win64: true }) {
+                return matches!(
+                    s.op,
+                    Op::Load {
+                        offset: 40,
+                        size: 8,
+                        ..
+                    }
+                );
+            }
             if !matches!(s.native, Native::X86(Mnemonic::Call)) || !matches!(s.op, Op::Other) {
                 return false;
             }
@@ -150,7 +178,7 @@ fn hosted(ix: &Index<'_>, f: &Func<'_>) -> bool {
             };
             let i = Decoder::new(64, bytes, DecoderOptions::NONE).decode();
             i.op0_kind() == OpKind::Memory
-                && i.memory_base() == Register::R8
+                && i.memory_base() != Register::RIP
                 && i.memory_displacement64() == 40
         })
 }
@@ -161,6 +189,7 @@ fn closure<'a>(ix: &'a Index<'a>, table: usize) -> Option<(Func<'a>, Layout)> {
     let layout = match word(8)? {
         0x2f0 => Layout::Original,
         0x320 => Layout::Expanded,
+        0x318 => Layout::Split,
         _ => return None,
     };
     if word(16)? != 8 || word(32)? != word(40)? {
@@ -168,8 +197,9 @@ fn closure<'a>(ix: &'a Index<'a>, table: usize) -> Option<(Func<'a>, Layout)> {
     }
     let f = ix.func(word(40)?).ok()?;
     let steps = f.steps();
-    let saved = steps.iter().take(20).find_map(|s| match s.op {
-        Op::Move { dst, src: 6 } => Some(dst),
+    let capture = ix.isa.arg(1)?;
+    let saved = steps.iter().take(24).find_map(|s| match s.op {
+        Op::Move { dst, src } if src == capture => Some(dst),
         _ => None,
     })?;
     // Two consecutive SmolStr fields (the element key and emoji label) use
@@ -191,8 +221,15 @@ fn closure<'a>(ix: &'a Index<'a>, table: usize) -> Option<(Func<'a>, Layout)> {
     .then_some((f, layout))
 }
 
+/// The calls of `f` without the block copies, which Windows builds call directly.
+fn own_calls(ix: &Index<'_>, f: &Func<'_>) -> Vec<usize> {
+    let mut calls = f.calls();
+    calls.retain(|&at| !ix.is_block_copy(at));
+    calls
+}
+
 fn contents(ix: &Index<'_>, f: &Func<'_>, child: usize, layout: Layout) -> Option<usize> {
-    let calls = f.calls();
+    let calls = own_calls(ix, f);
     // A run of decorations, emoji and count, another run, the outer wrapper,
     // then a final run. The same vector consumer handles all three runs.
     let [.., before, inner, after, _, _, wrap, last, _] = calls.as_slice() else {
@@ -202,7 +239,7 @@ fn contents(ix: &Index<'_>, f: &Func<'_>, child: usize, layout: Layout) -> Optio
         return None;
     }
     let row = ix.func(*inner).ok()?;
-    let parts = row.calls();
+    let parts = own_calls(ix, &row);
     let [_, emoji, count, alternative, _, _, nested, append] = parts.as_slice() else {
         return None;
     };
@@ -212,8 +249,23 @@ fn contents(ix: &Index<'_>, f: &Func<'_>, child: usize, layout: Layout) -> Optio
     let state = row
         .head(16)
         .iter()
-        .any(|s| matches!(s.op,Op::Load{base:6,offset,size:8,..} if offset==layout.parts_state() as isize));
+        .any(|s| matches!(s.op,Op::Load{base,offset,size:8,..} if Some(base)==ix.isa.arg(1) && layout.parts_state().is_some_and(|at| offset == at as isize)));
     (state && matches_arity(ix, &row, 2) && matches_arity(ix, f, 3)).then_some(*inner)
+}
+
+/// [`contents`] for [`Layout::Split`]: `button(message, &capture, &parts)` makes the row's box, has
+/// it filled by the function returned here, puts it in the button and ends with a run of
+/// decorations. The row is filled between two such runs of its own.
+fn split_contents(ix: &Index<'_>, f: &Func<'_>, child: usize) -> Option<usize> {
+    let calls = own_calls(ix, f);
+    let inner = calls.windows(3).find_map(|w| {
+        let [inner, wrap, run] = *w else { return None };
+        (wrap == child && run != child).then_some((inner, run))
+    });
+    let (inner, run) = inner?;
+    let row = ix.func(inner).ok()?;
+    let runs = row.calls().iter().filter(|&&call| call == run).count();
+    (runs == 2 && matches_arity(ix, &row, 2) && matches_arity(ix, f, 3)).then_some(inner)
 }
 
 /// Find the image node through the same push used by reaction emoji. A different
@@ -238,50 +290,46 @@ fn node_image(
                 .iter()
                 .any(|&at| ix.image.read(at, s.len()) == Some(s))
         };
-        has(b"burst") && has(b"normal")
+        // They are apart since the button has its own function.
+        layout == Layout::Split || (has(b"burst") && has(b"normal"))
     });
-    let mut pairs = Vec::new();
-    for f in candidates.iter() {
-        for push in f.calls() {
-            let Ok(p) = ix.func(push) else { continue };
-            if p.size() > 192 {
-                continue;
-            }
-            let callees = p.calls();
-            let [boxed, _] = callees.as_slice() else {
-                continue;
-            };
-            let Ok(boxed) = ix.func(*boxed) else { continue };
-            // The push forwards the second argument untouched to the boxing
-            // helper. It is not read before that call, unlike matches_arity's case.
-            let head = p.head(12);
-            let Some(first) = head.iter().position(|s| matches!(s.op, Op::Call(_))) else {
-                continue;
-            };
-            if boxed.size() > 256
-                || !boxes_image(&boxed.steps(), layout.image_bytes())
-                || head[..first].iter().any(|s| s.writes & (1 << 6) != 0)
-                || !matches!(head[first].op, Op::Call(target) if target == boxed.start)
-                || !head[..first]
-                    .iter()
-                    .any(|s| matches!(s.op, Op::Move { src: 7, .. }))
-            {
-                continue;
-            }
-            for caller in p.callers().iter() {
-                for w in caller.calls().windows(2) {
-                    if w[1] == push
-                        && ix
-                            .func(w[0])
-                            .is_ok_and(|new| square_image(ix, &new, layout))
-                    {
-                        pairs.push((w[0], push));
-                    }
-                }
-            }
-        }
+    let (node, leaf) = ix
+        .isa
+        .arg(0)
+        .zip(ix.isa.arg(1))
+        .ok_or("no argument registers")?;
+    let called: Vec<usize> = candidates.iter().flat_map(|f| f.calls()).collect();
+    let is_new = |at: usize| ix.func(at).is_ok_and(|new| square_image(ix, &new, layout));
+    let is_push = |at: usize| pushes_image(ix, at, node, leaf, layout);
+    // Whoever makes that image hands it over in the next call, a copy of the struct aside. The
+    // reaction widget calls the one or the other itself.
+    let pairs_of = |at: usize| -> Vec<(usize, usize)> {
+        let Ok(f) = ix.func(at) else {
+            return Vec::new();
+        };
+        f.callers()
+            .iter()
+            .flat_map(|caller| {
+                own_calls(ix, caller)
+                    .windows(2)
+                    .map(|w| (w[0], w[1]))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|&(new, push)| (new == at || push == at) && is_new(new) && is_push(push))
+            .collect()
+    };
+    let mut pairs: Vec<(usize, usize)> = called
+        .into_iter()
+        .filter(|&at| is_new(at) || is_push(at))
+        .flat_map(pairs_of)
+        .collect();
+    pairs.sort_unstable();
+    pairs.dedup();
+    // The compiler may keep several equal copies of the push, but there is one image.
+    let &(new, push) = pairs.first().ok_or("no square image node and push")?;
+    if pairs.iter().any(|&(other, _)| other != new) {
+        return Err("several square image nodes".into());
     }
-    let (new, push) = only(pairs, "square image node and push")?;
     Ok(NodeImage {
         string: rva(*string),
         new: rva(new),
@@ -289,14 +337,43 @@ fn node_image(
     })
 }
 
-fn boxes_image(steps: &[Step], bytes: usize) -> bool {
-    let imm = |n| {
+/// `push(node, &mut leaf) -> node`: boxes the leaf and appends it.
+fn pushes_image(ix: &Index<'_>, push: usize, node: Reg, leaf: Reg, layout: Layout) -> bool {
+    let Ok(p) = ix.func(push) else { return false };
+    if p.size() > 192 {
+        return false;
+    }
+    let callees = p.calls();
+    let [boxed, _] = callees.as_slice() else {
+        return false;
+    };
+    let Ok(boxed) = ix.func(*boxed) else {
+        return false;
+    };
+    // The push forwards the second argument untouched to the boxing
+    // helper. It is not read before that call, unlike matches_arity's case.
+    let head = p.head(12);
+    let Some(first) = head.iter().position(|s| matches!(s.op, Op::Call(_))) else {
+        return false;
+    };
+    boxed.size() <= 256
+        && boxes_image(ix.isa, &boxed.steps(), layout.image_bytes())
+        && head[..first].iter().all(|s| s.writes & (1 << leaf) == 0)
+        && matches!(head[first].op, Op::Call(target) if target == boxed.start)
+        && head[..first]
+            .iter()
+            .any(|s| matches!(s.op, Op::Move { src, .. } if src == node))
+}
+
+fn boxes_image(isa: Isa, steps: &[Step], bytes: usize) -> bool {
+    let len = isa.arg(2);
+    let imm = |n, reg: &dyn Fn(Reg) -> bool| {
         steps
             .iter()
-            .any(|s| matches!(s.op,Op::Imm{reg:2,value} if value==n))
+            .any(|s| matches!(s.op, Op::Imm { reg: to, value } if value == n && reg(to)))
     };
-    imm(bytes as u64)
-        && imm((bytes + 16) as u64)
+    imm(bytes as u64, &|reg| Some(reg) == len)
+        && imm((bytes + 16) as u64, &|_| true)
         && steps.iter().any(|s| {
             matches!(
                 s.op,
@@ -315,19 +392,26 @@ fn square_image(ix: &Index<'_>, f: &Func<'_>, layout: Layout) -> bool {
         return false;
     }
     let steps = f.steps();
+    // On Win64 the float takes the third argument's place, so the flag is the fourth.
+    let win64 = ix.isa == (Isa::X86_64 { win64: true });
+    let Some(shape) = ix.isa.arg(if win64 { 3 } else { 2 }) else {
+        return false;
+    };
+    // Win64 needs its first argument's register for the text, so it writes through rax.
+    let out = if win64 { 0 } else { 7 };
     let (round, tail, tail_size) = match layout {
         Layout::Original => (0x97, 0x9c, 4),
-        Layout::Expanded => (0x99, 0x9c, 8),
+        Layout::Expanded | Layout::Split => (0x99, 0x9c, 8),
     };
     let flag = steps.iter().any(|s| {
         matches!(
             s.op,
             Op::Store {
-                value: Value::Reg(2),
-                base: 7,
+                value: Value::Reg(value),
+                base,
                 offset,
                 size: 1
-            } if offset == round
+            } if value == shape && base == out && offset == round
         )
     });
     let end = steps.iter().any(|s| {
@@ -335,10 +419,10 @@ fn square_image(ix: &Index<'_>, f: &Func<'_>, layout: Layout) -> bool {
             s.op,
             Op::Store {
                 value: Value::Imm(0),
-                base: 7,
+                base,
                 offset,
                 size
-            } if offset == tail && size == tail_size
+            } if base == out && offset == tail && size == tail_size
         )
     });
     if !flag || !end || !matches_arity(ix, f, 3) || !f.calls().is_empty() {
@@ -347,10 +431,15 @@ fn square_image(ix: &Index<'_>, f: &Func<'_>, layout: Layout) -> bool {
     let Some(bytes) = ix.image.read(f.start, f.size()) else {
         return false;
     };
-    square_fields(bytes, layout.image_bytes())
+    let (out, side) = if win64 {
+        (Register::RAX, Register::XMM2)
+    } else {
+        (Register::RDI, Register::XMM0)
+    };
+    square_fields(bytes, layout.image_bytes(), out, side)
 }
 
-fn square_fields(bytes: &[u8], capacity: usize) -> bool {
+fn square_fields(bytes: &[u8], capacity: usize, out: Register, side: Register) -> bool {
     let mut decoder = Decoder::new(64, bytes, DecoderOptions::NONE);
     let mut sides = Vec::new();
     for i in decoder.iter() {
@@ -365,13 +454,13 @@ fn square_fields(bytes: &[u8], capacity: usize) -> bool {
         let end = i
             .memory_displacement64()
             .checked_add(i.memory_size().size() as u64);
-        if i.memory_base() != Register::RDI
+        if i.memory_base() != out
             || i.memory_index() != Register::None
             || end.is_none_or(|end| end > capacity as u64)
         {
             return false;
         }
-        if i.mnemonic() == Mnemonic::Movss && i.op1_register() == Register::XMM0 {
+        if i.mnemonic() == Mnemonic::Movss && i.op1_register() == side {
             sides.push(i.memory_displacement64());
         }
     }
@@ -390,14 +479,19 @@ mod tests {
             bytes.extend(at.to_le_bytes());
             bytes
         };
-        for layout in [Layout::Original, Layout::Expanded] {
+        for layout in [Layout::Original, Layout::Expanded, Layout::Split] {
             let cap = layout.image_bytes();
             let width = store(0, 0x88);
             let mut square = [width.clone(), store(0, 0x8c)].concat();
-            assert!(square_fields(&square, cap));
-            assert!(!square_fields(&[width, store(1, 0x8c)].concat(), cap));
+            assert!(square_fields(&square, cap, Register::RDI, Register::XMM0));
+            assert!(!square_fields(
+                &[width, store(1, 0x8c)].concat(),
+                cap,
+                Register::RDI,
+                Register::XMM0
+            ));
             square.extend(store(1, cap as u32 - 2));
-            assert!(!square_fields(&square, cap));
+            assert!(!square_fields(&square, cap, Register::RDI, Register::XMM0));
         }
     }
 }

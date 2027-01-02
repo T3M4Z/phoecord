@@ -64,6 +64,17 @@ pub fn site_url() -> Option<String> {
     })
 }
 
+/// PhoeCord's own site, for a network that lets nothing through to GitHub: it carries the files of
+/// the latest release under the same paths as the repository (`site/scripts/updates.mjs`). They are
+/// checked like GitHub's, so the site cannot ship anything the owner did not sign. `None` with a
+/// local mirror, as [`site_url`].
+pub fn mirror_url() -> Option<String> {
+    std::env::var_os("PHOECORD_UPDATE_URL")
+        .is_none()
+        .then(|| MIRROR.to_string())
+}
+const MIRROR: &str = "https://phoecord.dev";
+
 /// The version of this build.
 pub fn current_version() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION")).expect("the crate version is semver")
@@ -186,6 +197,8 @@ pub enum Kind {
     Deb,
     /// Linux, from the `.rpm` (in `/usr`, not known to dpkg).
     Rpm,
+    /// Linux, unpacked by the AppImage `file` into the data folder (`packaging/appimage/AppRun`).
+    AppImage { file: PathBuf },
     /// A CLI archive, a build from source or anything else: told about updates, never updated.
     Portable,
 }
@@ -227,6 +240,20 @@ pub fn detect(os: Os, exe: &Path, exists: &dyn Fn(&Path) -> bool) -> Kind {
     }
 }
 
+/// The file beside the unpacked programs that names the AppImage they came from.
+pub const APPIMAGE_MARKER: &str = "appimage.path";
+
+/// [`Kind::AppImage`] when the binary at `exe` was unpacked by an AppImage that is still there.
+/// `read` gives a file's text, `exists` says whether it is there (both for tests).
+pub fn appimage(
+    exe: &Path,
+    read: &dyn Fn(&Path) -> Option<String>,
+    exists: &dyn Fn(&Path) -> bool,
+) -> Option<Kind> {
+    let file = PathBuf::from(read(&exe.parent()?.join(APPIMAGE_MARKER))?);
+    exists(&file).then_some(Kind::AppImage { file })
+}
+
 /// The release file `kind` updates from (names from `scripts/package/name-files.sh`); `arch` is
 /// `std::env::consts::ARCH`. `None`: this kind is not updated automatically.
 pub fn asset_name(kind: &Kind, version: &Version, arch: &str) -> Option<String> {
@@ -236,8 +263,15 @@ pub fn asset_name(kind: &Kind, version: &Version, arch: &str) -> Option<String> 
             let a = if arch == "aarch64" { "aarch64" } else { "x64" };
             format!("PhoeCord_{version}_{a}.dmg")
         }
+        // Each format's own name of the processor, as `scripts/package/name-files.sh` leaves it.
+        Kind::Deb if arch == "aarch64" => format!("PhoeCord_{version}_arm64.deb"),
         Kind::Deb => format!("PhoeCord_{version}_amd64.deb"),
+        Kind::Rpm if arch == "aarch64" => format!("PhoeCord_{version}_aarch64.rpm"),
         Kind::Rpm => format!("PhoeCord_{version}_x86_64.rpm"),
+        Kind::AppImage { .. } if arch == "aarch64" => {
+            format!("PhoeCord_{version}_aarch64.AppImage")
+        }
+        Kind::AppImage { .. } => format!("PhoeCord_{version}_x86_64.AppImage"),
         Kind::Portable => return None,
     })
 }
@@ -323,10 +357,11 @@ impl Fetch for LaunchFetch {
         if limit >= ASSET_LIMIT {
             return http_download(url, limit);
         }
-        // What is left of the budget, but never so little that a request cannot start.
+        // What is left of the budget, but never so little that a request cannot start: where
+        // GitHub used it all up, the site still has to answer.
         let timeout = Self::LOOKUP
             .saturating_sub(self.started.elapsed())
-            .max(std::time::Duration::from_secs(1));
+            .max(std::time::Duration::from_secs(3));
         http_get(url, limit, timeout)
     }
 }
@@ -334,6 +369,10 @@ impl Fetch for LaunchFetch {
 pub(crate) fn http_get(url: &str, limit: u64, timeout: std::time::Duration) -> Result<Vec<u8>> {
     http_get_told(url, limit, timeout, &|_, _| {})
 }
+
+/// How long a server has to take the connection, and then to begin its answer.
+const CONNECT: std::time::Duration = std::time::Duration::from_secs(15);
+const ANSWER: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn small_agent(url: &str, timeout: std::time::Duration) -> Result<ureq::Agent> {
     let local = is_loopback_http(url);
@@ -344,6 +383,10 @@ fn small_agent(url: &str, timeout: std::time::Duration) -> Result<ureq::Agent> {
         .https_only(!local)
         .max_redirects(if local { 0 } else { 5 })
         .timeout_global(Some(timeout))
+        // A blocked GitHub does not answer at all: found out soon, not after all of `timeout`.
+        .timeout_resolve(Some(timeout.min(CONNECT)))
+        .timeout_connect(Some(timeout.min(CONNECT)))
+        .timeout_recv_response(Some(timeout.min(ANSWER)))
         .user_agent(concat!("PhoeCord/", env!("CARGO_PKG_VERSION")))
         .build();
     Ok(agent.into())
@@ -603,6 +646,8 @@ pub struct Updater<'a> {
     pub url: String,
     /// [`site_url`]: where to find the latest release when the API list fails.
     pub site: Option<String>,
+    /// [`mirror_url`]: where to look when GitHub cannot be reached.
+    pub mirror: Option<String>,
     /// `minisign.pub` text; [`UPDATE_KEY`] outside tests.
     pub key: String,
     pub fetch: &'a dyn Fetch,
@@ -616,10 +661,13 @@ impl<'a> Updater<'a> {
         Updater {
             dir: data_dir.join(DIR),
             current: current_version(),
-            kind: detect(Os::current(), exe, &|p| p.exists()),
+            kind: appimage(exe, &|p| std::fs::read_to_string(p).ok(), &|p| p.is_file())
+                .filter(|_| Os::current() == Os::Linux)
+                .unwrap_or_else(|| detect(Os::current(), exe, &|p| p.exists())),
             arch: std::env::consts::ARCH.to_string(),
             url: releases_url(),
             site: site_url(),
+            mirror: mirror_url(),
             key: UPDATE_KEY.to_string(),
             fetch,
             portable: phoecord_core::portable::current().is_some(),
@@ -689,7 +737,29 @@ impl<'a> Updater<'a> {
         self.portable
     }
 
+    /// Asks GitHub, and [`Self::mirror`] when GitHub cannot be reached, for the list or for a file.
+    /// What was refused (a wrong signature or hash, a missing file) is not asked for elsewhere.
     fn check_now(&self, s: &mut State) -> Result<Checked> {
+        let github = match self.check_github(s) {
+            Err(e) if e.downcast_ref::<Refused>().is_none() => e,
+            done => return done,
+        };
+        let Some(mirror) = &self.mirror else {
+            return Err(github);
+        };
+        self.latest_from_site(mirror)
+            .and_then(|mut release| {
+                // The site has the files, not a page for every release.
+                release.page = format!("{mirror}/download");
+                self.take(s, &[release])
+            })
+            .map_err(|e| match e.downcast_ref::<Refused>() {
+                Some(_) => e,
+                None => anyhow!("{github:#}; {mirror}: {e:#}"),
+            })
+    }
+
+    fn check_github(&self, s: &mut State) -> Result<Checked> {
         let releases = match self
             .fetch
             .get(&self.url, LIST_LIMIT)
@@ -704,7 +774,12 @@ impl<'a> Updater<'a> {
                 None => return Err(api),
             },
         };
-        let Some(rel) = newest_after(&releases, &self.current) else {
+        self.take(s, &releases)
+    }
+
+    /// Downloads and checks the newest of `releases`, if this build is older.
+    fn take(&self, s: &mut State, releases: &[Release]) -> Result<Checked> {
+        let Some(rel) = newest_after(releases, &self.current) else {
             return Ok(Checked::UpToDate);
         };
         let version = rel.version.to_string();
@@ -856,10 +931,12 @@ impl<'a> Updater<'a> {
             let _ = std::fs::remove_file(self.dir.join(&p.file));
             s.pending = None;
             s.error = None;
+            // A newer one put in by hand goes past the download that waited.
+            let to = self.current.to_string();
             s.applied = Some(Applied {
-                from: p.from.clone(),
-                to: p.version.clone(),
-                page: p.page,
+                from: p.from,
+                page: p.page.replace(&p.version, &to),
+                to,
                 shown: false,
                 toast_shown: false,
             });
@@ -962,6 +1039,8 @@ pub enum Action {
     Run { program: PathBuf, args: Vec<String> },
     /// macOS: replace the bundle `app` by the one in `dmg`.
     ReplaceApp { dmg: PathBuf, app: PathBuf },
+    /// Linux: put the downloaded AppImage `new` in place of `file`.
+    ReplaceFile { new: PathBuf, file: PathBuf },
     /// Stop PhoeCord's proxies so the autostart service starts the new binary.
     RestartProxy,
     /// Start this window again (the new build) and exit.
@@ -983,6 +1062,9 @@ pub const NSIS_RUN_CLIENT: &str = "/LAUNCHCLIENT";
 pub const NSIS_WARM: &str = "/WARMCLIENT";
 /// Do not create the desktop shortcut (#1137): an update never puts back one the user removed.
 pub const NSIS_NO_DESKTOP: &str = "/NODESKTOP";
+
+/// `packaging/appimage/AppRun`'s argument that only copies the programs out.
+pub const APPIMAGE_UNPACK: &str = "--unpack";
 
 /// The `/D=<folder>` switch of the setup: the folder of the running install, which `window` (the
 /// installer window binary) sits in, next to `phoecord`. `None` when it has no folder.
@@ -1068,10 +1150,27 @@ pub fn plan(
                 },
             ]
         }
+        // The new file in place of the old one, then its programs out into the data folder, where
+        // the window and the proxy run from. No password: the file is the user's.
+        (Kind::AppImage { file: old }, Who::Window) => vec![
+            Action::ReplaceFile {
+                new: file.to_path_buf(),
+                file: old.clone(),
+            },
+            Action::Run {
+                program: old.clone(),
+                args: vec![APPIMAGE_UNPACK.to_string()],
+            },
+            Action::RestartProxy,
+            Action::Relaunch {
+                program: window.to_path_buf(),
+            },
+        ],
         // A launch on macOS and Linux leaves it to the proxy (launchd / systemd restart it) and
         // the window: the client starts at once instead.
         (Kind::Deb | Kind::Rpm | Kind::MacApp { .. }, Who::Launch)
         | (Kind::Deb | Kind::Rpm, Who::Proxy)
+        | (Kind::AppImage { .. }, Who::Launch | Who::Proxy)
         | (Kind::Portable, _) => return None,
     })
 }
@@ -1130,6 +1229,7 @@ pub fn execute(
                 }
             }
             Action::ReplaceApp { dmg, app } => replace_app(dmg, app)?,
+            Action::ReplaceFile { new, file } => replace_file(new, file)?,
             Action::RestartProxy => {
                 if let Err(e) = restart_proxy() {
                     tracing::warn!("the proxy was not restarted after the update: {e:#}");
@@ -1146,6 +1246,22 @@ pub fn execute(
     }
     drop(lock);
     Ok(exit)
+}
+
+/// Copy `new` beside `file` as an executable and rename it over `file`: a running AppImage keeps
+/// its old file, and a copy cut short leaves `file` as it was.
+fn replace_file(new: &Path, file: &Path) -> Result<()> {
+    let mut name = file.file_name().context("the file has no name")?.to_owned();
+    name.push(".new");
+    let beside = file.with_file_name(name);
+    std::fs::copy(new, &beside).with_context(|| format!("writing {}", beside.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&beside, std::fs::Permissions::from_mode(0o755))?;
+    }
+    std::fs::rename(&beside, file)
+        .with_context(|| format!("putting the new {} in place", file.display()))
 }
 
 /// macOS: mount `dmg` read-only, copy its `.app` next to `app`, swap the two, unmount.
@@ -1610,6 +1726,7 @@ mod tests {
             arch: "x86_64".into(),
             url: LIST.into(),
             site: None,
+            mirror: None,
             key: owner().public(),
             fetch,
             portable: false,
@@ -1828,6 +1945,81 @@ mod tests {
         assert_eq!(format!("{e:#}"), "no route to https://api.test/releases");
     }
 
+    /// Everything `f` answers under [`SITE`] is on PhoeCord's own site instead.
+    fn on_the_mirror(f: FakeFetch) -> FakeFetch {
+        FakeFetch {
+            bodies: f
+                .bodies
+                .into_iter()
+                .map(|(url, body)| (url.replace(SITE, MIRROR), body))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_blocked_github_falls_back_to_the_site() {
+        let t = tempfile::tempdir().unwrap();
+        let f = on_the_mirror(pages_only(&owner(), "phoecord 0.6.0"));
+        let mut u = updater(t.path(), Kind::Nsis, &f);
+        u.site = Some(SITE.into());
+        u.mirror = Some(MIRROR.into());
+        match u.check(1, true).unwrap() {
+            Checked::Ready(p) => {
+                assert_eq!(p.version, "0.6.0");
+                assert_eq!(p.page, "https://phoecord.dev/download");
+            }
+            other => panic!("expected a download, got {other:?}"),
+        }
+        let asked = f.asked.borrow().clone();
+        assert!(asked[0] == LIST && asked[1].starts_with(SITE), "{asked:?}");
+        assert!(u.state().error.is_none());
+
+        // The list came through, the installer did not: the file comes from the site.
+        let t = tempfile::tempdir().unwrap();
+        let mut f = on_the_mirror(pages_only(&owner(), "phoecord 0.6.0"));
+        let gh = github(b"setup", None);
+        f.bodies.extend(
+            gh.bodies
+                .into_iter()
+                .filter(|(url, _)| !url.ends_with(".exe")),
+        );
+        let mut u = updater(t.path(), Kind::Nsis, &f);
+        u.mirror = Some(MIRROR.into());
+        assert!(matches!(u.check(1, true).unwrap(), Checked::Ready(_)));
+
+        // Neither answers: both are named.
+        let f = FakeFetch::default();
+        let mut u = updater(t.path(), Kind::Nsis, &f);
+        u.dir = t.path().join("other");
+        u.mirror = Some(MIRROR.into());
+        let e = format!("{:#}", u.check(1, true).unwrap_err());
+        assert!(e.contains(LIST) && e.contains(MIRROR), "{e}");
+    }
+
+    #[test]
+    fn the_site_is_checked_like_github_and_never_overrules_it() {
+        let t = tempfile::tempdir().unwrap();
+        let f = on_the_mirror(pages_only(&TestKey::new(9), "phoecord 0.6.0"));
+        let mut u = updater(t.path(), Kind::Nsis, &f);
+        u.mirror = Some(MIRROR.into());
+        assert_eq!(
+            refused(u.check(1, true).unwrap_err()),
+            Refused::BadSignature
+        );
+        assert!(!f.asked.borrow().iter().any(|a| a.ends_with(".exe")));
+
+        // GitHub answered with a file that is not the signed one: refused, the site is not asked.
+        let f = github(b"setup", Some(b"another"));
+        let mut u = updater(t.path(), Kind::Nsis, &f);
+        u.mirror = Some(MIRROR.into());
+        assert!(matches!(
+            refused(u.check(1, true).unwrap_err()),
+            Refused::Mismatch(_)
+        ));
+        assert!(!f.asked.borrow().iter().any(|a| a.starts_with(MIRROR)));
+    }
+
     #[test]
     fn drafts_prereleases_and_dash_tags_are_never_offered() {
         let list = serde_json::json!([
@@ -1901,7 +2093,72 @@ mod tests {
             asset_name(&Kind::Rpm, &v, "x86_64").unwrap(),
             "PhoeCord_1.0.0_x86_64.rpm"
         );
+        assert_eq!(
+            asset_name(&Kind::Deb, &v, "aarch64").unwrap(),
+            "PhoeCord_1.0.0_arm64.deb"
+        );
+        assert_eq!(
+            asset_name(&Kind::Rpm, &v, "aarch64").unwrap(),
+            "PhoeCord_1.0.0_aarch64.rpm"
+        );
         assert_eq!(asset_name(&Kind::Portable, &v, "x86_64"), None);
+        let image = Kind::AppImage {
+            file: "/home/a/PhoeCord.AppImage".into(),
+        };
+        assert_eq!(
+            asset_name(&image, &v, "x86_64").unwrap(),
+            "PhoeCord_1.0.0_x86_64.AppImage"
+        );
+        assert_eq!(
+            asset_name(&image, &v, "aarch64").unwrap(),
+            "PhoeCord_1.0.0_aarch64.AppImage"
+        );
+    }
+
+    #[test]
+    fn a_copy_unpacked_by_an_appimage_updates_that_file() {
+        let exe = Path::new("/home/a/.local/share/phoecord/appimage/phoecord-installer");
+        let marker = |p: &Path| {
+            (p == exe.with_file_name(APPIMAGE_MARKER)).then(|| "/home/a/P.AppImage".to_string())
+        };
+        let file = PathBuf::from("/home/a/P.AppImage");
+        assert_eq!(
+            appimage(exe, &marker, &|p| p == file),
+            Some(Kind::AppImage { file: file.clone() })
+        );
+        // Deleted or moved since: nothing to replace.
+        assert_eq!(appimage(exe, &marker, &|_| false), None);
+        assert_eq!(appimage(exe, &|_| None, &|_| true), None);
+
+        let kind = Kind::AppImage { file: file.clone() };
+        let new = Path::new("/d/PhoeCord_2.0.0_x86_64.AppImage");
+        let steps = plan(&kind, new, Who::Window, exe, true).unwrap();
+        assert_eq!(
+            steps[..2],
+            [
+                Action::ReplaceFile {
+                    new: new.into(),
+                    file: file.clone()
+                },
+                Action::Run {
+                    program: file,
+                    args: vec![APPIMAGE_UNPACK.into()]
+                },
+            ]
+        );
+        assert_eq!(plan(&kind, new, Who::Launch, exe, true), None);
+        assert_eq!(plan(&kind, new, Who::Proxy, exe, true), None);
+    }
+
+    #[test]
+    fn a_replaced_file_has_the_new_bytes() {
+        let t = tempfile::tempdir().unwrap();
+        let (new, file) = (t.path().join("new"), t.path().join("P.AppImage"));
+        std::fs::write(&new, b"new").unwrap();
+        std::fs::write(&file, b"old").unwrap();
+        replace_file(&new, &file).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert!(!t.path().join("P.AppImage.new").exists());
     }
 
     #[test]
@@ -2341,6 +2598,19 @@ mod tests {
         assert_eq!(u.settle().unwrap(), Some(a), "still unshown");
         u.mark_shown().unwrap();
         assert_eq!(u.settle().unwrap(), None);
+    }
+
+    #[test]
+    fn a_newer_one_put_in_by_hand_is_told_as_itself() {
+        let t = tempfile::tempdir().unwrap();
+        let f = github(b"setup", None);
+        let mut u = updater(t.path(), Kind::Nsis, &f);
+        u.check(1, false).unwrap(); // 0.6.0 waits
+        u.current = Version::new(0, 7, 1);
+        let a = u.settle().unwrap().unwrap();
+        assert_eq!((a.from.as_str(), a.to.as_str()), ("0.5.0", "0.7.1"));
+        assert_eq!(a.page, "https://example.test/releases/v0.7.1");
+        assert_eq!(u.state().pending, None);
     }
 
     #[test]

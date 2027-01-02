@@ -10,3 +10,7 @@ setting-better-folders-icon = Pokazuj w kolumnie folder nad jego serwerami
 setting-better-folders-icon-option-0 = Nigdy
 setting-better-folders-icon-option-1 = Zawsze
 setting-better-folders-icon-option-2 = Gdy otwarty jest więcej niż jeden folder
+setting-better-folders-columns = Kolumny listy serwerów
+setting-better-folders-columns-option-1 = Jedna
+setting-better-folders-columns-option-2 = Dwie
+setting-better-folders-columns-option-3 = Trzy

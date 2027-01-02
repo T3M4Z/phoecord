@@ -46,6 +46,19 @@ if (!tried.length) throw new Error("signatures/android-tried.txt names no versio
   </label>
   <p class="muted" id="a-untried" hidden>{s.untriedNote}</p>
 
+  <details class="a-font">
+    <summary>{s.font.title}</summary>
+    <p class="muted">{s.font.text}</p>
+    <label class="a-version">
+      <span>{s.font.regular}</span>
+      <input id="a-font" type="file" accept=".ttf,.otf" />
+    </label>
+    <label class="a-version">
+      <span>{s.font.bold}</span>
+      <input id="a-font-bold" type="file" accept=".ttf,.otf" />
+    </label>
+  </details>
+
   <p class="wiki-note" id="a-soon" hidden>{s.soon}</p>
   <button class="btn btn-primary a-start" id="a-start" type="button" disabled>{s.start}</button>
   <p class="muted a-source">{s.source}</p>
@@ -72,6 +85,7 @@ if (!tried.length) throw new Error("signatures/android-tried.txt names no versio
   <section id="a-done" class="a-box" hidden>
     <h2>{s.done.title}</h2>
     <p class="wiki-note" id="a-key-made" hidden>{s.key.made} <a href="#key">{s.key.load}</a></p>
+    <p class="wiki-note" id="a-font-none" hidden>{s.font.none}</p>
     <div class="a-keep" id="a-key-keep" hidden>
       <p>{s.key.keep}</p>
       <button class="btn btn-ghost" id="a-key-now" type="button">{s.key.now}</button>

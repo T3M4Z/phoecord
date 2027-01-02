@@ -274,6 +274,8 @@ where
     // several accounts, each with its own connection through this proxy.
     let mut session: Option<u64> = None;
     let mut active = app.chain.enabled_ids();
+    // GameActivityToggle's own switch changes what goes out without changing that set.
+    let mut hiding = hides_games(&app.cfg());
     // Payloads plugins queue outside a gateway frame (REST events, timers) arrive here while this
     // connection is their account's newest one (a voice state: see `LiveGateways::push`);
     // `live` unregisters it when the bridge ends.
@@ -406,12 +408,13 @@ where
             }
             Ok(()) = reloads.changed() => {
                 let now = app.chain.enabled_ids();
-                if now != active {
-                    let games = |on: &[String]| on.iter().any(|p| p == game_activity_toggle::PLUGIN_ID);
-                    if games(&now) != games(&active) && session.is_some() {
+                let hides = hides_games(&app.cfg());
+                if now != active || hides != hiding {
+                    if hides != hiding && session.is_some() {
                         app.spawn_game_activity_sync(session);
                     }
                     active = now;
+                    hiding = hides;
                     if let Some(mut p) = last_presence.clone() {
                         let r = app.on_send_as(session, &mut p);
                         if !r.drop {
@@ -429,6 +432,18 @@ where
     let _ = c_tx.close().await;
     let _ = u_tx.close().await;
     Ok(())
+}
+
+/// Whether GameActivityToggle hides the game with `cfg`: on, and `hideGame` not switched off.
+fn hides_games(cfg: &crate::config::Config) -> bool {
+    let id = game_activity_toggle::PLUGIN_ID;
+    cfg.is_enabled(id)
+        && cfg
+            .plugins
+            .get(id)
+            .and_then(|t| t.get(game_activity_toggle::HIDE_GAME))
+            .and_then(|v| v.as_bool())
+            != Some(false)
 }
 
 /// The presence frame to replay when the set of plugins changes: a presence update as is, an
@@ -721,6 +736,29 @@ mod tests {
             ready(&mut discord, &mut client).await;
             still_asks(&asked, &[]).await;
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_hide_switch_gives_discords_activity_setting_back_while_the_plugin_stays_on() {
+        let app = with_game_activity_toggle("hide-switch", true);
+        let asked = settings_route(&app, true).await;
+        signs_in(&app);
+        let (mut discord, mut client) = bridged(&app).await;
+        ready(&mut discord, &mut client).await;
+        let hide = format!("PATCH {HIDDEN}");
+        asks(&asked, &["GET", &hide]).await;
+
+        let mut shown = switched(true);
+        let table = shown
+            .plugins
+            .entry(game_activity_toggle::PLUGIN_ID.into())
+            .or_default();
+        table.insert(game_activity_toggle::HIDE_GAME.into(), false.into());
+        app.apply(shown);
+        // As the proxy's reloader does after a new config.
+        app.reloads.send_modify(|n| *n += 1);
+        let show = format!("PATCH {SHARED}");
+        asks(&asked, &["GET", &hide, "GET", &show]).await;
     }
 
     #[test]

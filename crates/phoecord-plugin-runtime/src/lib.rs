@@ -6,6 +6,7 @@
 pub mod js;
 pub mod package;
 mod secrets;
+pub mod ui;
 pub mod wasm;
 pub mod watch;
 
@@ -612,6 +613,12 @@ pub struct NullHost {
     pub data: Vec<(String, String)>,
     /// `(after_ms, tag)` pairs passed to `schedule` (`cancel_schedule` removes a tag's entries).
     pub scheduled: Vec<(u64, String)>,
+    /// The windows passed to `open_modal`.
+    pub modals: Vec<phoecord_core::Modal>,
+    /// The ids passed to `close_modal`.
+    pub closed: Vec<String>,
+    /// The texts passed to `command_reply`.
+    pub replies: Vec<String>,
 }
 
 impl Host for NullHost {
@@ -663,6 +670,17 @@ impl Host for NullHost {
     }
     fn cancel_schedule(&mut self, tag: &str) {
         self.scheduled.retain(|(_, t)| t != tag);
+    }
+    fn open_modal(&mut self, modal: phoecord_core::Modal) -> Result<(), String> {
+        self.modals.push(modal);
+        Ok(())
+    }
+    fn close_modal(&mut self, id: &str) {
+        self.closed.push(id.into());
+    }
+    fn command_reply(&mut self, text: &str) -> Result<(), String> {
+        self.replies.push(text.into());
+        Ok(())
     }
 }
 

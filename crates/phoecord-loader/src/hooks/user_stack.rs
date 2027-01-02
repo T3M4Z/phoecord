@@ -23,6 +23,12 @@
 //! only the render is hooked, and the time is pinned onto the `Div` in its return slot as soon as
 //! the render is back, before its caller turns it into an element.
 //!
+//! Canary 2.0.102293 on (Windows and Linux) builds the stack of UI nodes: the render gives a
+//! node back, not a `Div`, and its caller makes an element of it with the next call. That call
+//! is redirected here ([`prepare_node`]): the element is made, put into a `Div` of PhoeCord's own
+//! as wide as its slot, and everything above is drawn onto that `Div` as it would be onto the
+//! stack, before it becomes the element the caller gets.
+//!
 //! The time sits at [`AT`] from the stack's top left edge: the voice panel's first line is the
 //! top of the stack, whatever the panel holds under it. The overlay on `PanelView`'s root at
 //! fixed pixels from the bottom ([`crate::hooks::call_timer`]) stays as the fallback: it draws
@@ -239,12 +245,12 @@ pub trait StackPin: Send + Sync {
 }
 
 #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
-pub use install::set_room;
+pub use install::prepare_node;
 #[cfg(any(
     all(any(windows, target_os = "linux"), target_arch = "x86_64"),
     all(target_os = "macos", target_arch = "aarch64")
 ))]
-pub use install::{add_pin, prepare, set_drawing, set_top};
+pub use install::{add_pin, prepare, prepare_located, set_drawing, set_room, set_top, set_wrapper};
 
 #[cfg(any(
     all(any(windows, target_os = "linux"), target_arch = "x86_64"),
@@ -293,11 +299,10 @@ mod install {
         let _ = TOP.set(top);
     }
 
-    /// What gives the sidebar's lists the room the top card takes (Windows, Linux); set once.
+    /// What gives the sidebar's lists the room the top card takes; set once.
     static ROOM: OnceLock<PanelRoom<ProcessMemory>> = OnceLock::new();
 
     /// What gives the sidebar's lists the room the top card takes; set once.
-    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
     pub fn set_room(room: PanelRoom<ProcessMemory>) {
         let _ = ROOM.set(room);
     }
@@ -405,6 +410,31 @@ mod install {
                 Err(e)
             }
         }
+    }
+
+    /// [`prepare`], or [`prepare_node`] where the render gives a UI node back (`node`: its
+    /// caller's call making the element and the `into_any` it calls) and there is no wrapper.
+    ///
+    /// # Safety
+    /// As [`prepare`] and [`prepare_node`].
+    pub unsafe fn prepare_located(
+        set: &mut HookSet,
+        render: usize,
+        wrap: Option<usize>,
+        node: Option<(usize, usize)>,
+    ) -> Result<(), HookError> {
+        #[cfg(not(target_os = "macos"))]
+        if let (None, Some((call, into_any))) = (wrap, node) {
+            // SAFETY: forwarded.
+            return unsafe { prepare_node(set, render, call, into_any) };
+        }
+        #[cfg(target_os = "macos")]
+        if let (None, Some((call, into_any))) = (wrap, node) {
+            // SAFETY: forwarded.
+            return unsafe { prepare_node_mac(set, render, call, into_any) };
+        }
+        // SAFETY: forwarded.
+        unsafe { prepare(set, render, wrap) }
     }
 
     /// The address a hook of the client's function jumps to for `detour`.
@@ -531,6 +561,188 @@ mod install {
         returned
     }
 
+    /// `into_any(out, node) -> out`, the call making the stack's element where the render gives
+    /// a UI node back (on macOS the x86-64-shaped thunk of the original, which takes `out` in
+    /// `x8`).
+    type IntoAnyFn = unsafe extern "C-unwind" fn(usize, usize) -> usize;
+
+    static INTO_ANY: AtomicUsize = AtomicUsize::new(0);
+    /// What the `Div` around a node stack is made with; set once by the first surface asking.
+    static WRAPPER: OnceLock<crate::hooks::element::Builders> = OnceLock::new();
+
+    /// What makes the `Div` a node stack is put into ([`prepare_node`]); the first one set is kept.
+    pub fn set_wrapper(builders: crate::hooks::element::Builders) {
+        let _ = WRAPPER.set(builders);
+    }
+
+    /// Prepares the stack's hooks where the render gives a UI node back: the render (only for the
+    /// room the top card takes, [`with_room`]) and the redirect of `call`, the caller's call of
+    /// `into_any`. The redirect is not in `set`: it goes in at once, and on an error nothing is.
+    ///
+    /// # Safety
+    /// `render`, `call` and `into_any` are what `phoecord_sigs::locate::user_panel` found as the
+    /// render's node call in this image, as addresses of this process.
+    #[cfg(not(target_os = "macos"))]
+    pub unsafe fn prepare_node(
+        set: &mut HookSet,
+        render: usize,
+        call: usize,
+        into_any: usize,
+    ) -> Result<(), HookError> {
+        let kept = set.len();
+        // SAFETY: forwarded from the caller's contract; `node_render` has the render's ABI and
+        // passes its arguments on unchanged.
+        let hook = unsafe { set.add(render as *const (), node_render as RenderFn as *const ()) }?;
+        RENDER.store(hook.original() as usize, Ordering::Release);
+        if INTO_ANY.swap(into_any, Ordering::AcqRel) != 0 {
+            let _ = set.roll_back(kept);
+            return Err(HookError::Detour(
+                "the node stack was prepared twice".into(),
+            ));
+        }
+        // SAFETY: `call` is a call of the client's two-argument `into_any` (the caller's
+        // contract); the detour calls it itself with both arguments.
+        let old = unsafe {
+            crate::hooks::context_menu::redirect_call(call, node_element as IntoAnyFn as usize)
+        };
+        match old {
+            Ok(old) if old == into_any => {
+                ARMED.store(true, Ordering::Release);
+                Ok(())
+            }
+            Ok(old) => {
+                // Put back what was there: it is no call of `into_any`.
+                // SAFETY: as above, the call's own target.
+                let _ = unsafe { crate::hooks::context_menu::redirect_call(call, old) };
+                let _ = set.roll_back(kept);
+                Err(HookError::Detour(format!(
+                    "{call:#x} called {old:#x}, not {into_any:#x}"
+                )))
+            }
+            Err(e) => {
+                let _ = set.roll_back(kept);
+                Err(e)
+            }
+        }
+    }
+
+    /// The render where it gives a node back: no return slot, its arguments passed on as they
+    /// came, between the looks of the room.
+    #[allow(clippy::too_many_arguments)]
+    unsafe extern "C-unwind" fn node_render(
+        a0: usize,
+        a1: usize,
+        a2: usize,
+        a3: usize,
+        a4: usize,
+        a5: usize,
+        a6: usize,
+        a7: usize,
+    ) -> usize {
+        // SAFETY: the trampoline stored before install, called with the arguments given here.
+        unsafe {
+            with_room([a0, a1, a2, a3, a4, a5, a6], || {
+                let original: RenderFn = std::mem::transmute(RENDER.load(Ordering::Acquire));
+                original(a0, a1, a2, a3, a4, a5, a6, a7)
+            })
+        }
+    }
+
+    /// Where the render's caller's call of `into_any` returns to (macOS, [`prepare_node_mac`]).
+    #[cfg(target_os = "macos")]
+    static NODE_RETURNS: AtomicUsize = AtomicUsize::new(0);
+
+    /// [`prepare_node`] on macOS (Canary 2.0.102295 on), where a `bl` may find no page in its
+    /// reach: the render's entry is hooked (it takes no return slot, so its registers go on as
+    /// they came) and so is `into_any`'s, whose call from the render's caller is told from every
+    /// other by where it returns to. Both go into `set`, which the caller installs.
+    ///
+    /// # Safety
+    /// As [`prepare_node`]; `into_any` is the function the call reaches past its branch islands.
+    #[cfg(target_os = "macos")]
+    unsafe fn prepare_node_mac(
+        set: &mut HookSet,
+        render: usize,
+        call: usize,
+        into_any: usize,
+    ) -> Result<(), HookError> {
+        use crate::macos::{call::sret_thunk, detour::place_code};
+        use phoecord_sigs::arm64::sret_callee;
+        /// The register the caller's return address comes in, past the slot and the node.
+        const RETURN_ARG: u32 = 2;
+        let kept = set.len();
+        let element = place_code(&sret_callee(
+            node_element_mac as *const () as usize,
+            Some(RETURN_ARG),
+        ))?;
+        // SAFETY: forwarded from the caller's contract; `node_render` has the render's ABI (its
+        // eight argument registers, no slot) and passes them on unchanged, and the stub hands
+        // `into_any`'s slot and node on with the return address.
+        let hooks = unsafe {
+            set.add(render as *const (), node_render as RenderFn as *const ())
+                .and_then(|hook| {
+                    RENDER.store(hook.original() as usize, Ordering::Release);
+                    set.add(into_any as *const (), element as *const ())
+                })
+        }
+        .and_then(|hook| Ok(sret_thunk(hook.original() as usize)?));
+        match hooks {
+            Ok(original) => {
+                INTO_ANY.store(original, Ordering::Release);
+                NODE_RETURNS.store(call + 4, Ordering::Release);
+                ARMED.store(true, Ordering::Release);
+                Ok(())
+            }
+            Err(e) => {
+                let _ = set.roll_back(kept);
+                Err(e)
+            }
+        }
+    }
+
+    /// Every call of the client's `into_any` on macOS: the render's caller's own makes the stack's
+    /// element as [`node_element`] does, the others go on as they came.
+    #[cfg(target_os = "macos")]
+    unsafe extern "C-unwind" fn node_element_mac(out: usize, node: usize, returns: usize) -> usize {
+        if returns != NODE_RETURNS.load(Ordering::Acquire) {
+            // SAFETY: the stored original, with the caller's own two arguments.
+            return unsafe {
+                std::mem::transmute::<usize, IntoAnyFn>(INTO_ANY.load(Ordering::Acquire))(out, node)
+            };
+        }
+        // SAFETY: the render's caller's own call, its arguments as they came.
+        unsafe { node_element(out, node) }
+    }
+
+    /// The caller's call making the stack's element: the client's own `into_any`, then the
+    /// element goes into a `Div` everything is drawn onto, which becomes the element at `out`.
+    unsafe extern "C-unwind" fn node_element(out: usize, node: usize) -> usize {
+        // SAFETY: the stored `into_any`, with the caller's own two arguments.
+        let returned = unsafe {
+            std::mem::transmute::<usize, IntoAnyFn>(INTO_ANY.load(Ordering::Acquire))(out, node)
+        };
+        let Some(builders) = WRAPPER.get() else {
+            return returned;
+        };
+        let mut top = None;
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: `out` holds the element the client has just made of the stack, which its
+            // caller has not read yet, on this thread; the builders are the client's own.
+            let _ = unsafe {
+                // The `Div` handed on is fresh and holds the stack alone.
+                builders.around(&crate::hooks::ProcessMemory, out, |stack| {
+                    top = draw_on(stack);
+                })
+            };
+        }));
+        if let Some(top) = top {
+            // SAFETY: `out` is the element made of the stack `begin` was told about.
+            let _ =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { top.end(out) }));
+        }
+        returned
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -588,6 +800,112 @@ mod install {
             assert_eq!(returned, out);
             assert_eq!(BEGUN.load(Ordering::Acquire), out);
             assert_eq!(READ.load(Ordering::Acquire), 28);
+        }
+
+        /// Runs the test `name` of this module again in a process of its own, as what it hooks is
+        /// kept in statics other tests set too. Whether this is that process.
+        #[cfg(target_os = "macos")]
+        fn alone(name: &str) -> bool {
+            const ALONE: &str = "PHOECORD_TEST_ALONE";
+            if std::env::var_os(ALONE).is_some() {
+                return true;
+            }
+            let module = module_path!().split_once("::").unwrap().1;
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &format!("{module}::{name}")])
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+            false
+        }
+
+        /// The client's functions in their arm64 shapes, where the render gives a node back.
+        #[cfg(target_os = "macos")]
+        mod node_client {
+            /// An element: returned through `x8`.
+            #[repr(C)]
+            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+            pub struct Element(pub [usize; 4]);
+
+            #[inline(never)]
+            pub extern "C" fn into_any(node: usize) -> Element {
+                Element([node, node + 1, node + 2, 0])
+            }
+
+            #[inline(never)]
+            pub extern "C" fn render(a0: usize, a1: usize, a2: usize, a3: usize) -> usize {
+                std::hint::black_box(0x1000 * a0 + 0x100 * a1 + 0x10 * a2 + a3)
+            }
+
+            // The account panel's render: the stack's node, then its element.
+            std::arch::global_asm!(
+                ".section __TEXT,__text,regular,pure_instructions",
+                ".p2align 2",
+                ".globl _phoecord_test_node_panel",
+                ".globl _phoecord_test_node_call",
+                "_phoecord_test_node_panel:",
+                "stp x29, x30, [sp, #-32]!",
+                "mov x29, sp",
+                "str x19, [sp, #16]",
+                "mov x19, x8",
+                "bl {render}",
+                "mov x8, x19",
+                "_phoecord_test_node_call:",
+                "bl {into_any}",
+                "ldr x19, [sp, #16]",
+                "ldp x29, x30, [sp], #32",
+                "ret",
+                render = sym render,
+                into_any = sym into_any,
+            );
+
+            unsafe extern "C" {
+                #[link_name = "phoecord_test_node_panel"]
+                pub fn panel(a0: usize, a1: usize, a2: usize, a3: usize) -> Element;
+                #[link_name = "phoecord_test_node_call"]
+                pub fn call();
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn a_macos_node_stack_is_put_into_a_div_at_the_panels_call_alone() {
+            use crate::hooks::element::stand_in;
+            use node_client::Element;
+            type Panel = unsafe extern "C" fn(usize, usize, usize, usize) -> Element;
+            if !alone("a_macos_node_stack_is_put_into_a_div_at_the_panels_call_alone") {
+                return;
+            }
+            set_wrapper(stand_in::BUILDERS);
+            let mut set = HookSet::new();
+            // SAFETY: the stand-ins have the client's shapes.
+            set.install_new(|set| unsafe {
+                prepare_node_mac(
+                    set,
+                    node_client::render as *const () as usize,
+                    node_client::call as *const () as usize,
+                    node_client::into_any as *const () as usize,
+                )
+            })
+            .unwrap();
+            stand_in::take();
+            // Called through pointers the optimizer does not follow, as the client's code would.
+            let into_any = std::hint::black_box(node_client::into_any as extern "C" fn(usize) -> _);
+            assert_eq!(into_any(0x50), Element([0x50, 0x51, 0x52, 0]));
+            assert_eq!(stand_in::take(), [], "another node's element is left alone");
+            let panel = std::hint::black_box(node_client::panel as Panel);
+            // SAFETY: the stand-in reads none of its arguments' memory.
+            let _ = unsafe { panel(1, 2, 3, 4) };
+            let calls = stand_in::take();
+            assert!(
+                calls.iter().any(|call| matches!(
+                    call,
+                    stand_in::Call::Push { child, .. } if *child == [0x1234, 0x1235, 0x1236, 0]
+                )),
+                "the stack's element goes into a Div: {calls:?}"
+            );
         }
     }
 }
@@ -798,8 +1116,14 @@ mod tests {
         ));
     }
 
+    /// Held by the tests reading [`take_drawn`], which tells of any stack drawn on.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn the_wrap_draws_only_in_a_call_and_says_so_once() {
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         take_drawn();
         let (idle, lines) = drawing(None, stand_in::BUILDERS);
         // SAFETY: the stand-in builders over an address they only record.
@@ -815,6 +1139,9 @@ mod tests {
 
     #[test]
     fn a_refusal_is_logged_once_and_leaves_the_overlay_to_draw() {
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         take_drawn();
         let plain = Builders {
             layout: false,

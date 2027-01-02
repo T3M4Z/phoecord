@@ -75,6 +75,19 @@ pub const SHIPPED: &[(&str, &str)] = &[
     ("channel_tabs", "1.6.3"),
     ("better_folders", "1.6.5"),
     ("font_loader", "1.6.13"),
+    ("rich_presence_bridge", "1.6.25"),
+    ("file_upload", "1.6.25"),
+    ("emoji_set", "1.6.25"),
+    ("one_picker", "1.6.25"),
+    ("menu_rows", "1.6.25"),
+    ("mute_mass_mentions", "1.6.25"),
+    ("hdr_streams", "1.6.25"),
+    ("software_video_decode", "1.6.25"),
+    ("more_accounts", "1.6.25"),
+    ("hide_messages", "1.6.25"),
+    ("grammar_check", "1.6.25"),
+    ("hide_channels", "1.6.25"),
+    ("platform_spoofer", "1.6.26"),
 ];
 
 /// The releases the "New" filter looks back over: the running one and the two before it.
@@ -87,7 +100,8 @@ const RELEASES: &[&str] = &[
     "1.3.9", "1.4.0", "1.4.1", "1.4.2", "1.4.3", "1.4.4", "1.5.0", "1.5.1", "1.5.2", "1.5.3",
     "1.5.4", "1.5.5", "1.5.6", "1.5.7", "1.5.8", "1.5.9", "1.5.10", "1.5.11", "1.6.0", "1.6.1",
     "1.6.2", "1.6.3", "1.6.4", "1.6.5", "1.6.6", "1.6.7", "1.6.8", "1.6.9", "1.6.10", "1.6.11",
-    "1.6.12", "1.6.13",
+    "1.6.12", "1.6.13", "1.6.14", "1.6.15", "1.6.16", "1.6.17", "1.6.18", "1.6.19", "1.6.20",
+    "1.6.21", "1.6.22", "1.6.23", "1.6.24", "1.6.25", "1.6.26", "1.6.27", "1.6.28",
 ];
 
 fn parse(version: &str) -> Option<(u32, u32, u32)> {
@@ -345,7 +359,8 @@ mod tests {
         music_rich_presence mutual_group_dms new_guild_settings no_accidental_calls \
         no_animations no_blocked_messages no_f1 no_mosaic no_onboarding_delay \
         no_pending_count no_profile_themes no_reply_mention no_track no_typing_animation \
-        one_ping_per_dm oneko override_forum_defaults pause_invites_forever \
+        one_ping_per_dm oneko open_links_with override_forum_defaults pause_invites_forever \
+        one_ping_per_dm oneko override_forum_defaults pause_invites_forever plain_call_tiles \
         permission_free_will permissions_viewer petpet picture_in_picture pin_dms \
         plain_folder_icon platform_indicators preview_message quest_master quick_mention \
         quick_reply radial_status read_all_notifications_button relationship_notifier \
@@ -357,7 +372,7 @@ mod tests {
         spotify_share_commands spotify_tweaks streamer_mode_on_stream text_replace translate \
         typing_indicator typing_tweaks unindent unlocked_avatar_zoom unsuppress_embeds \
         user_messages_pronouns user_voice_show usrbg valid_reply valid_user view_icons \
-        view_raw voice_chat_double_click voice_chat_utilities voice_download voice_messages \
+        view_raw voice_chat_double_click voice_chat_utilities voice_download voice_messages voice_ping \
         volume_booster who_reacted";
 
     #[test]

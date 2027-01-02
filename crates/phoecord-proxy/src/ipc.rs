@@ -409,6 +409,41 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     break format!("write failed: {e}");
                 }
             }
+            Msg::TypingGet {
+                id,
+                guild,
+                users,
+                plain,
+            } => {
+                let parts = typing_line(guild, &users, plain);
+                if let Err(e) = reply_to(&mut writer, &Msg::TypingValue { id, parts }) {
+                    break format!("write failed: {e}");
+                }
+            }
+            Msg::ServerEmojisGet { id, guild } => {
+                let emojis = server_emojis(guild);
+                if let Err(e) = reply_to(&mut writer, &Msg::ServerEmojisValue { id, emojis }) {
+                    break format!("write failed: {e}");
+                }
+            }
+            Msg::FavoritesGet { id } => {
+                let account = UI.get().and_then(|ui| ui.account_id()).unwrap_or(0);
+                let emojis = phoecord_plugins::favorite_emoji_first::shared_favorites().of(account);
+                let reply = Msg::FavoritesValue {
+                    id,
+                    // One line holds them; nobody has near as many.
+                    emojis: emojis.map(|all| all.into_iter().take(1000).collect()),
+                };
+                if let Err(e) = reply_to(&mut writer, &reply) {
+                    break format!("write failed: {e}");
+                }
+            }
+            Msg::MemberGet { id, guild, user } => {
+                let row = member_row((guild != 0).then_some(guild), user);
+                if let Err(e) = reply_to(&mut writer, &Msg::MemberValue { id, row }) {
+                    break format!("write failed: {e}");
+                }
+            }
             Msg::CallGet { id } => {
                 let call = phoecord_plugins::call_timer::shared_call();
                 let reply = Msg::CallValue {
@@ -487,6 +522,12 @@ pub fn serve_connection<R: BufRead, W: Write>(
             } => {
                 let reply = message_click_reply(id, message, count, ctrl, shift, backspace);
                 if let Err(e) = reply_to(&mut writer, &reply) {
+                    break format!("write failed: {e}");
+                }
+            }
+            Msg::ReplyPing { id, message } => {
+                let ping = phoecord_plugins::no_reply_mention::reply_started(message);
+                if let Err(e) = reply_to(&mut writer, &Msg::ReplyPingAnswer { id, ping }) {
                     break format!("write failed: {e}");
                 }
             }
@@ -573,11 +614,15 @@ pub fn serve_connection<R: BufRead, W: Write>(
                 break end;
             }
             Msg::AvatarsSub => break serve_avatars(&mut writer, GATE_TICK),
-            Msg::PicturesSub { banner, decoration } => {
+            Msg::PicturesSub {
+                banner,
+                decoration,
+                profile,
+            } => {
                 break serve_pictures(
                     &mut writer,
                     &phoecord_plugins::picture_overrides::shared_pictures(),
-                    (banner, decoration),
+                    (banner, decoration, profile),
                     GATE_TICK,
                 );
             }
@@ -635,12 +680,35 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     FAKE_TICK,
                 );
             }
-            Msg::SpotifySub => {
+            Msg::VoiceSub => break serve_voice(&mut writer, GATE_TICK),
+            Msg::InCallSub => {
+                break serve_in_call(
+                    &mut writer,
+                    phoecord_plugins::collapsible_ui::in_call,
+                    IN_CALL_EVERY,
+                    GATE_TICK,
+                );
+            }
+            Msg::RolesSub => break serve_roles(&mut writer, GATE_TICK),
+            Msg::RoleMenusSub => break serve_role_menus(&mut writer, GATE_TICK),
+            Msg::VoiceColorsSub => break serve_voice_colors(&mut writer, GATE_TICK),
+            Msg::StreamerSub { pid } => {
+                break crate::streamer_relay::shared().serve(&mut writer, pid, GATE_TICK);
+            }
+            Msg::PeopleSub => {
+                break serve_people(
+                    &mut writer,
+                    &phoecord_plugins::better_friend_list::shared_people(),
+                    GATE_TICK,
+                );
+            }
+            Msg::SpotifySub { named } => {
                 #[cfg(windows)]
                 crate::media::watch();
                 break serve_spotify(
                     &mut writer,
                     &phoecord_plugins::spotify_controls::shared_player(),
+                    named,
                     GATE_TICK,
                 );
             }
@@ -669,6 +737,10 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::NamesValue { .. }
             | Msg::OwnerValue { .. }
             | Msg::MembersValue { .. }
+            | Msg::MemberValue { .. }
+            | Msg::TypingValue { .. }
+            | Msg::ServerEmojisValue { .. }
+            | Msg::FavoritesValue { .. }
             | Msg::CallValue { .. }
             | Msg::ModalOp { .. }
             | Msg::TimeoutValue { .. }
@@ -683,12 +755,20 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::PicturesPush { .. }
             | Msg::TranslatePush { .. }
             | Msg::FakeNitroPush { .. }
+            | Msg::VoicePush { .. }
+            | Msg::InCallPush { .. }
+            | Msg::RolesPush { .. }
+            | Msg::RoleMenusPush { .. }
+            | Msg::VoiceColorsPush { .. }
+            | Msg::StreamerPush { .. }
+            | Msg::PeoplePush { .. }
             | Msg::SpotifyPush { .. }
             | Msg::MicPush { .. }
             | Msg::ReplayPush { .. }
             | Msg::FontsPush { .. }
             | Msg::ProfileData { .. }
-            | Msg::MessageCommands { .. } => {
+            | Msg::MessageCommands { .. }
+            | Msg::ReplyPingAnswer { .. } => {
                 break "dropped: a reply sent to the proxy".to_string();
             }
             Msg::PluginsGet { id } => {
@@ -813,6 +893,7 @@ struct PicturePusher {
     started: bool,
     banners: HashMap<u64, String>,
     decorations: HashMap<String, String>,
+    profiles: HashMap<String, String>,
 }
 
 /// What takes `sent` to `now`: the entries to put and the keys that are gone.
@@ -839,12 +920,15 @@ impl PicturePusher {
         &mut self,
         banners: Vec<(u64, String)>,
         decorations: Vec<(String, String)>,
+        profiles: Vec<(String, String)>,
     ) -> Vec<Msg> {
         let first = !std::mem::replace(&mut self.started, true);
         let (put, gone) = difference(&mut self.banners, banners);
         let mut lines = ipc::pictures_lines(first, &put, &gone);
         let (put, gone) = difference(&mut self.decorations, decorations);
         lines.extend(ipc::decoration_lines(&put, &gone));
+        let (put, gone) = difference(&mut self.profiles, profiles);
+        lines.extend(ipc::profile_lines(&put, &gone));
         lines
     }
 }
@@ -856,16 +940,22 @@ impl PicturePusher {
 fn serve_pictures<W: Write>(
     writer: &mut W,
     model: &Arc<phoecord_plugins::picture_overrides::PictureOverrides>,
-    (banner, decoration): (bool, bool),
+    (banner, decoration, profile): (bool, bool, bool),
     tick: Duration,
 ) -> String {
     use phoecord_plugins::picture_overrides::Picture;
-    if !banner && !decoration {
+    if !banner && !decoration && !profile {
         return "pictures: the loader's detours are not in".to_string();
     }
     let _banner = banner.then(|| model.hook_remotely(Picture::Banner));
     let _decoration = decoration.then(|| model.hook_remotely(Picture::Decoration));
-    tracing::info!(banner, decoration, "pictures: the loader's detours are in");
+    let _profile = profile.then(|| model.hook_remotely(Picture::Profile));
+    tracing::info!(
+        banner,
+        decoration,
+        profile,
+        "pictures: the loader's detours are in"
+    );
     let mut pusher = PicturePusher::default();
     let mut told = false;
     loop {
@@ -877,7 +967,12 @@ fn serve_pictures<W: Write>(
         } else {
             Vec::new()
         };
-        let mut lines = pusher.next(banners, decorations);
+        let profiles = if profile {
+            model.profiles()
+        } else {
+            Vec::new()
+        };
+        let mut lines = pusher.next(banners, decorations, profiles);
         if !told
             && lines
                 .iter()
@@ -1217,6 +1312,39 @@ const TRACK_TEXT: usize = 300;
 /// The most artists sent with their links, more than the card has room for.
 const TRACK_ARTISTS: usize = 20;
 
+/// The typing line for `users` on `guild`: TypingTweaks' with the plugin's settings, or
+/// NoTypingAnimation's `plain` one. `None` while one of them is not known.
+fn typing_line(guild: Option<u64>, users: &[u64], plain: bool) -> Option<Vec<ipc::WireTyping>> {
+    use phoecord_plugins::typing_tweaks::Part;
+    let names = phoecord_plugins::names::shared_names();
+    let parts = if plain {
+        phoecord_plugins::no_typing_animation::shared_still().line(&names, guild, users)
+    } else {
+        phoecord_plugins::typing_tweaks::shared_typing().line(&names, guild, users)
+    }?;
+    let wire = parts.into_iter().map(|part| match part {
+        Part::Person {
+            name,
+            color,
+            avatar,
+        } => ipc::WireTyping::Person {
+            name,
+            color,
+            avatar,
+        },
+        Part::Text(text) => ipc::WireTyping::Text(text),
+    });
+    Some(wire.collect())
+}
+
+/// The ids of `guild`'s emoji as NoServerEmojis read them. `None` while they are not known, or are
+/// too many for a line: a cut list would hide the server's own.
+fn server_emojis(guild: u64) -> Option<Vec<u64>> {
+    phoecord_plugins::no_server_emojis::shared_emojis()
+        .of(guild)
+        .filter(|all| all.len() <= ipc::MOST_SERVER_EMOJIS)
+}
+
 /// `track` on the wire: of its cover's link only the hash goes.
 fn wire_track(track: &phoecord_plugins::spotify_controls::Track) -> ipc::WireTrack {
     let short = |s: &str| s.chars().take(TRACK_TEXT).collect::<String>();
@@ -1243,14 +1371,16 @@ fn wire_track(track: &phoecord_plugins::spotify_controls::Track) -> ipc::WireTra
 }
 
 /// Pushes the track SpotifyControls asked Spotify for (you are Invisible) to the loader on
-/// `writer`: whole each time, at once when it changes and every `tick` as a keep-alive.
+/// `writer`, or with `named` the one it knows of at all, Discord's word first: whole each time, at once when it changes and every `tick` as a keep-alive.
 fn serve_spotify<W: Write>(
     writer: &mut W,
     player: &phoecord_plugins::spotify_controls::Player,
+    named: bool,
     tick: Duration,
 ) -> String {
     loop {
-        let (track, seen) = player.asked();
+        let (asked, seen) = player.asked();
+        let track = if named { player.known() } else { asked };
         // Read after `seen`: a change in between is pushed again at once.
         let modes = player.asked_modes();
         let push = Msg::SpotifyPush {
@@ -1263,6 +1393,248 @@ fn serve_spotify<W: Write>(
         }
         player.wait_asked(seen, tick);
     }
+}
+
+type InVoice = HashMap<u64, Option<phoecord_plugins::state::Quiet>>;
+
+fn wire_quiet(quiet: phoecord_plugins::state::Quiet) -> ipc::WireQuiet {
+    use phoecord_plugins::state::Quiet;
+    match quiet {
+        Quiet::Muted => ipc::WireQuiet::Muted,
+        Quiet::Deafened => ipc::WireQuiet::Deafened,
+    }
+}
+
+/// The lines that bring a loader's copy of who is in voice from `sent` (`None`: it has none) to
+/// `now`. Empty when nothing changed.
+fn voice_changes(sent: Option<&InVoice>, now: &InVoice) -> Vec<Msg> {
+    let mut put: Vec<_> = now
+        .iter()
+        .filter(|&(user, quiet)| sent.and_then(|sent| sent.get(user)) != Some(quiet))
+        .map(|(&user, &quiet)| (user, quiet.map(wire_quiet)))
+        .collect();
+    put.sort_unstable_by_key(|&(user, _)| user);
+    let mut gone: Vec<u64> = sent
+        .into_iter()
+        .flat_map(HashMap::keys)
+        .copied()
+        .filter(|user| !now.contains_key(user))
+        .collect();
+    gone.sort_unstable();
+    if sent.is_some() && put.is_empty() && gone.is_empty() {
+        return Vec::new();
+    }
+    ipc::voice_lines(sent.is_none(), &put, &gone)
+}
+
+/// Pushes who is in voice to the loader on `writer`: everyone at once, then what each voice event
+/// changed, until a write fails. Returns why it ended, for the log.
+fn serve_voice<W: Write>(writer: &mut W, tick: Duration) -> String {
+    use phoecord_plugins::user_voice_show::{generation, shared_voice, wait_changed};
+    let voice = shared_voice();
+    let mut sent = None;
+    loop {
+        let seen = generation();
+        let now = voice.everyone();
+        let mut lines = voice_changes(sent.as_ref(), &now);
+        sent = Some(now);
+        if lines.is_empty() {
+            lines = ipc::voice_lines(false, &[], &[]);
+        }
+        if let Err(e) = lines.iter().try_for_each(|m| reply_to(writer, m)) {
+            return format!("voice push: write failed: {e}");
+        }
+        if wait_changed(seen, tick) != seen {
+            std::thread::sleep(GATE_DEBOUNCE);
+        }
+    }
+}
+
+/// How often CollapsibleUI's note of the call is looked at for `in_call.sub`: as often as the
+/// loader's thread looks at it.
+const IN_CALL_EVERY: Duration = Duration::from_millis(500);
+
+/// Pushes whether you are in a call (`now`, CollapsibleUI's note) to the loader: at once, then
+/// each change, looked at every `every`, and the same again at least every `tick` as a keep-alive.
+/// Returns why it ended, for the log.
+fn serve_in_call<W: Write>(
+    writer: &mut W,
+    now: impl Fn() -> Option<bool>,
+    every: Duration,
+    tick: Duration,
+) -> String {
+    let mut sent: Option<(Option<bool>, std::time::Instant)> = None;
+    loop {
+        let in_call = now();
+        let due = sent.is_none_or(|(was, at)| was != in_call || at.elapsed() >= tick);
+        if due {
+            if let Err(e) = reply_to(writer, &Msg::InCallPush { in_call }) {
+                return format!("in call push: write failed: {e}");
+            }
+            sent = Some((in_call, std::time::Instant::now()));
+        }
+        std::thread::sleep(every);
+    }
+}
+
+/// Makes the lines that put colours (by role or user id) and forget others, after a reset or not.
+type ColorLines<V> = fn(bool, &[(u64, V)], &[u64]) -> Vec<Msg>;
+
+/// The lines that bring a loader's copy of some colours from `sent` (`None`: it has none) to `now`.
+/// Empty when nothing changed.
+fn color_changes<V: Clone + Ord>(
+    sent: Option<&HashMap<u64, V>>,
+    now: &HashMap<u64, V>,
+    lines: ColorLines<V>,
+) -> Vec<Msg> {
+    let mut put: Vec<(u64, V)> = now
+        .iter()
+        .filter(|&(id, color)| sent.and_then(|sent| sent.get(id)) != Some(color))
+        .map(|(&id, color)| (id, color.clone()))
+        .collect();
+    put.sort_unstable();
+    let mut gone: Vec<u64> = sent
+        .into_iter()
+        .flat_map(HashMap::keys)
+        .copied()
+        .filter(|id| !now.contains_key(id))
+        .collect();
+    gone.sort_unstable();
+    if sent.is_some() && put.is_empty() && gone.is_empty() {
+        return Vec::new();
+    }
+    lines(sent.is_none(), &put, &gone)
+}
+
+/// Pushes the colours `now` gives to the loader on `writer`: all at once, then what changed, until
+/// a write fails; returns why. `wait` takes the number of changes `seen` told before and returns
+/// it anew once there is another or the tick is over.
+fn serve_colors<W: Write, V: Clone + Ord>(
+    writer: &mut W,
+    lines: ColorLines<V>,
+    seen: impl Fn() -> u64,
+    now: impl Fn() -> HashMap<u64, V>,
+    wait: impl Fn(u64) -> u64,
+) -> std::io::Error {
+    let mut sent = None;
+    loop {
+        let seen = seen();
+        let now = now();
+        let mut changes = color_changes(sent.as_ref(), &now, lines);
+        sent = Some(now);
+        if changes.is_empty() {
+            // A keep-alive.
+            changes = lines(false, &[], &[]);
+        }
+        if let Err(e) = changes.iter().try_for_each(|m| reply_to(writer, m)) {
+            return e;
+        }
+        if wait(seen) != seen {
+            std::thread::sleep(GATE_DEBOUNCE);
+        }
+    }
+}
+
+/// Pushes the colours of the servers' roles to the loader; none while RoleColorEverywhere's
+/// `memberList` is off. Returns why it ended, for the log.
+fn serve_roles<W: Write>(writer: &mut W, tick: Duration) -> String {
+    use phoecord_plugins::role_color_everywhere::{Surface, shared_options};
+    let names = phoecord_plugins::names::shared_names();
+    let now = || {
+        if shared_options().options().on(Surface::MemberListHeader) {
+            names.colored_roles()
+        } else {
+            HashMap::new()
+        }
+    };
+    let wait = |seen| names.wait_roles(seen, tick);
+    let e = serve_colors(writer, ipc::role_lines, || names.roles_seen(), now, wait);
+    format!("roles push: write failed: {e}")
+}
+
+/// Pushes what a role's menu shows of each role to the loader: what the names model knows, which
+/// BetterRoleContext and BetterRoleDot fill, and the server of a role PermissionsViewer alone
+/// knows. Returns why it ended, for the log.
+fn serve_role_menus<W: Write>(writer: &mut W, tick: Duration) -> String {
+    let names = phoecord_plugins::names::shared_names();
+    let permissions = phoecord_plugins::permissions_viewer::shared_permissions();
+    let now = || with_servers(names.menu_roles(), permissions.role_servers());
+    let wait = |seen| names.wait_roles(seen, tick);
+    let e = serve_colors(
+        writer,
+        ipc::role_menu_lines,
+        || names.roles_seen(),
+        now,
+        wait,
+    );
+    format!("role menus push: write failed: {e}")
+}
+
+/// `known`, with a role of `servers` that is not in it put as one without a colour or a picture.
+fn with_servers(
+    mut known: HashMap<u64, ipc::MenuRole>,
+    servers: Vec<(u64, u64)>,
+) -> HashMap<u64, ipc::MenuRole> {
+    for (role, server) in servers {
+        known.entry(role).or_insert((server, 0, None));
+    }
+    known
+}
+
+/// Pushes the role colours of who is in voice to the loader; none while RoleColorEverywhere's
+/// `voiceUsers` is off. Returns why it ended, for the log.
+fn serve_voice_colors<W: Write>(writer: &mut W, tick: Duration) -> String {
+    use phoecord_plugins::role_color_everywhere::{Surface, shared_options};
+    let names = phoecord_plugins::names::shared_names();
+    let now = || {
+        if shared_options().options().on(Surface::VoiceUser) {
+            names.voice_colors()
+        } else {
+            HashMap::new()
+        }
+    };
+    let wait = |seen| names.wait_voice_colors(seen, tick);
+    let seen = || names.voice_colors_seen();
+    let e = serve_colors(writer, ipc::voice_color_lines, seen, now, wait);
+    format!("voice colours push: write failed: {e}")
+}
+
+/// Pushes your accounts' people to the loader: all of them once they are known, then what changed; a
+/// keep-alive until then and at each tick. Returns why it ended, for the log.
+fn serve_people<W: Write>(
+    writer: &mut W,
+    people: &phoecord_plugins::better_friend_list::People,
+    tick: Duration,
+) -> String {
+    let mut sent = phoecord_plugins::better_friend_list::Sent::default();
+    loop {
+        let seen = people.seen();
+        let lines = people_lines(people.changes(&mut sent));
+        if let Err(e) = lines.iter().try_for_each(|m| reply_to(writer, m)) {
+            return format!("people push: write failed: {e}");
+        }
+        if people.wait(seen, tick) != seen {
+            std::thread::sleep(GATE_DEBOUNCE);
+        }
+    }
+}
+
+/// The `people.push` lines of `changes`, or a keep-alive.
+fn people_lines(mut changes: Vec<phoecord_plugins::better_friend_list::Change>) -> Vec<Msg> {
+    if changes.is_empty() {
+        changes.push(Default::default());
+    }
+    changes
+        .into_iter()
+        .map(|c| Msg::PeoplePush {
+            account: c.account,
+            reset: c.reset,
+            people: c.people,
+            gone: c.gone,
+            online: c.online,
+            offline: c.offline,
+        })
+        .collect()
 }
 
 type FontSnapshot = (
@@ -1428,7 +1800,11 @@ impl phoecord_transport::fonts::FontSink for ProxyFontSink {
         let _op = self.op.lock().unwrap_or_else(PoisonError::into_inner);
         // Under the lock: `Engine::apply` raises the toggle before clearing, so an
         // apply racing a disable cannot put the font back.
-        if self.toggle.load(std::sync::atomic::Ordering::Acquire) % 2 == 0 {
+        if self
+            .toggle
+            .load(std::sync::atomic::Ordering::Acquire)
+            .is_multiple_of(2)
+        {
             return Err("font_loader is off".into());
         }
         let main = stage_font(&self.cache, update.main.as_ref())?;
@@ -1493,6 +1869,34 @@ fn reactions_reply(
         shown,
         pending,
     }
+}
+
+/// What the plugins know of `user`'s member list row on server `guild` (`None` while the loader
+/// does not know the open server): the loader draws from it what Windows reads out of its own
+/// plugin state.
+fn member_row(guild: Option<u64>, user: u64) -> ipc::WireRow {
+    use phoecord_plugins::names::shared_names;
+    use phoecord_plugins::{platform_indicators, show_hidden_things, staff_tags};
+    let platforms = platform_indicators::shared_presences()
+        .indicators(user)
+        .into_iter()
+        .map(|i| (i.platform.id().to_owned(), i.status.id().to_owned()))
+        .collect();
+    let mut row = ipc::WireRow {
+        platforms,
+        ..ipc::WireRow::default()
+    };
+    let Some(guild) = guild else {
+        return row;
+    };
+    let names = shared_names();
+    row.owner = names.owner(guild) == Some(user);
+    row.timed_out = show_hidden_things::shared_hidden().timed_out(guild, user);
+    let options = staff_tags::shared_options().options();
+    let place = staff_tags::Place::MemberList;
+    row.tag = staff_tags::mark(&names, &options, place, Some(guild), user)
+        .map(|mark| (mark.text, mark.color));
+    row
 }
 
 fn zone_reply(id: u64, clock: Option<phoecord_plugins::timezone_db::Clock>) -> Msg {
@@ -1715,6 +2119,29 @@ mod tests {
     }
 
     #[test]
+    fn a_member_row_says_what_the_plugins_know() {
+        const GUILD: u64 = 100_000_000_000_000_431;
+        const OWNER: u64 = 200_000_000_000_000_431;
+        let json = format!(r#"{{"id":"{GUILD}","owner_id":"{OWNER}"}}"#);
+        let payload = phoecord_core::Val::from_json(serde_json::from_str(&json).unwrap());
+        phoecord_plugins::names::shared_names().observe("GUILD_CREATE", &payload);
+        // The owner is staff; a user never seen may be a bot and gets no tag.
+        assert_eq!(super::member_row(Some(GUILD), OWNER).tag, None);
+        phoecord_plugins::names::shared_names().learn(&[phoecord_plugins::names::Fact::User {
+            id: OWNER,
+            username: "o".into(),
+            global_name: None,
+            avatar: None,
+            bot: false,
+        }]);
+        let owner = super::member_row(Some(GUILD), OWNER);
+        assert!(owner.owner && owner.tag.is_some() && !owner.timed_out);
+        assert!(!super::member_row(Some(GUILD), OWNER + 1).owner);
+        // Without a server nothing that needs one is said.
+        assert_eq!(super::member_row(None, OWNER), ipc::WireRow::default());
+    }
+
+    #[test]
     fn the_loaders_voice_outcome_reaches_the_ladder() {
         let settings = ConfigSettings::new(temp("voice-outcome"));
         for works in [false, true] {
@@ -1893,6 +2320,183 @@ mod tests {
     }
 
     #[test]
+    fn a_mac_loader_gets_the_typing_line_the_plugins_would_draw() {
+        use phoecord_loader::ipc::WireTyping;
+        const G: u64 = 1_324_239_354_154_975_252;
+        const ANN: u64 = 168_290_535_847_493_632;
+        let guild = serde_json::json!({
+            "id": G.to_string(), "owner_id": ANN.to_string(),
+            "roles": [{ "id": "301", "color": 0xFF0000, "position": 2 }],
+            "members": [{
+                "user": { "id": ANN.to_string(), "username": "ann" },
+                "nick": "Annie", "roles": ["301"],
+            }],
+        });
+        phoecord_plugins::names::shared_names()
+            .observe("GUILD_CREATE", &phoecord_core::Val::from_json(guild));
+        let line = |color, avatar| {
+            let name = "Annie".into();
+            let person = WireTyping::Person {
+                name,
+                color,
+                avatar,
+            };
+            Some(vec![person, WireTyping::Text(" is typing…".into())])
+        };
+        let picture = phoecord_plugins::typing_tweaks::avatar_url(ANN, None);
+        let ask = |users: &[u64], plain| super::typing_line(Some(G), users, plain);
+        assert_eq!(ask(&[ANN], false), line(Some(0xFF0000), Some(picture)));
+        assert_eq!(ask(&[ANN], true), line(None, None));
+        // Someone nobody has seen: the client's own line stays.
+        assert_eq!(ask(&[ANN, ANN + 1], false), None);
+    }
+
+    #[test]
+    fn a_mac_loader_gets_a_servers_emoji() {
+        const G: u64 = 1_324_239_354_154_975_301;
+        assert_eq!(super::server_emojis(G), None, "not read yet");
+        let guild = serde_json::json!({ "id": G.to_string(), "emojis": [{ "id": "11" }] });
+        phoecord_plugins::no_server_emojis::shared_emojis()
+            .observe("GUILD_CREATE", &phoecord_core::Val::from_json(guild));
+        assert_eq!(super::server_emojis(G), Some(vec![11]));
+    }
+
+    #[test]
+    fn the_voice_push_sends_everyone_first_then_only_the_difference() {
+        use phoecord_plugins::state::Quiet;
+        let push =
+            |reset, open: &[u64], muted: &[u64], deafened: &[u64], remove: &[u64]| Msg::VoicePush {
+                reset,
+                open: open.to_vec(),
+                muted: muted.to_vec(),
+                deafened: deafened.to_vec(),
+                remove: remove.to_vec(),
+            };
+        let first = InVoice::from([(1, None), (2, Some(Quiet::Muted)), (3, None)]);
+        assert_eq!(
+            voice_changes(None, &first),
+            [push(true, &[1, 3], &[2], &[], &[])]
+        );
+        assert!(voice_changes(Some(&first), &first).is_empty());
+        // 1 deafened now, 2 stays as it was, 3 left.
+        let next = InVoice::from([(1, Some(Quiet::Deafened)), (2, Some(Quiet::Muted))]);
+        assert_eq!(
+            voice_changes(Some(&first), &next),
+            [
+                push(false, &[], &[], &[1], &[]),
+                push(false, &[], &[], &[], &[3])
+            ]
+        );
+        // Nobody in voice still empties a new loader's copy.
+        assert_eq!(
+            voice_changes(None, &InVoice::new()),
+            [push(true, &[], &[], &[], &[])]
+        );
+    }
+
+    #[test]
+    fn a_full_people_push_fits_its_lines() {
+        use phoecord_plugins::better_friend_list::{People, Sent};
+        let people = People::default();
+        assert_eq!(people_lines(people.changes(&mut Sent::default())).len(), 1);
+        let list = (0..2_500u64)
+            .map(|i| {
+                let id = u64::MAX - i;
+                format!(r#"{{"id":"{id}","type":1,"since":"2024-05-01T10:00:00+00:00"}}"#)
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let ready = format!(r#"{{"user":{{"id":"7"}},"relationships":[{list}]}}"#);
+        people.observe(
+            "READY",
+            &phoecord_core::Val::from_json(serde_json::from_str(&ready).unwrap()),
+            None,
+        );
+        let lines = people_lines(people.changes(&mut Sent::default()));
+        assert_eq!(lines.len(), 3);
+        for (i, line) in lines.iter().enumerate() {
+            assert!(ipc::encode_line(line).unwrap().len() < ipc::MAX_LINE);
+            assert!(
+                matches!(line, Msg::PeoplePush { account: 7, reset, .. } if *reset == (i == 0))
+            );
+        }
+    }
+
+    #[test]
+    fn the_colour_pushes_send_every_colour_first_then_only_the_difference() {
+        let push = |reset, colors: &[(u64, u32)], remove: &[u64]| Msg::RolesPush {
+            reset,
+            colors: colors.to_vec(),
+            remove: remove.to_vec(),
+        };
+        let role_changes = |sent: Option<&HashMap<u64, u32>>, now: &HashMap<u64, u32>| {
+            color_changes(sent, now, ipc::role_lines)
+        };
+        let first = HashMap::from([(1, 0xff), (2, 0xff00), (3, 7)]);
+        assert_eq!(
+            role_changes(None, &first),
+            [push(true, &[(1, 0xff), (2, 0xff00), (3, 7)], &[])]
+        );
+        assert!(role_changes(Some(&first), &first).is_empty());
+        // 1 has another colour, 3 none any more.
+        let next = HashMap::from([(1, 0xfe), (2, 0xff00)]);
+        assert_eq!(
+            role_changes(Some(&first), &next),
+            [push(false, &[(1, 0xfe)], &[]), push(false, &[], &[3])]
+        );
+        // No colour at all still empties a new loader's copy.
+        assert_eq!(role_changes(None, &HashMap::new()), [push(true, &[], &[])]);
+        // Someone in voice who went to another server is put again.
+        let there = HashMap::from([(1, (9, 7)), (2, (9, 7))]);
+        let moved = HashMap::from([(1, (8, 7)), (2, (9, 7))]);
+        assert_eq!(
+            color_changes(Some(&there), &moved, ipc::voice_color_lines),
+            [Msg::VoiceColorsPush {
+                reset: false,
+                colors: vec![(1, (8, 7))],
+                remove: Vec::new(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_roles_menu_is_told_its_server_colour_and_picture() {
+        let hash = || Some("a".repeat(34));
+        let named = HashMap::from([(1, (9, 0xff, hash())), (2, (9, 0, None))]);
+        let now = with_servers(named, vec![(2, 7), (3, 8)]);
+        assert_eq!(
+            color_changes(None, &now, ipc::role_menu_lines),
+            [Msg::RoleMenusPush {
+                reset: true,
+                roles: vec![(1, (9, 0xff, hash())), (2, (9, 0, None)), (3, (8, 0, None))],
+                remove: Vec::new(),
+            }]
+        );
+        // The picture alone changed, and a role is gone.
+        let next = HashMap::from([(1, (9, 0xff, None)), (2, (9, 0, None))]);
+        let lines = color_changes(Some(&now), &next, ipc::role_menu_lines);
+        let put = |roles, remove| Msg::RoleMenusPush {
+            reset: false,
+            roles,
+            remove,
+        };
+        assert_eq!(
+            lines,
+            [
+                put(vec![(1, (9, 0xff, None))], vec![]),
+                put(vec![], vec![3])
+            ]
+        );
+        // The longest roles still fit on a line.
+        let long: Vec<_> = (0..600)
+            .map(|n| (u64::MAX - n, (u64::MAX, 0xff_ffff, hash())))
+            .collect();
+        for line in ipc::role_menu_lines(true, &long, &[]) {
+            assert!(ipc::encode_line(&line).unwrap().len() < ipc::MAX_LINE);
+        }
+    }
+
+    #[test]
     fn the_gate_push_sends_every_set_whole_first_then_only_the_difference() {
         let mut p = GatePusher::default();
         let first = p.next(&sets(&[1, 2], &[], &[9]));
@@ -1964,6 +2568,53 @@ mod tests {
         }
     }
 
+    /// What `serve_in_call` wrote, as messages.
+    fn in_call_pushes(w: &Limited) -> Vec<Msg> {
+        w.lines
+            .split_inclusive(|b| *b == b'\n')
+            .map(|l| ipc::decode_line(l).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn the_call_is_pushed_when_it_changes_and_again_as_a_keep_alive() {
+        // The last answer changes too: the write after the third fails and ends the loop.
+        let answers = [
+            None,
+            None,
+            Some(false),
+            Some(false),
+            Some(true),
+            Some(true),
+            None,
+        ];
+        let asked = std::cell::Cell::new(0);
+        let now = || {
+            let at = asked.get();
+            asked.set(at + 1);
+            answers[at.min(answers.len() - 1)]
+        };
+        let mut w = Limited {
+            left: 3,
+            lines: Vec::new(),
+        };
+        let hour = Duration::from_secs(3600);
+        let end = serve_in_call(&mut w, now, Duration::ZERO, hour);
+        assert!(end.contains("write failed"), "{end}");
+        let push = |in_call| Msg::InCallPush { in_call };
+        assert_eq!(
+            in_call_pushes(&w),
+            vec![push(None), push(Some(false)), push(Some(true))]
+        );
+        // Each look is a keep-alive once the tick is over.
+        let mut w = Limited {
+            left: 2,
+            lines: Vec::new(),
+        };
+        serve_in_call(&mut w, || Some(false), Duration::ZERO, Duration::ZERO);
+        assert_eq!(in_call_pushes(&w), vec![push(Some(false)); 2]);
+    }
+
     #[test]
     fn a_banner_subscription_pushes_changes_and_lets_go_when_the_loader_leaves() {
         use phoecord_plugins::picture_overrides::{Picture, PictureOverrides};
@@ -1974,13 +2625,16 @@ mod tests {
             left: 9,
             lines: Vec::new(),
         };
-        assert!(serve_pictures(&mut w, &model, (false, false), Duration::ZERO).contains("not in"));
+        assert!(
+            serve_pictures(&mut w, &model, (false, false, false), Duration::ZERO)
+                .contains("not in")
+        );
         assert!(w.lines.is_empty());
         let mut w = Limited {
             left: 3,
             lines: Vec::new(),
         };
-        let end = serve_pictures(&mut w, &model, (true, false), Duration::ZERO);
+        let end = serve_pictures(&mut w, &model, (true, false, false), Duration::ZERO);
         assert!(end.contains("write failed"), "{end}");
         assert!(!model.hooked(Picture::Banner), "let go with the connection");
         let msgs: Vec<Msg> = w
@@ -2013,7 +2667,7 @@ mod tests {
             left: 2,
             lines: Vec::new(),
         };
-        serve_pictures(&mut w, &model, (false, true), Duration::ZERO);
+        serve_pictures(&mut w, &model, (false, true, false), Duration::ZERO);
         let msgs = w.lines.split_inclusive(|b| *b == b'\n');
         let msgs: Vec<Msg> = msgs.map(|l| ipc::decode_line(l).unwrap()).collect();
         let cat = (
@@ -2025,16 +2679,45 @@ mod tests {
     }
 
     #[test]
+    fn a_loader_that_draws_profile_backgrounds_gets_them_and_marks_them_hooked() {
+        use phoecord_plugins::picture_overrides::{Picture, PictureOverrides};
+        let model = Arc::new(PictureOverrides::default());
+        assert!(model.set_banner(5, "https://usrbg.example/5"));
+        let key = (
+            "k".to_string(),
+            "https://raw.example/k-p-0123abcd.png".to_string(),
+        );
+        model.set_profiles(vec![key.clone()]);
+        let mut w = Limited {
+            left: 2,
+            lines: Vec::new(),
+        };
+        serve_pictures(&mut w, &model, (false, false, true), Duration::ZERO);
+        assert!(
+            !model.hooked(Picture::Profile),
+            "let go with the connection"
+        );
+        let msgs = w.lines.split_inclusive(|b| *b == b'\n');
+        let msgs: Vec<Msg> = msgs.map(|l| ipc::decode_line(l).unwrap()).collect();
+        assert_eq!(msgs[0], ipc::banners_push(true, Vec::new(), Vec::new()));
+        assert_eq!(msgs[1..], ipc::profile_lines(&[key], &[]));
+    }
+
+    #[test]
     fn the_picture_pusher_sends_only_the_difference() {
         let mut p = PicturePusher::default();
         let a = |u: u64, url: &str| (u, url.to_string());
         assert_eq!(
-            p.next(Vec::new(), Vec::new()),
+            p.next(Vec::new(), Vec::new(), Vec::new()),
             vec![ipc::banners_push(true, Vec::new(), Vec::new())]
         );
-        assert!(p.next(Vec::new(), Vec::new()).is_empty());
+        assert!(p.next(Vec::new(), Vec::new(), Vec::new()).is_empty());
         assert_eq!(
-            p.next(vec![a(5, "https://x/5"), a(6, "https://x/6")], Vec::new()),
+            p.next(
+                vec![a(5, "https://x/5"), a(6, "https://x/6")],
+                Vec::new(),
+                Vec::new()
+            ),
             vec![ipc::banners_push(
                 false,
                 vec![a(5, "https://x/5"), a(6, "https://x/6")],
@@ -2042,11 +2725,20 @@ mod tests {
             )]
         );
         assert_eq!(
-            p.next(vec![a(5, "https://x/5?new")], Vec::new()),
+            p.next(vec![a(5, "https://x/5?new")], Vec::new(), Vec::new()),
             vec![
                 ipc::banners_push(false, vec![a(5, "https://x/5?new")], Vec::new()),
                 ipc::banners_push(false, Vec::new(), vec![6]),
             ]
+        );
+        let k = |key: &str| (key.to_string(), format!("https://x/{key}-p-0.png"));
+        assert_eq!(
+            p.next(vec![a(5, "https://x/5?new")], Vec::new(), vec![k("aa")]),
+            ipc::profile_lines(&[k("aa")], &[])
+        );
+        assert_eq!(
+            p.next(vec![a(5, "https://x/5?new")], Vec::new(), Vec::new()),
+            ipc::profile_lines(&[], &["aa".into()])
         );
     }
 
@@ -2162,6 +2854,7 @@ mod tests {
                 menu: "message".into(),
                 on: None,
                 icon: None,
+                package: false,
                 when: None,
                 voice: None,
             }]
@@ -2514,7 +3207,7 @@ mod tests {
         }
         let player = Player::default();
         let mut loader = Loader(Vec::new(), &player);
-        let end = serve_spotify(&mut loader, &player, Duration::from_millis(5));
+        let end = serve_spotify(&mut loader, &player, false, Duration::from_millis(5));
         assert!(end.contains("write failed"), "{end}");
         let titles: Vec<Option<&str>> = loader
             .0
@@ -2525,6 +3218,48 @@ mod tests {
             })
             .collect();
         assert_eq!(titles, [None, Some("Song"), Some("Song")]);
+    }
+
+    /// The track in this player is long over, which only the loader of Windows and Linux judges by
+    /// itself; `named` tells what is known at this moment.
+    #[test]
+    fn a_loader_that_hears_no_gateway_is_told_what_is_known_now() {
+        use phoecord_plugins::spotify_controls::{Player, Track};
+        struct Once(Vec<u8>);
+        impl Write for Once {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                if !self.0.is_empty() {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                self.0.extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let player = Player::default();
+        let track = Track {
+            links: Default::default(),
+            title: "Song".into(),
+            artists: "A".into(),
+            album: None,
+            cover: None,
+            start_ms: 1_000_000,
+            end_ms: 1_200_000,
+            paused_ms: None,
+        };
+        assert!(player.set_asked(Some(7), Some(track)));
+        let told = |named| {
+            let mut loader = Once(Vec::new());
+            serve_spotify(&mut loader, &player, named, Duration::from_millis(1));
+            match ipc::decode_line(loader.0.trim_ascii_end()).unwrap() {
+                Msg::SpotifyPush { track, .. } => track.is_some(),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(told(false));
+        assert!(!told(true));
     }
 
     fn sfnt_with_family(family: &str) -> Vec<u8> {

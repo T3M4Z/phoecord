@@ -10,6 +10,8 @@ use super::{
     node_image::Images,
     reactions::{REFRESH, Remote},
 };
+#[cfg(windows)]
+use super::{abi::Memory, reactions::HISTORY};
 use crate::{hook::HookSet, log::Logger, ui::context_menu::plausible_snowflake};
 use phoecord_plugins::{
     state::Bounded,
@@ -17,6 +19,8 @@ use phoecord_plugins::{
 };
 use phoecord_sigs::locate::reaction_nodes::{DRAW, Layout};
 use phoecord_transport::config::{Config, Paths};
+#[cfg(windows)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     cell::Cell,
     sync::{Arc, Mutex, OnceLock},
@@ -29,24 +33,47 @@ const SIDE: f32 = 21.6;
 const GAP: f32 = 6.;
 type Render = unsafe extern "C-unwind" fn(usize, usize, usize, usize) -> usize;
 type Contents = unsafe extern "C-unwind" fn(usize, usize) -> usize;
+type Make = unsafe extern "C-unwind" fn(usize, usize, usize) -> usize;
 
 struct State {
     render: Render,
     contents: Contents,
+    /// The button's own function, where the client has one ([`Layout::Split`]).
+    make: Option<Make>,
     vtable: usize,
     layout: Layout,
     images: Images,
     frames: Frames,
     scheduled: Mutex<Bounded<u64, Instant>>,
     remote: Arc<Remote>,
+    /// When a button of a message this process knows no reactions of was first drawn.
+    #[cfg(windows)]
+    unknown: Mutex<Bounded<u64, Instant>>,
     log: LogFn,
 }
 
 static STATE: OnceLock<State> = OnceLock::new();
 static BREAKER: Breaker = Breaker::new(PLUGIN_ID);
 
+/// Whether the buttons are hooked: the line under the message is not drawn then.
+#[cfg(windows)]
+static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+pub fn installed() -> bool {
+    INSTALLED.load(Ordering::Relaxed)
+}
+
+/// Said once the hooks of [`prepare`] are in.
+#[cfg(windows)]
+pub fn now_installed() {
+    INSTALLED.store(true, Ordering::Relaxed);
+}
+
 struct Button {
     capture: usize,
+    /// The next contents drawn are this button's.
+    ready: bool,
     avatars: Vec<String>,
 }
 
@@ -94,6 +121,13 @@ fn key(capture: usize, layout: Layout) -> Option<String> {
         .then(|| String::from_utf8(bytes).ok())?
 }
 
+/// How long one request for a redraw stands for the next ones. It ends before the redraw comes:
+/// a frame's clock counts whole milliseconds, so the redraw can be a little early, and one that
+/// asked for nothing would be the last.
+fn asked_until(now: Instant) -> Instant {
+    now + REFRESH / 2
+}
+
 impl State {
     fn button(&self, view: usize) -> Option<(Button, bool)> {
         if crate::start::engine().is_some_and(|engine| !engine.cfg().is_enabled(PLUGIN_ID)) {
@@ -112,13 +146,47 @@ impl State {
         }
         let key = key(capture, self.layout)?;
         let emoji = emoji_key(&key, message)?;
-        let (shown, waiting) = self.remote.show(message, Instant::now())?;
+        let (shown, waiting) = self.reactions(message, Instant::now())?;
         let avatars = group(emoji, &shown)
             .into_iter()
             .flat_map(|g| &g.avatars)
             .map(|(id, hash)| avatar_url(*id, hash.as_deref()))
             .collect();
-        Some((Button { capture, avatars }, waiting))
+        Some((
+            Button {
+                capture,
+                ready: false,
+                avatars,
+            },
+            waiting,
+        ))
+    }
+
+    #[cfg(not(windows))]
+    fn reactions(&self, message: u64, now: Instant) -> Option<(Vec<Shown>, bool)> {
+        self.remote.show(message, now)
+    }
+
+    /// This process's plugin knows them, or on a proxy launch the proxy's.
+    #[cfg(windows)]
+    fn reactions(&self, message: u64, now: Instant) -> Option<(Vec<Shown>, bool)> {
+        if crate::worker::proxy_runs(PLUGIN_ID) {
+            return self.remote.show(message, now);
+        }
+        let known = phoecord_plugins::who_reacted::shared_reactors().show(message);
+        if known.is_some() {
+            return known;
+        }
+        // The client draws from its own cache first; the history comes a moment later.
+        let mut unknown = self.unknown.try_lock().ok()?;
+        let since = match unknown.get(&message) {
+            Some(&since) => since,
+            None => {
+                unknown.insert(message, now);
+                now
+            }
+        };
+        (now.duration_since(since) < HISTORY).then(|| (Vec::new(), true))
     }
 
     /// # Safety
@@ -136,7 +204,7 @@ impl State {
         }
         // SAFETY: this render is still on the UI thread with its own entity.
         if unsafe { self.frames.request_in(&ProcessMemory, window, cx, REFRESH) }.is_ok() {
-            requests.insert(id, now + REFRESH);
+            requests.insert(id, asked_until(now));
         }
     }
 }
@@ -156,13 +224,31 @@ unsafe extern "C-unwind" fn render(out: usize, view: usize, window: usize, cx: u
     result
 }
 
+/// Marks the button being drawn as the one whose contents come next.
+fn ready(capture: usize) {
+    if let Some(mut button) = BUTTON.take() {
+        button.ready = button.capture == capture;
+        BUTTON.set(Some(button));
+    }
+}
+
+unsafe extern "C-unwind" fn make(message: usize, capture: usize, parts: usize) -> usize {
+    let state = STATE.get().expect("prepared before install");
+    ready(capture);
+    let original = state.make.expect("hooked with its original");
+    // SAFETY: pass all arguments once to the client's own function.
+    unsafe { original(message, capture, parts) }
+}
+
 fn take_button(parts: usize, layout: Layout) -> Option<Button> {
     let button = BUTTON.take()?;
-    if parts
-        .checked_add(layout.parts_state())
-        .and_then(|p| ProcessMemory.word(p))
-        != Some(button.capture)
-    {
+    let own = match layout.parts_state() {
+        Some(at) => {
+            parts.checked_add(at).and_then(|p| ProcessMemory.word(p)) == Some(button.capture)
+        }
+        None => button.ready,
+    };
+    if !own {
         BUTTON.set(Some(button));
         return None;
     }
@@ -193,7 +279,7 @@ unsafe extern "C-unwind" fn contents(row: usize, parts: usize) -> usize {
 }
 
 /// # Safety
-/// `scan` and `base` must refer to this running Linux image before hook installation.
+/// `scan` and `base` must refer to this running image before hook installation.
 pub unsafe fn prepare(
     log: &Logger,
     set: &mut HookSet,
@@ -217,8 +303,8 @@ pub unsafe fn prepare(
             .map_err(Clone::clone)?;
         let f = scan.frame_requests().map_err(|e| e.to_string())?;
         let remote = Remote::start(None).ok_or("no IPC worker")?;
-        // SAFETY: optional unique structural matches, at the expected System V ABIs.
-        // The set is not enabled until both trampolines are saved in STATE.
+        // SAFETY: optional unique structural matches, at the expected ABIs.
+        // The set is not enabled until the trampolines are saved in STATE.
         unsafe {
             let draw = set
                 .add(
@@ -232,7 +318,15 @@ pub unsafe fn prepare(
                     contents as Contents as *const (),
                 )
                 .map_err(|e| e.to_string())?;
+            let button = target
+                .button
+                .map(|at| set.add((base + at) as *const (), make as Make as *const ()))
+                .transpose()
+                .map_err(|e| e.to_string())?;
             Ok(State {
+                make: button.map(|b| std::mem::transmute::<usize, Make>(b.original() as usize)),
+                #[cfg(windows)]
+                unknown: Mutex::new(Bounded::new(512)),
                 render: std::mem::transmute::<usize, Render>(draw.original() as usize),
                 contents: std::mem::transmute::<usize, Contents>(inner.original() as usize),
                 images: Images::at(base, target.image),
@@ -300,16 +394,24 @@ mod tests {
     }
 
     #[test]
+    fn a_redraw_that_comes_a_little_early_asks_for_the_next_one() {
+        let now = Instant::now();
+        assert!(asked_until(now) < now + REFRESH - std::time::Duration::from_millis(20));
+        assert!(asked_until(now) > now);
+    }
+
+    #[test]
     fn nested_draws_can_only_append_once_to_their_own_contents() {
         let scope = |capture| {
             Scope(BUTTON.replace(Some(Button {
                 capture,
+                ready: false,
                 avatars: vec![],
             })))
         };
         for layout in [Layout::Original, Layout::Expanded] {
-            let state = layout.parts_state() / 8;
-            let mut parts = [0usize; Layout::Expanded.parts_state() / 8 + 1];
+            let state = layout.parts_state().unwrap() / 8;
+            let mut parts = [0usize; 0x2d0 / 8 + 1];
             let at = parts.as_ptr() as usize;
             let outer = scope(1);
             let nested = scope(2);
@@ -325,5 +427,14 @@ mod tests {
             assert!(BUTTON.take().is_none());
             std::hint::black_box(parts);
         }
+        // Where the parts do not name the button, the button's own function does.
+        let outer = scope(1);
+        assert!(take_button(0, Layout::Split).is_none());
+        ready(2);
+        assert!(take_button(0, Layout::Split).is_none());
+        ready(1);
+        assert_eq!(take_button(0, Layout::Split).unwrap().capture, 1);
+        assert!(take_button(0, Layout::Split).is_none());
+        drop(outer);
     }
 }

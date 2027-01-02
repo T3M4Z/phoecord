@@ -324,12 +324,12 @@ pub fn read(url: &str, bytes: &[u8]) -> Result<Preview, LinkError> {
 
 fn read_css(url: &str, css: &str) -> Result<Preview, LinkError> {
     let read = import::import(css);
-    if read.colors.is_empty() {
+    if read.is_empty() {
         return Err(LinkError::Nothing);
     }
     let name = header(css, "name").unwrap_or_else(|| stem(url));
     let author = header(css, "author");
-    let text = read.to_toml_by(&name, author.as_deref());
+    let text = read.theme_text(&name, author.as_deref());
     Ok(Preview {
         url: url.to_string(),
         name,
@@ -338,12 +338,17 @@ fn read_css(url: &str, css: &str) -> Result<Preview, LinkError> {
         text,
         css: true,
         colours: read.colors.len(),
-        rules: 0,
+        rules: read.rules.count,
         picture: None,
+        lost_entries: read
+            .rules
+            .not_applied
+            .into_iter()
+            .chain(read.rules.dropped)
+            .collect(),
         lost_vars: read.unsupported.into_iter().chain(read.bad).collect(),
         lost_imports: css.matches("@import").count(),
         lost_files: Vec::new(),
-        lost_entries: Vec::new(),
     })
 }
 

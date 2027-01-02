@@ -234,7 +234,7 @@ fn text_fields_now(ix: &Index<'_>) -> Found<TextFields> {
 
 /// `FieldState::new(out, a, b)` and `new_multiline`, thunks forwarding to
 /// `inner(out, multiline, a, b)`, that inner function, and the three
-/// `Option<SharedString>` slots it (or a callee holding its tail) last clears.
+/// `Option<SharedString>` slots it (or a callee holding its tail, or that one's) last clears.
 fn field_state_new(ix: &Index<'_>) -> Found<(usize, usize, usize, [usize; 3])> {
     // macOS opens with `push rbp; mov rbp, rsp; push rbx; push rax`.
     const THUNK: usize = 10;
@@ -287,14 +287,23 @@ fn field_state_new(ix: &Index<'_>) -> Found<(usize, usize, usize, [usize; 3])> {
     };
     let slots = |inner: usize| -> Option<[usize; 3]> {
         let func = ix.func(inner).ok()?;
-        last3(&func).or_else(|| {
-            before_ret(&func).iter().rev().find_map(|step| {
-                let Op::Call(callee) = step.op else {
-                    return None;
-                };
-                last3(&ix.func(callee).ok()?)
+        // What it calls before its return, the last call first.
+        let callees = |func: &Func<'_>| -> Vec<Func<'_>> {
+            let steps = before_ret(func);
+            let calls = steps.iter().rev().filter_map(|step| match step.op {
+                Op::Call(callee) => ix.func(callee).ok(),
+                _ => None,
+            });
+            calls.collect()
+        };
+        let direct = || callees(&func);
+        last3(&func)
+            .or_else(|| direct().iter().find_map(&last3))
+            // macOS 2.0.102267 wraps that callee into one more function.
+            .or_else(|| {
+                let mut below = direct().into_iter().flat_map(|func| callees(&func));
+                below.find_map(|func| last3(&func))
             })
-        })
     };
 
     let mut by_inner = HashMap::<usize, [Option<usize>; 2]>::new();

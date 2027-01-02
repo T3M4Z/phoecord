@@ -8,19 +8,16 @@ use phoecord_plugins::client_theme::PLUGIN_ID as CLIENT_THEME;
 use phoecord_transport::Engine;
 use phoecord_transport::config::Config;
 
-use crate::colors;
+use crate::{colors, words};
 
-/// The page speaks English only, as its other texts do.
-const LANG: &str = "en";
-
-/// Whether this is the setting whose values are in [`colors::choices`].
+/// Whether this is the setting whose values are in [`colors::values`].
 fn is_color(plugin: &str, key: &str) -> bool {
     (plugin, key) == (CLIENT_THEME, colors::SETTING)
 }
 
 /// The settings the plugin has here.
 fn specs(plugin: &str) -> Vec<SettingSpec> {
-    let own = crate::hide::specs(plugin);
+    let own = crate::hide::specs(plugin).or_else(|| crate::bluetooth::specs(plugin));
     own.unwrap_or_else(|| phoecord_plugins::settings::specs(plugin))
 }
 
@@ -52,23 +49,24 @@ type Fewer = (
     &'static str,
     [(&'static str, &'static str); 2],
 );
+// The names here and below are keys of `phoecord-i18n`.
 const FEWER: [Fewer; 2] = [
     (
         "message_logger",
         "deleteStyle",
-        "Deleted messages",
+        "android-page-deleted-label",
         [
-            ("off", "Do not keep"),
-            ("overlay", "Keep, marked \"Deleted\""),
+            ("off", "android-page-deleted-off"),
+            ("overlay", "android-page-deleted-overlay"),
         ],
     ),
     (
         "message_logger",
         "editHistory",
-        "Edited messages",
+        "android-page-edited-label",
         [
-            ("off", "Show the last text only"),
-            ("link", "Show the earlier texts too"),
+            ("off", "android-page-edited-off"),
+            ("link", "android-page-edited-link"),
         ],
     ),
 ];
@@ -77,26 +75,14 @@ const FEWER: [Fewer; 2] = [
 /// below 0 anywhere.
 const LIMITS: [(&str, &str, i64, i64); 1] = [("anonymise_file_names", "randomised_length", 1, 200)];
 
-const FIXED: &str = "Cannot be changed here yet, only in PhoeCord's config.toml";
+const FIXED: &str = "android-page-fixed";
 /// Texts another way changes.
 const ELSEWHERE: [(&str, &str, &str); 3] = [
-    (
-        "block_keywords",
-        "blockedWords",
-        "Changed with /phoecord blockword in any chat",
-    ),
-    (
-        "keyword_notify",
-        "keywords",
-        "Changed with /phoecord keyword in any chat",
-    ),
-    (
-        "keyword_notify",
-        "servers",
-        "Changed with /phoecord keyword action:watch in a chat of the server",
-    ),
+    ("block_keywords", "blockedWords", "android-page-blockword"),
+    ("keyword_notify", "keywords", "android-page-keyword"),
+    ("keyword_notify", "servers", "android-page-keyword-server"),
 ];
-const EMPTY: &str = "Empty";
+const EMPTY: &str = "android-page-empty";
 /// A long list is cut on the page.
 const LONGEST: usize = 300;
 
@@ -141,7 +127,7 @@ fn shown(plugin: &str) -> Vec<SettingSpec> {
         if is_color(plugin, &spec.key) {
             // A text on the desktop.
             spec.kind = SettingKind::Choice;
-            let values = colors::choices().map(|(value, _)| Val::Str(value.into()));
+            let values = colors::values().map(|value| Val::Str(value.into()));
             spec.options = values.collect();
         }
         if plugin == "fix_embeds" {
@@ -208,9 +194,10 @@ fn beside(n: i64, more: bool) -> i64 {
     }
 }
 
-/// The settings of `plugin` as they are now.
-pub fn of(engine: &Engine, plugin: &str) -> Vec<Setting> {
-    let t = |key: &str| engine.shared.strings.t(plugin, LANG, key, &[]);
+/// The settings of `plugin` as they are now, in `lang`.
+pub fn of(engine: &Engine, plugin: &str, lang: &str) -> Vec<Setting> {
+    let t = |key: &str| engine.shared.strings.t(plugin, lang, key, &[]);
+    let own = words::strings(lang);
     let config = engine.cfg();
     let describe = |spec: SettingSpec| {
         let now = value(&config, plugin, &spec);
@@ -221,10 +208,8 @@ pub fn of(engine: &Engine, plugin: &str) -> Vec<Setting> {
                 let chosen = spec.options.iter().position(|o| *o == now);
                 Control::Choice {
                     options: match fewer {
-                        Some(fewer) => fewer.3.map(|(_, name)| name.into()).to_vec(),
-                        None if is_color(plugin, &spec.key) => {
-                            colors::choices().map(|(_, name)| name).collect()
-                        }
+                        Some(fewer) => fewer.3.map(|(_, name)| own.t(name)).to_vec(),
+                        None if is_color(plugin, &spec.key) => colors::names(lang).collect(),
                         None => (spec.options.iter())
                             .map(|o| option_text(&t, &spec.label, &as_text(o)))
                             .collect(),
@@ -245,19 +230,19 @@ pub fn of(engine: &Engine, plugin: &str) -> Vec<Setting> {
                 let text = as_text(&now).replace('\n', ", ");
                 let mut value: String = text.chars().take(LONGEST).collect();
                 if value.is_empty() {
-                    value = EMPTY.into();
+                    value = own.t(EMPTY);
                 }
                 let other = (ELSEWHERE.iter()).find(|e| (e.0, e.1) == (plugin, &*spec.key));
                 Control::Fixed {
                     value,
-                    note: other.map_or(FIXED, |e| e.2).into(),
+                    note: own.t(other.map_or(FIXED, |e| e.2)),
                 }
             }
         };
         Setting {
             label: match fewer {
-                Some(fewer) => fewer.2.into(),
-                None if is_color(plugin, &spec.key) => colors::LABEL.into(),
+                Some(fewer) => own.t(fewer.2),
+                None if is_color(plugin, &spec.key) => own.t(colors::LABEL),
                 None => t(&spec.label),
             },
             key: spec.key,
@@ -328,7 +313,7 @@ mod tests {
     }
 
     fn control(bridge: &Bridge, plugin: &str, key: &str) -> Control {
-        let settings = of(bridge.engine(), plugin);
+        let settings = of(bridge.engine(), plugin, "en");
         let setting = settings.into_iter().find(|s| s.key == key);
         setting.expect(key).control
     }
@@ -468,7 +453,7 @@ mod tests {
             }
         ));
         assert!(matches!(logger("ignoreUsers"), Control::Fixed { value, .. } if value == "12 34"));
-        assert!(matches!(logger("ignoreGuilds"), Control::Fixed { value, .. } if value == EMPTY));
+        assert!(matches!(logger("ignoreGuilds"), Control::Fixed { value, .. } if value == "Empty"));
         assert_eq!(logger("daysToKeep"), number("1", true, true));
         for _ in 0..2 {
             bridge

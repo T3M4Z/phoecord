@@ -172,6 +172,9 @@ pub struct Store {
     /// `data/plugins-staging`.
     pub staging: PathBuf,
     pub config: PathBuf,
+    /// Takes a package with the id of a built-in plugin: only for a hotfix of a signed data
+    /// bundle ([`crate::data`]).
+    hotfix: bool,
 }
 
 impl Store {
@@ -180,6 +183,17 @@ impl Store {
             root: data.join("plugins"),
             staging: data.join("plugins-staging"),
             config: config.to_path_buf(),
+            hotfix: false,
+        }
+    }
+
+    /// A store that only stages hotfix packages into `dir`: nothing is committed from it.
+    pub(crate) fn for_hotfixes(dir: PathBuf) -> Store {
+        Store {
+            root: dir.clone(),
+            config: dir.join("unused.toml"),
+            staging: dir,
+            hotfix: true,
         }
     }
 
@@ -487,7 +501,7 @@ impl Store {
             let text = package::manifest_text(&unpacked).map_err(Error::Manifest)?;
             let manifest = PackageManifest::parse(&text).map_err(Error::Manifest)?;
             let id = &manifest.manifest.id;
-            if is_builtin(id) {
+            if !self.hotfix && is_builtin(id) {
                 // It would never run (the built-in plugin wins), and installing or removing it
                 // would switch the built-in one.
                 return Err(Error::Manifest(format!(

@@ -10,3 +10,7 @@ setting-better-folders-icon = Tampilkan folder di atas servernya di dalam kolom
 setting-better-folders-icon-option-0 = Tidak pernah
 setting-better-folders-icon-option-1 = Selalu
 setting-better-folders-icon-option-2 = Saat lebih dari satu folder terbuka
+setting-better-folders-columns = Kolom daftar server
+setting-better-folders-columns-option-1 = Satu
+setting-better-folders-columns-option-2 = Dua
+setting-better-folders-columns-option-3 = Tiga

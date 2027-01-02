@@ -90,6 +90,13 @@ pub fn ask_full_read_state(payload: &mut Val) -> bool {
     ask_none_cached(payload, "read_state_version")
 }
 
+/// Sets `d.client_state.user_guild_settings_version` of an `IDENTIFY` to "none cached", so
+/// `READY` carries every notification setting: PinDMs' "Muted" section needs the muted DMs, and a
+/// `READY` against a cache lists only the settings changed since. Whether it changed.
+pub fn ask_full_guild_settings(payload: &mut Val) -> bool {
+    ask_none_cached(payload, "user_guild_settings_version")
+}
+
 /// Sets `d.client_state.<field>` of an `IDENTIFY` to `0`, keeping the type the client sent (a
 /// string or a number). Whether it changed; an `IDENTIFY` without the field is left alone.
 fn ask_none_cached(payload: &mut Val, field: &str) -> bool {

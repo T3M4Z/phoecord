@@ -202,6 +202,8 @@ pub struct Plugins {
     pub latency: bool,
     /// `role_color_everywhere` is on with `colorChatMessages`.
     pub role_colors: bool,
+    /// `platform_indicators` is on with `messages`.
+    pub platforms: bool,
     /// `irc_colors` is on.
     pub irc_colors: bool,
     /// `edit_users` is on.
@@ -358,7 +360,16 @@ impl RowSource for Plugins {
             // if that optional hook misses, never repeat the emoji below the row.
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             reactions: None,
-            #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+            // On Windows the line stays where the button's hook did not go in.
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            reactions: (!super::reaction_nodes::installed())
+                .then(|| {
+                    phoecord_plugins::who_reacted::shared_reactors()
+                        .show(id)
+                        .or_else(|| (REMOTE_MARKS.get()?.reactions)(id).map(|shown| (shown, false)))
+                })
+                .flatten(),
+            #[cfg(not(all(any(windows, target_os = "linux"), target_arch = "x86_64")))]
             reactions: phoecord_plugins::who_reacted::shared_reactors()
                 .show(id)
                 .or_else(|| (REMOTE_MARKS.get()?.reactions)(id).map(|shown| (shown, false))),
@@ -422,6 +433,41 @@ impl RowSource for Plugins {
             .into_iter()
             .flatten()
             .flatten()
+            .chain(self.platform_marks(id))
+            .collect()
+    }
+}
+
+impl Plugins {
+    /// PlatformIndicators' `messages`: one sign per platform of message `id`'s author, in the
+    /// status' colour.
+    fn platform_marks(&self, id: u64) -> Vec<HeaderMark> {
+        if !self.platforms {
+            return Vec::new();
+        }
+        let known = phoecord_plugins::names::shared_names();
+        let Some((guild, author)) = known.author_of(id) else {
+            return Vec::new();
+        };
+        let who = known.who(guild, author);
+        let names: Vec<String> = who
+            .map(|who| {
+                [who.nick, who.user.global_name, Some(who.user.username)]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            })
+            .unwrap_or_default();
+        phoecord_plugins::platform_indicators::shared_presences()
+            .indicators(author)
+            .into_iter()
+            .map(|indicator| HeaderMark {
+                names: names.clone(),
+                mark: phoecord_plugins::header_marks::Mark {
+                    text: crate::hooks::member_row::platform_glyph(indicator.platform).to_owned(),
+                    color: crate::hooks::member_nodes::status_rgba(indicator.status) >> 8,
+                },
+            })
             .collect()
     }
 }
@@ -1702,6 +1748,9 @@ pub struct RowClicks {
     /// Takes a kept deleted message away (channel, message; P.101); called on the UI thread, so
     /// it must hand the work to another thread.
     remove_deleted: Box<dyn Fn(u64, u64) + Send + Sync>,
+    /// Opens MessageLogger's "Edit History" window (channel, message); called on the UI thread,
+    /// so it must hand the work to another thread.
+    edit_history: Box<dyn Fn(u64, u64) + Send + Sync>,
     /// What asks the window for a frame after the notify, so a click shows at once.
     frames: Option<Frames>,
 }
@@ -1719,6 +1768,7 @@ impl RowClicks {
             dismiss: Box::new(dismiss),
             rickroll: Box::new(|_, _| {}),
             remove_deleted: Box::new(|_, _| {}),
+            edit_history: Box::new(|_, _| {}),
             frames: None,
         }
     }
@@ -1745,6 +1795,15 @@ impl RowClicks {
     /// Where the "Details" link under a rickroll goes (channel, message).
     pub fn with_rickroll(mut self, open: impl Fn(u64, u64) + Send + Sync + 'static) -> RowClicks {
         self.rickroll = Box::new(open);
+        self
+    }
+
+    /// Where a click on the earlier versions of an edited message goes (channel, message).
+    pub fn with_edit_history(
+        mut self,
+        open: impl Fn(u64, u64) + Send + Sync + 'static,
+    ) -> RowClicks {
+        self.edit_history = Box::new(open);
         self
     }
 
@@ -1785,6 +1844,7 @@ impl RowClicks {
                 | RowAction::ShowTranslationInline { .. }
                 | RowAction::Rickroll { .. }
                 | RowAction::RemoveDeleted { .. }
+                | RowAction::EditHistory { .. }
                 | RowAction::CopyTranslation { .. } => {}
             }
             let id = match action {
@@ -1793,6 +1853,7 @@ impl RowClicks {
                 | RowAction::ShowTranslationInline { message, .. }
                 | RowAction::Rickroll { message, .. }
                 | RowAction::RemoveDeleted { message, .. }
+                | RowAction::EditHistory { message, .. }
                 | RowAction::CopyTranslation { message, .. } => message,
             };
             (action, inner.entities.get(&id).copied())
@@ -1821,6 +1882,7 @@ impl RowClicks {
             RowAction::RemoveDeleted { message, channel } => {
                 (self.remove_deleted)(channel, message)
             }
+            RowAction::EditHistory { message, channel } => (self.edit_history)(channel, message),
             RowAction::CopyTranslation { text, .. } => {
                 crate::ui::clipboard::copy_later(&text);
             }
@@ -2953,6 +3015,7 @@ mod tests {
             let plugins = Plugins {
                 voice: false,
                 latency: false,
+                platforms: false,
                 role_colors: false,
                 irc_colors,
                 edit_users,
@@ -2996,6 +3059,7 @@ mod tests {
             let plugins = Plugins {
                 voice: false,
                 latency: false,
+                platforms: false,
                 role_colors: false,
                 irc_colors: false,
                 edit_users: false,

@@ -519,7 +519,12 @@ impl Plugin for KeywordNotify {
                 &[("text", &f.text), ("place", &f.place)],
             );
             let body = format!("{}: {}", f.author, f.snippet);
-            host.notify(&title, &body);
+            // A click opens the message.
+            let link = format!(
+                "https://discord.com/channels/{}/{}/{}",
+                f.guild, f.channel, f.message
+            );
+            host.notify_with_link(&title, &body, &link);
         }
         Verdict::Pass
     }
@@ -581,6 +586,8 @@ mod tests {
         assert!(h.notes[0].0.contains("PhoeCord"), "{:?}", h.notes);
         assert!(h.notes[0].0.contains("Home · #general"), "{:?}", h.notes);
         assert_eq!(h.notes[0].1, "ann: I love PhoeCord!");
+        // A click on it opens the message.
+        assert_eq!(h.note_links, ["https://discord.com/channels/1/10/5"]);
         // The same message again, another server, your own, a bot, a part of a word, a comment.
         send(&p, &mut h, "MESSAGE_CREATE", &msg(5, 1, 2, "PhoeCord"));
         send(&p, &mut h, "MESSAGE_CREATE", &msg(6, 2, 2, "phoecord"));

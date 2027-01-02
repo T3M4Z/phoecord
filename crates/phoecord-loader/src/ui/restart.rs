@@ -39,6 +39,8 @@ pub const AT_START: &[&str] = &[
     tweaks::PLAYBACK_SPEED_ID,
     crate::hooks::no_mosaic::ID,
     crate::hooks::no_server_emojis::ID,
+    // The same detour sorts the autocomplete.
+    phoecord_plugins::favorite_emoji_first::PLUGIN_ID,
     // The detour on the quick switcher's search (`hooks::quick_switcher`); its setting is live.
     crate::hooks::quick_switcher::ID,
     // The detours on the Friends page (`hooks::friends_page`); its settings are live.
@@ -55,6 +57,9 @@ pub const AT_START: &[&str] = &[
     "no_middle_click_paste",
     // FakeNitro's `enableStreamQualityBypass` patches the client's table at start.
     tweaks::FAKE_NITRO_ID,
+    // PermissionFreeWill's window works at once; its patches of Discord's own permission editor
+    // (`lockout`, `onboarding`) go in at start.
+    tweaks::PFW_ID,
     // The icon is made by `phoecord launch` and set as the window opens (`taskbar`).
     phoecord_plugins::app_icon::PLUGIN_ID,
     // StreamCodecSelector's detour on the voice codec list (`hooks::codecs`).
@@ -77,7 +82,11 @@ pub const AT_START: &[&str] = &[
     crate::hooks::format_bar::ID,
     // SoundboardToVoice's detour in the voice engine (`hooks::mic_block`); its settings are live.
     phoecord_plugins::soundboard_to_voice::PLUGIN_ID,
+    // RichPresenceBridge takes the apps' endpoint before the client does (`rpc_endpoint`).
+    phoecord_plugins::rich_presence_bridge::PLUGIN_ID,
     crate::oneko_window::ID,
+    // The hook on the calls that open links (`hooks::browser`).
+    "open_links_with",
     calls::ID,
     voice_join::ID,
     attachment_size::ID,
@@ -86,8 +95,12 @@ pub const AT_START: &[&str] = &[
     cdn::PLUGINS[0],
     cdn::PLUGINS[1],
     crate::hooks::sticker_server_icons::ID,
+    crate::hooks::emoji_set::ID,
+    // The chat bar's format in the client's preferences, written at start (`chat_bar`).
+    crate::chat_bar::ID,
     // Surfaces drawn into the client's views, registered at start.
     super::call_timer::ID,
+    crate::voice_ping::ID,
     super::spotify_player::ID,
     super::voice::ID,
     super::avatar_zoom::ID,
@@ -160,10 +173,16 @@ pub const AT_START: &[&str] = &[
     "character_counter",
     // Its draft is read the same way (`hooks::draft`); its window needs no restart.
     "preview_message",
+    "grammar_check",
     // Frame scripts, read when the loader starts (`hooks::frame_scripts`).
     "fix_spotify_embeds",
     // Scripts of embedded pages, added when the loader starts (`hooks::frame_scripts`).
     "better_youtube_embeds",
+    // HdrStreams rewrites the assignments in `READY`, which comes when the client starts.
+    phoecord_plugins::hdr_streams::PLUGIN_ID,
+    // SoftwareVideoDecode changes the media engine as it loads (`hooks::video_decode`).
+    phoecord_plugins::software_video_decode::PLUGIN_ID,
+    phoecord_plugins::more_accounts::PLUGIN_ID,
     // Other mods' animated badges (`hooks::badge_play`); the badges themselves are live.
     phoecord_plugins::global_badges::PLUGIN_ID,
 ];
@@ -199,10 +218,18 @@ pub fn needs_restart(id: &str) -> bool {
     needs_restart_with(id, ROWS_ARE_IN.load(Ordering::Relaxed))
 }
 
+/// WhoReacted draws in the client's own reaction buttons there, hooked at start.
+const BUTTON_FACES: bool = cfg!(any(
+    target_os = "linux",
+    all(windows, target_arch = "x86_64")
+));
+
 fn needs_restart_with(id: &str, rows_are_in: bool) -> bool {
-    // Linux draws WhoReacted in the client's own reaction buttons, hooked at start.
-    let own_hook = cfg!(target_os = "linux") && id == "who_reacted";
-    AT_START.contains(&id) || (IN_ROWS.contains(&id) && (!rows_are_in || own_hook))
+    let own_hook = BUTTON_FACES && id == "who_reacted";
+    // DirectFileDownload's menu entry works at once; the client's own download buttons are hooked
+    // at start, on Windows.
+    let own_buttons = cfg!(all(windows, target_arch = "x86_64")) && id == "direct_file_download";
+    AT_START.contains(&id) || own_buttons || (IN_ROWS.contains(&id) && (!rows_are_in || own_hook))
 }
 
 #[cfg(test)]
@@ -243,10 +270,7 @@ mod tests {
             assert!(needs_restart_with(id, false), "{id}");
             assert!(!needs_restart_with(id, true), "{id}");
         }
-        assert_eq!(
-            needs_restart_with("who_reacted", true),
-            cfg!(target_os = "linux")
-        );
+        assert_eq!(needs_restart_with("who_reacted", true), BUTTON_FACES);
         // Which clocks a header gets is read once, whatever else the rows draw.
         assert!(needs_restart_with("message_latency", true));
         assert!(!needs_restart_with("no_track", false));
@@ -299,6 +323,14 @@ mod tests {
             (
                 "quick_reply",
                 "only decides whose Ctrl+Up and Ctrl+Down are",
+            ),
+            (
+                "add_attachments",
+                "its menu entry works live; only pasting into the edit box comes at the next start",
+            ),
+            (
+                "hide_media",
+                "hiding works live; only the stickers' whole update hook comes at the next start",
             ),
             ("silent_message_toggle", "its chat bar button is asked live"),
             ("silent_typing", "its chat bar button is asked live"),

@@ -33,12 +33,13 @@ The first comment of the file says what `plugin.toml` says for other packages, w
 | `@description`, `@vencord` | the same | the description may go on over several lines |
 | `@author` | `authors` | commas between names, or several tags |
 | `@events` | `events` | commas or spaces. `MESSAGE_CREATE` is short for `dispatch:MESSAGE_CREATE`; the other [filters](events.md) are written in full: `rest_request:POST /channels/{id}/messages` |
-| `@rights` | `rights` | the nine [rights](rights.md), none by default |
+| `@rights` | `rights` | the ten [rights](rights.md), none by default |
 | `@fetch` | `fetch` | outside hosts, with the `fetch` right |
 | `@hide` | `hide` | [parts of Discord](rights.md#hide-parts-of-discord) hidden while the plugin is on, e.g. `@hide gift, apps` |
 | `@layers`, `@api` | the same | default `network` and `1` |
 | `@setting` | `[[setting]]` | `@setting shout = { kind = "bool", default = false, label = "Shout" }`, on one line. The label may be plain text: one file has no translations |
 | `@menu` | `[[menu]]` | `@menu copy = { label = "Copy it" }`; add `ui:menu_action` to `@events` |
+| `@command` | `[[command]]` | `@command hello = { description = "Say hello" }`: [`/phoecord hello`](ui.md#a-phoecord-command); add `ui:slash_command` to `@events` |
 
 - Write `{id}` where `plugin.toml` has `*` between slashes: `*/` would end the comment.
 - An unknown tag at the start of a line is an error, so a misspelled `@right` is not silently a plugin without rights.
@@ -78,7 +79,7 @@ Payloads are ordinary objects, arrays, strings and numbers.
 
 ## The `host` object
 
-The functions of [`wit/phoecord.wit`](../../wit/phoecord.wit) in camelCase: `log`, `setting`, `kvGet`, `kvSet`, `selfId`, `notify`, `emitSend`, `emitDispatch`, `guildEmojis`, `channelGuild`, `rest(method, route, body)`, `restFiles(method, route, payload, files)`, `pluginEnabled`, `setPluginEnabled`, `appendData`, `t`, `schedule(ms, tag)`, `cancelSchedule`, `requestQuery`, `nowMs`. `fetch(url, { method, headers, body })` returns `{ status, body, text, headers, bytes }` directly. A missing value is `undefined`; a refused call throws. Use them inside `onEvent`, not while the file loads.
+The functions of [`wit/phoecord.wit`](../../wit/phoecord.wit) in camelCase: `log`, `setting`, `kvGet`, `kvSet`, `selfId`, `notify`, `emitSend`, `emitDispatch`, `guildEmojis`, `channelGuild`, `rest(method, route, body)`, `restFiles(method, route, payload, files)`, `pluginEnabled`, `setPluginEnabled`, `appendData`, `t`, `schedule(ms, tag)`, `cancelSchedule`, `requestQuery`, `nowMs`, the four of the [`overlay` right](rights.md#overlay) (`pointer`, `spriteImage`, `spriteShow`, `spriteHide`), and `openModal(obj)`, `closeModal`, `commandReply` ([Windows, pages and commands](ui.md)). `fetch(url, { method, headers, body })` returns `{ status, body, text, headers, bytes }` directly. A missing value is `undefined`; a refused call throws. Use them inside `onEvent`, not while the file loads.
 
 ## What is not there
 

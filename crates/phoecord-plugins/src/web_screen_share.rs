@@ -16,8 +16,12 @@
 //! switching it on needs a client restart. The settings are `resolution`, `fps`, `contentHint`
 //! and `streamAudio`, each [`AS_DISCORD`] by default. They are read again after each edit of the
 //! settings page and hold from the next stream, or the next change of a running one. Windows x64.
+//!
+//! On Linux x86-64 the sound settings work, and `audioApp` limits a stream's sound to one app
+//! (`phoecord_loader::app_audio`); the resolution, frame rate and hint do nothing there yet.
 
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Verdict};
+use std::sync::{PoisonError, RwLock};
 
 pub const PLUGIN_ID: &str = "web_screen_share";
 
@@ -49,6 +53,38 @@ pub const AUDIO_SYSTEM: &str = "system";
 pub const AUDIO_OFF: &str = "off";
 pub const AUDIO_CHOICES: [&str; 3] = [AS_DISCORD, AUDIO_SYSTEM, AUDIO_OFF];
 
+/// Linux: the app whose sound alone a stream carries, its binary's name; [`AS_DISCORD`] for none.
+pub const AUDIO_APP: &str = "audioApp";
+
+/// What the picker of [`AUDIO_APP`] offers. The Linux loader fills it; `None` elsewhere, where the
+/// setting is not shown.
+static APPS: RwLock<Option<Vec<String>>> = RwLock::new(None);
+/// The picked app, offered also while it plays nothing.
+static KEPT: RwLock<Option<String>> = RwLock::new(None);
+
+/// The apps that play sound now.
+pub fn set_apps(apps: Vec<String>) {
+    *APPS.write().unwrap_or_else(PoisonError::into_inner) = Some(apps);
+}
+
+/// Keeps the picked app in the picker.
+pub fn keep_app(app: &str) {
+    *KEPT.write().unwrap_or_else(PoisonError::into_inner) = Some(app.to_owned());
+}
+
+/// The picker's choices after [`AS_DISCORD`], sorted, or `None` where there is no picker.
+pub fn apps() -> Option<Vec<String>> {
+    let mut apps = APPS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()?;
+    apps.extend(KEPT.read().unwrap_or_else(PoisonError::into_inner).clone());
+    apps.retain(|app| app != AS_DISCORD);
+    apps.sort();
+    apps.dedup();
+    Some(apps)
+}
+
 pub struct WebScreenShare {
     manifest: Manifest,
 }
@@ -59,7 +95,7 @@ impl WebScreenShare {
             PLUGIN_ID,
             "WebScreenShare",
             env!("CARGO_PKG_VERSION"),
-            "Choose the resolution, frame rate, encoding hint and sound of your stream (Phoenix, Windows)",
+            "Choose the resolution, frame rate, encoding hint and sound of your stream (Phoenix; on Linux the sound only)",
         );
         m.layers = vec![phoecord_core::Layer::Ui];
         m.authors = vec!["ThaUnknown".into(), "Cheterin Group".into()];
@@ -99,6 +135,19 @@ mod tests {
         assert!(!p.wants(&EventKind::Dispatch {
             name: "STREAM_CREATE"
         }));
+    }
+
+    #[test]
+    fn the_app_picker_is_there_once_the_loader_fills_it() {
+        set_apps(vec!["mpv".into(), "firefox".into()]);
+        keep_app("vlc");
+        assert_eq!(
+            apps(),
+            Some(vec!["firefox".into(), "mpv".into(), "vlc".into()])
+        );
+        let spec = crate::settings::specs(PLUGIN_ID);
+        let app = spec.iter().find(|s| s.key == AUDIO_APP).unwrap();
+        assert_eq!(app.options.len(), 4);
     }
 
     #[test]

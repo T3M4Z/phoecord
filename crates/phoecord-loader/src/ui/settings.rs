@@ -1319,6 +1319,7 @@ mod tests {
                 "message_logger",
                 "no_track",
                 "sticker_server_icons",
+                "usrbg",
                 "valid_reply"
             ]
         );

@@ -17,6 +17,13 @@
 //! without the media of a hidden id, the forwarded messages in it too. The "Media Hidden" label
 //! is not drawn: Phoenix's row has no hook for it yet, and adding it to the text would be saved
 //! with an edit of the message.
+//!
+//! Stickers: Phoenix takes only some fields of an update to a message that was never edited, and
+//! `sticker_items` is not one of them, so a sticker already drawn stayed (or a hidden one did not
+//! come back) until the history was loaded again. Where the loader can make the client take the
+//! update whole (its `message_whole` hook, Windows x64, [`set_whole_updates`]), the update of a
+//! message with stickers carries [`WHOLE_MARK`] and the sticker goes or comes back at once.
+//! Elsewhere it changes at the next load of the channel's history, as before.
 
 use crate::state::{dispatch_data_mut, is_one_of};
 use phoecord_core::plugin::HostResponse;
@@ -36,6 +43,36 @@ const KEY: &str = "hidden";
 pub const MAX_HIDDEN: usize = 1000;
 /// What a message's media is: the fields that are emptied.
 const MEDIA: [&str; 4] = ["attachments", "embeds", "sticker_items", "components"];
+/// The key of a local `MESSAGE_UPDATE`'s data that asks the loader's `message_whole` hook to have
+/// the client take the message whole; the hook takes it off before Discord's parse sees it.
+pub const WHOLE_MARK: &str = "phoecord_whole";
+
+/// Whether the loader's hook takes marked updates whole, as the loader tells it.
+static WHOLE: OnceLock<fn() -> bool> = OnceLock::new();
+
+/// Called by the loader once its `message_whole` hook is in place; `works` turns false if the
+/// hook finds the client's parse does not fit.
+pub fn set_whole_updates(works: fn() -> bool) {
+    let _ = WHOLE.set(works);
+}
+
+fn whole_updates() -> bool {
+    WHOLE.get().is_some_and(|works| works())
+}
+
+/// Whether `message`, or a message it forwards, has stickers.
+fn has_stickers(message: &Val) -> bool {
+    has_items(message, "sticker_items")
+        || message
+            .get("message_snapshots")
+            .map(Val::as_list)
+            .unwrap_or(&[])
+            .iter()
+            .any(|s| {
+                s.get("message")
+                    .is_some_and(|m| has_items(m, "sticker_items"))
+            })
+}
 
 fn has_items(message: &Val, key: &str) -> bool {
     !message.get(key).map(Val::as_list).unwrap_or(&[]).is_empty()
@@ -240,8 +277,15 @@ impl HideMedia {
         };
         let ids = self.with_hidden(host, |s| s.stored());
         host.kv_set(KEY, ids);
+        let stickers = has_stickers(&message);
         if hidden {
             strip(&mut message);
+        }
+        // DISCORD-BUG: Phoenix leaves the stickers of a never edited message out of a
+        // MESSAGE_UPDATE; remove when a plain local update changes a drawn sticker
+        // (docs/DISCORD-BUGS.md). The loader's hook takes the mark off again.
+        if stickers && whole_updates() {
+            message.set(WHOLE_MARK, Val::Bool(true));
         }
         if message.get("guild_id").is_none()
             && let Some(guild) = host.channel_guild(channel)
@@ -450,6 +494,31 @@ mod tests {
             },
         );
         assert_eq!(v, Verdict::Pass);
+    }
+
+    #[test]
+    fn a_message_with_stickers_is_sent_whole_where_the_loader_can() {
+        let sticker = r#"{"id":"20","channel_id":"10","content":"","sticker_items":[{"id":"7"}]}"#;
+        let p = HideMedia::new();
+        let mut host = host_with(sticker);
+        click(&p, &mut host);
+        assert!(
+            update(&host, 0).get(WHOLE_MARK).is_none(),
+            "no hook, no mark"
+        );
+        set_whole_updates(|| true);
+        click(&p, &mut host);
+        let shown = update(&host, 1);
+        assert_eq!(shown.get(WHOLE_MARK), Some(&Val::Bool(true)));
+        assert_eq!(shown.get("sticker_items").unwrap().as_list().len(), 1);
+        click(&p, &mut host);
+        let hidden = update(&host, 2);
+        assert_eq!(hidden.get(WHOLE_MARK), Some(&Val::Bool(true)));
+        assert_eq!(hidden.get("sticker_items").unwrap().as_list().len(), 0);
+        // Without stickers the update stays plain.
+        let mut plain = host_with(WITH_MEDIA);
+        click(&p, &mut plain);
+        assert!(update(&plain, 0).get(WHOLE_MARK).is_none());
     }
 
     #[test]

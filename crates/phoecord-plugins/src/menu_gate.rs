@@ -6,6 +6,7 @@
 //! only add them where they fit:
 //!
 //! * VoiceDownload's "Download voice message": voice messages only;
+//! * MessageLogger's "Edit History": messages it kept earlier versions of;
 //! * MessageLogger's "Remove Deleted Message": messages it kept after their deletion; its
 //!   "Clear Message Logs": messages it kept something of (an edit, a deletion), as the reference mod's
 //!   `action_visible` has them;
@@ -88,6 +89,8 @@ pub enum Kind {
     TranslatedDms = 20,
     /// The other one-to-one DMs: "Translate new messages here" is drawn on these.
     OtherDms = 21,
+    /// Messages MessageLogger kept earlier versions of: "Edit History" is drawn on these.
+    EditedMessages = 22,
 }
 
 /// Two ids as the one number a set holds.
@@ -115,7 +118,7 @@ pub fn user_target(
 const WHEN_CODE: u8 = 12;
 
 impl Kind {
-    pub const ALL: [Kind; 21] = [
+    pub const ALL: [Kind; 22] = [
         Kind::VoiceMessages,
         Kind::LoggedMessages,
         Kind::NonVoiceChannels,
@@ -137,6 +140,7 @@ impl Kind {
         Kind::TranslatedChats,
         Kind::TranslatedDms,
         Kind::OtherDms,
+        Kind::EditedMessages,
     ];
 
     /// The kind of message flag this is, `None` for the sets that are not of messages' flags.
@@ -181,6 +185,7 @@ impl Kind {
             11 | 12 => Some(Kind::TranslatedChats),
             13 => Some(Kind::TranslatedDms),
             14 => Some(Kind::OtherDms),
+            15 => Some(Kind::EditedMessages),
             c if c > WHEN_CODE => Kind::from_u8(c - WHEN_CODE).filter(|k| k.flag().is_some()),
             _ => None,
         }
@@ -192,7 +197,7 @@ impl Kind {
     pub fn cap(self) -> usize {
         match self {
             Kind::VoiceMessages => 8_192,
-            Kind::LoggedMessages | Kind::DeletedMessages => 20_000,
+            Kind::LoggedMessages | Kind::DeletedMessages | Kind::EditedMessages => 20_000,
             Kind::ServerAvatars | Kind::Decorations => 20_000,
             Kind::DeletedFrom => 40_000,
             Kind::NonVoiceChannels | Kind::FullChannels => 50_000,
@@ -211,6 +216,7 @@ pub fn snapshot(kind: Kind) -> Vec<u64> {
         Kind::VoiceMessages => voice_download::shared_voice().ids(),
         Kind::LoggedMessages => message_logger::shared_marks().ids(),
         Kind::DeletedMessages => message_logger::shared_marks().deleted_ids(),
+        Kind::EditedMessages => message_logger::shared_marks().edited_ids(),
         Kind::NonVoiceChannels => voice_chat_utilities::non_voice_channels(),
         Kind::OwnAccounts => message_facts::accounts(),
         Kind::ServerAvatars => view_icons::shared_icons().server_avatars(),
@@ -276,6 +282,7 @@ pub fn code(plugin: &str, entry: &str) -> Option<u8> {
         (translate::ID, translate::MENU_CHAT_ON) => Some(12),
         (translate::ID, translate::MENU_DM_OFF) => Some(13),
         (translate::ID, translate::MENU_DM_ON) => Some(14),
+        (message_logger::PLUGIN_ID, message_logger::MENU_HISTORY) => Some(15),
         _ => None,
     }
 }
@@ -303,6 +310,9 @@ pub fn answer(code: u8, target: u64) -> bool {
         12 => !translate::shared_translations().translates_new(target),
         13 => snapshot(Kind::TranslatedDms).contains(&target),
         14 => snapshot(Kind::OtherDms).contains(&target),
+        15 => message_logger::shared_marks()
+            .get(target)
+            .is_some_and(|m| !m.changes.is_empty()),
         c => Kind::of_code(c)
             .and_then(Kind::flag)
             .is_none_or(|f| message_facts::shared().has(target, f)),
@@ -342,6 +352,7 @@ mod tests {
             ("view_icons", "view_server_avatar"),
             ("view_icons", "view_avatar_decoration"),
             ("message_logger", "clear_deleted_messages"),
+            ("message_logger", "edit_history"),
             ("wait_for_slot", "wait_for_slot"),
             ("wait_for_slot", "wait_for_slot_stop"),
             ("wait_for_slot", "wait_for_slot_list"),

@@ -1,0 +1,12 @@
+menu-zoom-image = تكبير الصورة
+zoom-reset = إعادة ضبط
+zoom-close = إغلاق
+zoom-level = التكبير: { $percent }%
+notice-no-image = لا توجد في هذه الرسالة صورة معروفة الحجم لتكبيرها.
+setting-save-zoom-values = الاحتفاظ بالتكبير وحجم العدسة للصورة التالية (حتى إعادة تشغيل Discord)
+setting-invert-scroll = عكس العجلة (تدويرها إلى الأعلى يكبّر)
+setting-nearest-neighbour = بكسلات حادة في العدسة (بلا تنعيم)
+setting-square = عدسة مربعة
+setting-zoom = تكبير العدسة (من 1 إلى 50)
+setting-size = حجم العدسة بالبكسل (من 50 إلى 1000)
+setting-zoom-speed = مقدار التكبير لكل خطوة من العجلة (من 0.1 إلى 5)

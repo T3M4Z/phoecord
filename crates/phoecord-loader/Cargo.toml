@@ -69,6 +69,10 @@ windows = { version = "0.62", features = [
     # `CreateBuffer`'s and the swap chain's descriptions.
     "Win32_Graphics_Direct2D_Common",
     "Win32_Security",
+    # A video backdrop's decoder (`backdrop::video`): the interfaces only, as above.
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
 ], optional = true }
 windows-numerics = { version = "0.3", optional = true }
 windows-sys = { version = "0.101", features = [

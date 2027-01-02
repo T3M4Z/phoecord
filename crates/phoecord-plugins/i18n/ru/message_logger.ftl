@@ -21,6 +21,7 @@ setting-cache-size = Сколько сообщений помнить до пр�
 setting-write-log = Писать messages.jsonl
 
 # Message menu
+menu-history = История правок
 menu-remove-deleted = Убрать удалённое сообщение
 menu-clear-logs = Очистить журнал сообщений
 menu-clear-one = Очистить историю этого сообщения
@@ -40,3 +41,15 @@ note-deleted = Удалено · { $time }
 note-edited = изменено { $time }
 note-removed = Убрано { $files } · { $time }
 note-empty = (пусто)
+
+# The "Edit History" window
+history-title = История правок
+history-current = Сейчас · { $time }
+history-time-unknown = время неизвестно
+history-copy-line = { $time } · Копировать
+history-newer = Новее
+history-older = Старее
+history-copy-all = Копировать всё
+history-close = Закрыть
+history-copied = Скопировано.
+history-no-window = Не удалось открыть окно.

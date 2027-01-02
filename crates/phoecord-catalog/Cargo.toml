@@ -11,10 +11,12 @@ publish = false
 
 [dependencies]
 phoecord-core.workspace = true
+phoecord-i18n = { path = "../phoecord-i18n" }
 phoecord-plugin-runtime.workspace = true
 phoecord-plugins.workspace = true
 phoecord-transport.workspace = true
 anyhow.workspace = true
+minisign-verify = "0.3"
 semver = "1"
 serde.workspace = true
 serde_json.workspace = true
@@ -24,6 +26,9 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
+base64 = "0.23"
+blake2 = "0.11"
+ed25519-dalek = "3"
 tempfile = "3"
 
 [lints]

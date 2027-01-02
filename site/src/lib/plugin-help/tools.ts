@@ -1,6 +1,18 @@
 import type { Help } from "./types.ts";
 
 export const TOOLS: Record<string, Help> = {
+  MoreAccounts: {
+    group: "tools", on: "YYN",
+    en: "Discord keeps at most five accounts in its account switcher. Set how many it keeps, 5 to 20, and restart Discord; then add accounts as usual. If you turn the plugin off, or a Discord update moves what it changes, Discord is back at five: at the next sign-in it keeps the first five accounts in its list and signs you out of the others, so you sign in to them again. PhoeCord never reads your sign-ins, only the limit changes.",
+    ru: "Discord держит в переключателе аккаунтов не больше пяти аккаунтов. Задайте, сколько держать, от 5 до 20, и перезапустите Discord; потом добавляйте аккаунты как обычно. Если выключить плагин или обновление Discord сдвинет то, что он меняет, Discord снова держит пять: при следующем входе он оставит первые пять аккаунтов списка, а из остальных выйдет, и в них придётся войти заново. PhoeCord не читает ваши входы, меняется только предел.",
+    tr: "Discord hesap değiştiricide en çok beş hesap tutar. Kaç tane tutacağını 5 ile 20 arasında ayarla ve Discord'u yeniden başlat; sonra hesapları her zamanki gibi ekle. Eklentiyi kapatırsan veya bir Discord güncellemesi değiştirdiği yeri kaydırırsa Discord yine beşe döner: sonraki girişte listedeki ilk beş hesabı tutar ve diğerlerinden çıkış yapar, onlara yeniden giriş yaparsın. PhoeCord girişlerini hiç okumaz, yalnızca sınır değişir.",
+  },
+  OpenLinksWith: {
+    group: "tools", on: "YNN",
+    en: "Web links open in the browser you choose, not the system's default: the links you click in Discord and the ones PhoeCord's menus open. Pick an installed browser or write your own command in the settings. If the chosen browser is not installed, the link opens as usual. Restart Discord after turning it on.",
+    ru: "Веб-ссылки открываются в выбранном вами браузере, а не в системном по умолчанию: и те, по которым вы нажимаете в Discord, и те, что открывают меню PhoeCord. Выберите установленный браузер или напишите свою команду в настройках. Если выбранного браузера нет, ссылка откроется как обычно. После включения перезапустите Discord.",
+    tr: "Web bağlantıları sistemin varsayılanı yerine seçtiğin tarayıcıda açılır: Discord'da tıkladıkların da PhoeCord menülerinin açtıkları da. Ayarlardan kurulu bir tarayıcı seç veya kendi komutunu yaz. Seçilen tarayıcı kurulu değilse bağlantı her zamanki gibi açılır. Açtıktan sonra Discord'u yeniden başlat.",
+  },
   SpotifyControls: {
     group: "activity",
     en: "While you play something on Spotify, a small player stands above the voice panel: cover, title, artists, five buttons and a bar you can click to jump. Your Spotify account has to be linked in Discord. The setting picks Vencord's look or PhoeCord's smaller card. A click on a button is sent to Spotify.",
@@ -31,6 +43,12 @@ export const TOOLS: Record<string, Help> = {
     ru: "В статусе видно, что вы слушаете, по данным вашей страницы Last.fm или ListenBrainz. Впишите имя пользователя там и выберите сервис. Свой сервер ListenBrainz нужно ещё добавить в `fetch_hosts` в `config.toml`. Пока в статусе уже есть Spotify, ничего не показывается, если вы это не измените.",
     tr: "Durumun, Last.fm veya ListenBrainz sayfana göre ne dinlediğini gösterir. Oradaki kullanıcı adını yaz ve hizmeti seç. Kendi ListenBrainz sunucunu `config.toml` içinde `fetch_hosts` listesine de eklemen gerekir. Durumunda zaten Spotify varken, sen değiştirmedikçe bir şey gösterilmez.",
   },
+  RichPresenceBridge: {
+    group: "activity",
+    en: "Games and apps on your PC that show what you do in them on Discord can show it on your profile again. Switch the plugin on and restart Discord: PhoeCord then takes the place apps look for first and passes each one on to Discord, so everything else they do still works. When an app clears its status or closes, it goes from your profile. With several accounts the activity goes to the one Discord tells the app about. On Linux and macOS it needs a runtime folder of your own (`XDG_RUNTIME_DIR` or `TMPDIR`). Join and spectate invites from the game are not offered.",
+    ru: "Игры и программы на вашем ПК, которые показывают в Discord, что вы в них делаете, снова видны в вашем профиле. Включите плагин и перезапустите Discord: PhoeCord займёт место, куда программы обращаются первым делом, и передаст каждую дальше в Discord, так что всё остальное у них работает как раньше. Когда программа убирает свой статус или закрывается, он пропадает из профиля. С несколькими аккаунтами активность уходит тому, о котором Discord сообщил программе. На Linux и macOS нужна своя папка (`XDG_RUNTIME_DIR` или `TMPDIR`). Приглашения присоединиться или смотреть из игры не поддерживаются.",
+    tr: "Bilgisayarındaki, içlerinde ne yaptığını Discord'da gösteren oyunlar ve uygulamalar bunu profilinde yine gösterebilir. Eklentiyi aç ve Discord'u yeniden başlat: PhoeCord uygulamaların ilk baktığı yeri alır ve her birini Discord'a aktarır, böylece yaptıkları diğer her şey çalışmaya devam eder. Bir uygulama durumunu temizleyince veya kapanınca profilinden gider. Birkaç hesapla etkinlik, Discord'un uygulamaya bildirdiği hesaba gider. Linux ve macOS'ta sana ait bir çalışma klasörü gerekir (`XDG_RUNTIME_DIR` veya `TMPDIR`). Oyundan katılma ve izleme davetleri sunulmaz.",
+  },
   BetterActivities: {
     group: "activity",
     en: "Small icons of what people play or listen to stand in the member list, at the size you set. While PhoeCord works through its proxy, a game Discord found by itself has a plain icon. The profile card is Discord's own.",
@@ -45,15 +63,15 @@ export const TOOLS: Record<string, Help> = {
   },
   GameActivityToggle: {
     group: "privacy",
-    en: "A controller button left of the microphone: while it is struck in red, others do not see which game you play, and your own client hides it too. For that the plugin switches off Discord's own activity setting, which covers every activity Discord detects, on all your devices, and switches it back on afterwards. Which of Spotify, your custom status and other activities still show meanwhile has not been checked. It works at once, also in the middle of a game.",
-    ru: "Кнопка с геймпадом слева от микрофона: пока она перечёркнута красным, другие не видят, во что вы играете, и ваш клиент тоже это скрывает. Для этого плагин выключает настройку активности самого Discord, она действует на все активности, которые Discord находит, и на всех ваших устройствах, а потом включает её обратно. Что из Spotify, вашего статуса и других активностей при этом остаётся видно, не проверяли. Действует сразу, в том числе во время игры.",
-    tr: "Mikrofonun solunda bir oyun kolu düğmesi: üstü kırmızı çiziliyken diğerleri hangi oyunu oynadığını görmez, kendi istemcin de gizler. Bunun için eklenti Discord'un kendi etkinlik ayarını kapatır; bu ayar Discord'un algıladığı her etkinliği, tüm cihazlarında kapsar. Sonra ayarı yeniden açar. Bu sırada Spotify, özel durumun ve diğer etkinliklerden hangilerinin görünmeye devam ettiği denenmedi. Oyunun ortasında bile hemen etki eder.",
+    en: "While the plugin is on, others do not see which game you play, and your own client hides it too. A controller button left of the microphone switches that: struck in red means hidden. The setting Hide the game you are playing does the same, and with the plugin off there is no button. For that the plugin switches off Discord's own activity setting, which covers every activity Discord detects, on all your devices, and switches it back on afterwards. Which of Spotify, your custom status and other activities still show meanwhile has not been checked. It works at once, also in the middle of a game.",
+    ru: "Пока плагин включён, другие не видят, во что вы играете, и ваш клиент тоже это скрывает. Это переключает кнопка с геймпадом слева от микрофона: перечёркнута красным значит скрыто. То же делает настройка «Скрывать игру, в которую вы играете», а при выключенном плагине кнопки нет. Для этого плагин выключает настройку активности самого Discord, она действует на все активности, которые Discord находит, и на всех ваших устройствах, а потом включает её обратно. Что из Spotify, вашего статуса и других активностей при этом остаётся видно, не проверяли. Действует сразу, в том числе во время игры.",
+    tr: "Eklenti açıkken diğerleri hangi oyunu oynadığını görmez, kendi istemcin de gizler. Bunu mikrofonun solundaki oyun kolu düğmesi değiştirir: üstü kırmızı çiziliyse oyun gizlidir. Oynadığın oyunu gizle ayarı da aynısını yapar; eklenti kapalıyken düğme yoktur. Bunun için eklenti Discord'un kendi etkinlik ayarını kapatır; bu ayar Discord'un algıladığı her etkinliği, tüm cihazlarında kapsar. Sonra ayarı yeniden açar. Bu sırada Spotify, özel durumun ve diğer etkinliklerden hangilerinin görünmeye devam ettiği denenmedi. Oyunun ortasında bile hemen etki eder.",
   },
   NoTrack: {
     group: "privacy",
-    en: "Discord's analytics and crash reports are not sent. It is on from the start, as GlobalBadges is; every other plugin is off until you switch it on. There is nothing to set.",
-    ru: "Аналитика и отчёты о сбоях Discord не отправляются. Включён сразу, как и GlobalBadges; остальные плагины выключены, пока вы их не включите. Настроек нет.",
-    tr: "Discord'un analizleri ve çökme raporları gönderilmez. GlobalBadges gibi baştan açık gelir; diğer eklentiler sen açana kadar kapalıdır. Ayarı yok.",
+    en: "Discord's analytics and crash reports are not sent. It is on from the start; most other plugins are off until you switch them on. There is nothing to set.",
+    ru: "Аналитика и отчёты о сбоях Discord не отправляются. Включён сразу; большинство остальных плагинов выключены, пока вы их не включите. Настроек нет.",
+    tr: "Discord'un analizleri ve çökme raporları gönderilmez. Baştan açık gelir; diğer eklentilerin çoğu sen açana kadar kapalıdır. Ayarı yok.",
   },
   SilentTyping: {
     group: "privacy",
@@ -84,6 +102,12 @@ export const TOOLS: Record<string, Help> = {
     en: "Deletes your own messages in bulk. **{:menu-rmcord-delete}** in a channel's menu asks first, then works through the channel; the title bar shows how far it is, with pause and stop. `/phoecord rmcord` takes filters and schedules. It goes slowly on purpose, because Discord limits such requests, and says at the end what stayed and why. Deleted messages cannot be brought back.",
     ru: "Удаляет ваши сообщения пачкой. **{:menu-rmcord-delete}** в меню канала сначала спрашивает, потом проходит по каналу; в строке заголовка видно, сколько сделано, там же пауза и остановка. `/phoecord rmcord` принимает фильтры и расписание. Работает намеренно медленно, потому что Discord ограничивает такие запросы, и в конце говорит, что осталось и почему. Удалённые сообщения не вернуть.",
     tr: "Kendi mesajlarını toplu siler. Kanal menüsündeki **{:menu-rmcord-delete}** önce sorar, sonra kanalı baştan sona işler; başlık çubuğunda ne kadar ilerlediği, duraklatma ve durdurma vardır. `/phoecord rmcord` filtre ve zamanlama alır. Discord bu istekleri sınırladığı için bilerek yavaş çalışır ve sonunda neyin neden kaldığını söyler. Silinen mesajlar geri getirilemez.",
+  },
+  MenuRows: {
+    group: "tools",
+    en: "Hides rows of Discord's own right-click menus (messages, people, channels, servers) or puts the ones you use first in their group. Name the rows by their ids, like `copy-link`, `reply` or `user-profile`; PhoeCord's log lists the ids of each menu. A row you did not name stays where it was.",
+    ru: "Скрывает пункты собственных меню Discord по правому клику (сообщения, люди, каналы, серверы) или ставит нужные первыми в своей группе. Пункты задаются по id, например `copy-link`, `reply` или `user-profile`; id каждого меню есть в логе PhoeCord. Пункт, который вы не назвали, остаётся на месте.",
+    tr: "Discord'un kendi sağ tık menülerindeki (mesajlar, kişiler, kanallar, sunucular) satırları gizler ya da kullandıklarını kendi gruplarında başa alır. Satırları `copy-link`, `reply` veya `user-profile` gibi id'leriyle yazarsın; her menünün id'leri PhoeCord'un günlüğünde yazar. Adını yazmadığın satır yerinde kalır.",
   },
   QuestMaster: {
     group: "tools",

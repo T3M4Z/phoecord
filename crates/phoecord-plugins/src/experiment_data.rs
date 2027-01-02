@@ -55,10 +55,15 @@ pub fn murmur3(data: &[u8]) -> u32 {
 pub fn names() -> &'static HashMap<u32, &'static str> {
     static NAMES: OnceLock<HashMap<u32, &'static str>> = OnceLock::new();
     NAMES.get_or_init(|| {
+        // A signed data bundle may add names (docs/plugin-updates.md). Read once, so what is
+        // leaked here is leaked once.
+        let more = phoecord_core::plugin_data::get("experiment_names")
+            .map_or("", |t| Box::leak(t.to_string().into_boxed_str()));
         include_str!("experiment_names.txt")
             .lines()
+            .chain(more.lines())
             .map(str::trim)
-            .filter(|n| !n.is_empty())
+            .filter(|n| !n.is_empty() && !n.starts_with('#'))
             .map(|n| (murmur3(n.as_bytes()), n))
             .collect()
     })

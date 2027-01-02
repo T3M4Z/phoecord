@@ -10,8 +10,8 @@ use std::time::Duration;
 
 /// The largest file read, as the still background's.
 pub const MAX_FILE: u64 = crate::theme::serve::MAX_PICTURE;
-/// The largest frame, in pixels: 4K. A frame of it is 32 MB.
-pub const MAX_PIXELS: u64 = 3840 * 2160;
+/// The largest frame, in pixels.
+pub const MAX_PIXELS: u64 = crate::theme::serve::MAX_ANIMATION_PIXELS;
 
 type Bytes = Cursor<Arc<[u8]>>;
 /// The frames of an animation, and its size.

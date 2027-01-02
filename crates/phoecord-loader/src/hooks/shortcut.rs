@@ -188,17 +188,23 @@ pub fn f1_taken() -> bool {
     TAKE_F1.load(Ordering::Relaxed)
 }
 
+/// Whether the hook drops a message: a key down of F1 while `on`, repeats and Alt+F1 included.
+pub fn swallows_f1(message: u32, vk: u16, on: bool) -> bool {
+    // WM_KEYDOWN and WM_SYSKEYDOWN, and VK_F1.
+    on && (message == 0x0100 || message == 0x0104) && vk == 0x70
+}
+
 #[cfg(windows)]
 mod win {
-    use super::{Arrow, Mods, RESTART, SHORTCUTS, f1_taken, restart_key};
+    use super::{Arrow, Mods, RESTART, SHORTCUTS, f1_taken, restart_key, swallows_f1};
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetKeyState, VK_CONTROL, VK_DOWN, VK_F1, VK_MENU, VK_SHIFT, VK_UP,
+        GetKeyState, VK_CONTROL, VK_DOWN, VK_MENU, VK_SHIFT, VK_UP,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, HC_ACTION, MSG, PM_REMOVE, SetWindowsHookExW, WH_GETMESSAGE, WM_KEYDOWN,
-        WM_NULL, WM_SYSKEYDOWN,
+        WM_NULL,
     };
 
     fn held(vk: u16) -> bool {
@@ -213,10 +219,7 @@ mod win {
             // queue, which the hook may change before it is dispatched.
             let msg = unsafe { &mut *(lparam as *mut MSG) };
             // F1 with its repeats, or holding it reaches the client after the first press.
-            if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN)
-                && msg.wParam as u16 == VK_F1
-                && f1_taken()
-            {
+            if swallows_f1(msg.message, msg.wParam as u16, f1_taken()) {
                 msg.message = WM_NULL;
             } else if msg.message == WM_KEYDOWN
                 && RESTART.get().is_some()
@@ -377,6 +380,16 @@ mod tests {
         let s = Shortcuts::new(sink, move || channel);
         s.refresh();
         (s, rx)
+    }
+
+    #[test]
+    fn only_f1_key_downs_are_swallowed_and_only_while_on() {
+        // Key down, system key down (Alt held); key up and other keys go on to the client.
+        assert!(swallows_f1(0x0100, 0x70, true));
+        assert!(swallows_f1(0x0104, 0x70, true));
+        assert!(!swallows_f1(0x0101, 0x70, true));
+        assert!(!swallows_f1(0x0100, 0x71, true));
+        assert!(!swallows_f1(0x0100, 0x70, false));
     }
 
     #[test]

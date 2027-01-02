@@ -557,6 +557,8 @@ const TAB_WORDS: u8 = 0b1_1111;
 /// How many tallies a build keeps. macOS keeps a second one with the first's
 /// loop, which x86 builds inline into the Friends page.
 pub const TALLIES: usize = 2;
+/// The most places that call one tally: 11 on macOS Canary 2.0.102263.
+const TALLY_CALLS: usize = 64;
 
 /// Each `fn(out: &mut [u64; N], &RelationshipStore) -> out` that tallies the
 /// relationships by type, with `N` 8 until build 2498 and 5 since.
@@ -588,6 +590,11 @@ pub fn relationship_counts(ix: &Index<'_>) -> Found<Vec<usize>> {
         roots.sort_unstable_by_key(|func| func.start);
         roots.dedup_by_key(|func| func.start);
         tallies = tallies_reached(ix, &roots);
+    }
+    // On macOS Canary 2.0.102263 the page also reaches what makes a shared object the caller's own,
+    // which half the client calls and which reads as a tally built into its wrapper.
+    if tallies.len() > TALLIES {
+        tallies.retain(|&tally| ix.call_sites(tally).len() <= TALLY_CALLS);
     }
     if tallies.len() > TALLIES {
         return Err(format!(

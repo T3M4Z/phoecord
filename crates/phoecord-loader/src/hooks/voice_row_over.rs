@@ -20,7 +20,7 @@ pub fn row_user(mem: &impl Memory, view: usize, at: usize) -> Option<u64> {
 }
 
 #[cfg(all(windows, target_arch = "x86_64"))]
-pub use hook::prepare;
+pub use hook::{Layer, prepare};
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod hook {
@@ -35,11 +35,30 @@ mod hook {
     /// `render(out, self, window, cx) -> out`.
     pub(super) type RenderFn = unsafe extern "C-unwind" fn(usize, usize, usize, usize) -> usize;
 
-    /// The card and where the layer keeps the user's id.
-    pub(super) static CARD: OnceLock<(Card, usize)> = OnceLock::new();
+    /// Something drawn over the layer of a voice row: CallTimer's card, VoicePing's.
+    pub trait Layer: Send + Sync {
+        /// # Safety
+        /// `out` is the element the layer's render has just written, on this thread.
+        unsafe fn draw(&self, user: Option<u64>, out: usize);
+    }
+
+    impl Layer for Card {
+        unsafe fn draw(&self, user: Option<u64>, out: usize) {
+            // SAFETY: forwarded from the caller's contract.
+            unsafe { Card::draw(self, List::New, user, out) }
+        }
+    }
+
+    /// How many can be drawn over one layer.
+    const LAYERS_MAX: usize = 4;
+    pub(super) static LAYERS: [OnceLock<Box<dyn Layer>>; LAYERS_MAX] =
+        [const { OnceLock::new() }; LAYERS_MAX];
+    /// Where the layer keeps the user's id.
+    pub(super) static USER_AT: AtomicUsize = AtomicUsize::new(0);
     pub(super) static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
-    /// Prepares the detour on the layer's render at `target`; the caller installs the set.
+    /// Adds `layer` over the layer's render at `target`, preparing the detour when it is the
+    /// first; the caller installs the set.
     ///
     /// # Safety
     /// `target` must be the render `phoecord_sigs::table::voice_over` found, which keeps the user's
@@ -48,11 +67,24 @@ mod hook {
         set: &mut HookSet,
         target: usize,
         user_at: usize,
-        card: Card,
+        layer: Box<dyn Layer>,
     ) -> Result<(), HookError> {
-        if CARD.set((card, user_at)).is_err() {
-            return Err(HookError::Detour("already prepared".into()));
+        let mut layer = Some(layer);
+        let placed = LAYERS.iter().any(|slot| {
+            let mut taken = false;
+            slot.get_or_init(|| {
+                taken = true;
+                layer.take().expect("not given to a slot yet")
+            });
+            taken
+        });
+        if !placed {
+            return Err(HookError::Detour("no room over the layer".into()));
         }
+        if ORIGINAL.load(Ordering::Acquire) != 0 {
+            return Ok(());
+        }
+        USER_AT.store(user_at, Ordering::Release);
         // SAFETY: forwarded from the caller's contract; `render` has the ABI of the function it
         // covers and passes its arguments on as they came.
         let hook = unsafe { set.add(target as *const (), render as RenderFn as *const ()) }?;
@@ -66,19 +98,18 @@ mod hook {
         window: usize,
         cx: usize,
     ) -> usize {
-        let card = CARD.get();
+        let drawn = LAYERS[0].get().is_some();
         // Before the call: one of the client's callers gives the view away with it.
-        let user = card.and_then(|(_, at)| row_user(&ProcessMemory, view, *at));
+        let at = USER_AT.load(Ordering::Acquire);
+        let user = drawn.then(|| row_user(&ProcessMemory, view, at)).flatten();
         // SAFETY: the trampoline stored before install, called with the client's own arguments.
         let returned = unsafe {
             let original: RenderFn = std::mem::transmute(ORIGINAL.load(Ordering::Acquire));
             original(out, view, window, cx)
         };
-        if let Some((card, _)) = card {
+        for layer in LAYERS.iter().filter_map(OnceLock::get) {
             // SAFETY: the original has just written the layer's element to `out`, on this thread.
-            let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
-                card.draw(List::New, user, out)
-            }));
+            let _ = catch_unwind(AssertUnwindSafe(|| unsafe { layer.draw(user, out) }));
         }
         returned
     }
@@ -195,7 +226,8 @@ mod tests {
             Arc::new(move |l| sink.lock().unwrap().push(l.into()));
         // SAFETY: the stand-in builders.
         let card = unsafe { Card::new(stand_in::BUILDERS, Format::Stopwatch, false, log) };
-        assert!(hook::CARD.set((card, USER_AT)).is_ok());
+        assert!(hook::LAYERS[0].set(Box::new(card)).is_ok());
+        hook::USER_AT.store(USER_AT, Ordering::Release);
         hook::ORIGINAL.store(original as *const () as usize, Ordering::Release);
 
         let call = |user: u64| {

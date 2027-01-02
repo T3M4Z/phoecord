@@ -21,3 +21,5 @@ setting-web-screen-share-audio = Yayınlarının sesi. Discord'da sesi kapatırs
 setting-web-screen-share-audio-option-discord = Discord'daki gibi
 setting-web-screen-share-audio-option-system = Discord dışında bilgisayarın tüm sesleri, tek bir pencere paylaşılırken de
 setting-web-screen-share-audio-option-off = Ses yok
+setting-web-screen-share-app = Linux: bilgisayarda çalan her şey yerine yalnızca bu uygulamanın sesi. pactl gerekir (PulseAudio veya PipeWire); uygulama listede olmalı, bu yüzden önce onda bir şey çal
+setting-web-screen-share-app-option-discord = Tek uygulamayla sınırlama

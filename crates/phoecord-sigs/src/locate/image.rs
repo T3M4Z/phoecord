@@ -13,7 +13,7 @@
 //! Newer desktop builds also pass `&mut App` to `img` after the string, which
 //! it looks a global up in, so callers have to pass one.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::{arm64::Insn, image::Image};
 
@@ -28,8 +28,8 @@ use crate::{
 /// Callers passing `img(&str)` an asset path, 26 to 30 on Windows, Linux and
 /// macOS builds so far; 6 on Canary 2.0.101987, which moved the rest to an
 /// `img(&str, cx)` that builds the element one call further down. Counted over
-/// all copies of it ([`joined_copies`]): 5 on Canary 2.0.102250.
-const MIN_PATH_SITES: usize = 5;
+/// all copies of it ([`joined_copies`]): 5 on Canary 2.0.102250, 3 on Windows Canary 2.0.102272.
+const MIN_PATH_SITES: usize = 3;
 
 /// Callers of `img(&str)` that move the `Img` into `into_any_element`: 3 on
 /// Windows and Linux x86-64, 2 on macOS and 1 on Linux arm64, where the rest
@@ -62,6 +62,10 @@ pub struct ImgBuilders {
     /// the previews: the compiler may give them a copy of the code apart from the bodies'.
     #[serde(default)]
     pub inline_prepaint: Option<usize>,
+    /// Where `img` is `#[track_caller]` (Canary 2.0.102293): a `Location` its callers pass after
+    /// the string, `(out, ptr, len, &Location)`, to be passed in place of the app.
+    #[serde(default)]
+    pub location: Option<usize>,
 }
 
 /// Finds `img(&str)` and `Img::into_any_element`. `interactivity` is the size
@@ -74,6 +78,7 @@ pub fn img_builders(ix: &Index<'_>, interactivity: usize) -> Found<ImgBuilders> 
         new,
         copies,
         callers,
+        location,
     } = img_new(ix, interactivity)?;
 
     // `into_any_element` copies the element into its frame and hands the copy
@@ -190,9 +195,21 @@ pub fn img_builders(ix: &Index<'_>, interactivity: usize) -> Found<ImgBuilders> 
     let style_box = match box_votes[..] {
         [(offset, _)] => offset,
         [(offset, count), (_, next), ..] if count > next => offset,
-        // A tie (1 to 1 on Canary 2.0.101584): `Svg` opens with the same
-        // `Interactivity`, so its style box sits where `Img`'s does (0x410
-        // on both everywhere the vote was clear).
+        // A tie (1 to 1 on Canary 2.0.101584) or no vote at all (Windows and Linux Canary
+        // 2.0.102272, whose few callers left inline no setter): `Svg` opens with the same
+        // `Interactivity`, so its style box sits where `Img`'s does (0x410 on both everywhere
+        // the vote was clear).
+        [] => {
+            let svg = crate::locate::svg::svg_builders(ix)
+                .map_err(|err| format!("Img style box votes: []; {err}"))?;
+            if svg.style_box + 8 > interactivity.min(size) {
+                return Err(format!(
+                    "Svg's style box {:#x} is past the Interactivity",
+                    svg.style_box
+                ));
+            }
+            svg.style_box
+        }
         [(_, count), ..] => {
             let svg = crate::locate::svg::svg_builders(ix)
                 .map_err(|err| format!("Img style box votes: {box_votes:x?}; {err}"))?;
@@ -207,14 +224,14 @@ pub fn img_builders(ix: &Index<'_>, interactivity: usize) -> Found<ImgBuilders> 
                     )
                 })?
         }
-        [] => return Err(format!("Img style box votes: {box_votes:x?}")),
     };
     Ok(ImgBuilders {
         new,
         into_any,
         size,
         style_box,
-        takes_cx: takes_cx(ix, new)?,
+        takes_cx: location.is_none() && takes_cx(ix, new)?,
+        location,
         inline_prepaint: ix.func(into_any).ok().and_then(|f| {
             let &[arena] = f.calls().as_slice() else {
                 return None;
@@ -452,6 +469,8 @@ struct ImgNew {
     copies: Vec<usize>,
     /// The functions passing any of them an asset path.
     callers: Vec<usize>,
+    /// The `Location` the callers pass after the path, where `img` is `#[track_caller]`.
+    location: Option<usize>,
 }
 
 /// `img(&str)` and the functions passing it an asset path.
@@ -459,7 +478,9 @@ fn img_new(ix: &Index<'_>, interactivity: usize) -> Found<ImgNew> {
     let isa = ix.isa;
     let ptr = isa.slot_arg(0).ok_or("no first argument register")?;
     let len = isa.slot_arg(1).ok_or("no second argument register")?;
+    let after = isa.slot_arg(2);
     let mut path_sites = BTreeMap::<usize, Vec<usize>>::new();
+    let mut locations = BTreeMap::<usize, BTreeSet<usize>>::new();
     for needle in [&b".svg"[..], b".png"] {
         for func in ix.literal(needle).iter() {
             let steps = func.flat_steps();
@@ -470,6 +491,11 @@ fn img_new(ix: &Index<'_>, interactivity: usize) -> Found<ImgNew> {
                     && asset_path(ix, target, size)
                 {
                     path_sites.entry(callee).or_default().push(func.start);
+                    if let Some(Val::Addr(loc)) = after.map(|reg| regs[usize::from(reg)])
+                        && ix.location_at(loc).is_some()
+                    {
+                        locations.entry(callee).or_default().insert(loc);
+                    }
                 }
             });
         }
@@ -482,10 +508,23 @@ fn img_new(ix: &Index<'_>, interactivity: usize) -> Found<ImgNew> {
             })
         })
     };
+    // Canary 2.0.102293's `img` is `#[track_caller]` and has the `Interactivity` made by a
+    // function it hands the `Location` to, which copies it in.
+    let makes_interactivity = |callee: usize| {
+        copies_interactivity(callee)
+            || locations.contains_key(&callee)
+                && ix.func(callee).is_ok_and(|func| {
+                    func.calls()
+                        .into_iter()
+                        .filter(|&call| !ix.is_block_copy(call))
+                        .take(4)
+                        .any(copies_interactivity)
+                })
+    };
     path_sites.retain(|&callee, callers| {
         callers.sort_unstable();
         callers.dedup();
-        copies_interactivity(callee)
+        makes_interactivity(callee)
     });
     let builders = joined_copies(path_sites, |first, second| {
         super::rows::same_code(ix, first, second)
@@ -493,7 +532,16 @@ fn img_new(ix: &Index<'_>, interactivity: usize) -> Found<ImgNew> {
     .into_iter()
     .filter(|found| found.callers.len() >= MIN_PATH_SITES)
     .map(|found| (found.callers.len(), found));
-    super::busiest("the element builder that takes asset paths", builders)
+    let mut found = super::busiest("the element builder that takes asset paths", builders)?;
+    // One `Location` for all of them is taken; any is as good as another to `img`.
+    found.location = found
+        .copies
+        .iter()
+        .filter_map(|copy| locations.get(copy))
+        .flatten()
+        .next()
+        .copied();
+    Ok(found)
 }
 
 /// The builders of `sites` (each with the functions calling it) with the copies of one function
@@ -518,6 +566,7 @@ fn joined_copies(
                 new: callee,
                 copies: vec![callee],
                 callers,
+                location: None,
             });
         }
     }

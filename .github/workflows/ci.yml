@@ -113,6 +113,36 @@ jobs:
           grep -q "launched with transport proxy" "$d/data/loader.log"
           grep -q "client build: version 2.0.1" "$d/data/loader.log"
 
+  # The plugins without a person: the real proxy and plugin chain against a stand-in Discord on
+  # loopback. `check` runs them too; this job says in one line whether it was a plugin that broke.
+  scenarios:
+    name: plugin scenarios (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/needs-build
+        id: needs
+      - uses: ./.github/actions/rust-on-fast-disk
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.needs.outputs.code == 'true'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.needs.outputs.code == 'true'
+        with:
+          # Only main saves: PR caches pushed main's out of the 10 GB.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: ALSA headers (the setup's UI sounds, rodio / cpal)
+        if: runner.os == 'Linux' && steps.needs.outputs.code == 'true'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: cargo test (scenarios)
+        if: steps.needs.outputs.code == 'true'
+        run: cargo test -p phoecord-proxy --test scenarios
+
   sdk-example:
     name: SDK example (wasm32-wasip2)
     runs-on: ubuntu-latest
@@ -240,6 +270,18 @@ jobs:
             awk '$1 == "LOAD" { print "  " $NF; n++; if ($NF != "0x4000") bad = 1 } END { exit !n || bad }'
       # Small APKs signed by our code with a new key and with keytool's; the image's own apksigner
       # and zipalign have to take them.
+      # PhoeCord for rooted phones: the Zygisk module and both files around it, from the debug
+      # libraries (Java, the SDK and zip are the runner image's).
+      - name: build the root module
+        if: steps.needs.outputs.code == 'true'
+        run: |
+          cargo clippy -p phoecord-root-module --all-targets --target aarch64-linux-android -- -D warnings
+          cargo build -p phoecord-root-module --target aarch64-linux-android
+          debug=target/aarch64-linux-android/debug
+          android/root-module/build.sh "$debug/libpcl.so" "$debug/libphoecord_zygisk.so" 0.0.0 target/root-module
+          unzip -l target/root-module/phoecord-zygisk-0.0.0.zip
+          unzip -l target/root-module/phoecord-lsposed-0.0.0.apk
+          readelf --dyn-syms -W "$debug/libphoecord_zygisk.so" | grep -w zygisk_module_entry
       - name: sign test APKs, check them with apksigner
         if: steps.needs.outputs.code == 'true'
         run: cargo test -p phoecord-android-patcher -- --ignored --nocapture apksigner_accepts_the_results sdk_accepts_the_one_apk

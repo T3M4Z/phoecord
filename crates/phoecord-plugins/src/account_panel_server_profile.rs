@@ -8,10 +8,11 @@
 //! This is the plugin's manifest; the work is the loader's `hooks::account_profile`, which reads
 //! `[plugins.account_panel_server_profile]` when the panel is pressed.
 //!
-//! Settings: [`PRIORITIZE`] (default off): a left click opens the server profile too.
+//! Settings: [`PRIORITIZE`] (default off): a left click opens the server profile too, and the
+//! right click opens the account profile instead.
 //!
-//! Not ported: Vencord's right-click menu with "View Server Profile" and "View Account Profile".
-//! The right click opens the server profile at once, and the account profile on Home.
+//! Vencord's right-click menu with "View Server Profile" / "View Account Profile" is one click
+//! here: the right click opens the other profile at once (the account profile on Home).
 
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Verdict};
 

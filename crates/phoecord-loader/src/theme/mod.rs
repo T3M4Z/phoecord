@@ -61,6 +61,7 @@ pub mod svg_check;
 mod system24_elements;
 pub mod tint;
 pub mod tokens;
+pub mod web_rules;
 
 pub use parse::{ColorError, parse_color};
 pub use remap::Remap;
@@ -342,6 +343,7 @@ pub fn is_network_path(path: &str) -> bool {
 /// image = "https://example.com/picture.jpg"   # or an https link
 /// fit = "cover"   # or "contain": bars where its shape is not the window's
 /// effect = "waves"   # or "gradient", "stars", "aurora": instead of the picture, on Windows
+/// color = "#101014"   # under the picture: what shows while it is not drawn
 /// ```
 ///
 /// The picture is drawn as it is: the setup's "Save to PhoeCord" bakes the theme's blur and
@@ -355,6 +357,9 @@ pub struct Background {
     pub effect: Option<Effect>,
     /// How it fits the window (`fit`, default [`BackgroundFit::Cover`]).
     pub fit: BackgroundFit,
+    /// Painted under the picture (`color`), as `[r, g, b, a]`: what shows while the picture is
+    /// loading or cannot be loaded, and in the bars of [`BackgroundFit::Contain`].
+    pub color: Option<[u8; 4]>,
 }
 
 /// A built-in effect that moves behind the client (`crate::backdrop`, Windows).
@@ -448,9 +453,12 @@ impl Background {
         };
         for key in table
             .keys()
-            .filter(|k| !matches!(k.as_str(), "image" | "fit" | "effect"))
+            .filter(|k| !matches!(k.as_str(), "image" | "fit" | "effect" | "color"))
         {
-            problem(key, "unknown key (only `image`, `fit` and `effect`)");
+            problem(
+                key,
+                "unknown key (only `image`, `fit`, `effect` and `color`)",
+            );
         }
         let effect = match table.get("effect") {
             None => None,
@@ -479,8 +487,20 @@ impl Background {
                 BackgroundFit::Cover
             }
         };
+        let color = table.get("color").and_then(|value| {
+            let color = value.as_str().and_then(|s| parse_color(s).ok());
+            if color.is_none() {
+                problem("color", "a colour, e.g. \"#101014\"");
+            }
+            color.map(parse::hsla_to_rgb8)
+        });
         let image = Background::picture(table.get("image"), base, &mut problem);
-        (image.is_some() || effect.is_some()).then_some(Background { image, effect, fit })
+        (image.is_some() || effect.is_some()).then_some(Background {
+            image,
+            effect,
+            fit,
+            color,
+        })
     }
 
     /// `image` of `[background]`, or `None` with a problem.
@@ -1220,6 +1240,7 @@ mod tests {
                 image: Some(Picture::File(base.join("night.webp"))),
                 effect: None,
                 fit: BackgroundFit::Cover,
+                color: None,
             })
         );
     }
@@ -1280,6 +1301,26 @@ mod tests {
             (f, p[0].key.as_str()),
             (BackgroundFit::Cover, "background.fit")
         );
+    }
+
+    #[test]
+    fn a_background_colour_lies_under_the_picture() {
+        let read = |text: &str| {
+            let (theme, problems) = Theme::from_toml(text, "t").unwrap();
+            (theme.background, problems)
+        };
+        let picture = "[background]\nimage = \"a.png\"\n";
+        assert_eq!(read(picture).0.unwrap().color, None);
+        let (b, p) = read(&format!("{picture}color = \"#170812\"\n"));
+        assert!(p.is_empty(), "{p:?}");
+        assert_eq!(b.unwrap().color, Some([0x17, 0x08, 0x12, 0xff]));
+        for bad in ["\"plum\"", "3"] {
+            let (b, p) = read(&format!("{picture}color = {bad}\n"));
+            assert_eq!(p[0].key, "background.color", "{bad}");
+            assert_eq!(b.unwrap().color, None, "the picture stays: {bad}");
+        }
+        // Alone it draws nothing.
+        assert_eq!(read("[background]\ncolor = \"#170812\"\n").0, None);
     }
 
     #[test]

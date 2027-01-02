@@ -130,7 +130,7 @@ What it means for you:
 | From a link | `phoecord install https://…/my_plugin.zip` | Not reviewed, hash not checked: PhoeCord warns |
 | From a file or folder | `phoecord install ./my_plugin.zip` or `./my_plugin/` | Same warning |
 | By hand | copy `plugin.toml` and `plugin.wasm` to `plugins/<id>/` (`phoecord paths`) and set `enabled = true` under `[plugins.<id>]` | Hot-loaded, no restart, when Discord runs through PhoeCord's proxy; otherwise restart Discord ([Quick start](quick-start.md#5-install-and-enable)) |
-| Inside Discord or from the installer window | The Catalog page (PhoeCord's settings in Discord, or the window's Catalog tab); a zip or folder picker on the Plugins page or tab | The same checks and the same rights dialog |
+| Inside Discord or from the installer window | The Plugins page (PhoeCord's settings in Discord, or the window's Plugins tab): the catalog's entries are in its list, and a zip or folder picker is at the top | The same checks and the same rights dialog |
 
 Every install shows what the plugin sees and can do and asks first ([Rights](rights.md), "What the user sees"); `--yes` skips the question. `phoecord update [id]` installs newer versions of what came from a list, from that list only; an update that asks for something new is asked for by itself; `phoecord remove <id>` deletes the package and its data. A first install switches the plugin on; an update keeps it as it was.
 
@@ -163,7 +163,7 @@ For plugins you share with friends, or try before they go into the catalog, publ
 
 - Entries are sorted by `id`; `rights` are the names in your `plugin.toml`; `repo` is optional and shown as a "Source" link. The format is [`plugins.schema.json`](../../catalog/plugins.schema.json). `checked` means nothing in a source of your own.
 - The link and every `download` are `https://`, without a user name or password in them, after redirects too.
-- A user adds the link with `phoecord source add <link> [--name <name>]`, in Discord with "Manage sources" on the Catalog page, or in the window on the Catalog tab, under "Your own sources". A list can say what it is called with a top-level `"name"` (at most 64 characters); a name the user gave goes first. At most 20 sources.
+- A user adds the link with `phoecord source add <link> [--name <name>]`, in Discord with "Manage sources" on the Plugins page, or in the window on the Plugins tab, under "Your own sources". A list can say what it is called with a top-level `"name"` (at most 64 characters); a name the user gave goes first. At most 20 sources.
 - PhoeCord shows that it has not checked your source or your plugin, at the list and at every install.
 - To release an update, raise `version`, `download` and `sha256`. Users press Refresh and Update all, or run `phoecord update`. A version that asks for a new right, event or `fetch` host, or hides a new part, is asked for by itself.
 - Do not use the id of a plugin of another list you care about: a user can have only one package with an id.

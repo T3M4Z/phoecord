@@ -1,7 +1,7 @@
 //! The SDK example `examples/hello-plugin` builds with `phoecord-plugin-sdk`, loads as a package and
 //! logs every `MESSAGE_CREATE`.
 
-use phoecord_core::Val;
+use phoecord_core::{Modal, UiEvent, Val};
 use phoecord_plugin_runtime::package::PackageSet;
 use phoecord_plugin_runtime::wasm::WasmRuntime;
 use phoecord_plugin_runtime::{Chain, NullHost, Outcome};
@@ -91,4 +91,52 @@ fn the_sdk_example_loads_and_logs_messages() {
     assert!(mine[0].contains("#1: message 7 in channel 42"), "{mine:?}");
     assert!(mine[1].contains("#2: message 8"), "{mine:?}");
     assert!(!host.logs.iter().any(|l| l.contains("secret")));
+
+    // Each UI call of the example, through the WASM host functions.
+    let text_of = |modal: &Modal| format!("{:?}", modal.body);
+    let ui = |event: UiEvent<'_>, host: &mut NullHost| {
+        chain.ui_to(host, "hello_plugin", event).expect("it runs");
+    };
+    ui(UiEvent::SettingsPageAction { entry: "page" }, &mut host);
+    assert_eq!(host.modals.last().unwrap().id, "page", "{:?}", host.logs);
+
+    let field = UiEvent::ModalField {
+        modal: "page",
+        field: "name",
+        value: "Ada",
+    };
+    ui(field, &mut host);
+    let action = UiEvent::ModalAction {
+        modal: "page",
+        action: "notice",
+    };
+    ui(action, &mut host);
+    let notice = host.modals.last().unwrap();
+    assert!(notice.card);
+    assert!(text_of(notice).contains("Hello, Ada!"), "{notice:?}");
+
+    let menu = UiEvent::MenuAction {
+        entry: "greet",
+        channel_id: 1,
+        message_id: 2,
+    };
+    ui(menu, &mut host);
+    let window = host.modals.last().unwrap();
+    assert_eq!(window.id, "greet");
+    assert!(text_of(window).contains("PhoeCord"), "{window:?}");
+
+    let options = [("who".to_string(), "you".to_string())];
+    let command = UiEvent::SlashCommand {
+        command: "hello",
+        options: &options,
+        channel_id: Some(42),
+        guild_id: None,
+    };
+    ui(command, &mut host);
+    assert_eq!(
+        host.replies,
+        ["Hello, you!\n-# Hello (SDK example)"],
+        "{:?}",
+        host.logs
+    );
 }

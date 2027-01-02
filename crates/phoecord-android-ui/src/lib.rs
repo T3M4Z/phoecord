@@ -35,6 +35,7 @@ use std::thread::ThreadId;
 pub use colors::{Colors, Paint};
 pub use hide::{Hidden, Spot};
 use keys::Keys;
+pub use look::Words;
 use look::{Built, Drawn, Header, Look, Mark, Palette, build};
 use memchr::memmem;
 pub use menu::{Chosen, Menus, Offer, Opened};
@@ -138,6 +139,7 @@ pub enum Rest {
 #[derive(Default)]
 pub struct Screens {
     keys: Option<Keys>,
+    words: Words,
     guests: HashMap<i64, Guest>,
     /// One whose handle is not known yet: batches may come before its first dispatch.
     early: Guest,
@@ -190,9 +192,10 @@ struct Entry {
 }
 
 impl Entry {
-    fn look<'k>(&self, keys: &'k Keys) -> Look<'k> {
+    fn look<'k>(&self, keys: &'k Keys, words: &'k Words) -> Look<'k> {
         Look {
             k: keys,
+            words,
             palette: self.palette,
         }
     }
@@ -264,6 +267,11 @@ impl Screens {
         Ok(())
     }
 
+    /// The words of our pages, for those opened from now on. English until it is given.
+    pub fn set_words(&mut self, words: Words) {
+        self.words = words;
+    }
+
     /// Every name [`Screens::set_names`] looks for.
     pub fn wanted_names() -> impl Iterator<Item = &'static str> {
         Keys::names()
@@ -295,6 +303,7 @@ impl Screens {
             Some(id) => self.guests.get_mut(&id)?,
         };
         let (keys, log) = (self.keys.as_ref(), &mut self.log);
+        let words = &self.words;
         let ours = g.entry.is_some() || g.shown.is_some();
         let settings = keys.filter(|_| memmem::find(batch, LOGOUT.as_bytes()).is_some());
         let navigator = navigators::may_make_one(batch)
@@ -323,7 +332,7 @@ impl Screens {
         let mut fresh = Vec::new();
         let mut dead = Vec::new();
         if let Some(keys) = settings
-            && let Some((entry, creates)) = g.find(keys, &ops, log)
+            && let Some((entry, creates)) = g.find(keys, words, &ops, log)
         {
             dead.extend(
                 g.entry
@@ -397,13 +406,14 @@ impl Screens {
     /// sends another; when it cannot be, [`Screens::failed`] has to know.
     pub fn run(&mut self, guest: i64, job: &Job, plugins: &[Plugin]) -> Option<Vec<u8>> {
         let (keys, g) = (self.keys.as_ref()?, self.guests.get_mut(&guest)?);
+        let words = &self.words;
         let mut ops = Vec::new();
         match job {
-            Job::Open => g.open(keys, plugins, &mut ops, &mut self.log),
-            Job::Options { id } => g.open_options(keys, id, plugins, &mut ops),
+            Job::Open => g.open(keys, words, plugins, &mut ops, &mut self.log),
+            Job::Options { id } => g.open_options(keys, words, id, plugins, &mut ops),
             Job::Back { keep } => g.back(keys, *keep, &mut ops),
             Job::Switch { .. } | Job::Set { .. } if g.off => {}
-            Job::Switch { .. } | Job::Set { .. } => g.show(keys, plugins, &mut ops),
+            Job::Switch { .. } | Job::Set { .. } => g.show(keys, words, plugins, &mut ops),
         }
         (!ops.is_empty()).then(|| ops::encode(&ops))
     }
@@ -469,6 +479,7 @@ impl Guest {
     fn find(
         &mut self,
         keys: &Keys,
+        words: &Words,
         ops: &[Ranged<'_>],
         log: &mut Log,
     ) -> Option<(Entry, Vec<Op<'static>>)> {
@@ -556,7 +567,11 @@ impl Guest {
         let search = search.filter(|id| drawn.creates.get(id).is_some_and(|c| c.0 == "stack"));
 
         let mut creates = Vec::new();
-        let look = Look { k: keys, palette };
+        let look = Look {
+            k: keys,
+            words,
+            palette,
+        };
         let built = self.build(look.entry(), &mut creates);
         log.say("settings page: PhoeCord is in Settings".into());
         let entry = Entry {
@@ -802,7 +817,14 @@ impl Guest {
         })
     }
 
-    fn open(&mut self, keys: &Keys, plugins: &[Plugin], ops: &mut Vec<Op<'static>>, log: &mut Log) {
+    fn open(
+        &mut self,
+        keys: &Keys,
+        words: &Words,
+        plugins: &[Plugin],
+        ops: &mut Vec<Op<'static>>,
+        log: &mut Log,
+    ) {
         if self.off || self.shown.is_some() {
             return;
         }
@@ -812,7 +834,7 @@ impl Guest {
             log.say("settings page: the pages under Settings are not known any more".into());
             return;
         }
-        let node = entry.look(keys).page(&entry.header, plugins);
+        let node = entry.look(keys, words).page(&entry.header, plugins);
         let built = self.build(node, ops);
         ops.extend(self.on_top(keys, navigator, [built.root]));
         let page = Page {
@@ -830,6 +852,7 @@ impl Guest {
     fn open_options(
         &mut self,
         keys: &Keys,
+        words: &Words,
         id: &str,
         plugins: &[Plugin],
         ops: &mut Vec<Op<'static>>,
@@ -846,7 +869,7 @@ impl Guest {
         if self.pages(navigator).is_none() {
             return;
         }
-        let node = entry.look(keys).options(&entry.header, plugin);
+        let node = entry.look(keys, words).options(&entry.header, plugin);
         let built = self.build(node, ops);
         let Some(shown) = &mut self.shown else { return };
         shown.pages.push(Page {
@@ -859,11 +882,11 @@ impl Guest {
     }
 
     /// Changes what does not look as `plugins` says.
-    fn show(&mut self, keys: &Keys, plugins: &[Plugin], ops: &mut Vec<Op<'static>>) {
+    fn show(&mut self, keys: &Keys, words: &Words, plugins: &[Plugin], ops: &mut Vec<Op<'static>>) {
         let (Some(entry), Some(shown)) = (&self.entry, &mut self.shown) else {
             return;
         };
-        let look = entry.look(keys);
+        let look = entry.look(keys, words);
         for page in &mut shown.pages {
             for (at, old) in page.plugins.iter_mut().enumerate() {
                 let Some(new) = plugins.iter().find(|p| p.id == old.id && *p != old) else {

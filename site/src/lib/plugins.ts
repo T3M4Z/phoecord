@@ -123,7 +123,7 @@ export function searchText(p: Plugin, what: string | null, lang: Lang): { title:
   const does = what && what.replace(/[.\s]+$/, "");
   const head = (start: string) => (does ? `${start}: ${does}.` : `${start}.`);
   const built = p.status === "done" || p.status === "partial";
-  const onAtStart = ["NoTrack", "GlobalBadges", "StickerServerIcons", "FixCodeblockGap", "ValidReply"].includes(p.name);
+  const onAtStart = ["NoTrack", "GlobalBadges", "USRBG", "StickerServerIcons", "FixCodeblockGap", "ValidReply"].includes(p.name);
   if (lang === "ru") {
     const title = built ? `${p.name}: плагин для Discord Phoenix` : `${p.name} и Discord Phoenix`;
     if (p.status === "replaced") return { title, description: fit(head(`${p.name} в Discord Phoenix`), ["Отдельный плагин не нужен, это уже есть в PhoeCord или Discord."]) };

@@ -346,8 +346,18 @@ impl Plugin for RelationshipNotifier {
                     let news = (host.self_id(), name.to_string(), about.unwrap_or(0));
                     notice.filter(|_| st.first_time(news))
                 };
-                if let Some((title, body)) = notice {
-                    host.notify(&title, &body);
+                // News about a person opens their profile on a click; a server or a group one
+                // was removed from has no page left to open.
+                let profile = (name == "RELATIONSHIP_REMOVE")
+                    .then(|| d.id_at(&["id"]))
+                    .flatten();
+                match (notice, profile) {
+                    (Some((title, body)), Some(user)) => {
+                        let link = format!("https://discord.com/users/{user}");
+                        host.notify_with_link(&title, &body, &link);
+                    }
+                    (Some((title, body)), None) => host.notify(&title, &body),
+                    (None, _) => {}
                 }
             }
             _ => {}
@@ -370,6 +380,7 @@ mod tests {
     struct TestHost {
         settings: Vec<(&'static str, bool)>,
         notices: Vec<(String, String)>,
+        links: Vec<String>,
         lang: &'static str,
         me: Option<u64>,
     }
@@ -390,6 +401,10 @@ mod tests {
         }
         fn notify(&mut self, title: &str, body: &str) {
             self.notices.push((title.into(), body.into()));
+        }
+        fn notify_with_link(&mut self, title: &str, body: &str, link: &str) {
+            self.notices.push((title.into(), body.into()));
+            self.links.push(link.into());
         }
         fn log(&mut self, _: &str) {}
         fn t(&self, key: &str, args: &[(&str, &str)]) -> String {
@@ -486,6 +501,8 @@ mod tests {
         assert_eq!(bodies[0], "bo is no longer your friend.");
         assert!(bodies[1].contains("Ember"));
         assert_eq!(bodies[2], "You were removed from cy, di.");
+        // Only the one about a person opens a page: their profile.
+        assert_eq!(host.links, ["https://discord.com/users/3"]);
     }
 
     /// Two accounts are signed in and the other one's READY came last.

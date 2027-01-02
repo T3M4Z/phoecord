@@ -21,6 +21,7 @@ setting-cache-size = Mensajes recordados antes de una edición o eliminación
 setting-write-log = Escribir messages.jsonl
 
 # Message menu
+menu-history = Historial de ediciones
 menu-remove-deleted = Quitar mensaje eliminado
 menu-clear-logs = Borrar registros de mensajes
 menu-clear-one = Borrar el historial de este mensaje
@@ -40,3 +41,15 @@ note-deleted = Eliminado · { $time }
 note-edited = editado { $time }
 note-removed = Eliminado { $files } · { $time }
 note-empty = (vacío)
+
+# The "Edit History" window
+history-title = Historial de ediciones
+history-current = Actual · { $time }
+history-time-unknown = hora desconocida
+history-copy-line = { $time } · Copiar
+history-newer = Más recientes
+history-older = Más antiguas
+history-copy-all = Copiar todo
+history-close = Cerrar
+history-copied = Copiado.
+history-no-window = No se pudo abrir la ventana.
