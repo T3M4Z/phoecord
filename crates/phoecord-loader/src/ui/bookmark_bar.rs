@@ -65,6 +65,10 @@ impl Bar {
             .any(|bookmark| bookmark.channel == channel)
     }
 
+    pub fn can_edit_groups(&self, channel: u64) -> bool {
+        !self.groups.is_empty() || self.has_bookmark(channel)
+    }
+
     pub fn initial_group(&self) -> Option<&str> {
         self.initial_group.as_deref()
     }
@@ -213,7 +217,7 @@ pub fn nodes(
     std::iter::once(button(star.into(), Tone::Text, 0))
         .chain(
             editor_label
-                .filter(|_| is_bookmarked)
+                .filter(|_| shown.is_some_and(|channel| bar.can_edit_groups(channel)))
                 .map(|name| button(name.into(), Tone::Text, EDITOR_KEY)),
         )
         .chain(bar.groups.iter().enumerate().map(|(i, group)| {
@@ -387,17 +391,23 @@ mod tests {
     }
 
     #[test]
-    fn the_editor_button_is_available_for_an_existing_bookmark() {
-        let bar = ungrouped(&["1/2/general"]);
-        let has_editor = |shown, label| {
-            nodes(&bar, None, shown, 0, true, label)
+    fn the_editor_button_is_available_for_a_bookmark_or_an_existing_group() {
+        let has_editor = |bar: &Bar, shown, label| {
+            nodes(bar, None, shown, 0, true, label)
                 .iter()
                 .flat_map(Node::presses)
                 .any(|press| press.key == EDITOR_KEY)
         };
-        assert!(has_editor(Some(2), Some("Bookmark groups")));
-        assert!(!has_editor(Some(3), Some("Bookmark groups")));
-        assert!(!has_editor(Some(2), None));
+        let bar = ungrouped(&["1/2/general"]);
+        assert!(has_editor(&bar, Some(2), Some("Bookmark groups")));
+        assert!(!has_editor(&bar, Some(3), Some("Bookmark groups")));
+        assert!(!has_editor(&bar, Some(2), None));
+
+        let bar = bar_of(&config(
+            "[plugins.channel_tabs]\nenabled = true\nbookmarkGroups = ['Empty = ']",
+        ))
+        .unwrap();
+        assert!(has_editor(&bar, Some(3), Some("Bookmark groups")));
     }
 
     #[test]

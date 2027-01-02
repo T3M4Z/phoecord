@@ -12,16 +12,16 @@ use phoecord_core::{ButtonTone, Host, Modal, ModalButton, ModalItem, Val};
 
 fn editor(host: &mut dyn Host, channel: u64, title: &str) -> Option<Modal> {
     let id = group_modal_id(channel);
-    let Some(bookmark) = bookmarks(host)
+    let bookmark = bookmarks(host)
         .into_iter()
-        .find(|bookmark| bookmark.channel == channel)
-    else {
-        host.close_modal(&id);
-        say(host, "channel_tabs-bookmark-first", &[]);
-        return None;
-    };
+        .find(|bookmark| bookmark.channel == channel)?;
     let name = clean(&bookmark.name).unwrap_or_else(|| channel.to_string());
     Some(Modal::new(id, host.t(title, &[])).text(name))
+}
+
+fn bookmark_first(host: &mut dyn Host, channel: u64) {
+    host.close_modal(&group_modal_id(channel));
+    say(host, "channel_tabs-bookmark-first", &[]);
 }
 
 fn open(host: &mut dyn Host, modal: Modal) {
@@ -32,10 +32,15 @@ fn open(host: &mut dyn Host, modal: Modal) {
 }
 
 pub(super) fn show(host: &mut dyn Host, channel: u64) {
+    let groups = read_groups(host);
     let Some(mut modal) = editor(host, channel, "channel_tabs-groups-title") else {
+        if groups.is_empty() {
+            host.close_modal(&group_modal_id(channel));
+        } else {
+            choose_group(host, channel, groups, false);
+        }
         return;
     };
-    let groups = read_groups(host);
     if groups.is_empty() {
         modal = modal.with(ModalItem::Muted(host.t("channel_tabs-groups-empty", &[])));
     } else {
@@ -80,7 +85,7 @@ fn read_groups(host: &dyn Host) -> Vec<BookmarkGroup> {
 
 fn rename_bookmark(host: &mut dyn Host, channel: u64) {
     let Some(modal) = editor(host, channel, "channel_tabs-rename-bookmark") else {
-        return;
+        return bookmark_first(host, channel);
     };
     let modal = modal
         .field(
@@ -98,11 +103,12 @@ fn rename_bookmark(host: &mut dyn Host, channel: u64) {
     open(host, modal);
 }
 
-fn choose_group(host: &mut dyn Host, channel: u64) {
-    let Some(mut modal) = editor(host, channel, "channel_tabs-choose-group-to-edit") else {
-        return;
-    };
-    for group in read_groups(host) {
+fn choose_group(host: &mut dyn Host, channel: u64, groups: Vec<BookmarkGroup>, back: bool) {
+    let mut modal = Modal::new(
+        group_modal_id(channel),
+        host.t("channel_tabs-choose-group-to-edit", &[]),
+    );
+    for group in groups {
         modal = modal.with(ModalItem::Entry {
             action: format!("{EDIT_GROUP_PREFIX}{}", group.name),
             label: group.name,
@@ -111,8 +117,11 @@ fn choose_group(host: &mut dyn Host, channel: u64) {
             selected: false,
         });
     }
-    let back = ModalButton::new(EDIT_GROUPS, host.t("channel_tabs-groups-title", &[]));
-    open(host, modal.button(back.keep_open()));
+    if back {
+        let back = ModalButton::new(EDIT_GROUPS, host.t("channel_tabs-groups-title", &[]));
+        modal = modal.button(back.keep_open());
+    }
+    open(host, modal);
 }
 
 fn edit_group(host: &mut dyn Host, channel: u64, old: &str) {
@@ -180,7 +189,10 @@ pub(super) fn action(host: &mut dyn Host, modal: &str, action: &str) {
             say(host, "channel_tabs-bookmark-not-renamed", &[("max", &max)]);
         }
         RENAME_BOOKMARK => rename_bookmark(host, channel),
-        PICK_GROUP_TO_EDIT => choose_group(host, channel),
+        PICK_GROUP_TO_EDIT => {
+            let groups = read_groups(host);
+            choose_group(host, channel, groups, true);
+        }
         CREATE_GROUP | SAVE_BOOKMARK_NAME | EDIT_GROUPS => show(host, channel),
         action if GroupEdit::from_action(modal, action).is_some() => show(host, channel),
         action => {

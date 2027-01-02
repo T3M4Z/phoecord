@@ -27,6 +27,8 @@ Use **Rename bookmark** in the same editor to change the current bookmark's labe
 
 Use **Edit group** to choose an existing group. Save a new name to update its label and startup selection. **Remove group** opens a confirmation and then removes the group's filter. Find those bookmarks in the full list. Removing the startup group returns the initial view to all bookmarks.
 
+Open **Bookmark groups** from any channel to manage existing groups, including empty ones.
+
 Enter an existing group's full name as **Group to show on startup** if you want to open the bar on that group. Leave it blank to show all bookmarks. You can still change the filter at any time on the bar.
 
 ## Bring bookmarks over from RC18

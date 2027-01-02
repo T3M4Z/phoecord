@@ -16,6 +16,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - Use the bookmark bar's **Bookmark groups** button to create a group with the current bookmark or add and remove it from existing groups.
 - Open **Rename bookmark** from the group editor to label the current bookmark. Renaming preserves its link, order and group membership.
 - Use **Edit group** to rename or remove a bookmark group. PhoeCord updates the startup selection when it refers to that group.
+- Open the group picker from any channel once you have a group. This includes empty groups.
 
 ### Fixed
 

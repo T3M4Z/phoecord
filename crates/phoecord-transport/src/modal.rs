@@ -81,11 +81,11 @@ impl Engine {
             .or_else(|| bookmarks::modal_channel(modal))?;
         let (saved, action, failure) = if let Some((_, group)) = group_target {
             if action == bookmarks::REMOVE_GROUP {
-                let saved = self.remove_bookmark_group(channel, group);
+                let saved = self.remove_bookmark_group(group);
                 (saved, action, bookmarks::REMOVE_GROUP_FAILED)
             } else {
                 let name = action.strip_prefix(bookmarks::SAVE_GROUP_WITH_NAME)?;
-                let saved = self.persist_group_name(channel, group, name);
+                let saved = self.persist_group_name(group, name);
                 (
                     saved,
                     bookmarks::SAVE_GROUP_NAME,
@@ -100,7 +100,7 @@ impl Engine {
                 bookmarks::RENAME_BOOKMARK_FAILED,
             )
         } else if let Some(name) = action.strip_prefix(bookmarks::CREATE_GROUP_WITH_NAME) {
-            let saved = self.persist_bookmark_groups(channel, |_, rows| {
+            let saved = self.persist_bookmark_groups(Some(channel), |_, rows| {
                 let texts = rows.iter().map(|value| value.as_str().unwrap_or_default());
                 if let Some(row) = bookmarks::new_group_row(texts, name, channel)? {
                     rows.push(row.into());
@@ -111,7 +111,7 @@ impl Engine {
             (saved, bookmarks::CREATE_GROUP, bookmarks::CREATE_FAILED)
         } else {
             let edit = bookmarks::GroupEdit::from_action(modal, action)?;
-            let saved = self.persist_bookmark_groups(channel, |_, rows| {
+            let saved = self.persist_bookmark_groups(Some(channel), |_, rows| {
                 let texts = rows.iter().map(|value| value.as_str().unwrap_or_default());
                 if let Some((index, row)) = edit.replacement(texts)? {
                     rows[index] = row.into();
@@ -170,8 +170,8 @@ impl Engine {
         })
     }
 
-    fn persist_group_name(&self, channel: u64, group: &str, name: &str) -> Result<(), String> {
-        self.persist_bookmark_groups(channel, |cfg, rows| {
+    fn persist_group_name(&self, group: &str, name: &str) -> Result<(), String> {
+        self.persist_bookmark_groups(None, |cfg, rows| {
             let texts = rows.iter().map(|value| value.as_str().unwrap_or_default());
             let Some((index, renamed)) = bookmarks::rename_group_row(texts, group, name)? else {
                 return Ok(false);
@@ -182,8 +182,8 @@ impl Engine {
         })
     }
 
-    fn remove_bookmark_group(&self, channel: u64, group: &str) -> Result<(), String> {
-        self.persist_bookmark_groups(channel, |cfg, rows| {
+    fn remove_bookmark_group(&self, group: &str) -> Result<(), String> {
+        self.persist_bookmark_groups(None, |cfg, rows| {
             let before = rows.len();
             rows.retain(|row| row.as_str().and_then(bookmarks::group_row_name) != Some(group));
             if rows.len() == before {
@@ -196,7 +196,7 @@ impl Engine {
 
     fn persist_bookmark_groups(
         &self,
-        channel: u64,
+        bookmark_channel: Option<u64>,
         edit: impl FnOnce(&mut Config, &mut Vec<toml::Value>) -> Result<bool, String>,
     ) -> Result<(), String> {
         use bookmarks::{BOOKMARK_GROUPS, BOOKMARKS, GROUPS_ALIAS, PLUGIN_ID, bookmarks_of};
@@ -210,13 +210,15 @@ impl Engine {
                 .plugins
                 .get(PLUGIN_ID)
                 .ok_or("no ChannelTabs settings")?;
-            let bookmarks = table
-                .get(BOOKMARKS)
-                .and_then(toml::Value::as_array)
-                .ok_or("no bookmarks")?;
-            let bookmarks = bookmarks_of(bookmarks.iter().filter_map(toml::Value::as_str));
-            if !bookmarks.iter().any(|bookmark| bookmark.channel == channel) {
-                return Err("the channel is no longer bookmarked".into());
+            if let Some(channel) = bookmark_channel {
+                let bookmarks = table
+                    .get(BOOKMARKS)
+                    .and_then(toml::Value::as_array)
+                    .ok_or("no bookmarks")?;
+                let bookmarks = bookmarks_of(bookmarks.iter().filter_map(toml::Value::as_str));
+                if !bookmarks.iter().any(|bookmark| bookmark.channel == channel) {
+                    return Err("the channel is no longer bookmarked".into());
+                }
             }
             let mut rows = match table
                 .get(BOOKMARK_GROUPS)
@@ -587,7 +589,7 @@ mod tests {
         )
         .unwrap();
         cfg.save(&config_path).unwrap();
-        let modal = group_edit_modal(2, "Work: Archive");
+        let modal = group_edit_modal(8, "Work: Archive");
         let save = |name: &str| {
             let action = format!("{SAVE_GROUP_WITH_NAME}{name}");
             engine.modal_event(
@@ -615,7 +617,7 @@ mod tests {
         assert!(!settings.contains_key("bookmark_group_on_start"));
         assert_eq!(&engine.cfg().plugins[PLUGIN_ID], settings);
 
-        let modal = group_edit_modal(2, "Релизы = Work");
+        let modal = group_edit_modal(8, "Релизы = Work");
         for _ in 0..2 {
             engine
                 .modal_event(

@@ -593,29 +593,23 @@ mod tests {
     }
 
     #[test]
-    fn the_bookmark_group_editor_picks_a_group_and_confirms_its_removal() {
+    fn the_bookmark_group_editor_opens_from_an_unstarred_channel_and_confirms_removal() {
         use phoecord_core::channel_bookmarks::{
-            PICK_GROUP_TO_EDIT, REMOVE_GROUP, REQUEST_REMOVE_GROUP, SAVE_GROUP_NAME,
-            group_edit_target, group_modal_id,
+            REMOVE_GROUP, REQUEST_REMOVE_GROUP, SAVE_GROUP_NAME, group_edit_target, group_modal_id,
         };
 
         let plugin = ChannelTabs::new();
-        let mut h = Rec::default()
-            .with(BOOKMARKS, kept(&["@me/3/Friend"]))
-            .with(BOOKMARK_GROUPS, kept(&["Work: Archive = 3", "Other = 2"]));
+        let mut h = Rec::default().with(BOOKMARK_GROUPS, kept(&["Work: Archive = ", "Other = 2"]));
         h.draws_modals = true;
+        click(&mut h, EDIT_GROUPS, Some(3));
         let modal = group_modal_id(3);
-        let mut event = |action| {
-            plugin.on_event(
-                &mut h,
-                Event::Ui(UiEvent::ModalAction {
-                    modal: &modal,
-                    action,
-                }),
-            )
-        };
-        event(PICK_GROUP_TO_EDIT);
-        event("edit-group:Work: Archive");
+        plugin.on_event(
+            &mut h,
+            Event::Ui(UiEvent::ModalAction {
+                modal: &modal,
+                action: "edit-group:Work: Archive",
+            }),
+        );
         assert_eq!(
             h.modals[0].item_actions(),
             ["edit-group:Work: Archive", "edit-group:Other"]

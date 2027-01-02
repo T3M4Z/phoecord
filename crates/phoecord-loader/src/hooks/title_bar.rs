@@ -452,7 +452,7 @@ impl TitleButtons {
                 if state.editor_label.is_none() {
                     return;
                 }
-                let Some(channel) = (self.shown)().filter(|channel| bar.has_bookmark(*channel))
+                let Some(channel) = (self.shown)().filter(|channel| bar.can_edit_groups(*channel))
                 else {
                     return;
                 };
