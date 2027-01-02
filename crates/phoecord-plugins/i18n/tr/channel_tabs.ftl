@@ -19,9 +19,12 @@ channel_tabs-rename-bookmark = Yer imini yeniden adlandır
 channel_tabs-new-bookmark-name = Yeni yer imi adı
 channel_tabs-save-name = Adı kaydet
 channel_tabs-bookmark-not-renamed = Yer imi yeniden adlandırılamadı. En fazla { $max } karakterden oluşan bir ad gir ve yer iminin hâlâ var olduğunu kontrol et.
-channel_tabs-rename-group = Grubu yeniden adlandır
-channel_tabs-choose-group-to-rename = Yeniden adlandırılacak grubu seç
+channel_tabs-edit-group = Grubu düzenle
+channel_tabs-choose-group-to-edit = Düzenlenecek grubu seç
 channel_tabs-group-not-renamed = Grup yeniden adlandırılamadı. Kullanılmayan bir ad gir ve grubun hâlâ var olduğunu kontrol et.
+channel_tabs-remove-group = Grubu kaldır
+channel_tabs-remove-group-confirm = Yer imi grubu kaldırılsın mı?
+channel_tabs-group-not-removed = Yer imi grubu kaldırılamadı.
 
 # Ayar etiketleri
 setting-channel-tabs-bookmark-bar = Yer imi çubuğunu göster

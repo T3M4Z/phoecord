@@ -19,9 +19,12 @@ channel_tabs-rename-bookmark = Cambiar nombre del marcador
 channel_tabs-new-bookmark-name = Nuevo nombre del marcador
 channel_tabs-save-name = Guardar nombre
 channel_tabs-bookmark-not-renamed = No se pudo cambiar el nombre del marcador. Introduce un nombre de hasta { $max } caracteres y comprueba que el marcador siga existiendo.
-channel_tabs-rename-group = Cambiar nombre del grupo
-channel_tabs-choose-group-to-rename = Elige un grupo para cambiarle el nombre
+channel_tabs-edit-group = Editar grupo
+channel_tabs-choose-group-to-edit = Elige un grupo para editar
 channel_tabs-group-not-renamed = No se pudo cambiar el nombre del grupo. Elige un nombre que no esté en uso y comprueba que el grupo siga existiendo.
+channel_tabs-remove-group = Eliminar grupo
+channel_tabs-remove-group-confirm = ¿Eliminar el grupo de marcadores?
+channel_tabs-group-not-removed = No se pudo eliminar el grupo de marcadores.
 
 # Etiquetas de los ajustes
 setting-channel-tabs-bookmark-bar = Mostrar la barra de marcadores

@@ -106,7 +106,7 @@ impl Open {
     fn is_bookmark_editor(&self) -> bool {
         self.plugin == channel_bookmarks::PLUGIN_ID
             && (channel_bookmarks::modal_channel(&self.modal.id).is_some()
-                || channel_bookmarks::group_rename_target(&self.modal.id).is_some())
+                || channel_bookmarks::group_edit_target(&self.modal.id).is_some())
     }
 }
 
@@ -808,10 +808,10 @@ mod tests {
 
     #[test]
     fn channel_tabs_submits_the_group_rename_to_the_group_it_opened() {
-        use channel_bookmarks::{NEW_GROUP_NAME, PLUGIN_ID, SAVE_GROUP_NAME, group_rename_modal};
+        use channel_bookmarks::{NEW_GROUP_NAME, PLUGIN_ID, SAVE_GROUP_NAME, group_edit_modal};
 
         let mut m = Modals::new();
-        let target = group_rename_modal(2, "Work: Archive");
+        let target = group_edit_modal(2, "Work: Archive");
         let editor = Modal::new(target.clone(), "Rename group")
             .field(NEW_GROUP_NAME, "New group name")
             .button(ModalButton::new(SAVE_GROUP_NAME, "Save name").keep_open());

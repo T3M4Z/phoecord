@@ -19,9 +19,12 @@ channel_tabs-rename-bookmark = Rename bookmark
 channel_tabs-new-bookmark-name = New bookmark name
 channel_tabs-save-name = Save name
 channel_tabs-bookmark-not-renamed = The bookmark could not be renamed. Enter a name of up to { $max } characters and check that the bookmark still exists.
-channel_tabs-rename-group = Rename group
-channel_tabs-choose-group-to-rename = Choose a group to rename
+channel_tabs-edit-group = Edit group
+channel_tabs-choose-group-to-edit = Choose a group to edit
 channel_tabs-group-not-renamed = The group could not be renamed. Enter an unused name and check that the group still exists.
+channel_tabs-remove-group = Remove group
+channel_tabs-remove-group-confirm = Remove bookmark group?
+channel_tabs-group-not-removed = The bookmark group could not be removed.
 
 # Settings tab labels
 setting-channel-tabs-bookmark-bar = Show the bar of bookmarks

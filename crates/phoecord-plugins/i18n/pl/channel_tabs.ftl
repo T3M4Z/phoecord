@@ -19,9 +19,12 @@ channel_tabs-rename-bookmark = Zmień nazwę zakładki
 channel_tabs-new-bookmark-name = Nowa nazwa zakładki
 channel_tabs-save-name = Zapisz nazwę
 channel_tabs-bookmark-not-renamed = Nie udało się zmienić nazwy zakładki. Wpisz nazwę o długości do { $max } znaków i sprawdź, czy zakładka nadal istnieje.
-channel_tabs-rename-group = Zmień nazwę grupy
-channel_tabs-choose-group-to-rename = Wybierz grupę do zmiany nazwy
+channel_tabs-edit-group = Edytuj grupę
+channel_tabs-choose-group-to-edit = Wybierz grupę do edycji
 channel_tabs-group-not-renamed = Nie udało się zmienić nazwy grupy. Wpisz nieużywaną nazwę i sprawdź, czy grupa nadal istnieje.
+channel_tabs-remove-group = Usuń grupę
+channel_tabs-remove-group-confirm = Usunąć grupę zakładek?
+channel_tabs-group-not-removed = Nie udało się usunąć grupy zakładek.
 
 # Etykiety ustawień
 setting-channel-tabs-bookmark-bar = Pokazuj pasek zakładek

@@ -593,9 +593,10 @@ mod tests {
     }
 
     #[test]
-    fn the_bookmark_group_editor_renames_the_group_selected_in_the_picker() {
+    fn the_bookmark_group_editor_picks_a_group_and_confirms_its_removal() {
         use phoecord_core::channel_bookmarks::{
-            PICK_GROUP_TO_RENAME, SAVE_GROUP_NAME, group_modal_id, group_rename_target,
+            PICK_GROUP_TO_EDIT, REMOVE_GROUP, REQUEST_REMOVE_GROUP, SAVE_GROUP_NAME,
+            group_edit_target, group_modal_id,
         };
 
         let plugin = ChannelTabs::new();
@@ -613,14 +614,14 @@ mod tests {
                 }),
             )
         };
-        event(PICK_GROUP_TO_RENAME);
-        event("rename-group:Work: Archive");
+        event(PICK_GROUP_TO_EDIT);
+        event("edit-group:Work: Archive");
         assert_eq!(
             h.modals[0].item_actions(),
-            ["rename-group:Work: Archive", "rename-group:Other"]
+            ["edit-group:Work: Archive", "edit-group:Other"]
         );
         assert_eq!(
-            group_rename_target(&h.modals[1].id),
+            group_edit_target(&h.modals[1].id),
             Some((3, "Work: Archive"))
         );
         assert!(
@@ -629,6 +630,30 @@ mod tests {
                 .iter()
                 .any(|button| button.id == SAVE_GROUP_NAME)
         );
+        assert!(
+            h.modals[1]
+                .buttons
+                .iter()
+                .any(|button| button.id == REQUEST_REMOVE_GROUP)
+        );
+        assert!(
+            h.modals[1]
+                .buttons
+                .iter()
+                .all(|button| button.id != REMOVE_GROUP)
+        );
+        let group = h.modals[1].id.clone();
+        plugin.on_event(
+            &mut h,
+            Event::Ui(UiEvent::ModalAction {
+                modal: &group,
+                action: REQUEST_REMOVE_GROUP,
+            }),
+        );
+        assert_eq!(h.modals[2].id, group);
+        assert!(h.modals[2].buttons.iter().any(|button| {
+            button.id == REMOVE_GROUP && button.tone == phoecord_core::ButtonTone::Danger
+        }));
         assert!(h.written.is_empty());
     }
 

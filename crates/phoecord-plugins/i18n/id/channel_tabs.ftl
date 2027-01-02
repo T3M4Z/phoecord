@@ -19,9 +19,12 @@ channel_tabs-rename-bookmark = Ganti nama bookmark
 channel_tabs-new-bookmark-name = Nama bookmark baru
 channel_tabs-save-name = Simpan nama
 channel_tabs-bookmark-not-renamed = Nama bookmark tidak dapat diubah. Masukkan nama hingga { $max } karakter dan pastikan bookmark masih ada.
-channel_tabs-rename-group = Ganti nama grup
-channel_tabs-choose-group-to-rename = Pilih grup yang ingin diganti namanya
+channel_tabs-edit-group = Edit grup
+channel_tabs-choose-group-to-edit = Pilih grup yang ingin diedit
 channel_tabs-group-not-renamed = Nama grup tidak dapat diubah. Masukkan nama yang belum digunakan dan pastikan grup masih ada.
+channel_tabs-remove-group = Hapus grup
+channel_tabs-remove-group-confirm = Hapus grup bookmark?
+channel_tabs-group-not-removed = Grup bookmark tidak dapat dihapus.
 
 # Settings tab labels
 setting-channel-tabs-bookmark-bar = Tampilkan bilah bookmark

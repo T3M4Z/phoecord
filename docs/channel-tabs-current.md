@@ -25,7 +25,7 @@ To change a channel or DM's groups from the bar, star it and click **Bookmark gr
 
 Use **Rename bookmark** in the same editor to change the current bookmark's label. Its destination, position and groups stay with it.
 
-Use **Rename group** to choose an existing group and enter a new name. The group keeps its members and order. If it is the startup group, PhoeCord updates the startup name with it.
+Use **Edit group** to choose an existing group. Save a new name to update its label and startup selection. **Remove group** opens a confirmation, then removes the filter and makes its bookmarks accessible from the full list. Removing the startup group returns the initial view to all bookmarks.
 
 Enter an existing group's full name as **Group to show on startup** if you want to open the bar on that group. Leave it blank to show all bookmarks. You can still change the filter at any time on the bar.
 

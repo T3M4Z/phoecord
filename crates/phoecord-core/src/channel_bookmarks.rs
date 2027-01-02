@@ -128,15 +128,18 @@ pub const NEW_GROUP_NAME: &str = "new-group-name";
 pub const CREATE_GROUP: &str = "create-group";
 pub const CREATE_GROUP_WITH_NAME: &str = "create-group:";
 pub const CREATE_FAILED: &str = "group-create-failed";
-pub const PICK_GROUP_TO_RENAME: &str = "pick-group-to-rename";
-pub const RENAME_GROUP_PREFIX: &str = "rename-group:";
+pub const PICK_GROUP_TO_EDIT: &str = "pick-group-to-edit";
+pub const EDIT_GROUP_PREFIX: &str = "edit-group:";
 pub const SAVE_GROUP_NAME: &str = "save-group-name";
 pub const SAVE_GROUP_WITH_NAME: &str = "save-group-name:";
 pub const RENAME_GROUP_FAILED: &str = "group-rename-failed";
+pub const REQUEST_REMOVE_GROUP: &str = "request-remove-group";
+pub const REMOVE_GROUP: &str = "remove-group";
+pub const REMOVE_GROUP_FAILED: &str = "group-remove-failed";
 pub const GROUPS_ALIAS: &str = "bookmark_groups";
 pub const MAX_GROUP_NAME_BYTES: usize = 96;
 const EDITOR: &str = "channel-tabs-groups:";
-const RENAME_EDITOR: &str = "channel-tabs-rename-group:";
+const GROUP_EDITOR: &str = "channel-tabs-edit-group:";
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct BookmarkGroup {
@@ -233,14 +236,18 @@ pub fn modal_channel(modal: &str) -> Option<u64> {
         .filter(|id| *id != 0)
 }
 
-pub fn group_rename_modal(channel: u64, group: &str) -> String {
-    format!("{RENAME_EDITOR}{channel}:{group}")
+pub fn group_edit_modal(channel: u64, group: &str) -> String {
+    format!("{GROUP_EDITOR}{channel}:{group}")
 }
 
-pub fn group_rename_target(modal: &str) -> Option<(u64, &str)> {
-    let (channel, group) = modal.strip_prefix(RENAME_EDITOR)?.split_once(':')?;
+pub fn group_edit_target(modal: &str) -> Option<(u64, &str)> {
+    let (channel, group) = modal.strip_prefix(GROUP_EDITOR)?.split_once(':')?;
     let channel = channel.parse().ok().filter(|id| *id != 0)?;
     valid_name(group).then_some((channel, group))
+}
+
+pub fn group_row_name(text: &str) -> Option<&str> {
+    text.rsplit_once('=').map(|(name, _)| name.trim())
 }
 
 /// Keep the current row's place and member spelling when changing its name.
@@ -260,10 +267,7 @@ pub fn rename_group_row<'a>(
     if new == old {
         return Ok(None);
     }
-    if rows
-        .filter_map(|row| row.rsplit_once('='))
-        .any(|(name, _)| name.trim() == new)
-    {
+    if rows.filter_map(group_row_name).any(|name| name == new) {
         return Err("a bookmark group already uses that name");
     }
     Ok(Some((index, format!("{new} ={members}"))))
