@@ -62,11 +62,28 @@ If you used workspace-local shelves in RC18, add `--include-shelves` to create a
 
 Use `--start-with-shelf` to restore the active workspace's shelf as the initial view. It includes the shelf groups and selects the shared, local or combined group according to the workspace's RC18 mode. Use `--include-tabs` alongside it to save tab destinations too. Choose one startup option.
 
+## Get the Windows test build
+
+Open [ChannelTabs runs for this branch](https://github.com/T3M4Z/phoecord/actions/workflows/channel-tabs-current.yml?query=branch%3Afeat%2Fchannel-tabs-current) while signed in to GitHub. Open the run for the commit being tested. In **Artifacts**, download **phoecord-installers-windows-latest**, extract it and run `PhoeCord_1.6.28_x64-setup.exe`. The archive includes the SHA-256 checksum. Builds and artifacts are tied to the run's source commit.
+
+If the installer artifact is missing or has expired, use the [local Windows packaging steps](../scripts/package/README.md#build-locally) from a full checkout of the test branch. With Rust and Git Bash available, verify the sources before building.
+
+```bash
+git fetch origin feat/channel-tabs-current
+git switch --detach FETCH_HEAD
+bash scripts/check_channel_tabs_base.sh
+```
+
 ## Check in Windows Phoenix
 
+Use Windows x64 with Phoenix and a test profile or VM snapshot. For the upgrade check, start with a profile that already has at least one group, a named bookmark and a startup group. Run `phoecord paths` and back up the profile's `config.toml` before installing the test build. For the import check, prepare a version 9 RC18 export with nested groups and at least one DM.
+
 1. Enable ChannelTabs and restart Phoenix. Ctrl-click a server channel and a direct message. Switch between their tabs and confirm each keeps its own draft.
-2. Select an imported parent group. Confirm its direct bookmarks and the bookmarks in its subgroups appear in order. Select a subgroup to see its bookmarks separately.
+2. Generate a plugin-list file using [the RC18 steps above](#bring-bookmarks-over-from-rc18). Open **Plugins → Import list**, review and confirm the changes. Check that the existing bookmark and startup preference are preserved. Select an imported parent group. Confirm its direct bookmarks and the bookmarks in its subgroups appear in order. Select a subgroup to see its bookmarks separately.
 3. Open a bookmark in each group and confirm it leads to the expected channel or DM. Click the selected group again to show all bookmarks.
 4. Open a starred channel or DM and click **Bookmark groups**. Create a group and confirm it contains the bookmark. Remove the bookmark from that group and confirm it remains in the full list.
 5. From **Bookmark groups**, rename an imported bookmark that shows a channel ID. Confirm the new label appears and the bookmark opens the same channel.
 6. Rename the startup group and restart Phoenix. Confirm the bar opens on the same set of bookmarks with the new group name.
+7. Remove the startup group, confirm the prompt and restart Phoenix. Confirm the full bookmark list opens and still includes that group's bookmarks.
+
+Record the CI run or commit, the Windows and Phoenix versions, and the result of each step. For a failure, include the expected and observed behavior and the relevant lines from `phoecord.log` or `loader.log`. Keep account identifiers, credentials and private channel data out of the report.
