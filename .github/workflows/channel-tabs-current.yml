@@ -1,4 +1,4 @@
-name: ChannelTabs on latest PhoeCord
+name: ChannelTabs Windows test build
 
 on:
   push:
@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   upstream:
-    name: Verify the upstream release base
+    name: Verify the pinned upstream base
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -31,9 +31,7 @@ jobs:
           persist-credentials: false
       - name: Test RC18 bookmark migration
         run: python3 -B scripts/test_migrate_channel_tabs_rc18.py
-      - name: Check the latest stable tag
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Check the pinned upstream commit and version
         run: bash scripts/check_channel_tabs_base.sh
 
   windows-tests:

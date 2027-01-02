@@ -1,39 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-retry() {
-    local attempt output
-    for attempt in 1 2 3; do
-        if output=$("$@"); then
-            if [[ -n "$output" ]]; then
-                printf '%s\n' "$output"
-            fi
-            return 0
-        fi
-        if (( attempt < 3 )); then
-            sleep "$attempt"
-        fi
-    done
-    return 1
-}
+version=1.6.28
+release=38fe0931f63bb1234258343a84d57676e59c8da6
 
-if ! tag=$(retry gh api repos/Nanda070/phoecord/releases/latest --jq .tag_name); then
-    printf '::error::Could not verify the latest stable release of Nanda070/phoecord. Packaging requires access to the upstream release.\n'
-    exit 1
-fi
-if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    printf '::error::Unexpected upstream PhoeCord release tag %s.\n' "$tag"
-    exit 1
-fi
-
-if ! retry git fetch --no-tags https://github.com/Nanda070/phoecord.git "refs/tags/$tag"; then
-    printf '::error::Could not fetch upstream PhoeCord %s. Packaging requires verification that the release is in this branch.\n' "$tag"
-    exit 1
-fi
-release=$(git rev-parse 'FETCH_HEAD^{commit}')
 if ! git merge-base --is-ancestor "$release" HEAD; then
-    printf '::error::Update this branch to upstream PhoeCord %s (%s) before packaging.\n' "$tag" "$release"
+    printf '::error::The branch must include upstream PhoeCord v%s (%s). Check out the full branch history before packaging.\n' "$version" "$release"
     exit 1
 fi
 
-printf 'Based on upstream PhoeCord %s (%s).\n' "$tag" "$release"
+workspace_version=$(awk '
+    { sub(/\r$/, "") }
+    /^\[/ { workspace = ($0 == "[workspace.package]") }
+    workspace && /^version = "/ { split($0, fields, "\""); print fields[2]; exit }
+' Cargo.toml)
+if [[ "$workspace_version" != "$version" ]]; then
+    printf '::error::Expected workspace version %s for the pinned ChannelTabs build, found %s.\n' "$version" "${workspace_version:-<missing>}"
+    exit 1
+fi
+
+printf 'Based on upstream PhoeCord v%s (%s).\n' "$version" "$release"
