@@ -250,8 +250,9 @@ class Migration(unittest.TestCase):
         source = {
             "version": 9,
             "desk": {"name": "Work"},
+            "shelf": "Combined",
             "tabs": [{"route": {"guild": 1, "channel": 2}}],
-            "favorites": [{"guild": 1, "channel": 5}],
+            "favorites": [{"guild": 1, "channel": 5}, {"guild": 1, "channel": 6}],
             "local": [[{"Bookmark": 0}, 0]],
         }
         with tempfile.TemporaryDirectory() as directory:
@@ -276,25 +277,48 @@ class Migration(unittest.TestCase):
                 ],
                 check=True, capture_output=True,
             )
-            command = [Path(PHOECORD_CLI).resolve(), "plugins", "import", plugin_list]
+            command = [Path(PHOECORD_CLI).resolve(), "plugins", "import"]
             env = {**os.environ, "PHOECORD_CONFIG": str(config), "PHOECORD_DATA": str(root / "data")}
-            declined = subprocess.run(command, env=env, input=b"", capture_output=True)
+            declined = subprocess.run([*command, plugin_list], env=env, input=b"", capture_output=True)
             self.assertNotEqual(declined.returncode, 0)
             self.assertEqual(config.read_bytes(), saved_config)
 
-            subprocess.run([*command, "--yes"], env=env, check=True, capture_output=True)
+            subprocess.run([*command, plugin_list, "--yes"], env=env, check=True, capture_output=True)
             applied_config = config.read_bytes()
-            subprocess.run([*command, "--yes"], env=env, check=True, capture_output=True)
+            subprocess.run([*command, plugin_list, "--yes"], env=env, check=True, capture_output=True)
             self.assertEqual(config.read_bytes(), applied_config)
             plugins = tomllib.loads(config.read_text(encoding="utf-8"))["plugins"]
+
+            shelf_list = root / "rc18-startup-shelf.toml"
+            subprocess.run(
+                [
+                    sys.executable, converter, session, "--config", config,
+                    "--start-with-shelf", "--plugin-list", "--output", shelf_list,
+                ],
+                check=True, capture_output=True,
+            )
+            subprocess.run(
+                [*command, shelf_list, "--yes"], env=env, check=True, capture_output=True,
+            )
+            with_shelf = tomllib.loads(config.read_text(encoding="utf-8"))["plugins"]
 
         self.assertTrue(plugins["clear_urls"]["enabled"])
         self.assertEqual(plugins["channel_tabs"], {
             "enabled": False,
             "bookmarkBar": False,
-            "bookmarks": ["@me/4/Friend", "1/5", "1/2"],
-            "bookmarkGroups": ["Work = 4", "Bookmarks / Work = 5", "Work (2) = 2"],
+            "bookmarks": ["@me/4/Friend", "1/5", "1/6", "1/2"],
+            "bookmarkGroups": [
+                "Work = 4", "Shared bookmarks = 6", "Bookmarks / Work = 5", "Work (2) = 2",
+            ],
             "bookmarkGroupOnStart": "Work (2)",
+        })
+        self.assertEqual(with_shelf["clear_urls"], plugins["clear_urls"])
+        self.assertEqual(with_shelf["channel_tabs"], {
+            **plugins["channel_tabs"],
+            "bookmarkGroups": [
+                *plugins["channel_tabs"]["bookmarkGroups"], "Shared and local / Work = 5, 6",
+            ],
+            "bookmarkGroupOnStart": "Shared and local / Work",
         })
 
     @unittest.skipUnless(PHOECORD_CLI and os.name == "posix", "requires the real CLI and a terminal")
