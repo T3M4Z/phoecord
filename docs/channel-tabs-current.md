@@ -2,7 +2,7 @@
 
 This integration includes upstream PhoeCord v1.6.13. The existing `channel_tabs` plugin enables Phoenix's own channel tabs and draws a bookmark bar. Phoenix handles tab clicks, scroll positions and drafts. [Base commit](https://github.com/T3M4Z/phoecord/commit/f5c577b00e17dd95876ce33d1ca5b29e81c79327)
 
-Windows builds of this branch use the upstream installer workflow. CI runs the converter tests, then checks the latest stable release from `Nanda070/phoecord` before compiling and again before packaging. Both release checks require access to the upstream repository and verify the release commit is an ancestor of the build. When a new release is available, update the integration branch to that tag and run the checks with the integration changes in place. Before packaging, CI tests ChannelTabs and imports a converted RC18 file with the built CLI in an isolated profile.
+Windows builds of this branch use the upstream installer workflow. CI tests ChannelTabs on Windows while a separate job tests the converter and checks the latest stable release from `Nanda070/phoecord`. The installer build requires both jobs to pass. CI verifies the release commit again before packaging and imports a converted RC18 file with the built CLI in an isolated profile. Update the integration branch when a new release becomes available and run both checks on the updated branch.
 
 The [RC18 acceptance record](https://github.com/T3M4Z/phoecord/blob/feat/channel-tabs-rc18/docs/channel-tabs-rc18/INTEGRATION-RU.md) covers the separate tab strip on PhoeCord 1.4.0. Its final v9 report showed both menu entries and a failed Ctrl-click. The native tabs and their row clicks use Phoenix's implementation.
 

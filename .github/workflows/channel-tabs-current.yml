@@ -36,9 +36,31 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/check_channel_tabs_base.sh
 
+  windows-tests:
+    name: Test ChannelTabs on Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-on-fast-disk
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+          save-if: "false"
+          cache-bin: false
+      - name: Check ChannelTabs, the bookmark bar and the editor
+        shell: bash
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
+        run: |
+          cargo test --locked -p phoecord-loader -p phoecord-plugins -p phoecord-transport --lib --no-fail-fast -- \
+            channel_tabs ui::bookmark_bar hooks::title_bar::tests ui::modal::tests
+
   windows:
     name: Build and verify Windows installer
-    needs: upstream
+    needs: [upstream, windows-tests]
     uses: ./.github/workflows/package.yml
     with:
       windows-only: true
