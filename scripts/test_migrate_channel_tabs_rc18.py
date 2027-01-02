@@ -91,6 +91,16 @@ class Migration(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid bookmark reference"):
             convert(session, {}, False)
 
+    def test_refuse_conflicting_routes_for_the_same_channel(self):
+        source = {"version": 9, "favorites": [{"guild": 1, "channel": 2}]}
+        for bookmark in ("8/2/Old server", "https://discord.com/channels/@me/2/7 | Friend"):
+            with self.subTest(bookmark=bookmark):
+                with self.assertRaisesRegex(ValueError, "Channel 2 has conflicting"):
+                    convert(source, {"bookmarks": [bookmark]}, False)
+        source["favorites"].append({"guild": None, "channel": 2})
+        with self.assertRaisesRegex(ValueError, "Channel 2 has conflicting"):
+            convert(source, {}, False)
+
     def test_long_groups_of_pasted_links_fit_in_the_import_file(self):
         first = 1000000000000000000
         channels = range(first, first + MAX_BOOKMARKS)

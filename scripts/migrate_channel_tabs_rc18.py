@@ -40,7 +40,7 @@ def parse_id(text):
     return None
 
 
-def channel_from_link(text):
+def route_from_link(text):
     """Recognize the same Discord channel and message URLs as the bookmark settings."""
     for prefix in DISCORD_CHANNEL_PREFIXES:
         if text.startswith(prefix):
@@ -50,15 +50,38 @@ def channel_from_link(text):
             start = 1 if parts[0] == "@me" else 0
             if all(part.isascii() and part.isdecimal() and parse_id(part)
                    for part in parts[start:]):
-                return parse_id(parts[1])
+                guild = None if start else parse_id(parts[0])
+                return guild, parse_id(parts[1])
             return None
     return None
 
 
+def route_from_bookmark(text):
+    link = route_from_link(text.partition("|")[0].strip())
+    if link is not None:
+        return link
+    parts = text.split("/", 2)
+    if len(parts) < 2:
+        return None
+    is_dm = parts[0].strip() == "@me"
+    guild = None if is_dm else parse_id(parts[0])
+    channel = parse_id(parts[1])
+    if channel is not None and (is_dm or guild is not None):
+        return guild, channel
+    return None
+
+
 def member_ids(text):
-    ids = (parse_id(member) or channel_from_link(member.strip())
-           for member in text.split(","))
-    return tuple(dict.fromkeys(i for i in ids if i))
+    ids = {}
+    for member in text.split(","):
+        channel = parse_id(member)
+        if channel is None:
+            route = route_from_link(member.strip())
+            if route is None:
+                continue
+            channel = route[1]
+        ids[channel] = None
+    return tuple(ids)
 
 
 def import_values(settings):
@@ -90,17 +113,12 @@ def convert(session, existing, include_tabs, start_with_tabs=False, *, include_s
     bookmarks = bookmarks.copy()
     groups = groups.copy()
 
-    channels = set()
+    destinations = {}
     for bookmark in bookmarks:
-        channel = channel_from_link(bookmark.partition("|")[0].strip())
-        if channel is not None:
-            channels.add(channel)
-            continue
-        parts = bookmark.split("/", 2)
-        if len(parts) >= 2 and (parts[0].strip() == "@me" or parse_id(parts[0]) is not None):
-            channel = parse_id(parts[1])
-            if channel is not None:
-                channels.add(channel)
+        route = route_from_bookmark(bookmark)
+        if route is not None:
+            guild, channel = route
+            destinations.setdefault(channel, guild)
     membership = {}
     for group in groups:
         if "=" in group:
@@ -109,10 +127,16 @@ def convert(session, existing, include_tabs, start_with_tabs=False, *, include_s
 
     def save(route):
         channel = snowflake(route["channel"])
-        guild = "@me" if route["guild"] is None else snowflake(route["guild"])
-        if channel not in channels:
-            bookmarks.append(f"{guild}/{channel}")
-            channels.add(channel)
+        guild = None if route["guild"] is None else snowflake(route["guild"])
+        if channel in destinations:
+            if destinations[channel] != guild:
+                raise ValueError(
+                    f"Channel {channel} has conflicting server or direct-message destinations."
+                )
+        else:
+            server = "@me" if guild is None else guild
+            bookmarks.append(f"{server}/{channel}")
+            destinations[channel] = guild
         return channel
 
     def add_group(name, members):
@@ -229,7 +253,7 @@ def convert(session, existing, include_tabs, start_with_tabs=False, *, include_s
                 if index == 0 and start_with_tabs:
                     startup_group = group
 
-    if len(channels) > MAX_BOOKMARKS or len(membership) > MAX_GROUPS:
+    if len(destinations) > MAX_BOOKMARKS or len(membership) > MAX_GROUPS:
         raise ValueError(
             f"The result exceeds the bar's capacity of {MAX_BOOKMARKS} bookmarks "
             f"or {MAX_GROUPS} groups. No settings were generated."
